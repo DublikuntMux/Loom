@@ -250,6 +250,20 @@ bool isStylePropName(const std::string& key) {
   return names.count(key) != 0;
 }
 
+/** The props as ViewShadowNode sees them, parsed from the merged map. */
+ViewProps parseViewProps(const folly::dynamic& props) {
+  static const RawPropsParser parser = [] {
+    RawPropsParser prepared;
+    prepared.prepare<ViewProps>();
+    return prepared;
+  }();
+  static const ContextContainer contextContainer;
+  RawProps rawProps(props);
+  rawProps.parse(parser);
+  return ViewProps(
+      PropsParserContext{-1, contextContainer}, ViewProps{}, rawProps);
+}
+
 bool isLayoutOnlyView(bool isBox, const folly::dynamic& props) {
   if (!isBox) {
     return false;
@@ -288,18 +302,36 @@ bool isLayoutOnlyView(bool isBox, const folly::dynamic& props) {
   // The platform's own say, as ViewShadowNode asks it: a platform whose
   // HostPlatformViewTraitsInitializer makes these props form a view or a
   // stacking context keeps the view, whatever the props above allow.
-  static const RawPropsParser parser = [] {
-    RawPropsParser prepared;
-    prepared.prepare<ViewProps>();
-    return prepared;
-  }();
-  static const ContextContainer contextContainer;
-  RawProps rawProps(props);
-  rawProps.parse(parser);
-  const ViewProps viewProps(
-      PropsParserContext{-1, contextContainer}, ViewProps{}, rawProps);
+  const auto viewProps = parseViewProps(props);
   return !HostPlatformViewTraitsInitializer::formsStackingContext(viewProps) &&
       !HostPlatformViewTraitsInitializer::formsView(viewProps);
+}
+
+/**
+ * ViewShadowNode::initialize's FormsStackingContext, term for term, over the
+ * same parsed ViewProps. Keep the two in step when upstream adds a term.
+ */
+bool formsStackingContext(const ViewProps& viewProps) {
+  return !viewProps.collapsable ||
+      viewProps.pointerEvents == PointerEventsMode::BoxOnly ||
+      viewProps.pointerEvents == PointerEventsMode::None ||
+      !viewProps.nativeId.empty() || viewProps.accessible ||
+      viewProps.opacity != 1.0 || viewProps.transform != Transform{} ||
+      (viewProps.zIndex.has_value() &&
+       viewProps.yogaStyle.positionType() != yoga::PositionType::Static) ||
+      viewProps.yogaStyle.display() == yoga::Display::None ||
+      viewProps.getClipsContentToBounds() || viewProps.events.bits.any() ||
+      isColorMeaningful(viewProps.shadowColor) ||
+      viewProps.accessibilityElementsHidden ||
+      viewProps.accessibilityViewIsModal ||
+      viewProps.accessibilityLiveRegion != AccessibilityLiveRegion::None ||
+      viewProps.importantForAccessibility != ImportantForAccessibility::Auto ||
+      viewProps.removeClippedSubviews || viewProps.cursor != Cursor::Auto ||
+      viewProps.onSafeAreaInsetsChange || !viewProps.filter.empty() ||
+      viewProps.mixBlendMode != BlendMode::Normal ||
+      viewProps.isolation == Isolation::Isolate ||
+      HostPlatformViewTraitsInitializer::formsStackingContext(viewProps) ||
+      !viewProps.accessibilityOrder.empty();
 }
 
 } // namespace
@@ -1046,8 +1078,18 @@ void LoomRenderer::refreshRoleFlags(Node& node) {
       node.roleIsLayoutOnlyView = true;
     }
   }
+  const auto previousZIndex = node.roleZIndex;
   node.roleZIndex = useShape ? node.shape->zIndex
                              : numberProp(node.props, "zIndex").value_or(0);
+  if (node.roleZIndex != previousZIndex) {
+    // The host list this node is mounted in is ordered by it. The parent is
+    // that host, or a flattened or hoisting node that dirties its host.
+    if (auto* parent = find(node.parent); parent != nullptr) {
+      parent->childrenDirty = true;
+    }
+  }
+  node.roleElevated = numberProp(node.props, "elevation").value_or(0) != 0;
+  node.roleStackingValid = false;
   node.roleSendsPropDiffs = node.collectPropsDelta;
   if (useShape) {
     node.roleClipsOverflow = node.shape->clipsOverflow;
@@ -1059,6 +1101,43 @@ void LoomRenderer::refreshRoleFlags(Node& node) {
     node.roleClipsOverflow = false;
   }
   node.roleFlagsValid = true;
+}
+
+void LoomRenderer::refreshStackingRoles(Node& node) {
+  if (!node.roleFlagsValid) {
+    refreshRoleFlags(node);
+  }
+  if (node.roleStackingValid) {
+    return;
+  }
+  if (node.hostOwned || !node.props->isObject()) {
+    node.roleFormsStackingContext = true;
+    node.roleChildrenFormStackingContext = false;
+  } else {
+    const auto viewProps = parseViewProps(node.props);
+    node.roleFormsStackingContext = formsStackingContext(viewProps);
+    node.roleChildrenFormStackingContext = !viewProps.collapsableChildren;
+  }
+  node.roleStackingValid = true;
+}
+
+bool LoomRenderer::hoistsChildrenUnder(Node& parent, Node& child) {
+  // Nothing to order among the children it would hoist: nesting them is
+  // indistinguishable from hoisting them, so the expensive parse is skipped.
+  if (!child.orderChain || child.layoutOnlyNode || child.virtualNode ||
+      child.hostOwned || child.textRoot ||
+      !child.componentRoles.has(LoomComponentTable::Box)) {
+    return false;
+  }
+  // sliceChildShadowNodeViewPairs: a child of a ChildrenFormStackingContext
+  // parent keeps its children; otherwise they are flattened unless the child
+  // forms a stacking context itself.
+  refreshStackingRoles(parent);
+  if (parent.roleChildrenFormStackingContext) {
+    return false;
+  }
+  refreshStackingRoles(child);
+  return !child.roleFormsStackingContext;
 }
 
 } // namespace facebook::react

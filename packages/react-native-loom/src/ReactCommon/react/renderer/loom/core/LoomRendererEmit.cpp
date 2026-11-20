@@ -147,7 +147,11 @@ void LoomRenderer::emitLayout(
     if (ancestor == nullptr) {
       break;
     }
-    if (ancestor->layoutOnlyNode && ancestor->yogaNode != nullptr) {
+    // Flattened and hoisting ancestors alike: Yoga places a child relative
+    // to its parent's border box, which is where Fabric's accumulated
+    // `layoutOffset` puts it in the host too.
+    if ((ancestor->layoutOnlyNode || ancestor->hoistsChildren) &&
+        ancestor->yogaNode != nullptr) {
       flattenedOffsetX += YGNodeLayoutGetLeft(ancestor->yogaNode);
       flattenedOffsetY += YGNodeLayoutGetTop(ancestor->yogaNode);
     }

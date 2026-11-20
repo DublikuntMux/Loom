@@ -12,6 +12,7 @@
 #include <cstdio>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <tuple>
 #include <utility>
@@ -1615,6 +1616,15 @@ struct LoomRendererTestAccess {
       throw std::logic_error("no such node");
     }
     return renderer.measureTextNode(*node, minimum, maximum);
+  }
+
+  /** The children the host view of `tag` currently has, in mount order. */
+  static std::vector<Tag> mounted(const LoomRenderer& renderer, Tag tag) {
+    const auto* node = renderer.find(tag);
+    if (node == nullptr) {
+      throw std::logic_error("no such node");
+    }
+    return node->mountedChildren;
   }
 
   static void printSizes() {
@@ -3670,6 +3680,454 @@ TEST(LoomRendererTest, InitialMeasuredSizeApplyAtCreation) {
   renderer.completeRoot(1, {2, 3});
   EXPECT_EQ(lastLayoutWidth(batch, 2), 77);
   EXPECT_EQ(lastLayoutWidth(batch, 3), 5);
+}
+
+// Fabric's third mounting class (ViewShadowNode traits, sliceChildShadowNodeViewPairs): a View that
+// forms a view but not a stacking context is mounted as an empty leaf, and its children are mounted
+// in its host ancestor right after it, so a zIndex inside it orders against the host's other
+// children. This is the Expo template's home screen: a white hero section holding a zIndex: 100
+// icon container, followed by siblings that must draw below the icon.
+namespace {
+
+folly::dynamic hoistBox(float width, float height) {
+  return folly::dynamic::object("width", width)("height", height)(
+      "collapsable", false);
+}
+
+constexpr int64_t kHoistWhite = 0xFFFFFFFF;
+
+struct HoistFrame {
+  Tag parent{0};
+  float x{0};
+  float y{0};
+};
+
+std::optional<HoistFrame> lastFrame(const LoomMountBatch& batch, Tag tag) {
+  std::optional<HoistFrame> frame;
+  for (const auto& operation : batch.operations) {
+    if (const auto* layout = std::get_if<DirectLayoutOperation>(&operation);
+        layout != nullptr && layout->tag == tag) {
+      frame = HoistFrame{layout->parentTag, layout->x, layout->y};
+    }
+  }
+  return frame;
+}
+
+std::vector<std::tuple<int, int, int, int>> structureOf(
+    const LoomMountBatch& batch) {
+  return structureOperations(encodeForTest(batch));
+}
+
+bool hasStructure(
+    const std::vector<std::tuple<int, int, int, int>>& operations,
+    int kind,
+    int parent,
+    int child) {
+  return std::any_of(
+      operations.begin(), operations.end(), [&](const auto& operation) {
+        return std::get<0>(operation) == kind &&
+            std::get<1>(operation) == parent && std::get<2>(operation) == child;
+      });
+}
+
+// root(1) > A(2) > [hero(3) > [icon(4, zIndex 100) > leaf(5), title(6)], text(7), card(8)].
+// The hero sits at (5, 5) in A, with a 2pt border and 10pt padding: its children start at
+// (12, 12) inside it, (17, 17) in A.
+void buildHeroScreen(
+    LoomRenderer& renderer,
+    const folly::dynamic& heroExtra = folly::dynamic::object(),
+    const folly::dynamic& screenExtra = folly::dynamic::object(),
+    bool heroFormsView = true) {
+  makeRoot(renderer, 200, 400);
+  auto screen = hoistBox(200, 400);
+  screen.update(screenExtra);
+  renderer.createNode(2, "RCTView", screen);
+  folly::dynamic hero = folly::dynamic::object("margin", 5.0)("padding", 10.0);
+  if (heroFormsView) {
+    hero["borderWidth"] = 2.0;
+    hero["backgroundColor"] = kHoistWhite;
+  }
+  hero.update(heroExtra);
+  renderer.createNode(3, "RCTView", hero);
+  renderer.createNode(
+      4,
+      "RCTView",
+      folly::dynamic::object("width", 20.0)("height", 20.0)("zIndex", 100.0));
+  renderer.createNode(5, "RCTView", hoistBox(20, 20));
+  renderer.createNode(6, "RCTView", hoistBox(50, 10));
+  renderer.createNode(7, "RCTView", hoistBox(60, 10));
+  renderer.createNode(
+      8,
+      "RCTView",
+      folly::dynamic::object("height", 40.0)("backgroundColor", kHoistWhite));
+  renderer.setChildren(4, {5});
+  renderer.setChildren(3, {4, 6});
+  renderer.setChildren(2, {3, 7, 8});
+  renderer.completeRoot(1, {2});
+}
+
+LoomRenderer::NativeOperations capturingOperations(LoomMountBatch& batch) {
+  auto operations = testOperations();
+  operations.applyBatch = [&batch](SurfaceId, LoomMountBatch next) {
+    batch = std::move(next);
+  };
+  return operations;
+}
+
+} // namespace
+
+TEST(LoomRendererTest, NonStackingViewHoistsChildrenIntoItsHostByZIndex) {
+  LoomMountBatch batch;
+  LoomRenderer renderer(1, capturingOperations(batch));
+  buildHeroScreen(renderer);
+
+  // The hero leaf first, its children after it in React order, then the stable zIndex sort
+  // carries the icon container past the hero's later siblings.
+  EXPECT_EQ(
+      LoomRendererTestAccess::mounted(renderer, 2),
+      (std::vector<Tag>{3, 6, 7, 8, 4}));
+  EXPECT_TRUE(LoomRendererTestAccess::mounted(renderer, 3).empty());
+  // The icon container forms a stacking context: its own children stay in it.
+  EXPECT_EQ(LoomRendererTestAccess::mounted(renderer, 4), (std::vector<Tag>{5}));
+
+  const auto structure = structureOf(batch);
+  EXPECT_FALSE(hasStructure(structure, 2, 3, 4));
+  EXPECT_FALSE(hasStructure(structure, 2, 3, 6));
+  EXPECT_TRUE(hasStructure(structure, 2, 2, 4));
+  EXPECT_TRUE(hasStructure(structure, 2, 2, 6));
+
+  // The hoisted views are positioned in A through the hero's own origin; the hero keeps its
+  // frame in A, and the icon's child stays relative to the icon.
+  const auto hero = lastFrame(batch, 3);
+  ASSERT_TRUE(hero.has_value());
+  EXPECT_EQ(hero->parent, 2);
+  EXPECT_FLOAT_EQ(hero->x, 5);
+  EXPECT_FLOAT_EQ(hero->y, 5);
+  const auto icon = lastFrame(batch, 4);
+  ASSERT_TRUE(icon.has_value());
+  EXPECT_EQ(icon->parent, 2);
+  EXPECT_FLOAT_EQ(icon->x, 17);
+  EXPECT_FLOAT_EQ(icon->y, 17);
+  const auto title = lastFrame(batch, 6);
+  ASSERT_TRUE(title.has_value());
+  EXPECT_EQ(title->parent, 2);
+  EXPECT_FLOAT_EQ(title->x, 17);
+  EXPECT_FLOAT_EQ(title->y, 37);
+  const auto leaf = lastFrame(batch, 5);
+  ASSERT_TRUE(leaf.has_value());
+  EXPECT_EQ(leaf->parent, 4);
+  EXPECT_FLOAT_EQ(leaf->x, 0);
+  EXPECT_FLOAT_EQ(leaf->y, 0);
+
+  // Hit testing and measurement follow the shadow tree, as Fabric's do.
+  EXPECT_EQ(renderer.findNodeAtPoint(1, 20, 20), 5);
+  EXPECT_EQ(renderer.findNodeAtPoint(1, 20, 40), 6);
+}
+
+TEST(LoomRendererTest, HoistedChildrenFollowTheHoistingViewWhenItMoves) {
+  LoomMountBatch batch;
+  LoomRenderer renderer(1, capturingOperations(batch));
+  buildHeroScreen(renderer);
+
+  batch = {};
+  renderer.cloneNodeWithNewProps(3, folly::dynamic::object("margin", 25.0));
+  renderer.completeRoot(1, {2});
+  const auto title = lastFrame(batch, 6);
+  ASSERT_TRUE(title.has_value());
+  EXPECT_EQ(title->parent, 2);
+  EXPECT_FLOAT_EQ(title->x, 37);
+  EXPECT_FLOAT_EQ(title->y, 57);
+  const auto icon = lastFrame(batch, 4);
+  ASSERT_TRUE(icon.has_value());
+  EXPECT_FLOAT_EQ(icon->x, 37);
+  EXPECT_FLOAT_EQ(icon->y, 37);
+  // The icon's own child did not move inside it.
+  EXPECT_FALSE(lastFrame(batch, 5).has_value());
+  EXPECT_TRUE(structureOf(batch).empty());
+}
+
+TEST(LoomRendererTest, ViewThatStartsOrStopsFormingAStackingContextRenestsItsChildren) {
+  LoomMountBatch batch;
+  LoomRenderer renderer(1, capturingOperations(batch));
+  buildHeroScreen(renderer);
+
+  // Opacity makes the hero a stacking context: its children leave A and nest in it.
+  batch = {};
+  renderer.cloneNodeWithNewProps(3, folly::dynamic::object("opacity", 0.5));
+  renderer.completeRoot(1, {2});
+  EXPECT_EQ(
+      LoomRendererTestAccess::mounted(renderer, 2), (std::vector<Tag>{3, 7, 8}));
+  EXPECT_EQ(
+      LoomRendererTestAccess::mounted(renderer, 3), (std::vector<Tag>{6, 4}));
+  auto structure = structureOf(batch);
+  EXPECT_TRUE(hasStructure(structure, 3, 2, 4));
+  EXPECT_TRUE(hasStructure(structure, 3, 2, 6));
+  EXPECT_TRUE(hasStructure(structure, 2, 3, 4));
+  EXPECT_TRUE(hasStructure(structure, 2, 3, 6));
+  EXPECT_FALSE(hasStructure(structure, 3, 2, 3));
+  // Removes come first, at indexes valid when each applies.
+  for (const auto& operation : structure) {
+    if (std::get<0>(operation) == 3) {
+      EXPECT_EQ(std::get<1>(operation), 2);
+    }
+  }
+  const auto nestedTitle = lastFrame(batch, 6);
+  ASSERT_TRUE(nestedTitle.has_value());
+  EXPECT_EQ(nestedTitle->parent, 3);
+  EXPECT_FLOAT_EQ(nestedTitle->x, 12);
+  EXPECT_FLOAT_EQ(nestedTitle->y, 32);
+  const auto nestedIcon = lastFrame(batch, 4);
+  ASSERT_TRUE(nestedIcon.has_value());
+  EXPECT_EQ(nestedIcon->parent, 3);
+  EXPECT_FLOAT_EQ(nestedIcon->x, 12);
+  EXPECT_FLOAT_EQ(nestedIcon->y, 12);
+
+  // Resetting the opacity hoists them again.
+  batch = {};
+  renderer.cloneNodeWithNewProps(3, folly::dynamic::object("opacity", nullptr));
+  renderer.completeRoot(1, {2});
+  EXPECT_EQ(
+      LoomRendererTestAccess::mounted(renderer, 2),
+      (std::vector<Tag>{3, 6, 7, 8, 4}));
+  EXPECT_TRUE(LoomRendererTestAccess::mounted(renderer, 3).empty());
+  structure = structureOf(batch);
+  EXPECT_TRUE(hasStructure(structure, 3, 3, 4));
+  EXPECT_TRUE(hasStructure(structure, 3, 3, 6));
+  EXPECT_TRUE(hasStructure(structure, 2, 2, 4));
+  EXPECT_TRUE(hasStructure(structure, 2, 2, 6));
+  const auto title = lastFrame(batch, 6);
+  ASSERT_TRUE(title.has_value());
+  EXPECT_EQ(title->parent, 2);
+  EXPECT_FLOAT_EQ(title->x, 17);
+  EXPECT_FLOAT_EQ(title->y, 37);
+
+  // An animation frame that folds opacity onto the hero re-nests in the same frame.
+  batch = {};
+  renderer.applyAnimationFrame({{3, folly::dynamic::object("opacity", 0.25)}}, {});
+  EXPECT_EQ(
+      LoomRendererTestAccess::mounted(renderer, 3), (std::vector<Tag>{6, 4}));
+  EXPECT_TRUE(hasStructure(structureOf(batch), 2, 3, 4));
+  // The paint-only lane cannot take a patch that moves children between views.
+  EXPECT_FALSE(renderer.tryCommitPaintOnlyProps(
+      {{3, folly::dynamic::object("opacity", 1.0)}}));
+}
+
+TEST(LoomRendererTest, OrderKeyAppearingUnderANonStackingViewHoistsItsChildren) {
+  LoomMountBatch batch;
+  LoomRenderer renderer(1, capturingOperations(batch));
+  makeRoot(renderer, 200, 400);
+  renderer.createNode(2, "RCTView", hoistBox(200, 400));
+  renderer.createNode(
+      3,
+      "RCTView",
+      folly::dynamic::object("height", 100.0)("backgroundColor", kHoistWhite));
+  renderer.createNode(4, "RCTView", hoistBox(20, 20));
+  renderer.createNode(5, "RCTView", hoistBox(20, 20));
+  renderer.setChildren(3, {4});
+  renderer.setChildren(2, {3, 5});
+  renderer.completeRoot(1, {2});
+  // Nothing to order: nesting draws and hit-tests the same, so the children stay nested.
+  EXPECT_EQ(LoomRendererTestAccess::mounted(renderer, 2), (std::vector<Tag>{3, 5}));
+  EXPECT_EQ(LoomRendererTestAccess::mounted(renderer, 3), (std::vector<Tag>{4}));
+
+  // A zIndex appears on the grandchild: now it must order against A's children.
+  batch = {};
+  renderer.cloneNodeWithNewProps(4, folly::dynamic::object("zIndex", 3.0));
+  renderer.completeRoot(1, {2});
+  EXPECT_EQ(
+      LoomRendererTestAccess::mounted(renderer, 2), (std::vector<Tag>{3, 5, 4}));
+  EXPECT_TRUE(LoomRendererTestAccess::mounted(renderer, 3).empty());
+  const auto hoisted = lastFrame(batch, 4);
+  ASSERT_TRUE(hoisted.has_value());
+  EXPECT_EQ(hoisted->parent, 2);
+
+  // A zIndex change re-sorts the host's list.
+  renderer.cloneNodeWithNewProps(4, folly::dynamic::object("zIndex", -1.0));
+  renderer.completeRoot(1, {2});
+  EXPECT_EQ(
+      LoomRendererTestAccess::mounted(renderer, 2), (std::vector<Tag>{4, 3, 5}));
+
+  // It goes away again: the child nests back into the view.
+  batch = {};
+  renderer.cloneNodeWithNewProps(4, folly::dynamic::object("zIndex", nullptr));
+  renderer.completeRoot(1, {2});
+  EXPECT_EQ(LoomRendererTestAccess::mounted(renderer, 2), (std::vector<Tag>{3, 5}));
+  EXPECT_EQ(LoomRendererTestAccess::mounted(renderer, 3), (std::vector<Tag>{4}));
+  const auto nested = lastFrame(batch, 4);
+  ASSERT_TRUE(nested.has_value());
+  EXPECT_EQ(nested->parent, 3);
+
+  // Android elevation orders siblings too, so it is an order key as well.
+  renderer.cloneNodeWithNewProps(4, folly::dynamic::object("elevation", 4.0));
+  renderer.completeRoot(1, {2});
+  EXPECT_EQ(
+      LoomRendererTestAccess::mounted(renderer, 2), (std::vector<Tag>{3, 4, 5}));
+
+  // Elevation folded by an animation frame takes a commit when it turns off.
+  batch = {};
+  renderer.applyAnimationFrame({{4, folly::dynamic::object("elevation", 0.0)}}, {});
+  EXPECT_EQ(LoomRendererTestAccess::mounted(renderer, 2), (std::vector<Tag>{3, 5}));
+  EXPECT_EQ(LoomRendererTestAccess::mounted(renderer, 3), (std::vector<Tag>{4}));
+  EXPECT_TRUE(hasStructure(structureOf(batch), 2, 3, 4));
+}
+
+// A host whose inserts carry a new view's first frame gets the hoisted children's frames in the
+// host's coordinates on those inserts.
+TEST(LoomRendererTest, HoistedChildrenCarryHostRelativeFramesOnTheirInserts) {
+  const auto saved = LoomPlatformTraits::current();
+  auto traits = saved;
+  traits.insertsCarryInitialLayout = true;
+  LoomPlatformTraits::install(std::move(traits));
+  struct Restore {
+    const LoomPlatformTraits& saved;
+    ~Restore() {
+      LoomPlatformTraits::install(saved);
+    }
+  } restore{saved};
+
+  LoomMountBatch batch;
+  LoomRenderer renderer(1, capturingOperations(batch));
+  buildHeroScreen(renderer);
+  bool titleCarried = false;
+  for (const auto& operation : batch.operations) {
+    if (const auto* insert = std::get_if<DirectInsertOperation>(&operation);
+        insert != nullptr && insert->tag == 6) {
+      EXPECT_EQ(insert->parentTag, 2);
+      EXPECT_TRUE(insert->hasLayout);
+      EXPECT_FLOAT_EQ(insert->x, 17);
+      EXPECT_FLOAT_EQ(insert->y, 37);
+      titleCarried = true;
+    }
+  }
+  EXPECT_TRUE(titleCarried);
+  EXPECT_FALSE(lastFrame(batch, 6).has_value());
+}
+
+TEST(LoomRendererTest, HoistingChainsPassThroughNestedNonStackingViews) {
+  LoomMountBatch batch;
+  LoomRenderer renderer(1, capturingOperations(batch));
+  makeRoot(renderer, 200, 400);
+  renderer.createNode(2, "RCTView", hoistBox(200, 400));
+  renderer.createNode(
+      3,
+      "RCTView",
+      folly::dynamic::object("padding", 10.0)("backgroundColor", kHoistWhite));
+  // A layout-only wrapper and a second non-stacking view between the hero and the icon.
+  renderer.createNode(4, "RCTView", folly::dynamic::object("paddingLeft", 7.0));
+  renderer.createNode(
+      5,
+      "RCTView",
+      folly::dynamic::object("marginTop", 3.0)("borderWidth", 1.0));
+  renderer.createNode(
+      6,
+      "RCTView",
+      folly::dynamic::object("width", 10.0)("height", 10.0)("zIndex", 1.0));
+  renderer.createNode(7, "RCTView", hoistBox(30, 30));
+  renderer.setChildren(5, {6});
+  renderer.setChildren(4, {5});
+  renderer.setChildren(3, {4});
+  renderer.setChildren(2, {3, 7});
+  renderer.completeRoot(1, {2});
+
+  EXPECT_EQ(
+      LoomRendererTestAccess::mounted(renderer, 2), (std::vector<Tag>{3, 5, 7, 6}));
+  EXPECT_TRUE(LoomRendererTestAccess::mounted(renderer, 3).empty());
+  EXPECT_TRUE(LoomRendererTestAccess::mounted(renderer, 5).empty());
+  // hero padding 10 + wrapper padding 7, then the inner view's margin and border.
+  const auto inner = lastFrame(batch, 5);
+  ASSERT_TRUE(inner.has_value());
+  EXPECT_EQ(inner->parent, 2);
+  EXPECT_FLOAT_EQ(inner->x, 17);
+  EXPECT_FLOAT_EQ(inner->y, 13);
+  const auto icon = lastFrame(batch, 6);
+  ASSERT_TRUE(icon.has_value());
+  EXPECT_EQ(icon->parent, 2);
+  EXPECT_FLOAT_EQ(icon->x, 18);
+  EXPECT_FLOAT_EQ(icon->y, 14);
+
+  // Removing the hero takes the hoisted views out of A with it.
+  batch = {};
+  renderer.setChildren(2, {7});
+  renderer.completeRoot(1, {2});
+  EXPECT_EQ(LoomRendererTestAccess::mounted(renderer, 2), (std::vector<Tag>{7}));
+  const auto structure = structureOf(batch);
+  EXPECT_TRUE(hasStructure(structure, 3, 2, 3));
+  EXPECT_TRUE(hasStructure(structure, 3, 2, 5));
+  EXPECT_TRUE(hasStructure(structure, 3, 2, 6));
+  const auto deleted = deletedTags(encodeForTest(batch));
+  for (Tag tag : {3, 4, 5, 6}) {
+    EXPECT_NE(std::find(deleted.begin(), deleted.end(), tag), deleted.end())
+        << "tag " << tag;
+  }
+}
+
+TEST(LoomRendererTest, StackingContextViewsKeepTheirChildren) {
+  // Each of these forms a stacking context (or, without a background, is flattened as before).
+  const std::vector<std::pair<const char*, folly::dynamic>> cases = {
+      {"overflow", folly::dynamic::object("overflow", "hidden")},
+      {"transform",
+       folly::dynamic::object(
+           "transform",
+           folly::dynamic::array(folly::dynamic::object("scale", 2.0)))},
+      {"zIndex", folly::dynamic::object("zIndex", 1.0)},
+      {"opacity", folly::dynamic::object("opacity", 0.9)},
+      {"accessible", folly::dynamic::object("accessible", true)},
+      {"pointerEvents", folly::dynamic::object("pointerEvents", "box-only")},
+      {"nativeID", folly::dynamic::object("nativeID", "hero")},
+  };
+  for (const auto& [name, extra] : cases) {
+    LoomMountBatch batch;
+    LoomRenderer renderer(1, capturingOperations(batch));
+    buildHeroScreen(renderer, extra);
+    EXPECT_EQ(
+        LoomRendererTestAccess::mounted(renderer, 3), (std::vector<Tag>{6, 4}))
+        << name;
+    const auto expected = std::string(name) == "zIndex"
+        ? std::vector<Tag>{7, 8, 3}
+        : std::vector<Tag>{3, 7, 8};
+    EXPECT_EQ(LoomRendererTestAccess::mounted(renderer, 2), expected) << name;
+  }
+
+  // A parent with collapsableChildren: false keeps each child's children nested.
+  {
+    LoomMountBatch batch;
+    LoomRenderer renderer(1, capturingOperations(batch));
+    buildHeroScreen(
+        renderer,
+        folly::dynamic::object(),
+        folly::dynamic::object("collapsableChildren", false));
+    EXPECT_EQ(
+        LoomRendererTestAccess::mounted(renderer, 3), (std::vector<Tag>{6, 4}));
+    EXPECT_EQ(
+        LoomRendererTestAccess::mounted(renderer, 2), (std::vector<Tag>{3, 7, 8}));
+  }
+
+  // collapsableChildren: false on the hero itself does not stop the hero from hoisting
+  // (Fabric reads it from the parent); it keeps the grandchildren nested in the hoisted children.
+  {
+    LoomMountBatch batch;
+    LoomRenderer renderer(1, capturingOperations(batch));
+    buildHeroScreen(renderer, folly::dynamic::object("collapsableChildren", false));
+    EXPECT_EQ(
+        LoomRendererTestAccess::mounted(renderer, 2),
+        (std::vector<Tag>{3, 6, 7, 8, 4}));
+  }
+
+  // No background: the hero forms no view at all and is flattened, as before.
+  {
+    LoomMountBatch batch;
+    LoomRenderer renderer(1, capturingOperations(batch));
+    buildHeroScreen(
+        renderer, folly::dynamic::object(), folly::dynamic::object(), false);
+    EXPECT_EQ(
+        LoomRendererTestAccess::mounted(renderer, 2),
+        (std::vector<Tag>{6, 7, 8, 4}));
+    const auto title = lastFrame(batch, 6);
+    ASSERT_TRUE(title.has_value());
+    EXPECT_EQ(title->parent, 2);
+    EXPECT_FLOAT_EQ(title->x, 15);
+    EXPECT_FLOAT_EQ(title->y, 35);
+  }
 }
 
 TEST(LoomRendererTest, ReconcilerRejectsAStaleDraft) {
