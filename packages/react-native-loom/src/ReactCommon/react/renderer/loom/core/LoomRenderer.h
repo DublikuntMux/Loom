@@ -380,7 +380,7 @@ class LoomRenderer final {
      * The size a library wants a node of this component to start with, asked when the node is created
      * (before its first layout). Null, or an empty result, means the style decides.
      */
-    std::function<std::optional<LoomMeasuredSize>(const std::string&, const folly::dynamic&)>
+    std::function<std::optional<LoomMeasuredSize>(Tag, const std::string&, const folly::dynamic&)>
         initialMeasuredSize;
     /** Invalidates a surface whose synchronous commit failed part-way through.
      */

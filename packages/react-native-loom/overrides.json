@@ -227,6 +227,12 @@
       "layer": "android"
     },
     {
+      "type": "platform",
+      "file": "ReactAndroid/src/main/java/com/facebook/react/fabric/LoomModalSeedSize.kt",
+      "area": "mounting",
+      "layer": "android"
+    },
+    {
       "type": "patch",
       "file": "ReactAndroid/src/main/java/com/facebook/react/fabric/FabricUIManager.java",
       "area": "mounting",
