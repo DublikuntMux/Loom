@@ -71,15 +71,21 @@ void SurfaceHandlerBinding::setLayoutConstraints(
   // `SurfaceHandler` publishes, so the viewport has to be handed to it
   // directly. Everything here is already in DIP: the Kotlin caller divides the
   // measure specs and the offsets by the pixel density.
-  LoomBinding::setSurfaceConstraints(
-      surfaceHandler_.getSurfaceId(),
-      minWidth,
-      minHeight,
-      maxWidth,
-      maxHeight,
-      isRTL != 0u,
-      offsetX,
-      offsetY);
+  //
+  // Constraints set before the surface starts (the screen, from ReactSurfaceImpl's constructor)
+  // arrive while the handler still has no surface id, so there is nothing to file them under;
+  // `startSurfaceWithSurfaceHandler` passes the handler's constraints on once the id is assigned.
+  if (surfaceHandler_.getSurfaceId() > 0) {
+    LoomBinding::setSurfaceConstraints(
+        surfaceHandler_.getSurfaceId(),
+        minWidth,
+        minHeight,
+        maxWidth,
+        maxHeight,
+        isRTL != 0u,
+        offsetX,
+        offsetY);
+  }
 #endif
 
   surfaceHandler_.constraintLayout(constraints, context);

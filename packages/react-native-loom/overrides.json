@@ -288,6 +288,13 @@
     },
     {
       "type": "patch",
+      "file": "ReactAndroid/src/main/java/com/facebook/react/runtime/ReactSurfaceImpl.kt",
+      "area": "threading",
+      "layer": "android",
+      "baseHash": "1dae6b01200d6a875a1c54a68bbde7c4f6cd98b41f3fbacaf9e12c3e01d0c6c7"
+    },
+    {
+      "type": "patch",
       "file": "ReactAndroid/src/main/java/com/facebook/react/runtime/ReactInstance.kt",
       "area": "threading",
       "layer": "android",
