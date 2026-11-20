@@ -94,10 +94,38 @@ class LoomBinding final : public UIManagerBinding {
       float viewportOffsetX,
       float viewportOffsetY);
 
+  /**
+   * The size a Modal is expected to have before its native dialog reports one: what is left of the
+   * screen once the system bars the dialog does not draw under are removed. Fabric seeds the same
+   * thing so a Modal's first layout is close to its last. A platform that has such a size installs
+   * a provider (empty result: unknown); the native size still replaces it when it arrives.
+   */
+  using ModalSeedSizeProvider = std::function<std::optional<std::pair<float, float>>(
+      SurfaceId surfaceId,
+      Tag tag,
+      bool statusBarTranslucent,
+      bool navigationBarTranslucent)>;
+  static void setModalSeedSizeProvider(ModalSeedSizeProvider provider);
+
+  /**
+   * Told the size a Modal's dialog reported, so the platform can start the next Modal of the same
+   * kind from it instead of from an estimate. `tag` is a tag the seed provider was asked about.
+   */
+  using ModalSizeObserver = std::function<void(SurfaceId surfaceId, Tag tag, float width, float height)>;
+  static void setModalSizeObserver(ModalSizeObserver observer);
+  static void reportModalSize(SurfaceId surfaceId, Tag tag, float width, float height);
+
   static void setPointScaleFactor(float pointScaleFactor);
 
   /** Drops a surface's renderer and everything it mounted on the host. */
   static void releaseSurface(SurfaceId surfaceId);
+  /**
+   * A size the platform measured for a mounted view (a Modal's dialog reports the screen it covers):
+   * it replaces the node's width and height, as a size the node was seeded with would otherwise keep
+   * hiding it. The binding that owns the surface takes it; false when none does.
+   */
+  static bool recordMeasuredSize(SurfaceId surfaceId, Tag tag, LoomMeasuredSize size);
+
   static void recordNativeProps(Tag tag, folly::dynamic props);
   /**
    * Same, for a payload the platform already knows holds only paint keys

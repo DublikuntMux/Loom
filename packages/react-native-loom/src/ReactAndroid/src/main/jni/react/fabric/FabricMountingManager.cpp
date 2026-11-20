@@ -9,6 +9,7 @@
 
 #include <chrono>
 #include <cmath>
+#include <functional>
 #include <stdexcept>
 
 #if defined(__ANDROID__)
@@ -32,6 +33,7 @@
 #include <react/renderer/components/text/ParagraphState.h>
 #include <react/renderer/core/ConcreteState.h>
 #include <react/renderer/core/DynamicPropsUtilities.h>
+#include <react/renderer/loom/binding/LoomBinding.h>
 #include <react/renderer/core/conversions.h>
 #include <react/renderer/mapbuffer/MapBufferBuilder.h>
 #include <react/renderer/mounting/MountingTransaction.h>
@@ -82,14 +84,29 @@ namespace {
  */
 class DirectGenericStateData final {
  public:
+  /** Told every state a view reports through `StateWrapper.updateState`. */
+  using Report = std::function<void(const folly::dynamic&)>;
+
   DirectGenericStateData() = default;
+  explicit DirectGenericStateData(Report report) : report_(std::move(report)) {}
+  // `ConcreteState::updateState(dynamic)` builds the next state data here, whether or not the
+  // shadow node family is still there to receive it. Loom has no shadow node to publish it to,
+  // so the report is how a view's own state update reaches the renderer.
   DirectGenericStateData(
-      const DirectGenericStateData&,
-      folly::dynamic) {}
+      const DirectGenericStateData& previous,
+      folly::dynamic data)
+      : report_(previous.report_) {
+    if (report_) {
+      report_(data);
+    }
+  }
 
   folly::dynamic getDynamic() const {
     return folly::dynamic::object();
   }
+
+ private:
+  Report report_;
 };
 
 } // namespace
@@ -546,8 +563,29 @@ void FabricMountingManager::directUpdateState(
     LOG(WARNING) << "LOOM_RENDERER using generic state wrapper for component "
                  << "(kind " << static_cast<int>(kind) << ")"
                  << " on tag " << tag;
+    // A Modal's host view reports the size of the screen it covers (screenWidth, screenHeight, in
+    // dp) through its state wrapper. Fabric's ModalHostViewComponentDescriptor::adopt makes that
+    // the modal's width and height; the same size is written to the node here, which lays it out
+    // again. Without it the modal's content is laid out at its natural size, in the top-left corner.
+    DirectGenericStateData::Report report = [surfaceId, tag](const folly::dynamic& data) {
+      if (!data.isObject()) {
+        return;
+      }
+      const auto* width = data.get_ptr("screenWidth");
+      const auto* height = data.get_ptr("screenHeight");
+      if (width == nullptr || height == nullptr || !width->isNumber() ||
+          !height->isNumber()) {
+        return;
+      }
+      LoomMeasuredSize size;
+      size.width = static_cast<float>(width->asDouble());
+      size.height = static_cast<float>(height->asDouble());
+      LoomBinding::recordMeasuredSize(surfaceId, tag, size);
+      LoomBinding::reportModalSize(surfaceId, tag, *size.width, *size.height);
+    };
     state = std::make_shared<const ConcreteState<DirectGenericStateData>>(
-        std::make_shared<const DirectGenericStateData>(), ShadowNodeFamily::Weak{});
+        std::make_shared<const DirectGenericStateData>(std::move(report)),
+        ShadowNodeFamily::Weak{});
   }
 
   std::lock_guard lock(allocatedViewsMutex_);
