@@ -536,8 +536,15 @@ void LoomRenderer::refreshStyle(Node& node) {
     node.boxSizing = nextBoxSizing;
     node.styleDirty = true;
   }
-  node.displayNone =
+  // Yoga takes `display` from the node's style, which is only copied over when it is dirty:
+  // a toggle (a tab view showing one scene and hiding the others) has to mark it, as every
+  // other style change above does, or the layout never changes.
+  const bool nextDisplayNone =
       node.offscreenHidden || stringProp(node.props, "display") == "none";
+  if (node.displayNone != nextDisplayNone) {
+    node.displayNone = nextDisplayNone;
+    node.styleDirty = true;
+  }
 }
 
 namespace {
