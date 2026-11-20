@@ -216,6 +216,20 @@ internal class ReactInstance(
 
     viewManagerResolver = BridgelessViewManagerResolver(reactPackages, context)
 
+    // Loom: build the eager view managers off the JS thread. Listing the view manager names (the
+    // first UIManager.getConstants() call, during the bundle) instantiates all of them, about
+    // 18 ms for roughly 150 managers; the getter is synchronized, so the JS thread either finds
+    // the map ready or waits for the rest. A failure here is retried by the first real caller, on
+    // its own thread, exactly as without this warm-up.
+    viewManagerResolver.let { resolver ->
+      Thread({
+            try {
+              resolver.eagerViewManagerMap
+            } catch (ignored: Throwable) {}
+          }, "LoomViewManagers")
+          .start()
+    }
+
     // Initialize function for JS's UIManager.hasViewManagerConfig()
     // Use unbuffered RuntimeExecutor to install binding
     ComponentNameResolverBinding.install(
@@ -257,16 +271,12 @@ internal class ReactInstance(
             getConstantsForViewManager(viewManager, customDirectEvents)
           },
           {
-            val viewManagers: List<ViewManager<*, *>> =
-                ArrayList(viewManagerResolver.eagerViewManagerMap.values)
-            val constants = createConstants(viewManagers, customDirectEvents)
-
-            val lazyViewManagers = viewManagerResolver.lazyViewManagerNames
-            if (!lazyViewManagers.isEmpty()) {
-              constants["ViewManagerNames"] = ArrayList(lazyViewManagers)
-              constants["LazyViewManagersEnabled"] = true
-            }
-            Arguments.makeNativeMap(constants)
+            // Loom: lazy view-manager discovery. JS gets the name of every view manager and asks
+            // for a manager's constants (the provider above) the first time it needs them, as it
+            // already does for on-demand view managers. Building the constants of every eager view
+            // manager here cost about 100 ms of cold start on the JS thread for roughly 700 KB of
+            // data that a screen mostly never reads.
+            Arguments.makeNativeMap(UIManagerModuleConstantsHelper.createConstants(viewManagerResolver))
           },
       )
     }
