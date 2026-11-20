@@ -124,9 +124,10 @@ void LoomRenderer::prepare(
   }
   // Children first: attaching them requires their Yoga nodes to exist.
   auto childParentView = parentView;
-  if (!node.virtualNode && !node.layoutOnlyNode) {
+  if (!node.virtualNode && !node.layoutOnlyNode && !node.hoistsChildren) {
     childParentView = LayoutParent{node.tag, 0, 0};
   }
+  bool orderChain = false;
   for (const Tag childTag : node.children) {
     if (auto* rawTextChild = findRawText(childTag); rawTextChild != nullptr) {
       rawTextChild->visitedStamp = commitStamp_;
@@ -134,24 +135,55 @@ void LoomRenderer::prepare(
     }
     if (auto* child = find(childTag); child != nullptr) {
       // An unchanged subtree prepared in the same context keeps everything
-      // this walk would compute for it, so it is not visited at all.
-      if (!fullPrepare_ && !child->prepareSelf && !child->prepareDescendant &&
-          child->preparedOnce &&
+      // this walk would compute for it, so it is not visited at all - unless
+      // this node's props moved it between hoisting and keeping its children,
+      // which re-derives its mounted list.
+      const bool skip = !fullPrepare_ && !child->prepareSelf &&
+          !child->prepareDescendant && child->preparedOnce &&
           child->lastInsideText == childrenInsideText &&
           child->inheritedStrictLayout == node.strictLayout &&
-          child->lastParentViewTag == childParentView.tag) {
+          child->lastParentViewTag == childParentView.tag &&
+          hoistsChildrenUnder(node, *child) == child->hoistsChildren;
+      if (!skip) {
+        prepare(
+            *child,
+            childrenInsideText,
+            node.strictLayout,
+            childParentView,
+            traversal,
+            layoutParents,
+            nodes);
+      }
+      if (child->virtualNode) {
+        if (child->hoistsChildren) {
+          child->hoistsChildren = false;
+          child->childrenDirty = true;
+          child->hoistFlipped = true;
+          node.childrenDirty = true;
+        }
         continue;
       }
-      prepare(
-          *child,
-          childrenInsideText,
-          node.strictLayout,
-          childParentView,
-          traversal,
-          layoutParents,
-          nodes);
+      // Fabric's third mounting class: a view that is not a stacking context
+      // is mounted as a leaf and its children join its host's list after it.
+      const bool hoists = hoistsChildrenUnder(node, *child);
+      if (hoists != child->hoistsChildren) {
+        child->hoistsChildren = hoists;
+        // Its own list empties or fills, and the host's loses or gains its
+        // children; this node is the host or dirties it in turn.
+        child->childrenDirty = true;
+        child->hoistFlipped = true;
+        node.childrenDirty = true;
+      }
+      if (!child->roleFlagsValid) {
+        refreshRoleFlags(*child);
+      }
+      orderChain = orderChain || child->roleZIndex != 0.0f ||
+          child->roleElevated ||
+          (child->orderChain &&
+           (child->layoutOnlyNode || child->hoistsChildren));
     }
   }
+  node.orderChain = orderChain;
   if (!node.virtualNode) {
     syncYogaChildren(node);
   }
@@ -661,17 +693,23 @@ void LoomRenderer::finishCommitAfterLayout() {
           self(self, *child);
         } else {
           nextMountedChildren.push_back(childTag);
+          // Mounted as a leaf; its children follow it in this list.
+          if (child->hoistsChildren) {
+            self(self, *child);
+          }
         }
       }
     };
 
-    // A flattened (layout-only) node's children are mounted in its host
-    // ancestor, so a change in its list is a change in that ancestor's list.
-    // Children come after parents in the traversal, so walk it backwards.
+    // A flattened (layout-only) or hoisting node's children are mounted in
+    // its host ancestor, so a change in its list is a change in that
+    // ancestor's list. Children come after parents in the traversal, so walk
+    // it backwards.
     if (!fullPrepare_) {
       for (size_t index = commitNodes_.size(); index-- > 0;) {
         auto* node = commitNodes_[index];
-        if (node->childrenDirty && node->layoutOnlyNode) {
+        if (node->childrenDirty &&
+            (node->layoutOnlyNode || node->hoistsChildren)) {
           if (auto* parentNode = find(node->parent); parentNode != nullptr) {
             parentNode->childrenDirty = true;
           }
@@ -687,7 +725,8 @@ void LoomRenderer::finishCommitAfterLayout() {
         childCounts[traversalIndex] = 0;
         continue;
       }
-      if (!node->virtualNode && !node->layoutOnlyNode) {
+      if (!node->virtualNode && !node->layoutOnlyNode &&
+          !node->hoistsChildren) {
         appendMounted(appendMounted, *node);
       }
       // Fabric's mount order is the stable order of the flattened child list
@@ -1250,6 +1289,7 @@ void LoomRenderer::flush() {
     node->createdThisCommit = false;
     node->replacesHostTagThisCommit = false;
     node->childrenDirty = false;
+    node->hoistFlipped = false;
   }
   // The traversal is dead now. Trimmed against this commit's size, so a large
   // commit followed by a small one (a mount, then an unmount) gives the memory

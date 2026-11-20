@@ -454,20 +454,25 @@ void LoomRenderer::collectLayoutNodes(
   node.layoutVisitStamp = commitStamp_;
   layoutNodes_.push_back(&node);
   layoutNodeParents_.push_back(parentView);
-  // A layout-only view is flattened away, so its children are positioned in
-  // the host parent through it: if it moved, all of them moved there too. A
-  // host view resets that, since its children are positioned inside it.
-  bool offsetChanged = false;
-  if (node.layoutOnlyNode && node.yogaNode != nullptr) {
+  // A layout-only view is flattened away, and a hoisting view is mounted as
+  // a leaf, so their children are positioned in the host parent through them:
+  // if one moved, all of them moved there too. A host view resets that, since
+  // its children are positioned inside it. A view that started or stopped
+  // hoisting moved its children to another host view.
+  const bool passesThrough = node.layoutOnlyNode || node.hoistsChildren;
+  bool offsetChanged = node.hoistFlipped;
+  node.hoistFlipped = false;
+  if (passesThrough && node.yogaNode != nullptr) {
     constexpr float epsilon = 0.01f;
-    offsetChanged = ancestorOffsetChanged || !node.hasMountedLayout ||
+    offsetChanged = offsetChanged || ancestorOffsetChanged ||
+        !node.hasMountedLayout ||
         std::abs(YGNodeLayoutGetLeft(node.yogaNode) - node.mountedLeft) >
             epsilon ||
         std::abs(YGNodeLayoutGetTop(node.yogaNode) - node.mountedTop) > epsilon;
   } else if (node.virtualNode) {
-    offsetChanged = ancestorOffsetChanged;
+    offsetChanged = offsetChanged || ancestorOffsetChanged;
   }
-  const auto childParentView = (!node.virtualNode && !node.layoutOnlyNode)
+  const auto childParentView = (!node.virtualNode && !passesThrough)
       ? LayoutParent{node.tag, 0, 0}
       : parentView;
   for (const Tag childTag : node.children) {
@@ -719,10 +724,26 @@ void LoomRenderer::foldPaintProps(
     // visible to Yoga and the host already applied the values to the native
     // view (design §3.2). `mergeProps` still marks the node props-dirty, so the
     // next real commit ships the merged set, exactly as a normal patch would.
-    if (isFlatProps(patch)) {
-      mergeProps(*node, patch);
-    } else {
-      mergeProps(*node, hoistProps(patch));
+    folly::dynamic hoisted;
+    const bool flat = isFlatProps(patch);
+    if (!flat) {
+      hoisted = hoistProps(patch);
+    }
+    const folly::dynamic& merged = flat ? patch : hoisted;
+    const bool touchesElevation =
+        merged.isObject() && merged.find("elevation") != merged.items().end();
+    const bool wasElevated = touchesElevation &&
+        numberProp(node->props, "elevation").value_or(0) != 0;
+    mergeProps(*node, merged);
+    // A paint key can change whether children are hoisted: this node's
+    // opacity or transform (it forms a stacking context or stops), or its
+    // elevation (an order key for the ancestors' decision). Rare, so such a
+    // frame simply takes a commit; `mergeProps` already marked the path.
+    if (node->orderChain ||
+        (touchesElevation &&
+         wasElevated !=
+             (numberProp(node->props, "elevation").value_or(0) != 0))) {
+      foldNeedsCommit_ = true;
     }
   }
 }
@@ -730,10 +751,12 @@ void LoomRenderer::foldPaintProps(
 void LoomRenderer::applyAnimationFrame(
     const std::vector<std::pair<Tag, folly::dynamic>>& paintPatches,
     const std::vector<std::pair<Tag, folly::dynamic>>& layoutPatches) {
+  foldNeedsCommit_ = false;
   foldPaintProps(paintPatches);
-  if (layoutPatches.empty()) {
+  if (layoutPatches.empty() && !foldNeedsCommit_) {
     return;
   }
+  foldNeedsCommit_ = false;
   for (const auto& [tag, patch] : layoutPatches) {
     auto* node = find(tag);
     if (node == nullptr) {
@@ -819,8 +842,10 @@ bool LoomRenderer::tryCommitPaintOnlyProps(
   TagHashSet seenChangedTags;
   for (const auto& [tag, patch] : patches) {
     const auto* node = find(tag);
+    // An `orderChain` node's opacity can move it between hoisting its
+    // children and keeping them, which needs the mounting diff.
     if (node == nullptr || !node->hostCreated || node->hostOwned ||
-        node->virtualNode || node->layoutOnlyNode ||
+        node->virtualNode || node->layoutOnlyNode || node->orderChain ||
         node->componentRoles.isParagraph() ||
         !isConservativePaintOnlyPatch(patch)) {
       return false;

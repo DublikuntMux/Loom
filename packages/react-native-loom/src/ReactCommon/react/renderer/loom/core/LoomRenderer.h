@@ -1148,6 +1148,25 @@ class LoomRenderer final {
     /** Yoga-only View whose children mount under its nearest native ancestor.
      */
     bool layoutOnlyNode : 1 {false};
+    /**
+     * A mounted View that does not form a stacking context (Fabric's
+     * FormsView && !FormsStackingContext): it is mounted as a leaf, and its
+     * children are mounted next to it in its host ancestor, right after it,
+     * then ordered by zIndex with the host's other children
+     * (sliceChildShadowNodeViewPairs). Decided by the parent's prepare
+     * (`hoistsChildrenUnder`), and only while `orderChain` is set: without an
+     * order key among the children that would be hoisted, nesting them draws
+     * and hit-tests exactly as hoisting them does.
+     */
+    bool hoistsChildren : 1 {false};
+    /**
+     * A child reachable through this node's chain of flattened and hoisting
+     * nodes (the children Fabric would slice into the same list) has a
+     * non-zero zIndex or Android elevation. Computed by `prepare`, bottom-up.
+     */
+    bool orderChain : 1 {false};
+    /** `hoistsChildren` flipped this commit: its children change host view. */
+    bool hoistFlipped : 1 {false};
     /** Outermost text node: owns the host view, the measure function, state. */
     bool textRoot : 1 {false};
     /** Surface root: host-owned, never created, laid out or deleted here. */
@@ -1217,6 +1236,17 @@ class LoomRenderer final {
     bool roleRequiresIntrinsicMeasurement : 1 {false};
     bool roleRequiresGenericStateWrapper : 1 {false};
     bool roleIsLayoutOnlyView : 1 {false};
+    /** Non-zero `elevation`: Android orders siblings by it (an order key). */
+    bool roleElevated : 1 {false};
+    /**
+     * Fabric's FormsStackingContext and ChildrenFormStackingContext traits
+     * (ViewShadowNode::initialize), parsed from the props only when a hoist
+     * decision needs them (`refreshStackingRoles`). Cleared with the other
+     * role flags.
+     */
+    bool roleStackingValid : 1 {false};
+    bool roleFormsStackingContext : 1 {false};
+    bool roleChildrenFormStackingContext : 1 {false};
     /** `overflow` is "hidden" or "scroll": the node's own bounds clip. */
     bool roleClipsOverflow : 1 {false};
     /**
@@ -1482,6 +1512,13 @@ class LoomRenderer final {
    * clears that.
    */
   void refreshRoleFlags(Node& node);
+  /** Parses the stacking traits behind `roleStackingValid` when stale. */
+  void refreshStackingRoles(Node& node);
+  /**
+   * Whether `child`, a child of `parent`, is mounted as a leaf with its
+   * children hoisted into its host ancestor (`Node::hoistsChildren`).
+   */
+  bool hoistsChildrenUnder(Node& parent, Node& child);
   /** [LoomPerf item 2] `refreshStyle` through the layout shape cache. */
   void refreshStyleCached(Node& node);
   static bool shapeValid(const Node& node) {
@@ -1613,6 +1650,12 @@ class LoomRenderer final {
   Tag rootTag_{0};
   /** `applyAnimationFrame` is committing: its batch is an animation frame. */
   bool animationFrameCommit_{false};
+  /**
+   * `foldPaintProps` changed a prop a hoist decision reads (`orderChain`
+   * nodes, or elevation turning on or off): the frame needs a commit so the
+   * mounted children follow the new stacking context.
+   */
+  bool foldNeedsCommit_{false};
   float minWidth_{0};
   float minHeight_{0};
   float maxWidth_{0};
