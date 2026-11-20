@@ -57,6 +57,10 @@ function withLoomAndroid(config, options) {
     c.modResults.contents = apply(transforms.appBuildGradle, c.modResults.contents, 'android/app/build.gradle');
     return c;
   });
+  return withLoomAndroidSwitches(config, options);
+}
+
+function withLoomAndroidSwitches(config, options) {
   return withGradleProperties(config, c => {
     const values = switches(options);
     c.modResults = c.modResults.filter(item => !(item.type === 'property' && item.key in values));
@@ -72,6 +76,10 @@ function withLoomIos(config, options) {
     c.modResults.contents = apply(transforms.podfile, c.modResults.contents, 'ios/Podfile');
     return c;
   });
+  return withLoomIosSwitches(config, options);
+}
+
+function withLoomIosSwitches(config, options) {
   return withPodfileProperties(config, c => {
     Object.assign(c.modResults, switches(options));
     return c;
@@ -100,9 +108,41 @@ function withLoomMetro(config) {
   ]);
 }
 
+// With JavaScript on the main thread, Expo's Android `installOnUIRuntime` deadlocks (see
+// transforms.expoCoreModuleKt). Patch the one call in node_modules/expo-modules-core on prebuild.
+function withLoomMainThreadFix(config) {
+  return withDangerousMod(config, [
+    'android',
+    async c => {
+      let pkg;
+      try {
+        pkg = require.resolve('expo-modules-core/package.json', {paths: [c.modRequest.projectRoot]});
+      } catch {
+        console.warn('react-native-loom: expo-modules-core not found; skipping the loom.js=main fix.');
+        return c;
+      }
+      const file = path.join(
+        path.dirname(pkg),
+        'android/src/main/java/expo/modules/kotlin/defaultmodules/CoreModule.kt',
+      );
+      if (!fs.existsSync(file)) {
+        console.warn('react-native-loom: expo-modules-core CoreModule.kt not found; skipping the loom.js=main fix.');
+        return c;
+      }
+      const before = fs.readFileSync(file, 'utf8');
+      const after = apply(transforms.expoCoreModuleKt, before, 'expo-modules-core CoreModule.kt');
+      if (after !== before) {
+        fs.writeFileSync(file, after);
+      }
+      return c;
+    },
+  ]);
+}
+
 /**
  * Options (all optional; same meaning as the `loom.*` switches in getting-started):
- *   renderer           boolean  Loom renderer on (default true); false keeps stock React Native
+ *   renderer           boolean  Loom renderer on (default true); false builds stock React Native and
+ *                               changes nothing else in the native projects
  *   js                 'main' | 'background'  where JavaScript runs (default 'background')
  *   compileFromSource  boolean  build Loom from source instead of the prebuilt (default false)
  *   releaseProfiling   boolean  Release builds keep DevTools and tracing (default false)
@@ -111,8 +151,16 @@ function withLoomMetro(config) {
  */
 function withLoom(config, props) {
   const options = resolveOptions(props);
+  if (!options.renderer) {
+    // Stock React Native (Fabric): leave the Gradle, Podfile and Metro setup alone. The materialized
+    // tree carries Loom's headers, which stock React Native's native libraries must not compile against.
+    return withLoomIosSwitches(withLoomAndroidSwitches(config, options), options);
+  }
   config = withLoomAndroid(config, options);
   config = withLoomIos(config, options);
+  if (options.js === 'main') {
+    config = withLoomMainThreadFix(config);
+  }
   return withLoomMetro(config);
 }
 

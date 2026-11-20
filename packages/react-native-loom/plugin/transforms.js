@@ -109,4 +109,22 @@ function metroConfig(contents) {
   return done(contents.replace(exported[0], () => replacement));
 }
 
-module.exports = {settingsGradle, appBuildGradle, podfile, metroConfig, MARK};
+
+// expo-modules-core (Android) CoreModule.kt: `installOnUIRuntime` runs
+// `runBlocking { withContext(Dispatchers.Main) { ... } }` on the calling (JS) thread. With
+// `loom.js=main` that thread is the Android main thread, so it blocks the main looper and then
+// waits for work posted to that same looper: a deadlock at the first import of `@expo/ui`
+// (expo-router imports it at startup). `Dispatchers.Main.immediate` runs the block inline when
+// already on the main thread and dispatches otherwise, so every other thread behaves as before.
+// Expo's iOS implementation already checks `Thread.isMainThread`; this is the Android equivalent.
+function expoCoreModuleKt(contents) {
+  const call = /runBlocking\s*\{\s*withContext\(Dispatchers\.Main\)/;
+  if (!call.test(contents)) {
+    return contents.includes('Dispatchers.Main.immediate')
+      ? unchanged(contents)
+      : unchanged(contents, 'CoreModule.kt no longer has runBlocking { withContext(Dispatchers.Main) }');
+  }
+  return done(contents.replace(new RegExp(call.source, 'g'), m => m.replace('Dispatchers.Main', 'Dispatchers.Main.immediate')));
+}
+
+module.exports = {settingsGradle, appBuildGradle, podfile, metroConfig, expoCoreModuleKt, MARK};
