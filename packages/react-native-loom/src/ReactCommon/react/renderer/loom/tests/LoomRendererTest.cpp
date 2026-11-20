@@ -5,6 +5,7 @@
  * LICENSE file in the root directory of this source tree.
  */
 
+#include <map>
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -743,6 +744,72 @@ TEST(LoomRendererTest, RetainedNodeMoveEmitsLayoutWhenParentChangesOnly) {
   const auto layouts = layoutOperations(batch);
   EXPECT_EQ(
       std::count(layouts.begin(), layouts.end(), std::make_pair(3, 4)), 1);
+}
+
+namespace {
+
+// A tab view that keeps every scene mounted and shows one by flipping `display` on the scene's
+// wrapper: the content of the hidden scenes must not take up space.
+void expectDisplayToggleSwitchesScenes(bool wrapperIsAView) {
+  std::map<Tag, DirectLayoutOperation> layouts;
+  auto operations = testOperations();
+  operations.applyBatch = [&layouts](SurfaceId, LoomMountBatch next) {
+    for (const auto& operation : next.operations) {
+      if (const auto* layout = std::get_if<DirectLayoutOperation>(&operation);
+          layout != nullptr) {
+        layouts[layout->tag] = *layout;
+      }
+    }
+  };
+  LoomRenderer renderer(1, std::move(operations));
+  makeRoot(renderer, 400, 400);
+  const auto wrapperProps = [&](const char* display) {
+    auto props = folly::dynamic::object("flex", 1.0)("display", display);
+    if (wrapperIsAView) {
+      props("collapsable", false);
+    }
+    return props;
+  };
+  const auto scene = [&](Tag wrapper, Tag content, const char* display) {
+    renderer.createNode(wrapper, "RCTView", wrapperProps(display));
+    renderer.createNode(
+        content,
+        "RCTView",
+        folly::dynamic::object("width", 100.0)("height", 50.0)(
+            "collapsable", false));
+    renderer.setChildren(wrapper, {content});
+  };
+  scene(2, 4, "flex");
+  scene(3, 5, "none");
+  renderer.completeRoot(1, {2, 3});
+  const auto visible = [&](Tag tag) {
+    const auto found = layouts.find(tag);
+    return found != layouts.end() && found->second.displayType != 0 &&
+        found->second.width > 0 && found->second.height > 0;
+  };
+  EXPECT_TRUE(visible(4));
+  EXPECT_FALSE(visible(5));
+
+  // Show the second scene and hide the first, as a tab switch does.
+  renderer.cloneNodeWithNewProps(2, wrapperProps("none"));
+  renderer.cloneNodeWithNewProps(3, wrapperProps("flex"));
+  renderer.completeRoot(1, {2, 3});
+  EXPECT_FALSE(visible(4)) << "content of the hidden scene: w=" << layouts[4].width
+                           << " h=" << layouts[4].height
+                           << " display=" << layouts[4].displayType;
+  EXPECT_TRUE(visible(5)) << "content of the shown scene: w=" << layouts[5].width
+                          << " h=" << layouts[5].height
+                          << " display=" << layouts[5].displayType;
+}
+
+} // namespace
+
+TEST(LoomRendererTest, TogglingDisplayOnAFlattenedWrapperSwitchesItsContent) {
+  expectDisplayToggleSwitchesScenes(false);
+}
+
+TEST(LoomRendererTest, TogglingDisplayOnAWrapperViewSwitchesItsContent) {
+  expectDisplayToggleSwitchesScenes(true);
 }
 
 TEST(LoomRendererTest, NewHostNodeEmitsInitialLayoutAndOnLayoutEvent) {
