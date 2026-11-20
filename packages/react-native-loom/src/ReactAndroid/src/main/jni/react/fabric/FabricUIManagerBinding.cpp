@@ -260,6 +260,28 @@ void FabricUIManagerBinding::startSurfaceWithSurfaceHandler(
 
   surfaceHandler.start();
 
+#if LOOM_RENDERER
+  // A surface is sized before it starts: ReactSurfaceImpl's constructor gives its SurfaceHandler
+  // the screen as provisional constraints, and `start()` builds the shadow tree from them, so
+  // Fabric's first commit already has a size. The handler has no surface id yet when that
+  // happens (SurfaceHandlerBinding's NO_SURFACE_ID), so Loom, which keeps its own copy keyed by
+  // surface id, never got them for this surface and started it unsized. Give it what the
+  // handler holds now, under the real id, before the first commit can run.
+  {
+    const auto constraints = surfaceHandler.getLayoutConstraints();
+    const auto context = surfaceHandler.getLayoutContext();
+    LoomBinding::setSurfaceConstraints(
+        surfaceId,
+        constraints.minimumSize.width,
+        constraints.minimumSize.height,
+        constraints.maximumSize.width,
+        constraints.maximumSize.height,
+        constraints.layoutDirection == LayoutDirection::RightToLeft,
+        context.viewportOffset.x,
+        context.viewportOffset.y);
+  }
+#endif
+
 #if !LOOM_RENDERER // Loom animates layout itself (LoomLayoutAnimations)
   if (ReactNativeFeatureFlags::enableLayoutAnimationsOnAndroid()) {
     surfaceHandler.getMountingCoordinator()->setMountingOverrideDelegate(
