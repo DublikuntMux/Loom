@@ -51,6 +51,7 @@
 #if LOOM_RENDERER
 #include <react/renderer/loom/core/LoomRenderer.h>
 #include <react/renderer/loom/host/LoomHost.h>
+#include <cstring>
 #include <mutex>
 #include <thread>
 #include "LoomAndroidHost.h"
@@ -70,6 +71,20 @@ std::shared_ptr<Scheduler> FabricUIManagerBinding::getScheduler() {
   // concurrently with uninstallFabricUIManager
   return scheduler_;
 }
+
+#if LOOM_RENDERER
+namespace {
+std::mutex& modalFlagsMutex() {
+  static std::mutex mutex;
+  return mutex;
+}
+// The translucent flags a Modal was seeded with, by tag.
+std::unordered_map<Tag, int>& modalFlags() {
+  static std::unordered_map<Tag, int> flags;
+  return flags;
+}
+} // namespace
+#endif
 
 void FabricUIManagerBinding::setPixelDensity(float pointScaleFactor) {
 #if LOOM_RENDERER
@@ -213,21 +228,6 @@ void FabricUIManagerBinding::startSurfaceWithSurfaceHandler(
   surfaceHandler.setDisplayMode(
       isMountable != 0 ? DisplayMode::Visible : DisplayMode::Suspended);
 
-  auto scheduler = getScheduler();
-  if (!scheduler) {
-    LOG(ERROR)
-        << "FabricUIManagerBinding::startSurfaceWithSurfaceHandler: scheduler disappeared";
-    return;
-  }
-  scheduler->registerSurface(surfaceHandler);
-
-  auto mountingManager = getMountingManager("startSurfaceWithSurfaceHandler");
-  if (mountingManager != nullptr) {
-    mountingManager->onSurfaceStart(surfaceId);
-  }
-
-  surfaceHandler.start();
-
 #if LOOM_RENDERER
   // A surface is sized before it starts: ReactSurfaceImpl's constructor gives its SurfaceHandler
   // the screen as provisional constraints, and `start()` builds the shadow tree from them, so
@@ -249,6 +249,21 @@ void FabricUIManagerBinding::startSurfaceWithSurfaceHandler(
         context.viewportOffset.y);
   }
 #endif
+
+  auto scheduler = getScheduler();
+  if (!scheduler) {
+    LOG(ERROR)
+        << "FabricUIManagerBinding::startSurfaceWithSurfaceHandler: scheduler disappeared";
+    return;
+  }
+  scheduler->registerSurface(surfaceHandler);
+
+  auto mountingManager = getMountingManager("startSurfaceWithSurfaceHandler");
+  if (mountingManager != nullptr) {
+    mountingManager->onSurfaceStart(surfaceId);
+  }
+
+  surfaceHandler.start();
 
 #if !LOOM_RENDERER // Loom animates layout itself (LoomLayoutAnimations)
   if (ReactNativeFeatureFlags::enableLayoutAnimationsOnAndroid()) {
@@ -717,6 +732,57 @@ void FabricUIManagerBinding::installFabricUIManager(
 
   animationChoreographer_ =
       std::make_shared<LoomAnimationChoreographer>(globalJavaUiManager);
+
+#if LOOM_RENDERER
+  // A Modal's first layout is seeded with the size its dialog is expected to have (Fabric does the
+  // same from its component descriptor, which Loom does not run), so it is not laid out at the size
+  // of its content until the dialog reports its own.
+  LoomBinding::setModalSeedSizeProvider(
+      [uiManager = globalJavaUiManager](
+          SurfaceId surfaceId, Tag tag, bool statusBarTranslucent, bool navigationBarTranslucent)
+          -> std::optional<std::pair<float, float>> {
+        {
+          // Remembered for the dialog's report, which names only the tag.
+          std::lock_guard lock(modalFlagsMutex());
+          auto& flags = modalFlags();
+          if (flags.size() > 256) {
+            flags.clear();
+          }
+          flags[tag] = (statusBarTranslucent ? 1 : 0) | (navigationBarTranslucent ? 2 : 0);
+        }
+        static auto getEncodedModalSeedSize =
+            jni::findClassStatic("com/facebook/react/fabric/FabricUIManager")
+                ->getMethod<jlong(jint, jboolean, jboolean)>("getEncodedModalSeedSize");
+        const auto result = getEncodedModalSeedSize(
+            uiManager, surfaceId, statusBarTranslucent, navigationBarTranslucent);
+        if (result == 0) {
+          return std::nullopt;
+        }
+        const int32_t widthBits = 0xFFFFFFFF & (result >> 32);
+        const int32_t heightBits = 0xFFFFFFFF & result;
+        float width = 0;
+        float height = 0;
+        std::memcpy(&width, &widthBits, sizeof(float));
+        std::memcpy(&height, &heightBits, sizeof(float));
+        return std::pair<float, float>{width, height};
+      });
+  LoomBinding::setModalSizeObserver(
+      [uiManager = globalJavaUiManager](SurfaceId surfaceId, Tag tag, float width, float height) {
+        int flags = 0;
+        {
+          std::lock_guard lock(modalFlagsMutex());
+          const auto found = modalFlags().find(tag);
+          if (found == modalFlags().end()) {
+            return;
+          }
+          flags = found->second;
+        }
+        static auto learnModalSize =
+            jni::findClassStatic("com/facebook/react/fabric/FabricUIManager")
+                ->getMethod<void(jint, jboolean, jboolean, jfloat, jfloat)>("learnModalSize");
+        learnModalSize(uiManager, surfaceId, (flags & 1) != 0, (flags & 2) != 0, width, height);
+      });
+#endif
 
   auto toolbox = SchedulerToolbox{};
   toolbox.contextContainer = contextContainer;

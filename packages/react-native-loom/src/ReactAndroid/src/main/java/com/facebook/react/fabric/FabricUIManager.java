@@ -983,6 +983,59 @@ public class FabricUIManager
     }
   }
 
+  /**
+   * The size a Modal's dialog is expected to have, for the Modal's first layout, given which system
+   * bars its window draws under. Loom calls this through JNI when it creates a Modal node; the dialog
+   * reports its real size once mounted and replaces this one. Unlike the size Fabric seeds
+   * (`getEncodedScreenSizeWithoutVerticalInsets`, which always removes the status and navigation
+   * bars), this one removes only the bars the dialog does not draw under: none for a navigation-bar
+   * translucent Modal (which is edge to edge), the navigation bar only for a status-bar translucent
+   * one.
+   *
+   * @return the width and height in dp, encoded as `DisplayMetricsHolder.encodeFloatsToLong`, or 0
+   *     when the surface or its activity is not available
+   */
+  private long getEncodedModalSeedSize(
+      int surfaceId, boolean statusBarTranslucent, boolean navigationBarTranslucent) {
+    try {
+      ThemedReactContext context =
+          mMountingManager.getSurfaceManagerEnforced(surfaceId, "getEncodedModalSeedSize").getContext();
+      if (context == null) {
+        return 0;
+      }
+      return LoomModalSeedSize.compute(
+          context.getCurrentActivity(), statusBarTranslucent, navigationBarTranslucent);
+    } catch (RuntimeException e) {
+      return 0;
+    }
+  }
+
+  /**
+   * A Modal's dialog reported its real size: later Modals with the same flags, on the same screen
+   * and insets, start from it. Called through JNI from C++.
+   */
+  private void learnModalSize(
+      int surfaceId,
+      boolean statusBarTranslucent,
+      boolean navigationBarTranslucent,
+      float width,
+      float height) {
+    try {
+      ThemedReactContext context =
+          mMountingManager.getSurfaceManagerEnforced(surfaceId, "learnModalSize").getContext();
+      if (context != null) {
+        LoomModalSeedSize.learn(
+            context.getCurrentActivity(),
+            statusBarTranslucent,
+            navigationBarTranslucent,
+            width,
+            height);
+      }
+    } catch (RuntimeException e) {
+      // The estimate is only a first guess.
+    }
+  }
+
   @Override
   public void addUIManagerEventListener(UIManagerListener listener) {
     mListeners.add(listener);

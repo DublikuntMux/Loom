@@ -192,6 +192,38 @@ LoomBinding::~LoomBinding() {
 
 #pragma mark - Surface lifecycle
 
+namespace {
+std::mutex modalSeedMutex;
+LoomBinding::ModalSeedSizeProvider modalSeedProvider;
+LoomBinding::ModalSizeObserver modalSizeObserver;
+
+bool boolProp(const folly::dynamic& props, const char* name) {
+  const auto* value = props.isObject() ? props.get_ptr(name) : nullptr;
+  return value != nullptr && value->isBool() && value->getBool();
+}
+} // namespace
+
+void LoomBinding::setModalSizeObserver(ModalSizeObserver observer) {
+  std::lock_guard lock(modalSeedMutex);
+  modalSizeObserver = std::move(observer);
+}
+
+void LoomBinding::reportModalSize(SurfaceId surfaceId, Tag tag, float width, float height) {
+  ModalSizeObserver observer;
+  {
+    std::lock_guard lock(modalSeedMutex);
+    observer = modalSizeObserver;
+  }
+  if (observer) {
+    observer(surfaceId, tag, width, height);
+  }
+}
+
+void LoomBinding::setModalSeedSizeProvider(ModalSeedSizeProvider provider) {
+  std::lock_guard lock(modalSeedMutex);
+  modalSeedProvider = std::move(provider);
+}
+
 void LoomBinding::setSurfaceConstraints(
     SurfaceId surfaceId,
     float minWidth,
@@ -537,9 +569,36 @@ LoomRenderer& LoomBinding::renderer(SurfaceId surfaceId) {
   operations.prepareTextForMountProvidesLayout =
       LoomPlatformTraits::current().hasPreparedTextLayout;
   operations.initialMeasuredSize =
-      [this](const std::string& componentName, const folly::dynamic& props)
+      [this, surfaceId](Tag tag, const std::string& componentName, const folly::dynamic& props)
       -> std::optional<LoomMeasuredSize> {
-    return loom::internal::initialMeasuredSize(*apiInstance_, componentName, props);
+    if (auto provided =
+            loom::internal::initialMeasuredSize(*apiInstance_, componentName, props);
+        provided.has_value()) {
+      return provided;
+    }
+    if (componentName != "ModalHostView" && componentName != "RCTModalHostView") {
+      return std::nullopt;
+    }
+    ModalSeedSizeProvider provider;
+    {
+      std::lock_guard lock(modalSeedMutex);
+      provider = modalSeedProvider;
+    }
+    if (!provider) {
+      return std::nullopt;
+    }
+    const auto seed = provider(
+        surfaceId,
+        tag,
+        boolProp(props, "statusBarTranslucent"),
+        boolProp(props, "navigationBarTranslucent"));
+    if (!seed.has_value()) {
+      return std::nullopt;
+    }
+    LoomMeasuredSize size;
+    size.width = seed->first;
+    size.height = seed->second;
+    return size;
   };
   operations.isSurfaceActive = [weakRendererToken](SurfaceId surface) {
     auto token = weakRendererToken.lock();

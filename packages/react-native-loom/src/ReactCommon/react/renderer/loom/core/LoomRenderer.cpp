@@ -269,7 +269,7 @@ void LoomRenderer::createNode(
     node->cold->measured.reset();
   }
   if (operations_.initialMeasuredSize && !node->hostOwned) {
-    if (auto initial = operations_.initialMeasuredSize(componentName, props);
+    if (auto initial = operations_.initialMeasuredSize(tag, componentName, props);
         initial.has_value() && !initial->empty()) {
       node->ensureCold().measured = std::move(initial);
     }

@@ -36,6 +36,20 @@ bool LoomBinding::layoutAnimationFrame(SurfaceId surfaceId) {
       });
 }
 
+bool LoomBinding::recordMeasuredSize(
+    SurfaceId surfaceId,
+    Tag tag,
+    LoomMeasuredSize size) {
+  for (const auto& lifetime : bindingSnapshot()) {
+    std::shared_lock lock(lifetime->gate);
+    auto* binding = lifetime->binding;
+    if (binding != nullptr && binding->apiSetMeasuredSize(surfaceId, tag, size)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 void LoomBinding::recordNativeProps(Tag tag, folly::dynamic props) {
   recordNativePropsImpl(tag, std::move(props), false);
 }

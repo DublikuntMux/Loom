@@ -3730,7 +3730,7 @@ TEST(LoomRendererTest, InitialMeasuredSizeApplyAtCreation) {
     batch = std::move(next);
   };
   operations.initialMeasuredSize =
-      [](const std::string& name,
+      [](Tag, const std::string& name,
          const folly::dynamic& props) -> std::optional<LoomMeasuredSize> {
     if (name != "View" || props.find("hintWidth") == props.items().end()) {
       return std::nullopt;
