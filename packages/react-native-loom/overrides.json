@@ -70,6 +70,13 @@
     },
     {
       "type": "patch",
+      "file": "Libraries/ReactNative/UIManager.js",
+      "area": "startup",
+      "layer": "core",
+      "baseHash": "d99de199041ecbe041f3346e244f8a130ea61435ab892cace01eff3811c57efc"
+    },
+    {
+      "type": "patch",
       "file": "Libraries/ReactNative/ReactFabricPublicInstance/ReactNativeAttributePayload.js",
       "area": "js-renderer",
       "layer": "core",
