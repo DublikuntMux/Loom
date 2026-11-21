@@ -18,6 +18,10 @@ function withLoom(config, projectRoot) {
   // Absolute: the rewritten module names go straight back into Metro, which
   // only treats them as paths (rather than package names) when they are rooted.
   const rnDir = path.resolve(materializedDir(projectRoot));
+  const rendererDir = path.join(rnDir, 'Libraries', 'Renderer', 'loom') + path.sep;
+  let reconcilerPath = null;
+  const reconcilerDir = () =>
+    reconcilerPath !== null ? reconcilerPath : (reconcilerPath = require('../lib/jsRenderer').resolveReconcilerDir());
   const upstream = config.resolver && config.resolver.resolveRequest;
   const serializer = config.serializer || {};
   const upstreamRunBeforeMainModule = serializer.getModulesRunBeforeMainModule;
@@ -28,6 +32,17 @@ function withLoom(config, projectRoot) {
       ...config.resolver,
       resolveRequest(context, moduleName, platform) {
         const resolve = upstream || context.resolveRequest;
+        const fromRenderer = context.originModulePath.startsWith(rendererDir);
+        if (fromRenderer && (moduleName === 'react-reconciler' || moduleName.startsWith('react-reconciler/'))) {
+          return resolve(context, reconcilerDir() + moduleName.slice('react-reconciler'.length), platform);
+        }
+        if (moduleName === 'scheduler' && context.originModulePath.startsWith(reconcilerDir() + path.sep)) {
+          const resolved = resolve(context, moduleName, platform);
+          if (resolved.type === 'sourceFile' && !resolved.filePath.endsWith('index.native.js')) {
+            throw new Error(`Loom's JS renderer needs scheduler's native runtime (index.native.js), but it resolved to ${resolved.filePath}.`);
+          }
+          return resolved;
+        }
         if (moduleName === 'react-native' || moduleName.startsWith('react-native/')) {
           const rest = moduleName.slice('react-native'.length);
           return resolve(

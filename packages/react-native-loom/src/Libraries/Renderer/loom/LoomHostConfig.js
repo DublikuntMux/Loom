@@ -1,0 +1,264 @@
+/**
+ * The reconciler's host config (mutation mode). Instances are plain JS objects;
+ * nothing reaches native during render. A commit's mutations are written into
+ * the commit buffer and sent once from `resetAfterCommit`.
+ */
+'use strict';
+
+const {DefaultEventPriority} = require('react-reconciler/constants');
+const {createPublicInstance, createPublicTextInstance, deepFreezeAndThrowOnMutationInDev} = require('./LoomRNContract');
+const {
+  OP_CREATE,
+  OP_CREATE_TEXT,
+  OP_TEXT,
+  OP_APPEND,
+  OP_INSERT,
+  OP_REMOVE,
+  OP_HIDE,
+  OP_UNHIDE,
+  sideIndex,
+  writeProps,
+  writeUpdate,
+  writeOp,
+  hasOps,
+  commit,
+} = require('./LoomBuffer');
+const {allocateTags, getType, Instance, TextInstance, resolveContainer} = require('./LoomTypes');
+
+const ROOT_CONTEXT = {isInAParentText: false};
+const TEXT_CONTEXT = {isInAParentText: true};
+const TEXT_TYPES = new Set(['AndroidTextInput', 'RCTMultilineTextInputView', 'RCTSinglelineTextInputView', 'RCTText', 'RCTVirtualText']);
+
+let updatePriority = 0;
+
+function getCurrentUpdatePriority() {
+  return updatePriority;
+}
+
+function setCurrentUpdatePriority(priority) {
+  updatePriority = priority;
+}
+
+function resolveUpdatePriority() {
+  if (updatePriority !== 0) {
+    return updatePriority;
+  }
+  const ui = global.nativeFabricUIManager;
+  const event = ui.unstable_getCurrentEventPriority != null ? ui.unstable_getCurrentEventPriority() : null;
+  if (event === ui.unstable_DiscreteEventPriority) {
+    return 2;
+  }
+  if (event === ui.unstable_ContinuousEventPriority) {
+    return 8;
+  }
+  return event === ui.unstable_IdleEventPriority ? 268435456 : DefaultEventPriority;
+}
+
+function getChildHostContext(parent, type) {
+  const isText = TEXT_TYPES.has(type);
+  return parent.isInAParentText === isText ? parent : isText ? TEXT_CONTEXT : ROOT_CONTEXT;
+}
+
+function createInstance(type, props, container, hostContext, fiber) {
+  if (__DEV__) {
+    deepFreezeAndThrowOnMutationInDev(props);
+  }
+  return new Instance(allocateTags(1), getType(type), props, fiber, container);
+}
+
+function createTextInstance(text, container, hostContext, fiber) {
+  if (__DEV__ && !hostContext.isInAParentText) {
+    console.error('Text strings must be rendered within a <Text> component.');
+  }
+  return new TextInstance(allocateTags(1), text, fiber, container);
+}
+
+function appendInitialChild(parent, child) {
+  if (parent.children === null) {
+    parent.children = [child];
+  } else {
+    parent.children.push(child);
+  }
+}
+
+/** Writes a node and its pending subtree. Children are created before they are appended. */
+function place(node) {
+  const tag = node.nativeTag;
+  if (node.type === undefined) {
+    writeOp(OP_CREATE_TEXT, tag, sideIndex(node.text), sideIndex(node.internalInstanceHandle));
+  } else {
+    writeOp(OP_CREATE, tag, node.type.id, sideIndex(node.internalInstanceHandle));
+    node.propCount = writeProps(node.type, node.currentProps);
+  }
+  if (node.hidden) {
+    writeOp(OP_HIDE, tag);
+  }
+  node.placed = true;
+  const children = node.children;
+  if (children !== undefined && children !== null) {
+    node.children = null;
+    for (let i = 0; i < children.length; i++) {
+      place(children[i]);
+      writeOp(OP_APPEND, tag, children[i].nativeTag);
+    }
+  }
+}
+
+function containerTag(container) {
+  return typeof container === 'number' ? container : container.containerTag;
+}
+
+function appendChild(parent, child) {
+  if (!child.placed) {
+    place(child);
+  }
+  writeOp(OP_APPEND, parent.nativeTag, child.nativeTag);
+}
+
+function appendChildToContainer(container, child) {
+  if (!child.placed) {
+    place(child);
+  }
+  writeOp(OP_APPEND, containerTag(container), child.nativeTag);
+}
+
+function insertBefore(parent, child, before) {
+  if (!child.placed) {
+    place(child);
+  }
+  writeOp(OP_INSERT, parent.nativeTag, child.nativeTag, before.nativeTag);
+}
+
+function insertInContainerBefore(container, child, before) {
+  if (!child.placed) {
+    place(child);
+  }
+  writeOp(OP_INSERT, containerTag(container), child.nativeTag, before.nativeTag);
+}
+
+function removeChild(parent, child) {
+  writeOp(OP_REMOVE, parent.nativeTag, child.nativeTag);
+}
+
+function removeChildFromContainer(container, child) {
+  writeOp(OP_REMOVE, containerTag(container), child.nativeTag);
+}
+
+function commitUpdate(instance, type, oldProps, newProps) {
+  if (__DEV__) {
+    deepFreezeAndThrowOnMutationInDev(newProps);
+  }
+  instance.currentProps = newProps;
+  writeUpdate(instance, oldProps, newProps);
+}
+
+function commitTextUpdate(text, oldText, newText) {
+  text.text = newText;
+  writeOp(OP_TEXT, text.nativeTag, sideIndex(newText));
+}
+
+/** Hidden state is separate from props. An unplaced node is hidden when it is written. */
+function hide(node) {
+  if (node.placed) {
+    writeOp(OP_HIDE, node.nativeTag);
+  } else {
+    node.hidden = true;
+  }
+}
+
+function unhide(node) {
+  if (node.placed) {
+    writeOp(OP_UNHIDE, node.nativeTag);
+  } else {
+    node.hidden = false;
+  }
+}
+
+function resetAfterCommit(container) {
+  if (hasOps()) {
+    commit(container.containerTag);
+  }
+}
+
+function getPublicInstance(instance) {
+  if (instance.publicInstance === null) {
+    instance.publicInstance = createPublicInstance(
+      instance.nativeTag,
+      instance.type.viewConfig,
+      instance.internalInstanceHandle,
+      instance.container.publicInstance,
+    );
+  }
+  return instance.publicInstance;
+}
+
+function getPublicTextInstance(instance) {
+  if (instance.publicInstance === null) {
+    instance.publicInstance = createPublicTextInstance(instance.internalInstanceHandle, instance.container.publicInstance);
+  }
+  return instance.publicInstance;
+}
+
+function detachDeletedInstance(instance) {
+  instance.publicInstance = null;
+  instance._node = null;
+}
+
+const {noop, returnFalse, returnNull, hooks: versionHooks} = require('./LoomReactVersion');
+
+const hostConfig = {
+  rendererVersion: '19.3.0',
+  rendererPackageName: 'react-native-renderer',
+  extraDevToolsConfig: null,
+  supportsMutation: true,
+  supportsPersistence: false,
+  supportsHydration: false,
+  supportsMicrotasks: true,
+  supportsTestSelectors: false,
+  isPrimaryRenderer: false,
+  warnsIfNotActing: true,
+  scheduleMicrotask: typeof queueMicrotask === 'function' ? queueMicrotask : setTimeout,
+  scheduleTimeout: setTimeout,
+  cancelTimeout: clearTimeout,
+  noTimeout: -1,
+  getPublicInstance,
+  getRootHostContext: () => ROOT_CONTEXT,
+  getChildHostContext,
+  prepareForCommit: returnNull,
+  resetAfterCommit,
+  createInstance,
+  createTextInstance,
+  appendInitialChild,
+  finalizeInitialChildren: returnFalse,
+  shouldSetTextContent: returnFalse,
+  appendChild,
+  appendChildToContainer,
+  insertBefore,
+  insertInContainerBefore,
+  removeChild,
+  removeChildFromContainer,
+  commitUpdate,
+  commitTextUpdate,
+  commitMount: noop,
+  resetTextContent: noop,
+  hideInstance: hide,
+  hideTextInstance: hide,
+  unhideInstance: unhide,
+  unhideTextInstance: unhide,
+  clearContainer: noop, // a new root has nothing to clear, as in Fabric
+  detachDeletedInstance,
+  getCurrentUpdatePriority,
+  setCurrentUpdatePriority,
+  resolveUpdatePriority,
+  getInstanceFromNode: returnNull,
+  beforeActiveInstanceBlur: noop,
+  afterActiveInstanceBlur: noop,
+  preparePortalMount: noop,
+  prepareScopeUpdate: noop,
+  getInstanceFromScope: returnNull,
+  bindToConsole: (method, args, name) => Function.prototype.bind.apply(console[method], [console].concat(args)),
+
+  ...versionHooks,
+};
+
+module.exports = {hostConfig, getPublicInstance, getPublicTextInstance, getCurrentUpdatePriority, setCurrentUpdatePriority};

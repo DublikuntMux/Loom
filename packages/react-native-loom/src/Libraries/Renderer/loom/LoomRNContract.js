@@ -33,6 +33,18 @@ module.exports = {
   get createPublicRootInstance() {
     return PrivateInterface.createPublicRootInstance;
   },
+  get UIManager() {
+    return PrivateInterface.fabricUIManager;
+  },
+  get getNodeFromPublicInstance() {
+    return PrivateInterface.getNodeFromPublicInstance;
+  },
+  get getNativeTagFromPublicInstance() {
+    return PrivateInterface.getNativeTagFromPublicInstance;
+  },
+  get getInternalInstanceHandleFromPublicInstance() {
+    return PrivateInterface.getInternalInstanceHandleFromPublicInstance;
+  },
   get deepFreezeAndThrowOnMutationInDev() {
     return PrivateInterface.deepFreezeAndThrowOnMutationInDev;
   },

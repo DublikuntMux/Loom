@@ -57,5 +57,8 @@
     "expo": {
       "optional": true
     }
+  },
+  "dependencies": {
+    "react-reconciler": "0.34.0"
   }
 }
