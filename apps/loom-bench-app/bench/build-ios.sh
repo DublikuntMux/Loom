@@ -1,0 +1,73 @@
+#!/bin/bash
+# Builds one Release iOS app of the three bench/run.js compares. Each gets its own bundle id, so all
+# stay installed side by side.
+#
+#   bench/build-ios.sh stock   com.loombenchapp.bench.stock  stock React Native (Fabric), prebuilt core
+#   bench/build-ios.sh js      com.loombenchapp.bench.js     Loom renderer + worker, JS on its own thread
+#   bench/build-ios.sh on      com.loombenchapp.bench.on     Loom renderer + worker, JS on the main thread
+#
+# Environment:
+#   DEVELOPMENT_TEAM  signing team (required for a device build; not needed with SIMULATOR=1)
+#   SIMULATOR=1       build for the iOS simulator (no signing); products go to ios-sim-products
+#   DD_ROOT           DerivedData root (default <repo>/.local/bench/real-world/ios-dd)
+#   CLEAN_DD=1        delete the variant's DerivedData after copying the app (saves ~11 GB each)
+#   SKIP_POD=1        reuse the Pods project of the previous run (same variant only)
+#   XCODE_ARGS        extra xcodebuild arguments (default CODE_SIGN_INJECT_BASE_ENTITLEMENTS=YES so
+#                     Instruments can attach to the Release build)
+#
+# `pod install` runs on every invocation: the Loom switches are read by the podspecs, so the Pods
+# project has to match the variant being built. Logs go to $DD_ROOT/build-<variant>.log.
+set -o pipefail
+CONFIG=${1:?usage: build-ios.sh stock|js|on}
+APP=$(cd "$(dirname "$0")/.." && pwd)
+REPO=$(cd "$APP/../.." && pwd)
+DD_ROOT=${DD_ROOT:-$REPO/.local/bench/real-world/ios-dd}
+mkdir -p "$DD_ROOT"
+
+case $CONFIG in
+  stock) export LOOM_BENCH_STOCK=1; LOOM_ENV=(env)
+         DEFS="LOOM_BENCH_RENDERER=0 LOOM_BENCH_JS_ON_MAIN=0 LOOM_BENCH_STOCK=1 LOOM_BENCH_VARIANT=stock" ;;
+  on)    unset LOOM_BENCH_STOCK; LOOM_ENV=(env loom.renderer=true loom.js=main loom.compileFromSource=true)
+         DEFS="LOOM_BENCH_RENDERER=1 LOOM_BENCH_JS_ON_MAIN=1 LOOM_BENCH_STOCK=0 LOOM_BENCH_VARIANT=on" ;;
+  js)    unset LOOM_BENCH_STOCK; LOOM_ENV=(env loom.renderer=true loom.js=background loom.compileFromSource=true)
+         DEFS="LOOM_BENCH_RENDERER=1 LOOM_BENCH_JS_ON_MAIN=0 LOOM_BENCH_STOCK=0 LOOM_BENCH_VARIANT=js" ;;
+  *) echo "unknown variant $CONFIG" >&2; exit 2 ;;
+esac
+
+if [ -n "$SIMULATOR" ]; then
+  DEST=${DEST:-generic/platform=iOS Simulator}
+  SDKDIR=Release-iphonesimulator
+  PRODUCTS=$DD_ROOT/../ios-sim-products
+  SIGN=(CODE_SIGNING_ALLOWED=NO)
+else
+  : "${DEVELOPMENT_TEAM:?set DEVELOPMENT_TEAM (or SIMULATOR=1)}"
+  DEST=${DEST:-generic/platform=iOS}
+  SDKDIR=Release-iphoneos
+  PRODUCTS=$DD_ROOT/../ios-products
+  SIGN=(DEVELOPMENT_TEAM="$DEVELOPMENT_TEAM" CODE_SIGN_STYLE=Automatic -allowProvisioningUpdates)
+fi
+
+LOG=$DD_ROOT/build-$CONFIG.log
+cd "$APP" || exit 1
+if [ "$CONFIG" != stock ]; then
+  node ../../packages/react-native-loom/bin/loom.js materialize || exit 1
+fi
+if [ -n "$SKIP_POD" ]; then : > "$LOG"; else (cd ios && "${LOOM_ENV[@]}" pod install) > "$LOG" 2>&1; fi || { echo "pod install failed, see $LOG"; exit 1; }
+cd ios || exit 1
+xcodebuild -workspace LoomBenchApp.xcworkspace -scheme LoomBenchApp -configuration Release \
+  -destination "$DEST" -derivedDataPath "$DD_ROOT/dd-$CONFIG" \
+  "${SIGN[@]}" \
+  PRODUCT_BUNDLE_IDENTIFIER=com.loombenchapp.bench.$CONFIG \
+  "GCC_PREPROCESSOR_DEFINITIONS=\$(inherited) $DEFS" \
+  ${XCODE_ARGS-CODE_SIGN_INJECT_BASE_ENTITLEMENTS=YES} build >> "$LOG" 2>&1
+STATUS=$?
+echo "exit $STATUS" >> "$LOG"
+[ $STATUS -eq 0 ] || { echo "build failed, see $LOG"; exit $STATUS; }
+APP_PATH=$DD_ROOT/dd-$CONFIG/Build/Products/$SDKDIR/LoomBenchApp.app
+# Laid out as run.js --products expects: <dir>/<variant>/LoomBenchApp.app.
+mkdir -p "$PRODUCTS/$CONFIG"
+rm -rf "$PRODUCTS/$CONFIG/LoomBenchApp.app"
+cp -R "$APP_PATH" "$PRODUCTS/$CONFIG/LoomBenchApp.app"
+echo "built $APP_PATH (copied to $PRODUCTS/$CONFIG)"
+# Each DerivedData is ~11 GB; CLEAN_DD=1 drops it once the app is copied out.
+[ -n "$CLEAN_DD" ] && rm -rf "$DD_ROOT/dd-$CONFIG"

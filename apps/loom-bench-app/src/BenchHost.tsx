@@ -1,0 +1,32 @@
+import {useEffect} from 'react';
+import {launchConfig, log, mark} from './bench/probe';
+import {runSuite, runTti} from './suites/runner';
+import {SCREEN_IDS} from './nav/registry';
+import {syncNotes} from './db';
+
+/** Starts whatever the launch asked for (`suite` or just a `screen` for cold TTI) once navigation is up. */
+export function BenchHost({initial}: {initial: string}) {
+  useEffect(() => {
+    const spec = launchConfig.suite;
+    mark('host_mounted', initial);
+    (async () => {
+      try {
+        if (spec === 'prime') {
+          await syncNotes();
+        }
+        if (!spec || spec.startsWith('tti')) {
+          if (launchConfig.screen) {
+            await runTti(initial);
+          }
+          return;
+        }
+        await runSuite(spec);
+      } catch (e) {
+        log(`[bench] error ${String(e)}`);
+      }
+    })();
+  }, [initial]);
+  return null;
+}
+
+export const KNOWN_SCREENS = SCREEN_IDS;

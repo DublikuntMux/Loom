@@ -1,0 +1,472 @@
+// Native measurement for the real-world benchmark on iOS: the counterpart of BenchProbe.kt, same
+// log vocabulary, parsed by bench/run.js. Lines go to stderr prefixed `LoomBench ` (devicectl
+// --console and `simctl launch --console` both carry them); every time is milliseconds since the
+// process was created (kinfo_proc start time, as react-native-performance's nativeLaunchStart).
+//
+//   mark <name> id=<id> t=<ms>        a JS-requested point (taken on the calling thread)
+//   arm id=<id> t=<ms>                the probe now watches for the view nativeID bench-ready:<id>
+//   content_in_window id=<id> t=<ms>  the Core Animation commit is about to include that view
+//                                     (run-loop observer ordered just before CA's commit)
+//   content_drawn id=<id> t=<ms>      same instant: UIKit lays out and draws inside that commit
+//   frame_committed id=<id> t=<ms>    after CA's commit returned and the frame was handed to the
+//                                     render server (observer ordered after the commit). Display-link
+//                                     "displayed" marks were misleading in the Notesnook work.
+//   down t=<ms>                       every UITouchPhaseBegan
+//   frames label=.. n=.. p50=.. ..    CADisplayLink interval statistics of a window
+//   cpu label=.. mainMs=.. jsMs=..    per-thread-group CPU time of a window
+//   mem label=.. footprintKb=..       memory sample
+#import <QuartzCore/QuartzCore.h>
+#import <UIKit/UIKit.h>
+#import <React/RCTBridgeModule.h>
+#import <objc/runtime.h>
+
+#include <algorithm>
+#include <mach/mach.h>
+#include <malloc/malloc.h>
+#include <pthread.h>
+#include <sys/sysctl.h>
+#include <sys/time.h>
+#include <vector>
+
+#ifndef LOOM_BENCH_RENDERER
+#define LOOM_BENCH_RENDERER 0
+#endif
+#ifndef LOOM_BENCH_JS_ON_MAIN
+#define LOOM_BENCH_JS_ON_MAIN 0
+#endif
+#ifndef LOOM_BENCH_STOCK
+#define LOOM_BENCH_STOCK 0
+#endif
+#ifndef LOOM_BENCH_VARIANT
+#define LOOM_BENCH_VARIANT dev
+#endif
+#define LOOM_STR2(x) #x
+#define LOOM_STR(x) LOOM_STR2(x)
+
+static double NowEpochMs()
+{
+  struct timeval tv;
+  gettimeofday(&tv, nullptr);
+  return tv.tv_sec * 1000.0 + tv.tv_usec / 1000.0;
+}
+
+static double ProcessStartEpochMs()
+{
+  static double start = 0;
+  if (start == 0) {
+    struct kinfo_proc info;
+    size_t size = sizeof(info);
+    int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_PID, getpid()};
+    if (sysctl(mib, 4, &info, &size, nullptr, 0) == 0) {
+      struct timeval t = info.kp_proc.p_un.__p_starttime;
+      start = t.tv_sec * 1000.0 + t.tv_usec / 1000.0;
+    } else {
+      start = NowEpochMs();
+    }
+  }
+  return start;
+}
+
+static double Since() { return NowEpochMs() - ProcessStartEpochMs(); }
+
+static NSMutableArray<NSString *> *gLines;
+static void BenchLine(NSString *line)
+{
+  @synchronized([NSProcessInfo processInfo]) {
+    if (gLines == nil) gLines = [NSMutableArray new];
+    [gLines addObject:line];
+  }
+  fprintf(stderr, "LoomBench %s\n", line.UTF8String);
+  fflush(stderr);
+}
+
+static UIView *FindViewWithNativeID(UIView *root, NSString *nativeID)
+{
+  for (SEL selector : {NSSelectorFromString(@"nativeId"), NSSelectorFromString(@"nativeID")}) {
+    if ([root respondsToSelector:selector]) {
+      id value = ((id (*)(id, SEL))[root methodForSelector:selector])(root, selector);
+      if ([value isKindOfClass:NSString.class] && [value isEqualToString:nativeID]) {
+        return root;
+      }
+    }
+  }
+  if ([root.accessibilityIdentifier isEqualToString:nativeID]) {
+    return root;
+  }
+  for (UIView *child in root.subviews) {
+    if (UIView *found = FindViewWithNativeID(child, nativeID)) {
+      return found;
+    }
+  }
+  return nil;
+}
+
+// ---- CPU ------------------------------------------------------------------------------------
+
+static mach_port_t gMainThreadPort;
+struct CpuSnapshot {
+  double main = 0, js = 0, total = 0; // ms
+};
+static CpuSnapshot ReadCpu()
+{
+  CpuSnapshot out;
+  thread_act_array_t threads;
+  mach_msg_type_number_t count;
+  if (task_threads(mach_task_self(), &threads, &count) != KERN_SUCCESS) {
+    return out;
+  }
+  for (mach_msg_type_number_t i = 0; i < count; i++) {
+    thread_basic_info_data_t info;
+    mach_msg_type_number_t n = THREAD_BASIC_INFO_COUNT;
+    if (thread_info(threads[i], THREAD_BASIC_INFO, (thread_info_t)&info, &n) != KERN_SUCCESS) {
+      continue;
+    }
+    double ms = (info.user_time.seconds + info.system_time.seconds) * 1000.0 +
+        (info.user_time.microseconds + info.system_time.microseconds) / 1000.0;
+    out.total += ms;
+    if (threads[i] == gMainThreadPort) {
+      out.main += ms;
+    } else {
+      char name[64] = {0};
+      pthread_t p = pthread_from_mach_thread_np(threads[i]);
+      if (p != nullptr) {
+        pthread_getname_np(p, name, sizeof(name));
+      }
+      if (strstr(name, "JavaScript") != nullptr || strstr(name, "mqt_v_js") != nullptr || strstr(name, "loom-js") != nullptr) {
+        out.js += ms;
+      }
+    }
+    mach_port_deallocate(mach_task_self(), threads[i]);
+  }
+  vm_deallocate(mach_task_self(), (vm_address_t)threads, count * sizeof(thread_t));
+  return out;
+}
+
+// ---- the probe --------------------------------------------------------------------------------
+
+@interface LoomBenchProbe : NSObject
++ (instancetype)shared;
+- (void)arm:(NSString *)ident;
+- (void)windowStart:(NSString *)label onTouch:(BOOL)onTouch;
+- (void)windowStop:(NSString *)label;
+- (NSDictionary *)config;
+- (void)touchBegan;
+@end
+
+@interface LoomWindow : NSObject
+@property NSString *label;
+@property BOOL pendingTouch, active;
+@property double startedAt;
+@property CpuSnapshot cpu;
+@property std::vector<double> *intervals;
+@end
+@implementation LoomWindow
+@end
+
+static IMP gOriginalSendEvent;
+static void BenchSendEvent(id self, SEL _cmd, UIEvent *event)
+{
+  if (event.type == UIEventTypeTouches) {
+    for (UITouch *touch in event.allTouches) {
+      if (touch.phase == UITouchPhaseBegan) {
+        // UITouch.timestamp is system uptime; convert to the epoch clock used for everything else.
+        double eventEpoch = NowEpochMs() - (NSProcessInfo.processInfo.systemUptime - touch.timestamp) * 1000.0;
+        BenchLine([NSString stringWithFormat:@"down t=%.1f", eventEpoch - ProcessStartEpochMs()]);
+        [[LoomBenchProbe shared] touchBegan];
+        break;
+      }
+    }
+  }
+  ((void (*)(id, SEL, UIEvent *))gOriginalSendEvent)(self, _cmd, event);
+}
+
+@implementation LoomBenchProbe {
+  NSMutableSet<NSString *> *_armed;
+  NSMutableSet<NSString *> *_awaitingCommit;
+  NSMutableDictionary<NSString *, LoomWindow *> *_windows;
+  CADisplayLink *_link;
+  double _lastTick;
+  double _budgetMs;
+  CFRunLoopObserverRef _pre, _post;
+  NSDictionary *_config;
+}
+
++ (instancetype)shared
+{
+  static LoomBenchProbe *probe;
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{ probe = [LoomBenchProbe new]; });
+  return probe;
+}
+
+static double gPreMainMs = 0;
+static double gDidFinishMs = 0;
+
++ (void)load
+{
+  gPreMainMs = Since();
+  gMainThreadPort = pthread_mach_thread_np(pthread_self());
+  [[NSNotificationCenter defaultCenter] addObserverForName:UIApplicationDidFinishLaunchingNotification
+                                                    object:nil
+                                                     queue:NSOperationQueue.mainQueue
+                                                usingBlock:^(NSNotification *note) {
+                                                  gDidFinishMs = Since();
+                                                  [[LoomBenchProbe shared] start];
+                                                }];
+  // React Native posts this when the first React content is on screen.
+  [[NSNotificationCenter defaultCenter] addObserverForName:@"RCTContentDidAppearNotification"
+                                                    object:nil
+                                                     queue:nil
+                                                usingBlock:^(NSNotification *note) {
+                                                  BenchLine([NSString stringWithFormat:@"mark content_appeared id= t=%.1f", Since()]);
+                                                }];
+}
+
+- (instancetype)init
+{
+  if ((self = [super init])) {
+    _armed = [NSMutableSet new];
+    _awaitingCommit = [NSMutableSet new];
+    _windows = [NSMutableDictionary new];
+    _budgetMs = 1000.0 / 60;
+  }
+  return self;
+}
+
+// Launch arguments: -BenchScreen <id> -BenchSuite <id> -BenchServer <url> -BenchNetwork <profile>.
+- (NSDictionary *)config
+{
+  if (_config == nil) {
+    NSArray<NSString *> *args = NSProcessInfo.processInfo.arguments;
+    NSMutableDictionary *out = [NSMutableDictionary new];
+    auto arg = ^NSString *(NSString *name) {
+      NSUInteger i = [args indexOfObject:name];
+      return (i != NSNotFound && i + 1 < args.count) ? args[i + 1] : nil;
+    };
+    if (NSString *s = arg(@"-BenchScreen")) out[@"screen"] = s;
+    if (NSString *s = arg(@"-BenchSuite")) out[@"suite"] = s;
+    out[@"server"] = arg(@"-BenchServer") ?: @"http://localhost:8099";
+    out[@"network"] = arg(@"-BenchNetwork") ?: @"fast";
+    out[@"nocache"] = @([args containsObject:@"-BenchNoCache"]);
+    out[@"variant"] = @LOOM_STR(LOOM_BENCH_VARIANT);
+    out[@"jsOnMain"] = @(LOOM_BENCH_JS_ON_MAIN);
+    out[@"loom"] = @(LOOM_BENCH_RENDERER);
+    out[@"platform"] = @"ios";
+    _config = out;
+  }
+  return _config;
+}
+
+- (void)start
+{
+  if (Method m = class_getInstanceMethod(UIApplication.class, @selector(sendEvent:))) {
+    gOriginalSendEvent = method_setImplementation(m, (IMP)BenchSendEvent);
+  }
+  _budgetMs = 1000.0 / MAX(1, UIScreen.mainScreen.maximumFramesPerSecond);
+  __weak LoomBenchProbe *weakSelf = self;
+  // Core Animation commits in its BeforeWaiting/Exit observer at order 2000000.
+  _pre = CFRunLoopObserverCreateWithHandler(kCFAllocatorDefault, kCFRunLoopBeforeWaiting | kCFRunLoopExit, true, 1999999,
+                                            ^(CFRunLoopObserverRef o, CFRunLoopActivity a) { [weakSelf beforeCommit]; });
+  _post = CFRunLoopObserverCreateWithHandler(kCFAllocatorDefault, kCFRunLoopBeforeWaiting | kCFRunLoopExit, true, 2000001,
+                                             ^(CFRunLoopObserverRef o, CFRunLoopActivity a) { [weakSelf afterCommit]; });
+  CFRunLoopAddObserver(CFRunLoopGetMain(), _pre, kCFRunLoopCommonModes);
+  CFRunLoopAddObserver(CFRunLoopGetMain(), _post, kCFRunLoopCommonModes);
+  _link = [CADisplayLink displayLinkWithTarget:self selector:@selector(tick:)];
+  [_link addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
+  NSDictionary *cfg = [self config];
+  // Cold launches into a screen are armed from the very start.
+  if (NSString *screen = cfg[@"screen"]) [self arm:screen];
+  // ActivePrewarm: iOS started the process ahead of the user's launch; its timings are not a cold start.
+  BenchLine([NSString stringWithFormat:@"launched t=%.1f prewarm=%d premain=%.1f didfinish=%.1f", Since(), getenv("ActivePrewarm") != NULL ? 1 : 0, gPreMainMs, gDidFinishMs]);
+}
+
+- (void)arm:(NSString *)ident
+{
+  @synchronized(self) {
+    if (![_armed containsObject:ident]) {
+      [_armed addObject:ident];
+      BenchLine([NSString stringWithFormat:@"arm id=%@ t=%.1f", ident, Since()]);
+    }
+  }
+}
+
+- (void)beforeCommit
+{
+  NSArray<NSString *> *ids;
+  @synchronized(self) { ids = _armed.allObjects; }
+  if (ids.count == 0) {
+    return;
+  }
+  for (NSString *ident in ids) {
+    NSString *wanted = [@"bench-ready:" stringByAppendingString:ident];
+    for (UIWindow *window in UIApplication.sharedApplication.windows) {
+      UIView *view = FindViewWithNativeID(window, wanted);
+      if (view != nil && view.window != nil && view.bounds.size.width > 0) {
+        @synchronized(self) {
+          [_armed removeObject:ident];
+          [_awaitingCommit addObject:ident];
+        }
+        double t = Since();
+        BenchLine([NSString stringWithFormat:@"content_in_window id=%@ t=%.1f", ident, t]);
+        BenchLine([NSString stringWithFormat:@"content_drawn id=%@ t=%.1f", ident, t]);
+        break;
+      }
+    }
+  }
+}
+
+- (void)afterCommit
+{
+  NSArray<NSString *> *ids;
+  @synchronized(self) {
+    ids = _awaitingCommit.allObjects;
+    [_awaitingCommit removeAllObjects];
+  }
+  for (NSString *ident in ids) {
+    BenchLine([NSString stringWithFormat:@"frame_committed id=%@ t=%.1f", ident, Since()]);
+  }
+}
+
+- (void)tick:(CADisplayLink *)link
+{
+  if (_lastTick > 0) {
+    double ms = (link.timestamp - _lastTick) * 1000.0;
+    @synchronized(self) {
+      for (LoomWindow *w in _windows.allValues) {
+        if (w.active) {
+          w.intervals->push_back(ms);
+        }
+      }
+    }
+  }
+  _lastTick = link.timestamp;
+}
+
+- (void)touchBegan
+{
+  @synchronized(self) {
+    for (LoomWindow *w in _windows.allValues) {
+      if (w.pendingTouch) {
+        w.pendingTouch = NO;
+        [self begin:w];
+      }
+    }
+  }
+}
+
+- (void)begin:(LoomWindow *)w
+{
+  w.active = YES;
+  w.startedAt = NowEpochMs();
+  w.cpu = ReadCpu();
+  BenchLine([NSString stringWithFormat:@"window_start label=%@ t=%.1f", w.label, Since()]);
+}
+
+- (void)windowStart:(NSString *)label onTouch:(BOOL)onTouch
+{
+  LoomWindow *w = [LoomWindow new];
+  w.label = label;
+  w.pendingTouch = onTouch;
+  w.intervals = new std::vector<double>();
+  @synchronized(self) { _windows[label] = w; }
+  if (!onTouch) {
+    @synchronized(self) { [self begin:w]; }
+  }
+}
+
+- (void)windowStop:(NSString *)label
+{
+  LoomWindow *w;
+  @synchronized(self) {
+    w = _windows[label];
+    [_windows removeObjectForKey:label];
+  }
+  if (w == nil) {
+    return;
+  }
+  w.active = NO;
+  std::vector<double> d = *w.intervals;
+  delete w.intervals;
+  std::sort(d.begin(), d.end());
+  auto q = [&](double p) { return d.empty() ? 0.0 : d[(size_t)((d.size() - 1) * p)]; };
+  int over32 = 0, missed = 0;
+  for (double v : d) {
+    if (v >= 32.0) over32++;
+    if (v > _budgetMs * 1.5) missed++;
+  }
+  BenchLine([NSString stringWithFormat:@"frames label=%@ n=%zu p50=%.1f p90=%.1f p99=%.1f max=%.1f over32=%d missed=%d budget=%.2f windowMs=%.0f",
+             label, d.size(), q(0.5), q(0.9), q(0.99), d.empty() ? 0.0 : d.back(), over32, missed, _budgetMs, NowEpochMs() - w.startedAt]);
+  CpuSnapshot now = ReadCpu();
+  CpuSnapshot base = w.cpu;
+  BenchLine([NSString stringWithFormat:@"cpu label=%@ mainMs=%.0f jsMs=%.0f totalMs=%.0f", label, now.main - base.main, now.js - base.js, now.total - base.total]);
+}
+
+@end
+
+// ---- the JS face --------------------------------------------------------------------------------
+
+@interface LoomBenchProbeModule : NSObject <RCTBridgeModule>
+@end
+
+@implementation LoomBenchProbeModule
+
+RCT_EXPORT_MODULE(LoomBenchProbe)
+
++ (BOOL)requiresMainQueueSetup { return NO; }
+
+RCT_EXPORT_BLOCKING_SYNCHRONOUS_METHOD(getConfig)
+{
+  NSData *data = [NSJSONSerialization dataWithJSONObject:[[LoomBenchProbe shared] config] options:0 error:nil];
+  return [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
+}
+
+RCT_EXPORT_BLOCKING_SYNCHRONOUS_METHOD(now) { return @(Since()); }
+
+RCT_EXPORT_BLOCKING_SYNCHRONOUS_METHOD(getLog)
+{
+  @synchronized([NSProcessInfo processInfo]) {
+    return [(gLines ?: @[]) componentsJoinedByString:@"\n"];
+  }
+}
+
+RCT_EXPORT_BLOCKING_SYNCHRONOUS_METHOD(mark : (NSString *)name id : (NSString *)ident)
+{
+  BenchLine([NSString stringWithFormat:@"mark %@ id=%@ t=%.1f", name, ident, Since()]);
+  return @YES;
+}
+
+RCT_EXPORT_BLOCKING_SYNCHRONOUS_METHOD(arm : (NSString *)ident)
+{
+  [[LoomBenchProbe shared] arm:ident];
+  return @YES;
+}
+
+RCT_EXPORT_BLOCKING_SYNCHRONOUS_METHOD(windowStart : (NSString *)label onTouch : (BOOL)onTouch)
+{
+  [[LoomBenchProbe shared] windowStart:label onTouch:onTouch];
+  return @YES;
+}
+
+RCT_EXPORT_BLOCKING_SYNCHRONOUS_METHOD(windowStop : (NSString *)label)
+{
+  [[LoomBenchProbe shared] windowStop:label];
+  return @YES;
+}
+
+RCT_EXPORT_BLOCKING_SYNCHRONOUS_METHOD(mem : (NSString *)label)
+{
+  task_vm_info_data_t vm;
+  mach_msg_type_number_t count = TASK_VM_INFO_COUNT;
+  double footprint = -1;
+  if (task_info(mach_task_self(), TASK_VM_INFO, (task_info_t)&vm, &count) == KERN_SUCCESS) {
+    footprint = vm.phys_footprint / 1024.0;
+  }
+  malloc_statistics_t stats;
+  malloc_zone_statistics(NULL, &stats);
+  BenchLine([NSString stringWithFormat:@"mem label=%@ footprintKb=%.0f heapKb=%.0f t=%.1f", label, footprint, stats.size_in_use / 1024.0, Since()]);
+  return @YES;
+}
+
+RCT_EXPORT_METHOD(log : (NSString *)line) { BenchLine([@"js " stringByAppendingString:line]); }
+
+@end

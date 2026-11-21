@@ -1,0 +1,153 @@
+import XCTest
+
+/// The native touch driver for the iOS benchmark (the counterpart of the Android UIAutomator driver
+/// in bench/lib/android.js). It launches the installed benchmark app cold, then serves the app's
+/// touch requests: the app posts `{id, action, target, ...}` to the data server's /control/need, this
+/// test polls them, performs the touch through XCUITest (real HID events, so the native probe sees a
+/// UITouchPhaseBegan), and acknowledges through /control/ack. Nothing is synthesized in JS.
+///
+/// Configuration comes from the environment (xcodebuild passes TEST_RUNNER_<NAME> as <NAME>):
+///   BENCH_SERVER  http://<mac>:<port> as the device reaches it
+///   BENCH_BUNDLE  bundle id of the variant to launch
+///   BENCH_SUITE   suite id (e.g. feed, busy:chat)
+///   BENCH_NETWORK network profile name
+///   BENCH_TIMEOUT seconds for the whole suite (default 240)
+final class LoomBenchUITests: XCTestCase {
+  private var server = ""
+
+  override func setUp() {
+    continueAfterFailure = true
+  }
+
+  func testRunSuite() throws {
+    let env = ProcessInfo.processInfo.environment
+    server = env["BENCH_SERVER"] ?? "http://localhost:8099"
+    let bundle = env["BENCH_BUNDLE"] ?? "com.loombenchapp.bench.stock"
+    let suite = env["BENCH_SUITE"] ?? "feed"
+    let network = env["BENCH_NETWORK"] ?? "fast"
+    let timeout = Double(env["BENCH_TIMEOUT"] ?? "240") ?? 240
+
+    let app = XCUIApplication(bundleIdentifier: bundle)
+    app.launchArguments = ["-BenchSuite", suite, "-BenchServer", server, "-BenchNetwork", network]
+    app.launch()
+
+    // The first launch of a freshly installed variant asks for local-network access (the data server
+    // runs on the Mac); the `prime` run accepts it so later console-driven launches are not blocked.
+    if suite == "prime" {
+      let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+      for label in ["Allow", "OK"] {
+        let button = springboard.alerts.buttons[label]
+        if button.waitForExistence(timeout: 8) {
+          button.tap()
+          break
+        }
+      }
+    }
+
+    var after = 0
+    let deadline = Date().addingTimeInterval(timeout)
+    while Date() < deadline {
+      guard let reply = get("/control/needs?after=\(after)") else { continue }
+      for need in (reply["needs"] as? [[String: Any]]) ?? [] {
+        let id = need["id"] as? Int ?? 0
+        perform(app, need)
+        post("/control/ack", ["id": id])
+        after = max(after, id)
+      }
+      if (reply["done"] as? Bool) == true { return }
+    }
+    XCTFail("suite \(suite) did not finish in \(timeout) s")
+  }
+
+  // ---- touches ------------------------------------------------------------------------------
+
+  private func element(_ app: XCUIApplication, _ id: String) -> XCUIElement {
+    let e = app.descendants(matching: .any).matching(identifier: id).firstMatch
+    _ = e.waitForExistence(timeout: 5)
+    return e
+  }
+
+  private func perform(_ app: XCUIApplication, _ need: [String: Any]) {
+    let action = need["action"] as? String ?? ""
+    let target = need["target"] as? String
+    switch action {
+    case "tap":
+      if let t = target { element(app, t).tap() }
+    case "longPress":
+      if let t = target { element(app, t).press(forDuration: (need["ms"] as? Double ?? 600) / 1000) }
+    case "fling":
+      let count = need["count"] as? Int ?? 1
+      let gap = need["gapMs"] as? Double ?? 600
+      for i in 0..<count {
+        if need["dir"] as? String == "up" { app.swipeUp(velocity: .fast) } else { app.swipeDown(velocity: .fast) }
+        if i < count - 1 { usleep(UInt32(gap * 1000)) }
+      }
+    case "swipe":
+      let dir = need["dir"] as? String ?? "up"
+      let el = target.map { element(app, $0) }
+      switch dir {
+      case "up": el?.swipeUp() ?? app.swipeUp()
+      case "down": el?.swipeDown() ?? app.swipeDown()
+      case "left": el?.swipeLeft() ?? app.swipeLeft()
+      default: el?.swipeRight() ?? app.swipeRight()
+      }
+    case "type":
+      if let t = target { element(app, t).tap() }
+      let delay = need["delayMs"] as? Double ?? 0
+      for ch in (need["text"] as? String ?? "") {
+        app.typeText(String(ch))
+        if delay > 0 { usleep(UInt32(delay * 1000)) }
+      }
+    case "key":
+      let count = need["count"] as? Int ?? 1
+      let gap = need["gapMs"] as? Double ?? 0
+      for i in 0..<count {
+        switch need["key"] as? String {
+        case "delete": app.typeText(XCUIKeyboardKey.delete.rawValue)
+        case "enter": app.typeText("\n")
+        default: goBack(app)
+        }
+        if i < count - 1 && gap > 0 { usleep(UInt32(gap * 1000)) }
+      }
+    default:
+      XCTFail("unsupported action \(action)")
+    }
+  }
+
+  // iOS has no back key: use the navigation bar's back button, else tap the top of the screen,
+  // which is the backdrop of a bottom sheet (dismisses it).
+  private func goBack(_ app: XCUIApplication) {
+    let back = app.navigationBars.buttons.element(boundBy: 0)
+    if back.exists && back.isHittable && back.identifier != "menu" {
+      back.tap()
+    } else {
+      app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.06)).tap()
+    }
+  }
+
+  // ---- server -------------------------------------------------------------------------------
+
+  private func get(_ path: String) -> [String: Any]? {
+    guard let url = URL(string: server + path) else { return nil }
+    var out: [String: Any]?
+    let sem = DispatchSemaphore(value: 0)
+    var req = URLRequest(url: url)
+    req.timeoutInterval = 30
+    URLSession.shared.dataTask(with: req) { data, _, _ in
+      if let data = data { out = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] }
+      sem.signal()
+    }.resume()
+    sem.wait()
+    return out
+  }
+
+  private func post(_ path: String, _ body: [String: Any]) {
+    guard let url = URL(string: server + path) else { return }
+    var req = URLRequest(url: url)
+    req.httpMethod = "POST"
+    req.httpBody = try? JSONSerialization.data(withJSONObject: body)
+    let sem = DispatchSemaphore(value: 0)
+    URLSession.shared.dataTask(with: req) { _, _, _ in sem.signal() }.resume()
+    sem.wait()
+  }
+}

@@ -1,0 +1,202 @@
+import type {Step, Suite} from './types';
+
+const tapNav = (id: string, name?: string): Step => ({
+  action: 'tap',
+  target: `drawer-link-${id}`,
+  arm: id,
+  until: {ready: id},
+  measure: {nav: id},
+  name: name ?? `nav-${id}`,
+});
+const openMenu: Step = {action: 'tap', target: 'menu', until: {ms: 450}};
+
+const NAV_SCREENS = ['home-legend', 'feed-detail', 'chats', 'chat-thread', 'shop', 'product', 'search', 'notes', 'editor', 'reader', 'dashboard', 'calendar', 'settings', 'profile', 'media', 'sheets', 'onboarding', 'map', 'stress-mount'];
+
+export const SUITES: Record<string, Suite> = {
+  prime: {id: 'prime', description: 'Populates caches (SQLite, MMKV, image cache) and exits; not measured.', start: 'notes', steps: [{action: 'wait', ms: 4000}]},
+
+  'nav-tti': {
+    id: 'nav-tti',
+    description: 'From home, open each screen through the sidebar and return (warm navigation TTI).',
+    start: 'home',
+    steps: NAV_SCREENS.flatMap<Step>(id => [
+      openMenu,
+      tapNav(id),
+      {action: 'wait', ms: 800},
+      openMenu,
+      {action: 'tap', target: 'drawer-link-home', arm: 'home', until: {ready: 'home'}, name: 'back-home'},
+    ]),
+  },
+
+  feed: {
+    id: 'feed',
+    description: 'Scroll the feed: 5 flings, paginate 10 pages, jump to item 1,500 and back, pull-to-refresh.',
+    start: 'home',
+    steps: [
+      {action: 'repeat', times: 5, steps: [{action: 'fling', dir: 'up', until: {ms: 900}, measure: {frames: true}, name: 'fling'}]},
+      {action: 'loopUntil', event: 'page:11', max: 40, steps: [{action: 'fling', dir: 'up', count: 3, gapMs: 200, until: {ms: 700}, name: 'paginate'}]},
+      {action: 'js', controller: 'feed', method: 'scrollToIndex', args: [1500], until: {ms: 1500}, measure: {frames: true}, name: 'jump-1500'},
+      {action: 'js', controller: 'feed', method: 'scrollToTop', until: {ms: 1500}, measure: {frames: true}, name: 'jump-top'},
+      {action: 'swipe', dir: 'down', until: {ms: 2500}, measure: {frames: true}, name: 'pull-to-refresh'},
+      {action: 'wait', ms: 500},
+    ],
+  },
+
+  chat: {
+    id: 'chat',
+    description: 'Open a thread, receive 200 messages at 10/s, send 20 with the keyboard up, page back through history.',
+    start: 'chats',
+    steps: [
+      {action: 'tap', target: 'chat-3', arm: 'chat-thread', until: {ready: 'chat-thread'}, measure: {nav: 'chat-thread'}, name: 'open-thread'},
+      {action: 'server', event: {type: 'stream', stream: 'chat', chatId: 3, rate: 10, count: 200, atMs: 0}},
+      {action: 'wait', ms: 21_000, measure: {frames: true}, name: 'receive-200'},
+      {action: 'tap', target: 'composer', until: {ms: 1200}, name: 'focus-composer'},
+      {action: 'repeat', times: 20, steps: [{action: 'type', target: 'composer', text: 'hello', delayMs: 40, until: {ms: 150}}, {action: 'tap', target: 'send', until: {event: 'chat-sent'}, measure: {frames: true}, name: 'send'}]},
+      {action: 'js', controller: 'chat', method: 'loadOlder', args: [3], until: {ms: 800}, measure: {frames: true}, name: 'history-3-pages'},
+    ],
+  },
+
+  search: {
+    id: 'search',
+    description: 'Type 3 queries (12 chars, one key per 120 ms), open a result, go back.',
+    start: 'search',
+    steps: [
+      {action: 'tap', target: 'search-input', until: {ms: 800}},
+      {action: 'repeat', times: 3, steps: [
+        {action: 'type', text: 'abcdefghijkl', delayMs: 120, until: {ms: 600}, measure: {frames: true}, name: 'type-query'},
+        {action: 'key', key: 'delete', count: 12, gapMs: 40, until: {ms: 400}},
+      ]},
+      {action: 'type', text: 'nordic', delayMs: 120, until: {ms: 600}},
+      {action: 'tap', target: 'search-results', until: {ms: 500}},
+      {action: 'key', key: 'back', until: {ms: 800}},
+    ],
+  },
+
+  shop: {
+    id: 'shop',
+    description: 'Browse the grid, apply filters, open 5 products, swipe their carousels.',
+    start: 'shop',
+    steps: [
+      {action: 'fling', dir: 'up', count: 3, gapMs: 600, until: {ms: 1200}, measure: {frames: true}, name: 'browse'},
+      {action: 'tap', target: 'filter-Audio', until: {ms: 700}, measure: {frames: true}, name: 'filter-on'},
+      {action: 'tap', target: 'filter-Audio', until: {ms: 700}, measure: {frames: true}, name: 'filter-off'},
+      {action: 'repeat', times: 5, steps: [
+        {action: 'js', controller: 'shop', method: 'scrollToTop', until: {ms: 300}},
+        {action: 'tap', target: 'product-1', arm: 'product', until: {ready: 'product'}, measure: {nav: 'product'}, name: 'open-product'},
+        {action: 'swipe', dir: 'left', target: 'carousel', until: {ms: 700}, measure: {frames: true}, name: 'carousel-swipe'},
+        {action: 'key', key: 'back', until: {ms: 900}},
+        {action: 'fling', dir: 'up', until: {ms: 700}},
+      ]},
+    ],
+  },
+
+  notes: {
+    id: 'notes',
+    description: 'Open the sidebar, switch the three hidden panes twice, tap a row in each, multi-select 20 rows.',
+    start: 'notes',
+    steps: [
+      openMenu,
+      {action: 'tap', target: 'side-tab-1', until: {ms: 400}, name: 'side-notebooks'},
+      {action: 'tap', target: 'side-tab-2', until: {ms: 400}, name: 'side-tags'},
+      {action: 'tap', target: 'side-tab-0', until: {ms: 400}, name: 'side-screens'},
+      {action: 'key', key: 'back', until: {ms: 500}},
+      {action: 'repeat', times: 2, steps: [
+        {action: 'tap', target: 'pane-1', until: {event: 'pane:1'}, measure: {frames: true}, name: 'pane-notebooks'},
+        {action: 'tap', target: 'note-1-0', until: {ms: 600}, name: 'tap-row'},
+        {action: 'key', key: 'back', until: {ms: 600}},
+        {action: 'tap', target: 'pane-2', until: {event: 'pane:2'}, measure: {frames: true}, name: 'pane-tags'},
+        {action: 'tap', target: 'note-2-0', until: {ms: 600}},
+        {action: 'key', key: 'back', until: {ms: 600}},
+        {action: 'tap', target: 'pane-0', until: {event: 'pane:0'}, measure: {frames: true}, name: 'pane-notes'},
+      ]},
+      {action: 'longPress', target: 'note-0-0', ms: 600, until: {ms: 500}, measure: {frames: true}, name: 'enter-select'},
+      {action: 'repeat', times: 19, steps: [{action: 'swipe', dir: 'up', target: 'pane-view-0', ms: 60, until: {ms: 100}}]},
+    ],
+  },
+
+  editor: {
+    id: 'editor',
+    description: 'Type 500 characters, toggle the WebView preview, undo 50 times.',
+    start: 'editor',
+    steps: [
+      {action: 'tap', target: 'editor-input', until: {ms: 900}},
+      {action: 'repeat', times: 10, steps: [{action: 'type', text: 'The quick brown fox jumps over the lazy dog 12345', delayMs: 20, until: {ms: 150}, measure: {frames: true}, name: 'typing'}]},
+      {action: 'tap', target: 'toggle-preview', until: {event: 'preview-loaded'}, measure: {frames: true}, name: 'preview-on'},
+      {action: 'tap', target: 'toggle-preview', until: {ms: 700}, name: 'preview-off'},
+      {action: 'repeat', times: 50, steps: [{action: 'tap', target: 'undo', until: {ms: 60}}]},
+    ],
+  },
+
+  reader: {
+    id: 'reader',
+    description: 'Open the long article, jump to 5 headings, scroll to the end.',
+    start: 'reader',
+    steps: [
+      {action: 'repeat', times: 5, steps: [{action: 'js', controller: 'reader', method: 'jumpTo', args: [3], until: {ms: 700}, measure: {frames: true}, name: 'jump-heading'}]},
+      {action: 'fling', dir: 'up', count: 8, gapMs: 500, until: {ms: 1000}, measure: {frames: true}, name: 'scroll-to-end'},
+    ],
+  },
+
+  sheets: {
+    id: 'sheets',
+    description: 'Long-press 10 rows to open the sheet, drag it, close; open/close a Modal 10 times.',
+    start: 'sheets',
+    steps: [
+      {action: 'repeat', times: 10, steps: [
+        {action: 'longPress', target: 'sheet-row-2', arm: 'sheet', ms: 550, until: {event: 'sheet-open'}, measure: {nav: 'sheet', frames: true}, name: 'open-sheet'},
+        {action: 'swipe', dir: 'up', ms: 250, until: {ms: 400}, name: 'drag-sheet'},
+        {action: 'key', key: 'back', until: {event: 'sheet-closed'}, name: 'close-sheet'},
+      ]},
+      {action: 'repeat', times: 10, steps: [
+        {action: 'tap', target: 'open-modal', arm: 'modal', until: {event: 'modal-open'}, measure: {nav: 'modal', frames: true}, name: 'open-modal'},
+        {action: 'tap', target: 'close-modal', until: {event: 'modal-closed'}, name: 'close-modal'},
+        {action: 'wait', ms: 300},
+      ]},
+    ],
+  },
+
+  dashboard: {
+    id: 'dashboard',
+    description: 'Run for 20 s with counters ticking every 100 ms and charts updating every second.',
+    start: 'dashboard',
+    steps: [
+      {action: 'js', controller: 'dashboard', method: 'start', args: [100], until: {ms: 200}},
+      {action: 'wait', ms: 20_000, measure: {frames: true}, name: 'live-20s'},
+    ],
+  },
+
+  theme: {
+    id: 'theme',
+    description: 'Toggle dark mode 10 times on settings and on home.',
+    start: 'settings',
+    steps: [
+      {action: 'repeat', times: 10, steps: [{action: 'tap', target: 'dark-switch', until: {ms: 450}, measure: {frames: true}, name: 'toggle-settings'}]},
+      {action: 'goto', target: 'home', until: {ready: 'home'}},
+      {action: 'wait', ms: 1500},
+      {action: 'repeat', times: 10, steps: [{action: 'tap', target: 'theme-toggle', until: {ms: 450}, measure: {frames: true}, name: 'toggle-home'}]},
+    ],
+  },
+
+  stress: {
+    id: 'stress',
+    description: 'Mount and unmount 3,000 views 5 times, then switch calendar months 12 times.',
+    start: 'stress-mount',
+    steps: [
+      {action: 'repeat', times: 5, steps: [
+        {action: 'tap', target: 'mount-3000', arm: 'stress-target', until: {ready: 'stress-target'}, measure: {nav: 'stress-target', frames: true, memory: true}, name: 'mount'},
+        {action: 'key', key: 'back', until: {ms: 700}, name: 'unmount'},
+      ]},
+      {action: 'goto', target: 'calendar', until: {ready: 'calendar'}},
+      {action: 'repeat', times: 12, steps: [{action: 'tap', target: 'next-month', until: {event: 'month'}, measure: {frames: true}, name: 'month'}]},
+    ],
+  },
+
+  soak: {
+    id: 'soak',
+    description: 'All interactive suites back to back for ~10 minutes; memory and frame metrics over time.',
+    start: 'home',
+    steps: [], // composed in runner.ts from the other suites
+  },
+};
+
+export const SOAK_ORDER = ['feed', 'chat', 'search', 'shop', 'notes', 'editor', 'reader', 'sheets', 'dashboard', 'theme', 'stress'];

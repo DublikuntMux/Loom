@@ -1,0 +1,79 @@
+import {create} from 'zustand';
+import {createJSONStorage, persist} from 'zustand/middleware';
+import {createMMKV} from 'react-native-mmkv';
+
+// MMKV is read synchronously before the first render (persisted session and settings), as in real
+// apps. Everything under `session` survives launches.
+export const storage = createMMKV({id: 'loom-bench'});
+
+const mmkvStorage = createJSONStorage(() => ({
+  getItem: (k: string) => storage.getString(k) ?? null,
+  setItem: (k: string, v: string) => storage.set(k, v),
+  removeItem: (k: string) => storage.remove(k),
+}));
+
+type State = {
+  theme: 'light' | 'dark';
+  recentSearches: string[];
+  settings: Record<string, boolean | number | string>;
+  user: {id: number; name: string} | null;
+  setTheme: (t: 'light' | 'dark') => void;
+  addRecent: (q: string) => void;
+  setSetting: (k: string, v: boolean | number | string) => void;
+};
+
+export const useSession = create<State>()(
+  persist(
+    set => ({
+      theme: 'light',
+      recentSearches: [],
+      settings: {},
+      user: {id: 1, name: 'Ava Khan'},
+      setTheme: theme => set({theme}),
+      addRecent: q =>
+        set(s => ({recentSearches: [q, ...s.recentSearches.filter(x => x !== q)].slice(0, 8)})),
+      setSetting: (k, v) => set(s => ({settings: {...s.settings, [k]: v}})),
+    }),
+    {name: 'session', storage: mmkvStorage},
+  ),
+);
+
+// Which screens have their first meaningful content laid out, and whether the splash is gone.
+type Ready = {
+  splashHidden: boolean;
+  ready: Record<string, boolean>;
+  markReady: (id: string) => void;
+  unready: (id: string) => void;
+  hideSplash: () => void;
+  selection: number[];
+  toggleSelect: (id: number) => void;
+  clearSelection: () => void;
+  toasts: {id: number; text: string}[];
+  toast: (text: string) => void;
+};
+let toastId = 0;
+export const useApp = create<Ready>(set => ({
+  splashHidden: false,
+  ready: {},
+  markReady: id => set(s => (s.ready[id] ? s : {ready: {...s.ready, [id]: true}})),
+  unready: id =>
+    set(s => {
+      if (!s.ready[id]) {
+        return s;
+      }
+      const ready = {...s.ready};
+      delete ready[id];
+      return {ready};
+    }),
+  hideSplash: () => set({splashHidden: true}),
+  selection: [],
+  toggleSelect: id =>
+    set(s => ({selection: s.selection.includes(id) ? s.selection.filter(x => x !== id) : [...s.selection, id]})),
+  clearSelection: () => set({selection: []}),
+  toasts: [],
+  toast: text => {
+    const id = ++toastId;
+    set(s => ({toasts: [...s.toasts, {id, text}]}));
+    setTimeout(() => set(s => ({toasts: s.toasts.filter(t => t.id !== id)})), 1800);
+  },
+}));
