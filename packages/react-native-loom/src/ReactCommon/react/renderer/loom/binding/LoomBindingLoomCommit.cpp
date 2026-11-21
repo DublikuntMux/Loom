@@ -36,17 +36,19 @@ void LoomBinding::loomCommit(
   }
   auto side = arguments[5].asObject(rt).asArray(rt);
 
+  // The renderer of a surface is created by its first commit, as `publishWorkerCommit` does.
+  (void)renderer(surface);
   std::shared_ptr<LoomRenderer> owner;
   std::shared_ptr<SurfaceToken> token;
   {
     std::lock_guard state(stateMutex_);
-    const auto renderer = renderers_.find(surface);
+    const auto found = renderers_.find(surface);
     const auto surfaceToken = surfaceTokens_.find(surface);
-    if (renderer == renderers_.end() || surfaceToken == surfaceTokens_.end() ||
+    if (found == renderers_.end() || surfaceToken == surfaceTokens_.end() ||
         !surfaceToken->second->active) {
       return; // the surface is gone: its commit has nowhere to go
     }
-    owner = renderer->second;
+    owner = found->second;
     token = surfaceToken->second;
   }
   // First commit: React only renders once startup has finished. Resolving here
