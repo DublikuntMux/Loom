@@ -40,18 +40,8 @@ function setCurrentUpdatePriority(priority) {
 }
 
 function resolveUpdatePriority() {
-  if (updatePriority !== 0) {
-    return updatePriority;
-  }
-  const ui = global.nativeFabricUIManager;
-  const event = ui.unstable_getCurrentEventPriority != null ? ui.unstable_getCurrentEventPriority() : null;
-  if (event === ui.unstable_DiscreteEventPriority) {
-    return 2;
-  }
-  if (event === ui.unstable_ContinuousEventPriority) {
-    return 8;
-  }
-  return event === ui.unstable_IdleEventPriority ? 268435456 : DefaultEventPriority;
+  // Every native event reaches JS through dispatch, which sets the priority.
+  return updatePriority !== 0 ? updatePriority : DefaultEventPriority;
 }
 
 function getChildHostContext(parent, type) {

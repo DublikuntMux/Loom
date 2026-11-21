@@ -32,6 +32,9 @@ function resolveContainer(container) {
   return typeof container === 'number' ? roots.get(container) : container;
 }
 
+// Style attributes are captured when a type is first registered, so a
+// StyleSheet.setStyleAttributePreprocessor call after the first render is missed
+// (Fabric reads ReactNativeStyleAttributes live).
 const seenStyles = new WeakSet();
 const warned = new Set();
 

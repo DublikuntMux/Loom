@@ -19,9 +19,10 @@ function withLoom(config, projectRoot) {
   // only treats them as paths (rather than package names) when they are rooted.
   const rnDir = path.resolve(materializedDir(projectRoot));
   const rendererDir = path.join(rnDir, 'Libraries', 'Renderer', 'loom') + path.sep;
-  let reconcilerPath = null;
-  const reconcilerDir = () =>
-    reconcilerPath !== null ? reconcilerPath : (reconcilerPath = require('../lib/jsRenderer').resolveReconcilerDir());
+  // The renderer's own react-reconciler (a package outside the app's root, so Metro must watch it).
+  const reconcilerRoot = require('fs').realpathSync(require('../lib/jsRenderer').resolveReconcilerDir());
+  const reconcilerDir = () => reconcilerRoot;
+  const appReactDir = path.dirname(require.resolve('react/package.json', {paths: [projectRoot]}));
   const upstream = config.resolver && config.resolver.resolveRequest;
   const serializer = config.serializer || {};
   const upstreamRunBeforeMainModule = serializer.getModulesRunBeforeMainModule;
@@ -35,6 +36,17 @@ function withLoom(config, projectRoot) {
         const fromRenderer = context.originModulePath.startsWith(rendererDir);
         if (fromRenderer && (moduleName === 'react-reconciler' || moduleName.startsWith('react-reconciler/'))) {
           return resolve(context, reconcilerDir() + moduleName.slice('react-reconciler'.length), platform);
+        }
+        // Exactly one React: the reconciler gets the app's `react`, not whichever copy sits next to it.
+        if (
+          (moduleName === 'react' || moduleName.startsWith('react/')) &&
+          context.originModulePath.startsWith(reconcilerDir() + path.sep)
+        ) {
+          const resolved = resolve({...context, originModulePath: path.join(projectRoot, 'index.js')}, moduleName, platform);
+          if (resolved.type === 'sourceFile' && !resolved.filePath.startsWith(appReactDir + path.sep)) {
+            throw new Error(`Loom's JS renderer must use the app's react (${appReactDir}), but "${moduleName}" resolved to ${resolved.filePath}.`);
+          }
+          return resolved;
         }
         if (moduleName === 'scheduler' && context.originModulePath.startsWith(reconcilerDir() + path.sep)) {
           const resolved = resolve(context, moduleName, platform);
@@ -62,7 +74,7 @@ function withLoom(config, projectRoot) {
           : []
         ).map(modulePath => retargetReactNativePath(modulePath, rnDir)),
     },
-    watchFolders: [...(config.watchFolders || []), rnDir],
+    watchFolders: [...(config.watchFolders || []), rnDir, reconcilerRoot],
   };
 }
 
