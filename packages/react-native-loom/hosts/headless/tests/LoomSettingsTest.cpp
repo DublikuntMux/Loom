@@ -29,7 +29,7 @@ TEST_F(LoomSettingsTest, UnconfiguredDefaults) {
   EXPECT_TRUE(LoomSettings::enabled(Id::AsyncText));
   EXPECT_TRUE(LoomSettings::enabled(Id::AsyncTextResize));
   EXPECT_FALSE(LoomSettings::enabled(Id::EarlyCreate));
-  EXPECT_FALSE(LoomSettings::enabled(Id::ParallelText));
+  EXPECT_FALSE(LoomSettings::enabled(Id::DeferHiddenViews));
   EXPECT_TRUE(LoomSettings::enabled(Id::JankReporter));
   EXPECT_EQ(LoomSettings::get(Id::JankBudgetMs), 50);
   EXPECT_FALSE(LoomSettings::enabled(Id::ProfileWorker));
@@ -38,15 +38,14 @@ TEST_F(LoomSettingsTest, UnconfiguredDefaults) {
 TEST_F(LoomSettingsTest, PlatformDefaults) {
   LoomSettings::configurePlatform(kLoomPlatformIOS);
   EXPECT_TRUE(LoomSettings::enabled(Id::EarlyCreate));
-  EXPECT_TRUE(LoomSettings::enabled(Id::ParallelText));
+  EXPECT_TRUE(LoomSettings::enabled(Id::DeferHiddenViews));
   LoomSettings::configurePlatform(kLoomPlatformAndroid);
   EXPECT_TRUE(LoomSettings::enabled(Id::EarlyCreate));
-  EXPECT_FALSE(LoomSettings::enabled(Id::ParallelText));
+  EXPECT_TRUE(LoomSettings::enabled(Id::DeferHiddenViews));
   LoomSettings::configurePlatform(kLoomPlatformDesktop);
   EXPECT_TRUE(LoomSettings::enabled(Id::EarlyCreate));
-  EXPECT_TRUE(LoomSettings::enabled(Id::ParallelText));
-  EXPECT_EQ(LoomSettings::write(Id::ParallelText, 0), Result::Ok);
-  EXPECT_FALSE(LoomSettings::enabled(Id::ParallelText));
+  EXPECT_EQ(LoomSettings::write(Id::EarlyCreate, 0), Result::Ok);
+  EXPECT_FALSE(LoomSettings::enabled(Id::EarlyCreate));
   // iOS text-drawing switches are not the desktop's.
   EXPECT_EQ(LoomSettings::write(Id::AsyncText, 0), Result::NotApplicable);
 }
@@ -58,8 +57,25 @@ TEST_F(LoomSettingsTest, WriteThenRead) {
   EXPECT_EQ(LoomSettings::get(Id::JankBudgetMs), 30);
   EXPECT_EQ(LoomSettings::write(Id::JankBudgetMs, -5), Result::Ok);
   EXPECT_EQ(LoomSettings::get(Id::JankBudgetMs), 1); // clamped to the minimum
-  EXPECT_EQ(LoomSettings::write(Id::ParallelText, 7), Result::Ok);
-  EXPECT_EQ(LoomSettings::get(Id::ParallelText), 1); // booleans normalise
+  EXPECT_EQ(LoomSettings::write(Id::EarlyCreate, 7), Result::Ok);
+  EXPECT_EQ(LoomSettings::get(Id::EarlyCreate), 1); // booleans normalise
+}
+
+// A compile-time option that the build leaves out keeps its name (apps and JavaScript may
+// still write it) but reads 0 everywhere and refuses writes; built in, it is on by default.
+TEST_F(LoomSettingsTest, CompileTimeOptions) {
+  for (const auto id : {Id::ParallelText, Id::InlineCommits, Id::AsyncMeasure}) {
+    LoomSettings::configurePlatform(kLoomPlatformIOS);
+    if (LoomSettings::compiledIn(id)) {
+      EXPECT_EQ(LoomSettings::write(id, 0), Result::Ok) << LoomSettings::info(id).name;
+      continue;
+    }
+    EXPECT_FALSE(LoomSettings::enabled(id)) << LoomSettings::info(id).name;
+    EXPECT_EQ(LoomSettings::write(id, 1), Result::ReadOnly) << LoomSettings::info(id).name;
+    LoomSettings::set(id, 1); // native config and system properties as well
+    EXPECT_EQ(LoomSettings::get(id), 0) << LoomSettings::info(id).name;
+    EXPECT_EQ(LoomSettings::find(LoomSettings::info(id).name), id);
+  }
 }
 
 TEST_F(LoomSettingsTest, ReadOnlyRejectsWrites) {

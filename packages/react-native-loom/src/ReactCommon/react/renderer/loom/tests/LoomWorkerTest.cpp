@@ -13,6 +13,20 @@
 
 namespace facebook::react {
 
+// Sets a Loom setting for one test, then restores it.
+namespace {
+struct ScopedSetting {
+  ScopedSetting(LoomSettingId id, int value) : id_(id), previous_(LoomSettings::get(id)) {
+    LoomSettings::set(id, value);
+  }
+  ~ScopedSetting() {
+    LoomSettings::set(id_, previous_);
+  }
+  LoomSettingId id_;
+  int previous_;
+};
+} // namespace
+
 TEST(LoomWorkerTest, TransfersPacketAndResultInFIFOOrder) {
   LoomWorker worker([] {});
   const auto ui = std::this_thread::get_id();
@@ -132,6 +146,8 @@ TEST(LoomWorkerTest, ReentrantUIReadsAndSubmissionsCannotDeadlock) {
 }
 
 TEST(LoomWorkerTest, MountFailureInvalidatesBeforeNextJobRuns) {
+  // Without computeAhead the worker waits for each apply, so the next job never even computes.
+  ScopedSetting setting(LoomSettingId::ComputeAhead, 0);
   LoomWorker worker([] {});
   std::atomic<bool> active{true};
   bool computedNext = false;
@@ -154,6 +170,34 @@ TEST(LoomWorkerTest, MountFailureInvalidatesBeforeNextJobRuns) {
   EXPECT_NO_THROW(worker.synchronize());
   EXPECT_FALSE(active.load());
   EXPECT_FALSE(computedNext);
+}
+
+// With computeAhead (the default) the next job may compute before the failing apply, but a job
+// of a surface that failed is never applied: no `applied` callback, no effects.
+TEST(LoomWorkerTest, MountFailureKeepsAJobComputedAheadFromBeingApplied) {
+  ScopedSetting setting(LoomSettingId::ComputeAhead, 1);
+  LoomWorker worker([] {});
+  std::atomic<bool> active{true};
+  std::atomic<bool> appliedNext{false};
+  std::atomic<bool> effectOfNext{false};
+  auto failing = worker.defer(
+      std::function<void()>([] { throw std::runtime_error("partial mount"); }));
+  auto job = std::make_unique<LoomWorker::Job>();
+  job->active = [&] { return active.load(); };
+  job->failed = [&](std::exception_ptr) { active = false; };
+  job->compute = [failing] { failing(); };
+  worker.submit(std::move(job));
+  auto next = std::make_unique<LoomWorker::Job>();
+  next->active = [&] { return active.load(); };
+  next->applied = [&] { appliedNext = true; };
+  next->compute = [&] {
+    worker.defer(std::function<void()>([&] { effectOfNext = true; }))();
+  };
+  worker.submit(std::move(next));
+  EXPECT_NO_THROW(worker.synchronize());
+  EXPECT_FALSE(active.load());
+  EXPECT_FALSE(appliedNext.load());
+  EXPECT_FALSE(effectOfNext.load());
 }
 
 TEST(LoomWorkerTest, IdleSynchronousJobRunsOnTheCallingThread) {
@@ -440,6 +484,90 @@ TEST(LoomWorkerTest, SyncedReadOffTheUIThreadSeesSubmittedWork) {
     worker.synchronize();
   }
   EXPECT_EQ(reader.get(), 1);
+}
+
+
+// Commit and forget (`computeAhead`): the worker does not wait for the UI thread to apply a result
+// before it computes the next job, and the UI thread applies everything that is ready in one pass.
+
+TEST(LoomWorkerTest, CommitAndForgetComputesAheadAndAppliesInOrderInOnePass) {
+  ScopedSetting setting(LoomSettingId::ComputeAhead, 1);
+  LoomWorker worker([] {});
+  const auto ui = std::this_thread::get_id();
+  std::vector<int> mounted;
+  std::atomic<int> computed{0};
+  auto effect = worker.defer(std::function<void(int)>([&](int index) {
+    EXPECT_EQ(std::this_thread::get_id(), ui);
+    mounted.push_back(index);
+  }));
+  for (int index = 0; index != 3; ++index) {
+    auto job = std::make_unique<LoomWorker::Job>();
+    job->compute = [&computed, effect, index] {
+      effect(index);
+      ++computed;
+    };
+    worker.submit(std::move(job));
+  }
+  // Nothing has been applied (the UI thread, this one, has not pumped), yet all three jobs
+  // computed: the worker did not wait for an acknowledgement between them.
+  for (int attempt = 0; attempt != 400 && computed.load() != 3; ++attempt)
+    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+  EXPECT_EQ(computed.load(), 3);
+  EXPECT_TRUE(mounted.empty());
+  worker.synchronize();
+  ASSERT_EQ(mounted.size(), 3u);
+  for (int index = 0; index != 3; ++index)
+    EXPECT_EQ(mounted[index], index);
+}
+
+TEST(LoomWorkerTest, CommitAndForgetRunsAnInlineJobOnTheCallingThreadWhileResultsAreUnapplied) {
+  ScopedSetting setting(LoomSettingId::ComputeAhead, 1);
+  LoomWorker worker([] {});
+  const auto caller = std::this_thread::get_id();
+  std::vector<int> mounted;
+  std::atomic<int> computedOnWorker{0};
+  std::thread::id inlineThread;
+  auto effect = worker.defer(std::function<void(int)>([&](int index) { mounted.push_back(index); }));
+
+  // The first job computes on the worker; nothing applies it (this thread does not pump).
+  auto first = std::make_unique<LoomWorker::Job>();
+  first->compute = [&computedOnWorker, effect] {
+    effect(1);
+    ++computedOnWorker;
+  };
+  worker.submit(std::move(first));
+  for (int attempt = 0; attempt != 400 && computedOnWorker.load() != 1; ++attempt)
+    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+  ASSERT_EQ(computedOnWorker.load(), 1);
+  EXPECT_TRUE(mounted.empty());
+
+  // The second is computed right here although the first result is still waiting for the UI.
+  auto second = std::make_unique<LoomWorker::Job>();
+  second->inlineEligible = true;
+  second->compute = [&inlineThread, effect] {
+    inlineThread = std::this_thread::get_id();
+    effect(2);
+  };
+  EXPECT_TRUE(worker.tryRunInline(second));
+  EXPECT_EQ(inlineThread, caller);
+  worker.synchronize();
+  ASSERT_EQ(mounted.size(), 2u);
+  EXPECT_EQ(mounted[0], 1);
+  EXPECT_EQ(mounted[1], 2);
+}
+
+TEST(LoomWorkerTest, CommitAndForgetAcknowledgesEveryJobForOffUIWaiters) {
+  ScopedSetting setting(LoomSettingId::ComputeAhead, 1);
+  LoomWorker worker([] {});
+  for (int index = 0; index != 5; ++index) {
+    auto job = std::make_unique<LoomWorker::Job>();
+    job->compute = [] {};
+    worker.submit(std::move(job));
+  }
+  worker.synchronize();
+  // Every job is acknowledged, so a waiting JS thread returns at once.
+  auto waited = std::async(std::launch::async, [&worker] { worker.awaitApplied(); });
+  EXPECT_EQ(waited.wait_for(std::chrono::seconds(2)), std::future_status::ready);
 }
 
 } // namespace facebook::react

@@ -23,6 +23,8 @@ loom_worker = ENV['RCT_LOOM_RENDERER_IOS'] == '1'
 if loom_worker
   direct_renderer_flags += ' LOOM_WORKER=1'
 end
+# Loom's worker profiler is compiled in only for release-profiling builds (same define in React-Fabric).
+direct_renderer_flags += ' LOOM_PROFILE_WORKER=1' if loom_worker && ENV['RCT_LOOM_PROFILING_IOS'] == '1'
 
 header_search_paths = [
   "\"$(PODS_TARGET_SRCROOT)/ReactCommon\"",

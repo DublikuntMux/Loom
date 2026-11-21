@@ -8,6 +8,80 @@
 #if LOOM_RENDERER
 namespace facebook::react {
 
+bool LoomRenderer::hiddenForCreate(const Node& node) const {
+  for (const Node* current = &node; current != nullptr;
+       current = current->parent == 0 ? nullptr : find(current->parent)) {
+    if (current->displayNone) {
+      return true;
+    }
+    if (current->hostOwned) {
+      break;
+    }
+  }
+  return false;
+}
+
+Tag LoomRenderer::nearestHider(const Node& node) const {
+  for (const Node* current = &node; current != nullptr;
+       current = current->parent == 0 ? nullptr : find(current->parent)) {
+    if (current->displayNone) {
+      return current->tag;
+    }
+    if (current->hostOwned) {
+      break;
+    }
+  }
+  return 0;
+}
+
+void LoomRenderer::revealDeferred(Node& node) {
+  if (!LoomSettings::enabled(LoomSettingId::DeferHiddenViews)) {
+    return;
+  }
+  // Every never-created node under it (or the node itself) is prepared again: an unchanged
+  // subtree is otherwise skipped by `prepare`, and only prepared nodes are created. Their host
+  // parents re-derive their mounted lists to insert them. Deferred nodes can be anywhere below:
+  // under flattened wrappers and under views that were created before the node was hidden.
+  const auto entry = deferredByHider_.find(node.tag);
+  if (entry == deferredByHider_.end()) {
+    return;
+  }
+  auto revealed = std::move(entry->second);
+  deferredByHider_.erase(entry);
+  bool any = false;
+  for (const Tag tag : revealed) {
+    auto* deferred = find(tag);
+    // Gone, created, or registered under another node since (an older entry).
+    if (deferred == nullptr || !deferred->hostDeferred ||
+        deferred->deferredUnder != node.tag) {
+      continue;
+    }
+    deferred->deferredUnder = 0;
+    // Still hidden by another node above this one (or below it, hidden since): it waits
+    // for that one instead. One hidden in this same commit but not updated yet is prepared
+    // here and registered again by the commit, which sees it hidden.
+    if (const Tag hider = nearestHider(*deferred); hider != 0) {
+      deferredByHider_[hider].push_back(tag);
+      deferred->deferredUnder = hider;
+      continue;
+    }
+    any = true;
+    markNeedsPrepare(*deferred);
+    deferred->childrenDirty = true;
+    if (auto* parent = find(deferred->parent); parent != nullptr) {
+      parent->childrenDirty = true;
+    }
+  }
+  if (any) {
+    markNeedsPrepare(node);
+    node.childrenDirty = true;
+    if (auto* parent = find(node.parent); parent != nullptr) {
+      parent->childrenDirty = true;
+      markNeedsPrepare(*parent);
+    }
+  }
+}
+
 void LoomRenderer::emitCreate(Node& node) {
   if (node.hostOwned) {
     // The surface root view belongs to the host; this renderer only ever adds
@@ -27,9 +101,6 @@ void LoomRenderer::emitCreate(Node& node) {
       node.componentName,
       node.layoutOnlyNode ? LoomSharedProps() : node.props,
       currentCompatProps(node)});
-  pendingOperations_.requiresTagReplacement =
-      pendingOperations_.requiresTagReplacement ||
-      node.replacesHostTagThisCommit;
   node.hostCreated = true;
   node.hostLayoutable = !node.virtualNode && !node.layoutOnlyNode;
   node.createdThisCommit = true;
@@ -105,9 +176,10 @@ void LoomRenderer::emitInsertions(
     if (stationaryChildren.count(childPairKey(node.tag, next[index])) != 0) {
       continue;
     }
-    if (carryLayout) {
-      if (const auto* child = find(next[index]);
-          child != nullptr && child->createdThisCommit) {
+    // Only inserted children: a stationary one was already in this list.
+    if (auto* child = find(next[index]); child != nullptr) {
+      child->mountedInTag = node.tag;
+      if (carryLayout && child->createdThisCommit) {
         initialInsertIndexes_[next[index]] =
             pendingOperations_.operations.size();
       }
@@ -126,14 +198,13 @@ void LoomRenderer::emitLayout(
     Node& node,
     const LayoutParent& parent,
     const std::array<float, 4>& overflowInsets) {
-  if (node.hostOwned || node.yogaNode == nullptr) {
+  if (node.hostOwned || node.yogaNode == nullptr || node.hostDeferred) {
     return;
   }
-  const auto left = YGNodeLayoutGetLeft(node.yogaNode);
-  const auto top = YGNodeLayoutGetTop(node.yogaNode);
-  const auto width = YGNodeLayoutGetWidth(node.yogaNode);
-  const auto height = YGNodeLayoutGetHeight(node.yogaNode);
-  const auto displayType = node.displayNone ? kDisplayNone : kDisplayFlex;
+  auto left = YGNodeLayoutGetLeft(node.yogaNode);
+  auto top = YGNodeLayoutGetTop(node.yogaNode);
+  auto width = YGNodeLayoutGetWidth(node.yogaNode);
+  auto height = YGNodeLayoutGetHeight(node.yogaNode);
   const auto direction =
       YGNodeLayoutGetDirection(node.yogaNode) == YGDirectionRTL
       ? kLayoutDirectionRTL
@@ -141,6 +212,7 @@ void LoomRenderer::emitLayout(
 
   float flattenedOffsetX = parent.offsetX;
   float flattenedOffsetY = parent.offsetY;
+  bool hiddenByAncestor = false;
   auto ancestorTag = parentOfAny(node.tag);
   while (ancestorTag != 0 && ancestorTag != parent.tag) {
     const auto* ancestor = find(ancestorTag);
@@ -155,17 +227,36 @@ void LoomRenderer::emitLayout(
       flattenedOffsetX += YGNodeLayoutGetLeft(ancestor->yogaNode);
       flattenedOffsetY += YGNodeLayoutGetTop(ancestor->yogaNode);
     }
+    // A `display: none` ancestor with no view of its own (flattened or hoisting) cannot hide its
+    // subtree, so the views under it hide themselves. Yoga zeroes the layout of a hidden subtree,
+    // but only re-reports the nodes it visits, so a deeper view keeps its old frame inside a
+    // zero-sized parent that does not clip: without this it is drawn at the parent's new origin.
+    hiddenByAncestor = hiddenByAncestor || ancestor->displayNone;
     ancestorTag = parentOfAny(ancestorTag);
   }
-  const auto nativeLeft = flattenedOffsetX + left;
-  const auto nativeTop = flattenedOffsetY + top;
+  const auto displayType =
+      (node.displayNone || hiddenByAncestor) ? kDisplayNone : kDisplayFlex;
+  // Under a hidden flattened wrapper the view is only hidden: it keeps the frame it had, as
+  // everything below a `display: none` node does in Fabric, instead of the zeroed one Yoga now
+  // holds.
+  const bool keepLastFrame = hiddenByAncestor && node.hasMountedLayout;
+  if (keepLastFrame) {
+    left = node.mountedLeft;
+    top = node.mountedTop;
+    width = node.mountedWidth;
+    height = node.mountedHeight;
+  }
+  const auto nativeLeft = keepLastFrame ? node.mountedNativeLeft : flattenedOffsetX + left;
+  const auto nativeTop = keepLastFrame ? node.mountedNativeTop : flattenedOffsetY + top;
 
   const auto edge = [&](YGEdge yogaEdge) {
     return YGNodeLayoutGetBorder(node.yogaNode, yogaEdge) +
         YGNodeLayoutGetPadding(node.yogaNode, yogaEdge);
   };
-  const std::array<float, 4> contentInsets = {
-      edge(YGEdgeLeft), edge(YGEdgeTop), edge(YGEdgeRight), edge(YGEdgeBottom)};
+  const std::array<float, 4> contentInsets = keepLastFrame && node.hasMountedInsets
+      ? node.mountedContentInsets
+      : std::array<float, 4>{
+            edge(YGEdgeLeft), edge(YGEdgeTop), edge(YGEdgeRight), edge(YGEdgeBottom)};
 
   /*
    * The recursive calculation intentionally uses the current Yoga result,
@@ -186,7 +277,7 @@ void LoomRenderer::emitLayout(
       std::abs(nativeTop - node.mountedNativeTop) > epsilon;
   const bool insetsChanged = !node.hasMountedInsets ||
       contentInsets != node.mountedContentInsets ||
-      overflowInsets != node.mountedOverflowInsets;
+      (!keepLastFrame && overflowInsets != node.mountedOverflowInsets);
   if (node.layoutOnlyNode) {
     if (frameChanged) {
       const auto* wantsLayout = findProp(node.props, "onLayout");
@@ -283,8 +374,9 @@ void LoomRenderer::emitLayout(
   // A node only reports a layout when it has one, which is what the `onLayout`
   // prop records on the JS side.
   const auto* wantsLayout = findProp(node.props, "onLayout");
-  if (frameChanged && wantsLayout != nullptr && wantsLayout->isBool() &&
-      wantsLayout->asBool()) {
+  // A view that is only being hidden has no new layout to report.
+  if (frameChanged && !hiddenByAncestor && wantsLayout != nullptr &&
+      wantsLayout->isBool() && wantsLayout->asBool()) {
     layoutEvents_.push_back(node.tag);
   }
 }
@@ -326,6 +418,45 @@ void LoomRenderer::emitLayoutEvents() {
 
 void LoomRenderer::emitDelete(Tag tag) {
   pendingOperations_.append(DirectDeleteOperation{tag});
+}
+
+void LoomRenderer::retireEdge(Tag parentTag, Tag childTag, size_t index) {
+  pendingOperations_.append(
+      DirectRemoveOperation{parentTag, childTag, index},
+      LoomMountBatch::CreateAndProps);
+  retiredEdgeKeys_.insert(
+      (static_cast<uint64_t>(parentTag) << 32) | static_cast<uint64_t>(childTag));
+}
+
+void LoomRenderer::retireHostView(Node& node, bool markHost) {
+  auto& children = node.mountedChildren;
+  for (size_t index = children.size(); index-- > 0;) {
+    retireEdge(node.tag, children[index], index);
+  }
+  children.clear();
+  // Its host parent: the list it was last mounted in, else where it was last laid out or
+  // prepared.
+  for (const Tag hostTag :
+       {node.mountedInTag, node.mountedParentTag, node.lastParentViewTag}) {
+    auto* host = hostTag == 0 ? nullptr : find(hostTag);
+    if (host == nullptr) {
+      continue;
+    }
+    auto& siblings = host->mountedChildren;
+    const auto it = std::find(siblings.begin(), siblings.end(), node.tag);
+    if (it == siblings.end()) {
+      continue;
+    }
+    retireEdge(host->tag, node.tag, static_cast<size_t>(it - siblings.begin()));
+    siblings.erase(it);
+    host->childrenDirty = true;
+    if (markHost) {
+      markNeedsPrepare(*host);
+    }
+    break;
+  }
+  pendingOperations_.append(
+      DirectDeleteOperation{node.tag}, LoomMountBatch::CreateAndProps);
 }
 
 } // namespace facebook::react

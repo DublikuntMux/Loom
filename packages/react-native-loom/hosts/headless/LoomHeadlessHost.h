@@ -45,6 +45,14 @@ struct LoomHeadlessCommand {
   folly::dynamic args;
 };
 
+/** A component's own state object handed to the host view (`updateComponentState`). */
+struct LoomHeadlessComponentState {
+  SurfaceId surfaceId{0};
+  Tag tag{0};
+  /** How many batches the host had received when this arrived. */
+  size_t afterBatches{0};
+};
+
 struct LoomHeadlessViewProps {
   Tag tag{0};
   folly::dynamic props;
@@ -129,6 +137,7 @@ class LoomHeadlessHost final : public LoomHost {
       RawEvent::Category,
       bool unique) override;
   void updateTextState(const LoomTextStateUpdate&) override;
+  void updateComponentState(SurfaceId, Tag, const std::shared_ptr<const State>&) override;
   void dispatchCommand(
       SurfaceId,
       Tag,
@@ -146,6 +155,7 @@ class LoomHeadlessHost final : public LoomHost {
   std::vector<LoomHeadlessCommand> takeCommands();
   std::vector<LoomHeadlessViewProps> takeViewProps();
   std::vector<LoomTextStateUpdate> takeTextStates();
+  std::vector<LoomHeadlessComponentState> takeComponentStates();
 
   /** The scroll position `getScrollOffset` reports for a view. */
   void setScrollOffset(Tag, float x, float y);
@@ -169,6 +179,8 @@ class LoomHeadlessHost final : public LoomHost {
   std::vector<LoomHeadlessCommand> commands_;
   std::vector<LoomHeadlessViewProps> viewProps_;
   std::vector<LoomTextStateUpdate> textStates_;
+  std::vector<LoomHeadlessComponentState> componentStates_;
+  size_t batchCount_{0};
   std::unordered_map<Tag, std::pair<float, float>> scrollOffsets_;
 
   std::atomic<size_t> uiPosts_{0};

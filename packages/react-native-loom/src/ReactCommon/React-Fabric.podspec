@@ -34,6 +34,8 @@ Pod::Spec.new do |s|
   fabric_definitions = ["$(inherited)"]
   fabric_definitions << "LOOM_RENDERER=1" if direct_renderer_enabled
   fabric_definitions << "LOOM_WORKER=1" if direct_renderer_worker_enabled
+  # Loom's worker profiler is compiled in only for release-profiling builds (same define in React-RCTFabric).
+  fabric_definitions << "LOOM_PROFILE_WORKER=1" if direct_renderer_enabled && ENV["RCT_LOOM_PROFILING_IOS"] == "1"
   s.pod_target_xcconfig = { "USE_HEADERMAP" => "YES",
                             "CLANG_CXX_LANGUAGE_STANDARD" => rct_cxx_language_standard(),
                             "DEFINES_MODULE" => "YES",

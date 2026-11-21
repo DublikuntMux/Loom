@@ -230,6 +230,8 @@ bool isConservativePaintOnlyPatch(const folly::dynamic& patch) {
     if (key != "backgroundColor" && key != "opacity") {
       return false;
     }
+    // Whether the patch may flatten the view (a null or `opacity: 1`) depends on
+    // the node: see `LoomRenderer::paintPatchMayFlatten`.
   }
   return true;
 }
@@ -248,6 +250,25 @@ bool isStylePropName(const std::string& key) {
     return set;
   }();
   return names.count(key) != 0;
+}
+
+/**
+ * Paint props that ViewShadowNode::initialize never counts towards FormsView:
+ * on their own they draw nothing (a border color or radius without a border
+ * width or a background, a shadow without a shadow color), so Fabric flattens
+ * the view. Every other key that is not layout keeps the view, conservatively.
+ */
+bool isPaintKeyWithoutView(const std::string& key) {
+  if (key == "borderStyle" || key == "borderCurve" || key == "shadowOffset" ||
+      key == "shadowOpacity" || key == "shadowRadius") {
+    return true;
+  }
+  const auto endsWith = [&](const char* suffix) {
+    const size_t length = std::char_traits<char>::length(suffix);
+    return key.size() > length &&
+        key.compare(key.size() - length, length, suffix) == 0;
+  };
+  return key.rfind("border", 0) == 0 && (endsWith("Color") || endsWith("Radius"));
 }
 
 /** The props as ViewShadowNode sees them, parsed from the merged map. */
@@ -282,6 +303,11 @@ bool isLayoutOnlyView(bool isBox, const folly::dynamic& props) {
     if (!item.first.isString()) {
       return false;
     }
+    // A removed prop stays in the merged map as null (the host needs it to
+    // reset the value); null is the prop's default and keeps no view.
+    if (item.second.isNull()) {
+      continue;
+    }
     const auto& key = item.first.getString();
     if (key == "onLayout" || key == "collapsable" ||
         key == "collapsableChildren" || key == "direction" ||
@@ -292,6 +318,9 @@ bool isLayoutOnlyView(bool isBox, const folly::dynamic& props) {
       continue;
     }
     if (isStylePropName(key) && key.rfind("border", 0) != 0) {
+      continue;
+    }
+    if (isPaintKeyWithoutView(key)) {
       continue;
     }
     // Unknown props are native-visible by default. This intentionally keeps
@@ -544,6 +573,12 @@ void LoomRenderer::refreshStyle(Node& node) {
   if (node.displayNone != nextDisplayNone) {
     node.displayNone = nextDisplayNone;
     node.styleDirty = true;
+    // A flattened node's children carry its visibility in their own layout (see `emitLayout`),
+    // so they are re-reported even where their frames did not change.
+    node.hoistFlipped = true;
+    if (!nextDisplayNone) {
+      revealDeferred(node);
+    }
   }
 }
 
@@ -1070,9 +1105,13 @@ void LoomRenderer::refreshRoleFlags(Node& node) {
   // The expensive one: see the field comment. Computed once per props version
   // rather than once per commit per node.
   const bool useShape = shapeValid(node);
-  node.roleIsLayoutOnlyView =
-      useShape ? node.shape->layoutOnly
-               : isLayoutOnlyView(roles.has(LoomComponentTable::Box), node.props);
+  // The shape is shared by every props map with the same layout keys, so its
+  // `layoutOnly` holds only for a map that has no other keys: a background, a
+  // nativeID, or one of them reset to null, does not change the shape but does
+  // change whether the node keeps a view.
+  node.roleIsLayoutOnlyView = useShape && !node.shape->hasOtherKeys
+      ? node.shape->layoutOnly
+      : isLayoutOnlyView(roles.has(LoomComponentTable::Box), node.props);
   // `display: contents` boxes no view of its own, whatever the component:
   // Fabric force-flattens it (ShadowNodeTraits::ForceFlattenView), and a host
   // view for it would be a 0x0 parent that Android routes no touches through.
@@ -1107,6 +1146,31 @@ void LoomRenderer::refreshRoleFlags(Node& node) {
     node.roleClipsOverflow = false;
   }
   node.roleFlagsValid = true;
+}
+
+bool LoomRenderer::paintPatchMayFlatten(
+    const Node& node,
+    const folly::dynamic& patch) const {
+  const auto flattened = hoistProps(patch);
+  bool resets = false;
+  for (const auto& item : flattened.items()) {
+    if (item.second.isNull() ||
+        (item.first == "opacity" && item.second.isNumber() &&
+         item.second.asDouble() == 1.0)) {
+      resets = true;
+      break;
+    }
+  }
+  // Only a reset can take away what keeps the view; then the merged props
+  // decide, so a view kept by anything else stays on the paint-only lane.
+  if (!resets || !node.props->isObject()) {
+    return false;
+  }
+  folly::dynamic merged = *node.props;
+  for (const auto& item : flattened.items()) {
+    merged[item.first] = item.second;
+  }
+  return isLayoutOnlyView(node.componentRoles.has(LoomComponentTable::Box), merged);
 }
 
 void LoomRenderer::refreshStackingRoles(Node& node) {

@@ -182,3 +182,4 @@ foreach(mode main background)
   add_test(NAME loom-core-headless-tests-${mode} COMMAND loom-core-headless-tests)
   set_tests_properties(loom-core-headless-tests-${mode} PROPERTIES ENVIRONMENT LOOM_TEST_JS_THREAD=${mode})
 endforeach()
+

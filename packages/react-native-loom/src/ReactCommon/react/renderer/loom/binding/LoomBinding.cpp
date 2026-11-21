@@ -76,6 +76,7 @@ LoomBinding::LoomBinding(
           if (!LoomWorker::javaScriptOnUIThread())
             binding->refreshCanMeasureTextOnWorker();
           binding->worker_->applyReady();
+          binding->presentIfAsked();
         }
       }
     });
@@ -1005,6 +1006,31 @@ bool LoomBinding::canMeasureTextOnWorker() {
   if (worker_->onUIThread())
     refreshCanMeasureTextOnWorker();
   return canMeasureTextOnWorker_.load() == 1;
+}
+
+void LoomBinding::presentIfAsked() {
+  if (!LoomSettings::enabled(LoomSettingId::PresentFirst)) {
+    return;
+  }
+  const auto& present = LoomPlatformTraits::current().presentNow;
+  if (!present) {
+    return;
+  }
+  const auto now = std::chrono::steady_clock::now();
+  const double sinceLast =
+      std::chrono::duration<double, std::milli>(now - lastPresent_).count();
+  if (sinceLast < 16.0) {
+    loomLog(LoomLogLevel::Profile, "LoomPresent", "throttled sinceLast=%.1fms mounted=%zu", sinceLast, mounted_.size());
+    return;
+  }
+  lastPresent_ = now;
+  present();
+  loomLog(
+      LoomLogLevel::Profile,
+      "LoomPresent",
+      "flushed took=%.2fms mounted=%zu",
+      std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - now).count(),
+      mounted_.size());
 }
 
 void LoomBinding::refreshCanMeasureTextOnWorker() {

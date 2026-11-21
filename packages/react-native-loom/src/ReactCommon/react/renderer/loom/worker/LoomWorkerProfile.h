@@ -10,8 +10,18 @@
 #include <react/renderer/runtimescheduler/LoomSettings.h>
 #include <react/renderer/loom/host/LoomPlatformTraits.h>
 
+// Compiled out unless the build profiles Loom: Android `loom.profile` (LOOM_PROFILE), iOS
+// `loom.releaseProfiling` (the Loom pods define LOOM_PROFILE_WORKER). Then `Loom.profileWorker`
+// (see LoomSettings.h) switches it at runtime.
+#ifndef LOOM_PROFILE_WORKER
+#if defined(LOOM_PROFILE) && LOOM_PROFILE
+#define LOOM_PROFILE_WORKER 1
+#else
+#define LOOM_PROFILE_WORKER 0
+#endif
+#endif
+
 namespace facebook::react {
-// Runtime opt-in for profiling (`Loom.profileWorker`, see LoomSettings.h), without changing Release build flags.
 struct LoomWorkerProfile {
   using Clock = std::chrono::steady_clock;
   struct Metrics {
@@ -19,7 +29,11 @@ struct LoomWorkerProfile {
     unsigned textCalls{0};
   };
   static bool enabled() {
+#if LOOM_PROFILE_WORKER
     return LoomSettings::enabled(LoomSettingId::ProfileWorker);
+#else
+    return false;
+#endif
   }
   static double ms(Clock::time_point start, Clock::time_point end) {
     return std::chrono::duration<double, std::milli>(end - start).count();

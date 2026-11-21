@@ -67,6 +67,7 @@ void LoomRenderer::prepare(
   const bool wasLayoutOnly = node.layoutOnlyNode;
   node.prepareSelf = false;
   node.prepareDescendant = false;
+  node.firstMountThisCommit = !hadPrepared;
   node.preparedOnce = true;
   node.lastInsideText = insideText;
   node.lastParentViewTag = parentView.tag;
@@ -105,7 +106,7 @@ void LoomRenderer::prepare(
   }
   const bool nextHostLayoutable = !node.virtualNode && !node.layoutOnlyNode;
   if (node.hostCreated && node.hostLayoutable != nextHostLayoutable) {
-    emitDelete(node.tag);
+    retireHostView(node, /*markHost*/ false);
     node.hostCreated = false;
     node.replacesHostTagThisCommit = true;
     node.hasMountedLayout = false;
@@ -229,6 +230,7 @@ void LoomRenderer::failSurface(const std::string& reason) noexcept {
   layoutEvents_.clear();
   removedMountedEdges_.clear();
   removedMountedEdgeKeys_.clear();
+  retiredEdgeKeys_.clear();
   removedNodeTags_.clear();
   removedNodeTagSet_.clear();
   try {
@@ -416,9 +418,12 @@ void LoomRenderer::emitEarlyCreates() {
       !LoomSettings::enabled(LoomSettingId::EarlyCreate)) {
     return;
   }
-  const auto earlyCreatable = [](const Node& node) {
+  const bool deferHidden = LoomSettings::enabled(LoomSettingId::DeferHiddenViews);
+  const auto earlyCreatable = [this, deferHidden](const Node& node) {
     return !node.hostCreated && !node.hostOwned &&
-        !node.replacesHostTagThisCommit;
+        !node.replacesHostTagThisCommit &&
+        !(deferHidden && (node.firstMountThisCommit || node.hostDeferred) &&
+          hiddenForCreate(node));
   };
   size_t count = 0;
   for (const auto* node : commitNodes_) {
@@ -657,8 +662,35 @@ void LoomRenderer::finishCommitAfterLayout() {
     }
     hasCommittedLayout_ = true;
 
+    const bool deferHidden = LoomSettings::enabled(LoomSettingId::DeferHiddenViews);
     for (auto* node : commitNodes_) {
       if (!node->hostCreated) {
+        // `deferHiddenViews`: a view hidden on its first mount is not created yet. One already
+        // created stays when it is hidden later (it never comes back here).
+        if (deferHidden && !node->hostOwned &&
+            (node->firstMountThisCommit || node->hostDeferred) &&
+            hiddenForCreate(*node)) {
+          node->hostDeferred = true;
+          // Registered under whatever hides it now: the node that hid it may have been shown in
+          // this same commit while another one above or below it was hidden.
+          if (const Tag hider = nearestHider(*node); node->deferredUnder != hider) {
+            deferredByHider_[hider].push_back(node->tag);
+            node->deferredUnder = hider;
+          }
+          continue;
+        }
+        if (node->hostDeferred) {
+          node->hostDeferred = false;
+          node->deferredUnder = 0;
+          node->childrenDirty = true;
+          // Its host parent inserts it now.
+          if (auto* parentNode = find(node->parent); parentNode != nullptr) {
+            parentNode->childrenDirty = true;
+          }
+          if (node->needsState) {
+            stateUpdates_.push_back(node->tag);
+          }
+        }
         emitCreate(*node);
       } else {
         emitUpdateProps(*node);
@@ -686,7 +718,7 @@ void LoomRenderer::finishCommitAfterLayout() {
                                    const Node& parent) -> void {
       for (const Tag childTag : parent.children) {
         const auto* child = find(childTag);
-        if (child == nullptr || child->virtualNode) {
+        if (child == nullptr || child->virtualNode || child->hostDeferred) {
           continue;
         }
         if (child->layoutOnlyNode) {
@@ -832,6 +864,13 @@ void LoomRenderer::finishCommitAfterLayout() {
           !reachesRoot(edge.childTag)) {
         continue;
       }
+      // Already removed at the start of the batch with a replaced view.
+      if (!retiredEdgeKeys_.empty() &&
+          retiredEdgeKeys_.count(
+              (static_cast<uint64_t>(edge.parentTag) << 32) |
+              static_cast<uint64_t>(edge.childTag)) != 0) {
+        continue;
+      }
       pendingOperations_.append(
           DirectRemoveOperation{edge.parentTag, edge.childTag, edge.index});
     }
@@ -945,7 +984,7 @@ void LoomRenderer::finishCommitAfterLayout() {
     for (size_t index = 0; index < layoutNodes_.size(); ++index) {
       auto* node = layoutNodes_[index];
       if (node->componentName != scrollViewName_ ||
-          node->yogaNode == nullptr) {
+          node->yogaNode == nullptr || node->hostDeferred) {
         continue;
       }
       Rect contentBounds{};
@@ -994,6 +1033,7 @@ void LoomRenderer::finishCommitAfterLayout() {
     // removes.
     removedMountedEdges_.clear();
     removedMountedEdgeKeys_.clear();
+    retiredEdgeKeys_.clear();
     removedNodeTags_.clear();
     removedNodeTagSet_.clear();
     releaseSlack();
@@ -1107,6 +1147,20 @@ void LoomRenderer::flush() {
     }
     auto* node = find(tag);
     if (node == nullptr || !node->needsState) {
+      continue;
+    }
+    if (node->hostDeferred) {
+      // No view yet: the state goes with its create (`needsState` stays set).
+      continue;
+    }
+    // A node without a native view (flattened to layout only, or virtual) has nothing to hold
+    // state: Fabric never mounts such a node, so no state update reaches the host for it. Sending
+    // one made the host fail the whole surface ("Unable to find ViewManager for tag"). A
+    // gesture-handler detector is the example: a ComponentDescriptor-backed node with state that
+    // flattens like a plain View, while its child is forced to form the view. `needsState` stays
+    // set, so the state goes with the create if the node later gets a view.
+    if (node->hostCreated ? !node->hostLayoutable
+                          : (node->virtualNode || node->layoutOnlyNode)) {
       continue;
     }
     hasPendingState = true;

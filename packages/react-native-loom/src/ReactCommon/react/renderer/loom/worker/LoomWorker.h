@@ -25,6 +25,10 @@
 #include <vector>
 #if __has_include(<pthread.h>)
 #include <shared_mutex>
+#if defined(__APPLE__)
+#include <pthread/qos.h>
+#endif
+#include <cstdlib>
 
 #include <pthread.h>
 #define LOOM_WORKER_HAS_PTHREAD 1
@@ -33,6 +37,7 @@
 #endif
 
 namespace facebook::react {
+
 
 /** One computation owner. It waits for each UI result to be acknowledged
  * before starting the next commit. */
@@ -175,6 +180,9 @@ class LoomWorker final {
     bool computedOnMain{false};
   };
 
+  /** A computed job waiting for the UI thread (commit-and-forget mode). */
+  struct Ready;
+
   struct Job {
     Task compute;
     std::function<bool()> active;
@@ -188,6 +196,11 @@ class LoomWorker final {
     bool inlineEligible{false};
     unsigned profileId{0};
     LoomWorkerProfile::Clock::time_point submitted{};
+  };
+
+  struct Ready {
+    std::unique_ptr<Job> job;
+    std::unique_ptr<Result> result;
   };
 
   /**
@@ -352,7 +365,7 @@ class LoomWorker final {
       return false;
     {
       std::lock_guard lock(mutex_);
-      if (stopping_ || running_ || result_ || completed_ || !jobs_.empty())
+      if (stopping_ || running_ || result_ || completed_ || !ready_.empty() || !jobs_.empty())
         return false;
       // Publish exactly the state `run()` leaves behind for a synchronous job:
       // it skips `compute` and hands the job to the UI thread. From here on this
@@ -362,10 +375,15 @@ class LoomWorker final {
         job->submitted = LoomWorkerProfile::Clock::now();
         job->profileId = ++profileSequence_;
       }
-      running_ = true;
       ++submitted_;
-      completed_ = std::move(job);
-      result_ = std::make_unique<Result>();
+      if (forget()) {
+        ++computed_;
+        ready_.push_back({std::move(job), std::make_unique<Result>()});
+      } else {
+        running_ = true;
+        completed_ = std::move(job);
+        result_ = std::make_unique<Result>();
+      }
     }
     applyReady();
     return true;
@@ -392,13 +410,16 @@ class LoomWorker final {
       return false;
     {
       std::lock_guard lock(mutex_);
-      if (stopping_ || running_ || result_ || completed_ || !jobs_.empty())
+      // Computing ahead, results waiting for the UI thread are in order in `ready_`; this job's
+      // result joins the end of that queue, so they do not make the worker busy.
+      if (stopping_ || running_ || result_ || completed_ || (!forget() && !ready_.empty()) ||
+          !jobs_.empty())
         return false;
       if (job->profileCommit && LoomWorkerProfile::enabled()) {
         job->submitted = LoomWorkerProfile::Clock::now();
         job->profileId = ++profileSequence_;
       }
-      running_ = true;
+      running_ = !forget();
       ++submitted_;
     }
     auto owned = std::move(job);
@@ -428,8 +449,13 @@ class LoomWorker final {
       std::lock_guard lock(mutex_);
       if (stopping_)
         return true;
-      completed_ = std::move(owned);
-      result_ = std::move(result);
+      if (forget()) {
+        ++computed_;
+        ready_.push_back({std::move(owned), std::move(result)});
+      } else {
+        completed_ = std::move(owned);
+        result_ = std::move(result);
+      }
     }
     wake_.notify_all();
     if (onUIThread() && !applying_)
@@ -447,6 +473,23 @@ class LoomWorker final {
     // Early effects belong to a job that is still computing or to the result
     // below; either way they come first.
     drainEarly();
+    if (forget()) {
+      // Commit and forget: the worker never waited for these, so by now several may be ready.
+      // They are all applied here, in one pass and in order, before the UI thread returns to
+      // its run loop; results that finish meanwhile are picked up by the next round.
+      for (;;) {
+        std::deque<Ready> batch;
+        {
+          std::lock_guard lock(mutex_);
+          if (ready_.empty())
+            return;
+          batch.swap(ready_);
+        }
+        for (auto& entry : batch) {
+          applyOne(std::move(entry.job), std::move(entry.result));
+        }
+      }
+    }
     std::unique_ptr<Result> result;
     std::unique_ptr<Job> job;
     {
@@ -456,7 +499,11 @@ class LoomWorker final {
       result = std::move(result_);
       job = std::move(completed_);
     }
+    applyOne(std::move(job), std::move(result));
+  }
 
+  /** UI only. Applies one computed job: its `applied` callback, then its effects, in order. */
+  void applyOne(std::unique_ptr<Job> job, std::unique_ptr<Result> result) {
     const bool wasApplying = applying_;
     const auto uiStart = job->profileId
         ? LoomWorkerProfile::Clock::now()
@@ -554,9 +601,9 @@ class LoomWorker final {
       {
         std::unique_lock lock(mutex_);
         const bool ready = wake_.wait_until(lock, deadline, [this] {
-          return stopping_ || result_ || (!running_ && jobs_.empty());
+          return stopping_ || result_ || !ready_.empty() || (!running_ && jobs_.empty());
         });
-        if (!ready || stopping_ || (!result_ && !running_ && jobs_.empty()))
+        if (!ready || stopping_ || (!result_ && ready_.empty() && !running_ && jobs_.empty()))
           return;
       }
       applyReady();
@@ -576,13 +623,43 @@ class LoomWorker final {
       {
         std::unique_lock lock(mutex_);
         wake_.wait(lock, [this] {
-          return stopping_ || result_ || (!running_ && jobs_.empty());
+          return stopping_ || result_ || !ready_.empty() || (!running_ && jobs_.empty());
         });
-        if (stopping_ || (!result_ && !running_ && jobs_.empty()))
+        if (stopping_ || (!result_ && ready_.empty() && !running_ && jobs_.empty()))
           return;
       }
       applyReady();
     }
+  }
+
+  /** Whether computing does not wait for results to be applied (`computeAhead`). */
+  bool computesAhead() const {
+    return forget();
+  }
+
+  /**
+   * Any thread except the UI thread, and only when `computesAhead()`. Blocks until every job
+   * submitted before this call has finished computing; none of them need to have been applied. A
+   * reader that only needs layout (the renderer's own state) can then read it under `readLock()`
+   * without waiting for the UI thread to mount anything. Returns false, having waited for nothing,
+   * when it cannot be used.
+   */
+  bool awaitComputed() {
+    if (!forget() || onUIThread()) {
+      return false;
+    }
+    using namespace std::chrono_literals;
+    std::unique_lock lock(mutex_);
+    const auto target = submitted_;
+    // Bounded like `awaitApplied`: a stuck worker is reported by the watchdog there, not here.
+    return wake_.wait_for(lock, 6000ms, [this, target] {
+      return stopping_ || computed_ >= target;
+    });
+  }
+
+  /** Shared access to what the worker computes into; no job computes while it is held. */
+  std::shared_lock<std::shared_mutex> readLock() {
+    return std::shared_lock<std::shared_mutex>(computeGate_);
   }
 
   /**
@@ -629,6 +706,7 @@ class LoomWorker final {
       thread_.join();
     result_.reset();
     completed_.reset();
+    ready_.clear();
   }
 
   /**
@@ -649,7 +727,9 @@ class LoomWorker final {
         std::move(operation));
     auto deferred = deferShared(shared);
     return [this, shared, deferred = std::move(deferred)](Args... args) {
-      if (!building_ || onUIThread()) {
+      // Early effects jump ahead of the results before them. In commit-and-forget mode several
+      // results can be waiting, so everything keeps to the order the jobs were computed in.
+      if (!building_ || onUIThread() || forget()) {
         deferred(std::forward<Args>(args)...);
         return;
       }
@@ -763,6 +843,13 @@ class LoomWorker final {
       pthread_attr_t attributes;
       pthread_attr_init(&attributes);
       pthread_attr_setstacksize(&attributes, traits.workerStackSize);
+#if defined(__APPLE__)
+      // The worker computes the layout that JavaScript waits for (`measure`, the first frame), so it
+      // runs at the priority of the JavaScript thread (React Native sets that one to user-interactive).
+      // Without it the system is free to keep the thread on the efficiency cores: the same layout
+      // took about 2.5 times longer on an iPhone XS Max, text measurement included.
+      pthread_attr_set_qos_class_np(&attributes, QOS_CLASS_USER_INTERACTIVE, 0);
+#endif
       const auto created = pthread_create(
           &workerThread_,
           &attributes,
@@ -784,6 +871,9 @@ class LoomWorker final {
     }
 #endif
     thread_ = std::thread([this] {
+#if defined(__APPLE__)
+      pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
+#endif
       run();
     });
   }
@@ -799,7 +889,9 @@ class LoomWorker final {
   void acknowledge() {
     {
       std::lock_guard lock(mutex_);
-      running_ = false;
+      // Commit and forget: the worker was already free when the job finished computing.
+      if (!forget())
+        running_ = false;
       ++acknowledged_;
     }
     wake_.notify_all();
@@ -844,8 +936,14 @@ class LoomWorker final {
         std::lock_guard lock(mutex_);
         if (stopping_)
           return;
-        completed_ = std::move(job);
-        result_ = std::move(result);
+        if (forget()) {
+          running_ = false;
+          ++computed_;
+          ready_.push_back({std::move(job), std::move(result)});
+        } else {
+          completed_ = std::move(job);
+          result_ = std::move(result);
+        }
       }
       wake_.notify_all();
       notify_();
@@ -873,6 +971,23 @@ class LoomWorker final {
   std::function<bool()> isUIThread_;
   unsigned profileSequence_{0};
   std::function<void()> notify_;
+  // `computeAhead`: the worker never waits for the UI thread to apply a result before it computes
+  // the next job, and the UI thread applies everything ready in one pass. Decided on first use, not
+  // at construction: on Android the host reads its settings after the JavaScript thread has created
+  // this worker, so a value cached in the constructor would always be the default.
+  bool forget() const {
+    std::call_once(forgetOnce_, [this] {
+      forgetValue_ = LoomSettings::enabled(LoomSettingId::ComputeAhead);
+      if (LoomWorkerProfile::enabled()) {
+        loomLog(LoomLogLevel::Profile, "LoomWorker", "computeAhead=%d", forgetValue_ ? 1 : 0);
+      }
+    });
+    return forgetValue_;
+  }
+  mutable std::once_flag forgetOnce_;
+  mutable bool forgetValue_{false};
+  std::deque<Ready> ready_;
+  uint64_t computed_{0}; // jobs that finished computing (commit and forget only)
   std::thread thread_;
 #if LOOM_WORKER_HAS_PTHREAD
   pthread_t workerThread_{0};

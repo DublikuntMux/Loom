@@ -782,10 +782,19 @@ void expectDisplayToggleSwitchesScenes(bool wrapperIsAView) {
   scene(2, 4, "flex");
   scene(3, 5, "none");
   renderer.completeRoot(1, {2, 3});
+  // On screen when neither it nor the view it is mounted in is hidden. Below a hidden wrapper
+  // view the content keeps its last frame, as in Fabric: the wrapper's own view hides it.
   const auto visible = [&](Tag tag) {
     const auto found = layouts.find(tag);
-    return found != layouts.end() && found->second.displayType != 0 &&
-        found->second.width > 0 && found->second.height > 0;
+    if (found == layouts.end() || found->second.displayType == 0 ||
+        found->second.width <= 0 || found->second.height <= 0) {
+      return false;
+    }
+    if (wrapperIsAView) {
+      const auto wrapper = layouts.find(tag == 4 ? 2 : 3);
+      return wrapper != layouts.end() && wrapper->second.displayType != 0;
+    }
+    return true;
   };
   EXPECT_TRUE(visible(4));
   EXPECT_FALSE(visible(5));
@@ -803,6 +812,302 @@ void expectDisplayToggleSwitchesScenes(bool wrapperIsAView) {
 }
 
 } // namespace
+
+namespace {
+struct ScopedLoomSetting {
+  ScopedLoomSetting(LoomSettingId id, int value) : id(id), previous(LoomSettings::get(id)) {
+    LoomSettings::set(id, value);
+  }
+  ~ScopedLoomSetting() {
+    LoomSettings::set(id, previous);
+  }
+  LoomSettingId id;
+  int previous;
+};
+
+struct RecordedOps {
+  std::vector<Tag> created;
+  std::vector<Tag> deleted;
+  std::vector<std::pair<Tag, Tag>> inserted; // parent, child
+  std::vector<std::pair<Tag, Tag>> removed;
+  std::map<Tag, DirectLayoutOperation> layouts;
+  std::vector<std::tuple<Tag, double, double>> layoutEvents; // tag, width, height
+  std::vector<Tag> layoutOps; // every layout operation, in order
+  bool createdTag(Tag tag) const {
+    return std::find(created.begin(), created.end(), tag) != created.end();
+  }
+  bool insertedInto(Tag parent, Tag child) const {
+    return std::find(inserted.begin(), inserted.end(), std::make_pair(parent, child)) !=
+        inserted.end();
+  }
+  void clear() {
+    layoutEvents.clear();
+    layoutOps.clear();
+    created.clear();
+    deleted.clear();
+    inserted.clear();
+    removed.clear();
+  }
+};
+
+LoomRenderer::NativeOperations recordingOperations(RecordedOps& ops) {
+  auto operations = testOperations();
+  operations.applyBatch = [&ops](SurfaceId, LoomMountBatch next) {
+    for (const auto& operation : next.operations) {
+      if (const auto* create = std::get_if<DirectCreateOperation>(&operation)) {
+        ops.created.push_back(create->tag);
+      } else if (const auto* insert = std::get_if<DirectInsertOperation>(&operation)) {
+        ops.inserted.emplace_back(insert->parentTag, insert->tag);
+      } else if (const auto* remove = std::get_if<DirectRemoveOperation>(&operation)) {
+        ops.removed.emplace_back(remove->parentTag, remove->tag);
+      } else if (const auto* deletion = std::get_if<DirectDeleteOperation>(&operation)) {
+        ops.deleted.push_back(deletion->tag);
+      } else if (const auto* layout = std::get_if<DirectLayoutOperation>(&operation)) {
+        ops.layouts[layout->tag] = *layout;
+        ops.layoutOps.push_back(layout->tag);
+      }
+    }
+  };
+  operations.dispatchEvent = [&ops](
+                                 SurfaceId,
+                                 Tag tag,
+                                 const std::string& name,
+                                 folly::dynamic payload,
+                                 RawEvent::Category,
+                                 bool) {
+    if (name == "topLayout") {
+      const auto& layout = payload["layout"];
+      ops.layoutEvents.emplace_back(tag, layout["width"].asDouble(), layout["height"].asDouble());
+    }
+  };
+  return operations;
+}
+
+// `deferHiddenViews`: a subtree hidden on its first mount gets no views until it is shown, and
+// then it is created and inserted. `wrapperIsAView` covers a wrapper that keeps its own view and
+// one that is flattened into its parent.
+void expectHiddenOnFirstMountIsCreatedWhenShown(bool wrapperIsAView) {
+  ScopedLoomSetting setting(LoomSettingId::DeferHiddenViews, 1);
+  RecordedOps ops;
+  LoomRenderer renderer(1, recordingOperations(ops));
+  makeRoot(renderer, 400, 400);
+  const auto wrapperProps = [&](const char* display) {
+    auto props = folly::dynamic::object("flex", 1.0)("display", display);
+    if (wrapperIsAView) {
+      props("collapsable", false);
+    }
+    return props;
+  };
+  renderer.createNode(2, "RCTView", wrapperProps("none"));
+  renderer.createNode(
+      3, "RCTView",
+      folly::dynamic::object("width", 100.0)("height", 50.0)("collapsable", false));
+  renderer.setChildren(2, {3});
+  renderer.createNode(
+      4, "RCTView",
+      folly::dynamic::object("width", 10.0)("height", 10.0)("collapsable", false));
+  renderer.completeRoot(1, {2, 4});
+  EXPECT_TRUE(ops.createdTag(4));
+  EXPECT_TRUE(ops.insertedInto(1, 4));
+  EXPECT_FALSE(ops.createdTag(2)) << "hidden wrapper was created";
+  EXPECT_FALSE(ops.createdTag(3)) << "content of a hidden wrapper was created";
+  EXPECT_EQ(ops.layouts.count(3), 0u);
+
+  ops.clear();
+  renderer.cloneNodeWithNewProps(2, wrapperProps("flex"));
+  renderer.completeRoot(1, {2, 4});
+  EXPECT_TRUE(ops.createdTag(3)) << "content was not created once shown";
+  const Tag host = wrapperIsAView ? 2 : 1;
+  if (wrapperIsAView) {
+    EXPECT_TRUE(ops.createdTag(2));
+    EXPECT_TRUE(ops.insertedInto(1, 2));
+  }
+  EXPECT_TRUE(ops.insertedInto(host, 3)) << "content was not inserted into its host";
+  ASSERT_EQ(ops.layouts.count(3), 1u);
+  EXPECT_GT(ops.layouts[3].width, 0);
+  EXPECT_TRUE(ops.deleted.empty());
+}
+
+} // namespace
+
+TEST(LoomRendererTest, DeferHiddenViewsCreatesAHiddenWrapperViewWhenShown) {
+  expectHiddenOnFirstMountIsCreatedWhenShown(true);
+}
+
+TEST(LoomRendererTest, DeferHiddenViewsCreatesAHiddenFlattenedWrapperWhenShown) {
+  expectHiddenOnFirstMountIsCreatedWhenShown(false);
+}
+
+TEST(LoomRendererTest, DeferHiddenViewsKeepsAViewHiddenAfterItWasCreated) {
+  ScopedLoomSetting setting(LoomSettingId::DeferHiddenViews, 1);
+  RecordedOps ops;
+  LoomRenderer renderer(1, recordingOperations(ops));
+  makeRoot(renderer, 400, 400);
+  const auto wrapperProps = [](const char* display) {
+    return folly::dynamic::object("flex", 1.0)("display", display)("collapsable", false);
+  };
+  renderer.createNode(2, "RCTView", wrapperProps("flex"));
+  renderer.createNode(
+      3, "RCTView",
+      folly::dynamic::object("width", 100.0)("height", 50.0)("collapsable", false));
+  renderer.setChildren(2, {3});
+  renderer.completeRoot(1, {2});
+  EXPECT_TRUE(ops.createdTag(2));
+  EXPECT_TRUE(ops.createdTag(3));
+
+  ops.clear();
+  renderer.cloneNodeWithNewProps(2, wrapperProps("none"));
+  renderer.completeRoot(1, {2});
+  EXPECT_TRUE(ops.deleted.empty()) << "a created view was deleted when hidden";
+  EXPECT_TRUE(ops.removed.empty()) << "a created view was removed when hidden";
+  ASSERT_EQ(ops.layouts.count(2), 1u);
+  EXPECT_EQ(ops.layouts[2].displayType, 0) << "the hidden view was not laid out as display:none";
+
+  // A child added while the view is hidden waits until it is shown.
+  ops.clear();
+  renderer.createNode(
+      5, "RCTView",
+      folly::dynamic::object("width", 20.0)("height", 20.0)("collapsable", false));
+  renderer.setChildren(2, {3, 5});
+  renderer.completeRoot(1, {2});
+  EXPECT_FALSE(ops.createdTag(5));
+  ops.clear();
+  renderer.cloneNodeWithNewProps(2, wrapperProps("flex"));
+  renderer.completeRoot(1, {2});
+  EXPECT_TRUE(ops.createdTag(5));
+  EXPECT_TRUE(ops.insertedInto(2, 5));
+}
+
+TEST(LoomRendererTest, HidingAFlattenedWrapperHidesTheViewsUnderIt) {
+  // A tab view's scene wrapper is a plain View (flattened, no view of its own). When it is hidden
+  // the views under it must hide themselves: Yoga zeroes their frames, and a deeper view would
+  // otherwise keep its old frame and be drawn at the wrapper's new origin.
+  RecordedOps ops;
+  LoomRenderer renderer(1, recordingOperations(ops));
+  makeRoot(renderer, 400, 400);
+  const auto wrapperProps = [](const char* display) {
+    return folly::dynamic::object("flex", 1.0)("display", display);
+  };
+  renderer.createNode(2, "RCTView", wrapperProps("flex"));
+  renderer.createNode(
+      3, "RCTView",
+      folly::dynamic::object("width", 100.0)("height", 50.0)("marginTop", 300.0)(
+          "collapsable", false)("onLayout", true));
+  renderer.createNode(
+      4, "RCTView",
+      folly::dynamic::object("width", 80.0)("height", 20.0)("collapsable", false)(
+          "onLayout", true));
+  renderer.setChildren(3, {4});
+  renderer.setChildren(2, {3});
+  renderer.completeRoot(1, {2});
+  ASSERT_EQ(ops.layouts.count(3), 1u);
+  EXPECT_NE(ops.layouts[3].displayType, 0);
+  ops.clear();
+
+  renderer.cloneNodeWithNewProps(2, wrapperProps("none"));
+  renderer.completeRoot(1, {2});
+  EXPECT_EQ(ops.layouts[3].displayType, 0) << "the view under a hidden flattened wrapper is not hidden";
+  // Hidden, not collapsed: Fabric never reads layout below a display:none node, so the view keeps
+  // its last frame and nothing under it is told it has no size.
+  EXPECT_GT(ops.layouts[3].height, 0) << "the hidden view was collapsed";
+  EXPECT_EQ(std::count(ops.layoutOps.begin(), ops.layoutOps.end(), Tag{4}), 0)
+      << "a view inside a hidden view was laid out";
+  for (const auto& [tag, eventWidth, eventHeight] : ops.layoutEvents) {
+    EXPECT_FALSE(eventWidth == 0 && eventHeight == 0)
+        << "tag " << tag << " was told it has no size";
+  }
+  ops.clear();
+
+  renderer.cloneNodeWithNewProps(2, wrapperProps("flex"));
+  renderer.completeRoot(1, {2});
+  EXPECT_NE(ops.layouts[3].displayType, 0) << "the view did not show again";
+  EXPECT_GT(ops.layouts[3].height, 0);
+}
+
+TEST(LoomRendererTest, ScrollContainersOnlyAsksTheUIThreadAboutScrollViewsNotAboutPositions) {
+  // On a host whose layout tree mirrors its views, `measure` needs the live offset of each scroll
+  // view above a view and nothing else: its position comes from the layout.
+  std::vector<std::pair<std::vector<Tag>, Tag>> asked;
+  auto operations = testOperations();
+  operations.readLive = [&asked](SurfaceId, const std::vector<Tag>& tags, Tag locationTag) {
+    asked.emplace_back(tags, locationTag);
+    LoomLiveReads result;
+    result.scrollOffsets.assign(tags.size(), {0.0f, 30.0f});
+    return result;
+  };
+  LoomRenderer renderer(1, std::move(operations));
+  makeRoot(renderer, 400, 400);
+  const auto scrollName = LoomPlatformTraits::current().components.hostName("ScrollView");
+  renderer.createNode(2, "RCTView", folly::dynamic::object("width", 200.0)("height", 100.0)("collapsable", false));
+  renderer.createNode(3, scrollName, folly::dynamic::object("width", 200.0)("height", 100.0));
+  renderer.createNode(4, "RCTView", folly::dynamic::object("width", 50.0)("height", 20.0)("collapsable", false));
+  renderer.createNode(5, "RCTView", folly::dynamic::object("width", 50.0)("height", 20.0)("collapsable", false));
+  renderer.setChildren(2, {5});
+  renderer.setChildren(3, {4});
+  renderer.completeRoot(1, {2, 3});
+
+  const std::function<bool(Tag)> mounted = [](Tag) { return true; };
+  {
+    LoomRenderer::LiveReadScope scope(renderer, 5, true, &mounted, nullptr, true);
+    LoomRenderer::Metrics metrics;
+    EXPECT_TRUE(renderer.metricsRelativeTo(5, 0, metrics));
+    EXPECT_FALSE(renderer.viewLocationInSurface(5).has_value());
+  }
+  EXPECT_TRUE(asked.empty()) << "a view with no scroll view above it caused a UI thread read";
+
+  {
+    LoomRenderer::LiveReadScope scope(renderer, 4, true, &mounted, nullptr, true);
+    LoomRenderer::Metrics metrics;
+    EXPECT_TRUE(renderer.metricsRelativeTo(4, 0, metrics));
+    EXPECT_FALSE(renderer.viewLocationInSurface(4).has_value());
+  }
+  ASSERT_EQ(asked.size(), 1u);
+  EXPECT_EQ(asked[0].first, std::vector<Tag>{3}) << "only the scroll view is asked about";
+  EXPECT_EQ(asked[0].second, 0) << "no position was asked for";
+}
+
+TEST(LoomRendererTest, LiveReadsAskNothingOfAViewThatIsNotMountedYet) {
+  // `measure` of a view whose commit has not been applied has no native view to read: the UI
+  // thread is not asked for its scroll offsets or its position, and the layout answers.
+  int reads = 0;
+  auto operations = testOperations();
+  operations.readLive = [&reads](SurfaceId, const std::vector<Tag>& tags, Tag locationTag) {
+    ++reads;
+    LoomLiveReads result;
+    result.scrollOffsets.assign(tags.size(), {0.0f, 0.0f});
+    if (locationTag != 0) {
+      result.location = std::make_pair(7.0f, 9.0f);
+    }
+    return result;
+  };
+  LoomRenderer renderer(1, std::move(operations));
+  makeRoot(renderer, 400, 400);
+  renderer.createNode(2, "RCTView", folly::dynamic::object("width", 200.0)("height", 100.0)("collapsable", false));
+  renderer.createNode(3, "RCTView", folly::dynamic::object("width", 50.0)("height", 20.0)("collapsable", false));
+  renderer.setChildren(2, {3});
+  renderer.completeRoot(1, {2});
+
+  const std::function<bool(Tag)> notMounted = [](Tag) { return false; };
+  {
+    LoomRenderer::LiveReadScope scope(renderer, 3, true, &notMounted);
+    LoomRenderer::Metrics metrics;
+    EXPECT_TRUE(renderer.metricsRelativeTo(3, 0, metrics));
+    EXPECT_FLOAT_EQ(metrics.width, 50.0f);
+    EXPECT_FALSE(renderer.viewLocationInSurface(3).has_value());
+  }
+  EXPECT_EQ(reads, 0) << "the UI thread was asked about a view that does not exist";
+
+  const std::function<bool(Tag)> mounted = [](Tag) { return true; };
+  {
+    LoomRenderer::LiveReadScope scope(renderer, 3, true, &mounted);
+    LoomRenderer::Metrics metrics;
+    EXPECT_TRUE(renderer.metricsRelativeTo(3, 0, metrics));
+    const auto location = renderer.viewLocationInSurface(3);
+    ASSERT_TRUE(location.has_value());
+    EXPECT_FLOAT_EQ(location->first, 7.0f);
+  }
+  EXPECT_EQ(reads, 1) << "a mounted view is read once";
+}
 
 TEST(LoomRendererTest, TogglingDisplayOnAFlattenedWrapperSwitchesItsContent) {
   expectDisplayToggleSwitchesScenes(false);
@@ -1935,10 +2240,12 @@ TEST(LoomRendererTest, CoreViewsReceiveOnlyChangedPropsAndExplicitResets) {
   };
   LoomRenderer renderer(1, std::move(operations));
   makeRoot(renderer);
+  // `collapsable: false` keeps the view when its background is reset below;
+  // without it the view would be flattened, as in Fabric.
   renderer.createNode(
       2,
       "RCTView",
-      folly::dynamic::object(
+      folly::dynamic::object("collapsable", false)(
           "style",
           folly::dynamic::object("width", 100.0)("backgroundColor", "red")));
   renderer.completeRoot(1, {2});
@@ -1966,12 +2273,40 @@ TEST(LoomRendererTest, CoreViewsReceiveOnlyChangedPropsAndExplicitResets) {
   EXPECT_TRUE(patches[0]["backgroundColor"].isNull());
 }
 
-TEST(LoomRendererTest, TagReuseIsMarkedOnlyOnReplacementBatch) {
-  std::vector<bool> replacementBatches;
+namespace {
+// The batch's operations in the order a host applies them (phase by phase).
+std::vector<const DirectMountOperation*> inApplyOrder(const LoomMountBatch& batch) {
+  std::vector<const DirectMountOperation*> ordered;
+  for (const auto& phase : batch.phaseOperationIndexes) {
+    for (const auto index : phase) {
+      ordered.push_back(&batch.operations[index]);
+    }
+  }
+  return ordered;
+}
+
+// Where, in apply order, the first operation of type `T` for `tag` is (-1: none).
+template <typename T>
+int positionOf(const LoomMountBatch& batch, Tag tag) {
+  const auto ordered = inApplyOrder(batch);
+  for (size_t index = 0; index < ordered.size(); ++index) {
+    if (const auto* operation = std::get_if<T>(ordered[index]);
+        operation != nullptr && operation->tag == tag) {
+      return static_cast<int>(index);
+    }
+  }
+  return -1;
+}
+} // namespace
+
+// A tag re-created in place is retired by the batch itself: the old view is removed from its
+// parent and deleted before the create that reuses the tag, in plain apply order, so no host
+// needs a replacement pre-pass (`requiresTagReplacement` is never set).
+TEST(LoomRendererTest, TagReuseRetiresTheOldViewBeforeTheCreate) {
+  std::vector<LoomMountBatch> batches;
   auto operations = testOperations();
-  operations.applyBatch = [&replacementBatches](
-                              SurfaceId, LoomMountBatch batch) {
-    replacementBatches.push_back(batch.requiresTagReplacement);
+  operations.applyBatch = [&batches](SurfaceId, LoomMountBatch batch) {
+    batches.push_back(std::move(batch));
   };
   LoomRenderer renderer(1, std::move(operations));
   makeRoot(renderer);
@@ -1980,17 +2315,30 @@ TEST(LoomRendererTest, TagReuseIsMarkedOnlyOnReplacementBatch) {
   renderer.createNode(2, "RCTView", sizedProps(80));
   renderer.completeRoot(1, {2});
 
-  EXPECT_EQ(replacementBatches, (std::vector<bool>{false, true}));
+  ASSERT_EQ(batches.size(), 2u);
+  for (const auto& batch : batches) {
+    EXPECT_FALSE(batch.requiresTagReplacement);
+  }
+  const auto& replacement = batches[1];
+  const int removed = positionOf<DirectRemoveOperation>(replacement, 2);
+  const int deleted = positionOf<DirectDeleteOperation>(replacement, 2);
+  const int created = positionOf<DirectCreateOperation>(replacement, 2);
+  const int inserted = positionOf<DirectInsertOperation>(replacement, 2);
+  ASSERT_GE(removed, 0);
+  ASSERT_GE(deleted, 0);
+  ASSERT_GE(created, 0);
+  ASSERT_GE(inserted, 0);
+  EXPECT_LT(removed, deleted);
+  EXPECT_LT(deleted, created);
+  EXPECT_LT(created, inserted);
 }
 
 TEST(LoomRendererTest, FlattenAndNativeSwitchEmitsDeleteAndCreateForSameTag) {
   // A View that switches between layout-only and native within one commit
-  // re-uses its own tag: the batch must both retire the previous incarnation
-  // (Delete) and create the new one (Create) for that tag, and must mark the
-  // batch as a replacement. Android's `reusedTags` pre-pass and iOS's
-  // replaced-tag bookkeeping are keyed off exactly this contract; without the
-  // marking, the trailing delete of the retired incarnation tears down the live
-  // tag instead.
+  // re-uses its own tag: the batch must retire the previous incarnation
+  // (Delete) before it creates the new one (Create) for that tag. Hosts key
+  // views by tag and apply the batch in order; a delete after the create would
+  // tear down the live tag instead.
   std::vector<LoomMountBatch> batches;
   auto operations = testOperations();
   operations.applyBatch = [&batches](SurfaceId, LoomMountBatch batch) {
@@ -2030,14 +2378,19 @@ TEST(LoomRendererTest, FlattenAndNativeSwitchEmitsDeleteAndCreateForSameTag) {
     return std::make_pair(created, deleted);
   };
 
-  EXPECT_FALSE(batches[0].requiresTagReplacement);
   EXPECT_EQ(transitions(batches[0]), std::make_pair(true, false));
 
+  for (const auto index : {0u, 1u, 2u}) {
+    EXPECT_FALSE(batches[index].requiresTagReplacement);
+  }
   for (const auto index : {1u, 2u}) {
-    EXPECT_TRUE(batches[index].requiresTagReplacement);
     const auto [created, deleted] = transitions(batches[index]);
     EXPECT_TRUE(created) << "transition batch " << index << " has no create";
     EXPECT_TRUE(deleted) << "transition batch " << index << " has no delete";
+    EXPECT_LT(
+        positionOf<DirectDeleteOperation>(batches[index], 2),
+        positionOf<DirectCreateOperation>(batches[index], 2))
+        << "transition batch " << index << " creates before it deletes";
   }
 }
 
