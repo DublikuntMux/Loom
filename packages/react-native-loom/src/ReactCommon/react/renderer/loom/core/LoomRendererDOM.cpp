@@ -164,8 +164,12 @@ jsi::Value LoomBinding::getDirectDOM(
               owner != nullptr && !owner->componentRoles(tag).isRawText()) {
             LoomRenderer::LiveReadScope liveReads(*owner, tag, method != "measureLayout");
             LoomRenderer::Metrics metrics;
+            // `measureLayout` is Fabric's DOM measureLayout: layout offsets only, without
+            // transforms or the scroll offsets of the ScrollViews in between (Fabric applies a
+            // ScrollView's content offset only together with transforms).
+            const bool layoutOnly = method == "measureLayout";
             const bool measured = hasValidRelativeTarget &&
-                owner->metricsRelativeTo(tag, relativeTag, metrics);
+                owner->metricsRelativeTo(tag, relativeTag, metrics, !layoutOnly, !layoutOnly);
             if (method == "measureLayout") {
               result.ok = measured;
               result.values[0] = metrics.x;
@@ -491,8 +495,13 @@ jsi::Value LoomBinding::getDirectDOM(
     LoomRenderer::Metrics metrics;
     LoomRenderer::Metrics pageMetrics;
     const Tag relativeTag = relativeRef == nullptr ? 0 : tagFor(relativeRef);
+    // `measureLayout` reads layout offsets only: Fabric's DOM measureLayout excludes transforms,
+    // and with them the content offset of every ScrollView between the two nodes. A virtualized
+    // list measures its items against a view outside its ScrollView and must not see the scroll.
+    const bool layoutOnlyMetrics = method == "measureLayout";
     const bool measured = owner != nullptr && hasValidRelativeTarget &&
-        owner->metricsRelativeTo(ref->tag, relativeTag, metrics);
+        owner->metricsRelativeTo(
+            ref->tag, relativeTag, metrics, !layoutOnlyMetrics, !layoutOnlyMetrics);
     if (method == "measureLayout") {
       auto fail = arguments[2].asObject(rt).asFunction(rt);
       auto success = arguments[3].asObject(rt).asFunction(rt);
