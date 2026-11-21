@@ -19,7 +19,7 @@ module.exports = {
     return PrivateInterface.RawEventEmitter;
   },
   get FeatureFlags() {
-    return PrivateInterface.ReactNativeFeatureFlags;
+    return require('../../../src/private/featureflags/ReactNativeFeatureFlags');
   },
   get ErrorDialog() {
     return PrivateInterface.ReactFiberErrorDialog;
@@ -34,7 +34,7 @@ module.exports = {
     return PrivateInterface.createPublicRootInstance;
   },
   get UIManager() {
-    return PrivateInterface.fabricUIManager;
+    return global.nativeFabricUIManager;
   },
   get getNodeFromPublicInstance() {
     return PrivateInterface.getNodeFromPublicInstance;
