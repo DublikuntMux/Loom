@@ -9,6 +9,9 @@ export function BenchHost({initial}: {initial: string}) {
   useEffect(() => {
     const spec = launchConfig.suite;
     mark('host_mounted', initial);
+    const g = globalThis as {nativeFabricUIManager?: {loomSettings?: {jsRenderer?: string; profileWorker?: boolean}}; __loomProfile?: unknown; __LOOM_PROFILE?: unknown};
+    // Which JS renderer this run uses; `loomProfile` exists only when the Loom one runs in a profiling build.
+    log(`[bench] js-renderer ${g.nativeFabricUIManager?.loomSettings?.jsRenderer ?? 'n/a'} loomProfile=${typeof g.__loomProfile} profileMarker=${String(g.__LOOM_PROFILE)} profileWorker=${String(g.nativeFabricUIManager?.loomSettings?.profileWorker)}`);
     (async () => {
       try {
         if (spec === 'prime') {
