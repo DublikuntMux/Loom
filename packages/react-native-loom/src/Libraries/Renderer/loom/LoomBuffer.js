@@ -4,10 +4,9 @@
  * template component can write the same entries (see the plan, "Extension
  * points").
  *
- * Layout of what `takeCommit()` returns: definitions (keys, types, strings),
- * then style definitions, then the ops. Definitions are appended as they are
- * first needed, which can happen mid-op, so they live in their own regions and
- * are joined in front of the ops once, when the commit is taken.
+ * Two arrays go to native per commit: `defs` (every definition first needed
+ * since the last commit) and `buf` (the ops). Native reads all of `defs` before
+ * the first op, so a definition is always known by the time an op uses it.
  */
 'use strict';
 
@@ -38,48 +37,49 @@ const K_STRING = 4;
 const K_SIDE = 5;
 const K_STYLE_REF = 6;
 
-const MAX_INTERNED_STRINGS = 4096;
-const MAX_INTERNED_LENGTH = 32;
-const MAX_COLOR_CACHE = 512;
+const MAX_STRINGS = 4096;
+const MAX_STRING_LENGTH = 32;
+const MAX_COLORS = 512;
 
 let buf = new Float64Array(4096);
 let len = 0;
 let defs = new Float64Array(256);
 let defsLen = 0;
-let sdefs = new Float64Array(256);
-let sdefsLen = 0;
 
 /** Values that aren't numbers: text, fibers, objects, arrays, long strings. */
 const side = [];
 
-// Definition tables. Append-only; native remembers them for the runtime's life.
 const keyIds = new Map();
-const keyNames = [null];
-const typeNames = [null];
 const stringIds = new Map();
-const stringList = [null];
+let typeCount = 0;
 const styleDefined = new Uint8Array(4097);
+let inStyleDefinition = false;
 
-// Attributes of the style object, shared by every type: name -> key ID.
+// Attributes of the style object, shared by every type: name -> key ID. A style
+// defined before a later type adds a new style key lacks that key in native;
+// RN core types all share one set, so it doesn't arise there.
 const styleTable = {attrs: Object.create(null), process: Object.create(null)};
 
 const colorCache = new Map();
-const deepDifferOptions = {unsafelyIgnoreFunctions: true};
+const diffOptions = {unsafelyIgnoreFunctions: true};
+let loomCommit = null;
+
+function grow(array, size) {
+  const grown = new Float64Array(Math.max(array.length * 2, size));
+  grown.set(array);
+  return grown;
+}
 
 function put(value) {
   if (len === buf.length) {
-    const grown = new Float64Array(len * 2);
-    grown.set(buf);
-    buf = grown;
+    buf = grow(buf, 0);
   }
   buf[len++] = value;
 }
 
-function putDef(a, b, c) {
+function putDefs(a, b, c) {
   if (defsLen + 3 > defs.length) {
-    const grown = new Float64Array(defs.length * 2);
-    grown.set(defs);
-    defs = grown;
+    defs = grow(defs, 0);
   }
   defs[defsLen++] = a;
   defs[defsLen++] = b;
@@ -93,32 +93,30 @@ function sideIndex(value) {
 function defineKey(name) {
   let id = keyIds.get(name);
   if (id === undefined) {
-    id = keyNames.length;
-    keyNames.push(name);
+    id = keyIds.size + 1;
     keyIds.set(name, id);
-    putDef(OP_DEFINE_KEY, id, sideIndex(name));
+    putDefs(OP_DEFINE_KEY, id, sideIndex(name));
   }
   return id;
 }
 
 function defineType(name) {
-  const id = typeNames.length;
-  typeNames.push(name);
-  putDef(OP_DEFINE_TYPE, id, sideIndex(name));
-  return id;
+  putDefs(OP_DEFINE_TYPE, ++typeCount, sideIndex(name));
+  return typeCount;
 }
 
-/** The string's ID, or -1 when the table is full. */
+/** The string's ID, or -1 when it can't be interned. */
 function internString(string) {
   let id = stringIds.get(string);
   if (id === undefined) {
-    if (stringList.length > MAX_INTERNED_STRINGS) {
+    // A style definition is written into `defs` in one piece, so it can't have
+    // a string definition inside it; its strings are interned beforehand.
+    if (inStyleDefinition || stringIds.size >= MAX_STRINGS) {
       return -1;
     }
-    id = stringList.length;
-    stringList.push(string);
+    id = stringIds.size + 1;
     stringIds.set(string, id);
-    putDef(OP_DEFINE_STRING, id, sideIndex(string));
+    putDefs(OP_DEFINE_STRING, id, sideIndex(string));
   }
   return id;
 }
@@ -129,7 +127,7 @@ function processValue(process, value) {
   }
   let processed = colorCache.get(value);
   if (processed === undefined) {
-    if (colorCache.size >= MAX_COLOR_CACHE) {
+    if (colorCache.size >= MAX_COLORS) {
       colorCache.clear();
     }
     processed = process(value);
@@ -138,66 +136,33 @@ function processValue(process, value) {
   return processed;
 }
 
-/** One entry: two slots, `keyId * 8 + kind` and the value. */
-function writeEntry(keyId, value) {
-  const base = keyId * 8;
-  switch (typeof value) {
-    case 'number':
-      put(base + K_NUMBER);
-      put(value);
-      return;
-    case 'boolean':
-      put(base + (value ? K_TRUE : K_FALSE));
-      put(0);
-      return;
-    case 'string': {
-      const id = value.length <= MAX_INTERNED_LENGTH ? internString(value) : -1;
-      if (id < 0) {
-        put(base + K_SIDE);
-        put(sideIndex(value));
-      } else {
-        put(base + K_STRING);
-        put(id);
-      }
-      return;
-    }
-    case 'function':
-      put(base + K_TRUE);
-      put(0);
-      return;
-    case 'undefined':
-      put(base + K_RESET);
-      put(0);
-      return;
-    default:
-      if (value === null) {
-        put(base + K_RESET);
-        put(0);
-      } else {
-        put(base + K_SIDE);
-        put(sideIndex(value));
-      }
-  }
+function putEntry(keyId, kind, value) {
+  put(keyId * 8 + kind);
+  put(value);
 }
 
-/** A registered style, written once into the style definitions region. */
-function defineStyle(id) {
-  styleDefined[id] = 1;
-  const style = getRegisteredStyle(id);
-  const savedBuf = buf;
-  const savedLen = len;
-  buf = sdefs;
-  len = sdefsLen;
-  put(OP_DEFINE_STYLE);
-  put(id);
-  const countSlot = len;
-  put(0);
-  const count = writeStyleEntries(style);
-  buf[countSlot] = count;
-  sdefs = buf;
-  sdefsLen = len;
-  buf = savedBuf;
-  len = savedLen;
+/** One entry: two slots, `keyId * 8 + kind` and the value. */
+function writeEntry(keyId, value) {
+  switch (typeof value) {
+    case 'number':
+      return putEntry(keyId, K_NUMBER, value);
+    case 'boolean':
+      return putEntry(keyId, value ? K_TRUE : K_FALSE, 0);
+    case 'function':
+      return putEntry(keyId, K_TRUE, 0);
+    case 'undefined':
+      return putEntry(keyId, K_RESET, 0);
+    case 'string': {
+      const id = value.length <= MAX_STRING_LENGTH ? internString(value) : -1;
+      return id < 0
+        ? putEntry(keyId, K_SIDE, sideIndex(value))
+        : putEntry(keyId, K_STRING, id);
+    }
+    default:
+      return value === null
+        ? putEntry(keyId, K_RESET, 0)
+        : putEntry(keyId, K_SIDE, sideIndex(value));
+  }
 }
 
 function writeStyleEntries(style) {
@@ -206,18 +171,41 @@ function writeStyleEntries(style) {
   let count = 0;
   for (const key in style) {
     const keyId = attrs[key];
-    if (keyId === undefined) {
-      continue;
+    if (keyId !== undefined) {
+      let value = style[key];
+      const process = processes[key];
+      if (process !== undefined && value != null) {
+        value = processValue(process, value);
+      }
+      writeEntry(keyId, value);
+      count++;
     }
-    let value = style[key];
-    const process = processes[key];
-    if (process !== undefined && value != null) {
-      value = processValue(process, value);
-    }
-    writeEntry(keyId, value);
-    count++;
   }
   return count;
+}
+
+/** A registered style, written once into `defs`. */
+function defineStyle(id) {
+  styleDefined[id] = 1;
+  const style = getRegisteredStyle(id);
+  for (const key in style) {
+    const value = style[key];
+    if (typeof value === 'string' && value.length <= MAX_STRING_LENGTH) {
+      internString(value);
+    }
+  }
+  const start = len;
+  inStyleDefinition = true;
+  const count = writeStyleEntries(style);
+  inStyleDefinition = false;
+  const words = len - start;
+  if (defsLen + 3 + words > defs.length) {
+    defs = grow(defs, defsLen + 3 + words);
+  }
+  putDefs(OP_DEFINE_STYLE, id, count);
+  defs.set(buf.subarray(start, len), defsLen);
+  defsLen += words;
+  len = start;
 }
 
 /** Walks a style value and writes its layers in order; returns the entry count. */
@@ -233,15 +221,14 @@ function writeStyleLayers(style) {
     return count;
   }
   const id = style[STYLE_ID_KEY];
-  if (id !== undefined) {
-    if (styleDefined[id] === 0) {
-      defineStyle(id);
-    }
-    put(K_STYLE_REF);
-    put(id);
-    return 1;
+  if (id === undefined) {
+    return writeStyleEntries(style);
   }
-  return writeStyleEntries(style);
+  if (styleDefined[id] === 0) {
+    defineStyle(id);
+  }
+  putEntry(0, K_STYLE_REF, id);
+  return 1;
 }
 
 /** A style section: the entry count, then the entries. */
@@ -253,74 +240,51 @@ function writeStyle(style) {
 
 /** The props block of a `CREATE`. Returns the number of keys in `props`. */
 function writeProps(type, props) {
-  const attrs = type.attrs;
-  const processes = type.process;
   const countSlot = len;
   put(0);
   let written = 0;
   let total = 0;
   for (const key in props) {
     total++;
-    if (key === 'children' || key === 'style') {
-      continue;
-    }
     let value = props[key];
-    if (value == null) {
-      continue;
-    }
-    const keyId = attrs[key];
-    if (keyId === undefined) {
-      continue;
-    }
-    if (processes !== null && typeof value !== 'function') {
-      const process = processes[key];
-      if (process !== undefined) {
+    const keyId = type.attrs[key];
+    if (value != null && keyId !== undefined && key !== 'children' && key !== 'style') {
+      const process = type.process !== null ? type.process[key] : undefined;
+      if (process !== undefined && typeof value !== 'function') {
         value = processValue(process, value);
       }
+      writeEntry(keyId, value);
+      written++;
     }
-    writeEntry(keyId, value);
-    written++;
   }
   buf[countSlot] = written;
   writeStyle(props.style);
   return total;
 }
 
-function isObject(value) {
-  return value !== null && typeof value === 'object';
-}
-
+/** Writes the entry for a changed prop; false when an object or function didn't change. */
 function writeChanged(type, key, keyId, oldValue, newValue) {
   if (typeof newValue === 'function') {
     if (typeof oldValue === 'function') {
       return false;
     }
-  } else if (isObject(newValue)) {
-    const diffs = type.diffs;
-    const differ = diffs !== null ? diffs[key] : undefined;
-    if (
-      differ !== undefined
-        ? !differ(oldValue, newValue)
-        : !deepDiffer(oldValue, newValue, deepDifferOptions)
-    ) {
+  } else if (newValue !== null && typeof newValue === 'object') {
+    const differ = type.diffs !== null ? type.diffs[key] : undefined;
+    if (differ !== undefined ? !differ(oldValue, newValue) : !deepDiffer(oldValue, newValue, diffOptions)) {
       return false;
     }
   }
-  const processes = type.process;
-  if (processes !== null && newValue != null && typeof newValue !== 'function') {
-    const process = processes[key];
-    if (process !== undefined) {
-      newValue = processValue(process, newValue);
-    }
+  const process = type.process !== null ? type.process[key] : undefined;
+  if (process !== undefined && newValue != null && typeof newValue !== 'function') {
+    newValue = processValue(process, newValue);
   }
   writeEntry(keyId, newValue);
   return true;
 }
 
-/** An `UPDATE` op for `instance`, or nothing if no prop and no style changed. */
+/** An `UPDATE` op for `instance`; nothing is written if no prop and no style changed. */
 function writeUpdate(instance, oldProps, newProps) {
   const type = instance.type;
-  const attrs = type.attrs;
   const start = len;
   put(OP_UPDATE);
   put(instance.nativeTag);
@@ -336,23 +300,18 @@ function writeUpdate(instance, oldProps, newProps) {
       existing++;
     }
     const newValue = newProps[key];
-    if (newValue === oldValue || key === 'children' || key === 'style') {
-      continue;
-    }
-    const keyId = attrs[key];
-    if (keyId !== undefined && writeChanged(type, key, keyId, oldValue, newValue)) {
-      written++;
+    if (newValue !== oldValue && key !== 'children' && key !== 'style') {
+      const keyId = type.attrs[key];
+      if (keyId !== undefined && writeChanged(type, key, keyId, oldValue, newValue)) {
+        written++;
+      }
     }
   }
   if (existing < instance.propCount) {
     for (const key in oldProps) {
-      if (key === 'children' || key === 'style' || key in newProps) {
-        continue;
-      }
-      const keyId = attrs[key];
-      if (keyId !== undefined) {
-        put(keyId * 8 + K_RESET);
-        put(0);
+      const keyId = type.attrs[key];
+      if (keyId !== undefined && !(key in newProps) && key !== 'children' && key !== 'style') {
+        putEntry(keyId, K_RESET, 0);
         written++;
       }
     }
@@ -381,60 +340,28 @@ function writeOp(op, a, b, c) {
   }
 }
 
-/** True when ops are waiting to be sent. */
 function hasOps() {
   return len > 0;
 }
 
 /**
- * Joins definitions and ops. Returns the ArrayBuffer to pass to `loomCommit`;
- * `commitLength` says how many slots are valid.
+ * Sends the commit. The writer is reset first, so nothing is replayed if the
+ * call throws; native stores every definition before it can fail on an op, so
+ * nothing needs re-sending either. `side` keeps no reference afterwards.
  */
-let commitLength = 0;
-function takeCommit() {
-  const prefix = defsLen + sdefsLen;
-  commitLength = prefix + len;
-  if (prefix > 0) {
-    if (commitLength > buf.length) {
-      const grown = new Float64Array(Math.max(buf.length * 2, commitLength));
-      grown.set(buf.subarray(0, len), prefix);
-      buf = grown;
-    } else {
-      buf.copyWithin(prefix, 0, len);
-    }
-    buf.set(defs.subarray(0, defsLen), 0);
-    buf.set(sdefs.subarray(0, sdefsLen), defsLen);
-  }
-  return buf.buffer;
-}
-
-function getCommitLength() {
-  return commitLength;
-}
-
-/** After `loomCommit` returned: nothing from the commit stays referenced. */
-function finishCommit() {
-  len = 0;
+function commit(rootTag) {
+  const defsBuffer = defs.buffer;
+  const defsLength = defsLen;
+  const opsLength = len;
   defsLen = 0;
-  sdefsLen = 0;
-  side.length = 0;
-}
-
-/**
- * After `loomCommit` threw: native may have missed definitions, so every
- * definition is written again with the next commit (native accepts repeats).
- */
-function failCommit() {
-  finishCommit();
-  styleDefined.fill(0);
-  for (let id = 1; id < keyNames.length; id++) {
-    putDef(OP_DEFINE_KEY, id, sideIndex(keyNames[id]));
+  len = 0;
+  if (loomCommit === null) {
+    loomCommit = global.nativeFabricUIManager.loomCommit;
   }
-  for (let id = 1; id < typeNames.length; id++) {
-    putDef(OP_DEFINE_TYPE, id, sideIndex(typeNames[id]));
-  }
-  for (let id = 1; id < stringList.length; id++) {
-    putDef(OP_DEFINE_STRING, id, sideIndex(stringList[id]));
+  try {
+    loomCommit(rootTag, defsBuffer, defsLength, buf.buffer, opsLength, side);
+  } finally {
+    side.length = 0;
   }
 }
 
@@ -452,14 +379,10 @@ module.exports = {
   defineKey,
   defineType,
   sideIndex,
-  writeEntry,
   writeStyle,
   writeProps,
   writeUpdate,
   writeOp,
   hasOps,
-  takeCommit,
-  getCommitLength,
-  finishCommit,
-  failCommit,
+  commit,
 };

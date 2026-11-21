@@ -1,16 +1,10 @@
 /**
  * Type records (one per host type name, built from the view config), tag
- * allocation, and the instance classes.
+ * allocation, root containers, and the instance classes.
  */
 'use strict';
 
-const {
-  ViewConfigRegistry,
-  insetsDiffer,
-  pointsDiffer,
-  sizesDiffer,
-  matricesDiffer,
-} = require('./LoomRNContract');
+const {ViewConfigRegistry, insetsDiffer, pointsDiffer, sizesDiffer, matricesDiffer} = require('./LoomRNContract');
 const {defineKey, defineType, styleTable} = require('./LoomBuffer');
 
 let nextTag = 2;
@@ -22,65 +16,59 @@ function allocateTags(count) {
   return first;
 }
 
-const seenStyleAttributes = new WeakSet();
-const warnedNested = new Set();
+// Root containers by root tag. Inside a portal the host config receives the
+// portal's container, which is a bare root tag; this maps it back.
+const roots = new Map();
 
-function isKnownDiffer(diff) {
-  return (
-    diff === insetsDiffer ||
-    diff === pointsDiffer ||
-    diff === sizesDiffer ||
-    diff === matricesDiffer
-  );
+function registerRoot(tag, container) {
+  roots.set(tag, container);
 }
 
+function unregisterRoot(tag) {
+  roots.delete(tag);
+}
+
+function resolveContainer(container) {
+  return typeof container === 'number' ? roots.get(container) : container;
+}
+
+const seenStyles = new WeakSet();
+const warned = new Set();
+
 /**
- * Adds the valid attributes in `valid` to the three maps. A nested attribute
- * set (an object with neither `process` nor `diff`) is not supported.
+ * Adds the valid attributes to the three maps. A nested attribute set (an
+ * object with neither `process` nor `diff`) is not supported.
  */
-function collectAttributes(valid, attrs, processes, diffs, owner) {
+function collect(valid, attrs, processes, diffs, owner) {
   for (const name in valid) {
     const config = valid[name];
-    if (config == null || config === false) {
+    if (!config || (name === 'style' && attrs !== styleTable.attrs)) {
       continue;
     }
-    if (name === 'style' && attrs !== styleTable.attrs) {
-      continue; // the style section is handled separately
-    }
-    if (typeof config === 'object' && typeof config.process !== 'function' && typeof config.diff !== 'function') {
-      if (__DEV__ && !warnedNested.has(owner + '.' + name)) {
-        warnedNested.add(owner + '.' + name);
-        console.error(
-          `Loom: the view config of "${owner}" has a nested attribute set "${name}", which this renderer does not support.`,
-        );
+    const isObject = typeof config === 'object';
+    if (isObject && typeof config.process !== 'function' && typeof config.diff !== 'function') {
+      if (__DEV__ && !warned.has(owner + name)) {
+        warned.add(owner + name);
+        console.error(`Loom: "${owner}" has a nested attribute set "${name}", which this renderer does not support.`);
       }
       continue;
     }
     attrs[name] = defineKey(name);
-    if (typeof config === 'object') {
-      if (typeof config.process === 'function') {
-        processes[name] = config.process;
-      }
-      if (typeof config.diff === 'function' && !isKnownDiffer(config.diff)) {
-        diffs[name] = config.diff;
-      }
+    if (isObject && typeof config.process === 'function') {
+      processes[name] = config.process;
+    }
+    const diff = isObject ? config.diff : undefined;
+    if (typeof diff === 'function' && diff !== insetsDiffer && diff !== pointsDiffer && diff !== sizesDiffer && diff !== matricesDiffer) {
+      diffs[name] = diff;
     }
   }
 }
 
-function hasKeys(object) {
-  for (const key in object) {
-    return true;
+function orNull(map) {
+  for (const key in map) {
+    return map;
   }
-  return false;
-}
-
-function addStyleAttributes(style, owner) {
-  if (style == null || typeof style !== 'object' || seenStyleAttributes.has(style)) {
-    return;
-  }
-  seenStyleAttributes.add(style);
-  collectAttributes(style, styleTable.attrs, styleTable.process, {}, owner + ".style");
+  return null;
 }
 
 const types = new Map();
@@ -94,23 +82,15 @@ function getType(name) {
     const attrs = Object.create(null);
     const processes = Object.create(null);
     const diffs = Object.create(null);
-    collectAttributes(valid, attrs, processes, diffs, name);
-    addStyleAttributes(valid.style, name);
-    type = {
-      id: defineType(name),
-      name,
-      viewConfig,
-      attrs,
-      process: hasKeys(processes) ? processes : null,
-      diffs: hasKeys(diffs) ? diffs : null,
-    };
+    collect(valid, attrs, processes, diffs, name);
+    if (valid.style != null && typeof valid.style === 'object' && !seenStyles.has(valid.style)) {
+      seenStyles.add(valid.style);
+      collect(valid.style, styleTable.attrs, styleTable.process, {}, name + '.style');
+    }
+    type = {id: defineType(name), name, viewConfig, attrs, process: orNull(processes), diffs: orNull(diffs)};
     types.set(name, type);
   }
   return type;
-}
-
-function loomNode(tag) {
-  return global.nativeFabricUIManager.loomNode(tag);
 }
 
 /**
@@ -126,9 +106,9 @@ function Instance(tag, type, props, handle, container) {
   this.internalInstanceHandle = handle;
   this.placed = false;
   this.hidden = false;
-  this.children = [];
+  this.children = null; // an array from the first appendInitialChild
   this.publicInstance = null;
-  this.container = container;
+  this.container = resolveContainer(container);
   this._node = null;
 }
 
@@ -139,36 +119,28 @@ function TextInstance(tag, text, handle, container) {
   this.placed = false;
   this.hidden = false;
   this.publicInstance = null;
-  this.container = container;
+  this.container = resolveContainer(container);
   this._node = null;
 }
 
-function nodeGetter() {
-  return this._node !== null ? this._node : (this._node = loomNode(this.nativeTag));
-}
-
-function publicRootGetter() {
-  return this.container.publicInstance;
-}
-
+const accessors = {
+  node: {
+    get() {
+      return this._node !== null ? this._node : (this._node = global.nativeFabricUIManager.loomNode(this.nativeTag));
+    },
+  },
+  publicRootInstance: {
+    get() {
+      return this.container.publicInstance;
+    },
+  },
+};
+Object.defineProperties(TextInstance.prototype, accessors);
+// Only host components have `canonical`: Fabric's text state is `{node}` alone.
 Object.defineProperties(Instance.prototype, {
-  // Only host components have `canonical`; Fabric's text state has `node` alone.
-  canonical: {get: thisGetter},
-  node: {get: nodeGetter},
-  viewConfig: {get: viewConfigGetter},
-  publicRootInstance: {get: publicRootGetter},
-});
-Object.defineProperties(TextInstance.prototype, {
-  node: {get: nodeGetter},
-  publicRootInstance: {get: publicRootGetter},
+  ...accessors,
+  canonical: {get() { return this; }},
+  viewConfig: {get() { return this.type.viewConfig; }},
 });
 
-function thisGetter() {
-  return this;
-}
-
-function viewConfigGetter() {
-  return this.type.viewConfig;
-}
-
-module.exports = {allocateTags, getType, Instance, TextInstance};
+module.exports = {allocateTags, registerRoot, unregisterRoot, resolveContainer, getType, Instance, TextInstance};
