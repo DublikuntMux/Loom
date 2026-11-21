@@ -5,6 +5,8 @@
 
 #include "LoomRendererShared.h"
 
+#include <limits>
+
 #if LOOM_RENDERER
 namespace facebook::react {
 
@@ -194,6 +196,33 @@ void LoomRenderer::emitInsertions(
   }
 }
 
+Rect LoomRenderer::contentsBoxFrame(const Node& node) const {
+  // Yoga zeroes a `display: contents` node and lays its children out in its parent's space, so
+  // their frames are already where Fabric's RNGestureHandlerDetectorShadowNode::layout reads them.
+  float minX = std::numeric_limits<float>::infinity();
+  float minY = std::numeric_limits<float>::infinity();
+  float maxX = -std::numeric_limits<float>::infinity();
+  float maxY = -std::numeric_limits<float>::infinity();
+  for (const Tag childTag : node.children) {
+    const auto* child = find(childTag);
+    if (child == nullptr || child->yogaNode == nullptr || child->displayNone) {
+      continue;
+    }
+    const auto x = YGNodeLayoutGetLeft(child->yogaNode);
+    const auto y = YGNodeLayoutGetTop(child->yogaNode);
+    minX = std::min(minX, x);
+    minY = std::min(minY, y);
+    maxX = std::max(maxX, x + YGNodeLayoutGetWidth(child->yogaNode));
+    maxY = std::max(maxY, y + YGNodeLayoutGetHeight(child->yogaNode));
+  }
+  const float ownX = node.yogaNode != nullptr ? YGNodeLayoutGetLeft(node.yogaNode) : 0.0f;
+  const float ownY = node.yogaNode != nullptr ? YGNodeLayoutGetTop(node.yogaNode) : 0.0f;
+  if (!(minX <= maxX) || !(minY <= maxY)) {
+    return Rect{{ownX, ownY}, {0, 0}};
+  }
+  return Rect{{ownX + minX, ownY + minY}, {maxX - minX, maxY - minY}};
+}
+
 void LoomRenderer::emitLayout(
     Node& node,
     const LayoutParent& parent,
@@ -205,6 +234,13 @@ void LoomRenderer::emitLayout(
   auto top = YGNodeLayoutGetTop(node.yogaNode);
   auto width = YGNodeLayoutGetWidth(node.yogaNode);
   auto height = YGNodeLayoutGetHeight(node.yogaNode);
+  if (node.roleContentsBox && !node.layoutOnlyNode) {
+    const auto box = contentsBoxFrame(node);
+    left = box.origin.x;
+    top = box.origin.y;
+    width = box.size.width;
+    height = box.size.height;
+  }
   const auto direction =
       YGNodeLayoutGetDirection(node.yogaNode) == YGDirectionRTL
       ? kLayoutDirectionRTL

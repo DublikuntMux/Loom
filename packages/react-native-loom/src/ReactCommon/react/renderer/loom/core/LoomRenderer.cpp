@@ -476,9 +476,20 @@ void LoomRenderer::collectLayoutNodes(
   } else if (node.virtualNode) {
     offsetChanged = offsetChanged || ancestorOffsetChanged;
   }
-  const auto childParentView = (!node.virtualNode && !passesThrough)
+  auto childParentView = (!node.virtualNode && !passesThrough)
       ? LayoutParent{node.tag, 0, 0}
       : parentView;
+  if (node.roleContentsBox && !node.virtualNode && !passesThrough &&
+      node.yogaNode != nullptr) {
+    // Its view sits at its children's bounding box: they are placed relative to that corner.
+    const auto box = contentsBoxFrame(node);
+    childParentView.offsetX = YGNodeLayoutGetLeft(node.yogaNode) - box.origin.x;
+    childParentView.offsetY = YGNodeLayoutGetTop(node.yogaNode) - box.origin.y;
+    constexpr float epsilon = 0.01f;
+    offsetChanged = offsetChanged || !node.hasMountedLayout ||
+        std::abs(box.origin.x - node.mountedLeft) > epsilon ||
+        std::abs(box.origin.y - node.mountedTop) > epsilon;
+  }
   // Fabric never reads layout below a `display: none` node: YogaLayoutableShadowNode::layout
   // only descends into a child whose display is not None. Yoga zeroes a hidden subtree, so
   // visiting it would report zero sizes (and zero-size `onLayout` events) to everything inside,

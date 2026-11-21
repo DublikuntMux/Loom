@@ -1266,6 +1266,12 @@ class LoomRenderer final {
     bool roleRequiresIntrinsicMeasurement : 1 {false};
     bool roleRequiresGenericStateWrapper : 1 {false};
     bool roleIsLayoutOnlyView : 1 {false};
+    /**
+     * `display: contents` on a component that keeps its view anyway
+     * (`LoomCompat::keepsViewWithDisplayContents`): its frame is the bounding box of its
+     * children, which are positioned inside it (`contentsBoxFrame`).
+     */
+    bool roleContentsBox : 1 {false};
     /** Non-zero `elevation`: Android orders siblings by it (an order key). */
     bool roleElevated : 1 {false};
     /**
@@ -1566,6 +1572,8 @@ class LoomRenderer final {
    * children hoisted into its host ancestor (`Node::hoistsChildren`).
    */
   bool hoistsChildrenUnder(Node& parent, Node& child);
+  /** A `roleContentsBox` node's frame, in its Yoga parent's space: its children's bounding box. */
+  Rect contentsBoxFrame(const Node& node) const;
   /**
    * A paint-only patch that resets a prop (null, `opacity: 1`) and so leaves
    * the view with nothing that keeps it: it has to be flattened, which only the
