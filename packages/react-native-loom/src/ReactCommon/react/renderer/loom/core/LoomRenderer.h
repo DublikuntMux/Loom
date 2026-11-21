@@ -607,6 +607,15 @@ class LoomRenderer final {
   void setCompatProps(Tag tag, std::shared_ptr<const Props> props);
   void setChildren(Tag parentTag, const std::vector<Tag>& children);
   /**
+   * Child-list edits for one React mutation each, used by the JS renderer's
+   * commit buffer. They do what `setChildren` does for the one child they touch
+   * and leave the rest of the list alone. `beforeTag` of 0 appends. A child
+   * that is under a parent now (this one or another) moves. False, with nothing
+   * changed, when a tag is unknown or `beforeTag` is not a child of the parent.
+   */
+  bool insertChildTag(Tag parentTag, Tag childTag, Tag beforeTag);
+  bool removeChildTag(Tag parentTag, Tag childTag);
+  /**
    * The commit. `containerTag` is the surface's own tag and `children` is the
    * authoritative child list of the surface root, which React passes along.
    */

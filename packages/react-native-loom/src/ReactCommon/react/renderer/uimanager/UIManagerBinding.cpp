@@ -192,11 +192,29 @@ void UIManagerBinding::dispatchEventToJS(
 #endif
   currentEventPriority_ = priority;
   if (eventHandler_) {
+    // Loom: the event's priority class as a fourth argument, which the Loom JS
+    // renderer reads (0 default, 1 discrete, 2 continuous, 3 idle). The Fabric
+    // JS renderer ignores extra arguments.
+    int category = 0;
+    switch (priority) {
+      case ReactEventPriority::Discrete:
+        category = 1;
+        break;
+      case ReactEventPriority::Continuous:
+        category = 2;
+        break;
+      case ReactEventPriority::Idle:
+        category = 3;
+        break;
+      default:
+        break;
+    }
     eventHandler_->call(
         runtime,
         std::move(instanceHandle),
         jsi::String::createFromUtf8(runtime, type),
-        std::move(payload));
+        std::move(payload),
+        jsi::Value(category));
   }
   currentEventPriority_ = ReactEventPriority::Default;
 }

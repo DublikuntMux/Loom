@@ -35,6 +35,12 @@ namespace facebook::react::loom::internal {
 struct Instance;
 } // namespace facebook::react::loom::internal
 
+namespace facebook::react::loom_commit {
+class Tables;
+struct SurfaceState;
+struct Stats;
+} // namespace facebook::react::loom_commit
+
 namespace facebook::react {
 
 /**
@@ -600,6 +606,21 @@ class LoomBinding final : public UIManagerBinding {
   /** createNode: component name -> one shared string (JS thread only). */
   std::unordered_map<std::string, std::shared_ptr<const std::string>>
       internedComponentNames_;
+  /**
+   * The JS renderer's commit buffer (`loomCommit`): what its definitions have
+   * defined, and per surface what the apply step keeps between commits. Created
+   * by the first `loomCommit`. JS thread only; the pointees are shared with the
+   * job that applies a commit (see LoomCommitApply.h).
+   */
+  std::shared_ptr<loom_commit::Tables> loomCommitTables_;
+  std::unordered_map<SurfaceId, std::shared_ptr<loom_commit::SurfaceState>>
+      loomSurfaceStates_;
+  /** Per-commit numbers of the last `loomCommit`, kept only when profiling. */
+  std::shared_ptr<loom_commit::Stats> loomCommitStats_;
+  void loomCommit(
+      jsi::Runtime& runtime,
+      const jsi::Value* arguments,
+      size_t count);
   /**
    * createNode: interned component name -> its compat descriptor (null for a
    * component that has none). Looked up once per name (JS thread only).

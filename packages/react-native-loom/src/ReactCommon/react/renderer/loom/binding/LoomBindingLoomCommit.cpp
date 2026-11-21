@@ -1,0 +1,221 @@
+/*
+ * Copyright (c) Meta Platforms, Inc. and affiliates.
+ *
+ * This source code is licensed under the MIT license found in the
+ * LICENSE file in the root directory of this source tree.
+ */
+
+// LoomBinding: `loomCommit`, the entry point of the JS renderer's commit buffer.
+//
+// Read on the JS thread (JSI only for the side entries), then applied through
+// the core API on the worker, or inline for a small commit, exactly as a
+// `completeRoot` is today. Nothing here touches JSI off the JS thread.
+
+#include "LoomBindingInternals.h"
+#include "LoomCommitApply.h"
+#include "LoomCommitProfile.h"
+#include "LoomCommitReader.h"
+
+#if LOOM_RENDERER
+namespace facebook::react {
+
+void LoomBinding::loomCommit(
+    jsi::Runtime& rt,
+    const jsi::Value* arguments,
+    size_t count) {
+  // loomCommit(rootTag, defsBuffer, defsLength, opsBuffer, opsLength, side)
+  requireArguments(rt, "loomCommit", 6, count);
+  const auto surface = surfaceIdFromValue(rt, arguments[0]);
+  auto defsBuffer = arguments[1].asObject(rt).getArrayBuffer(rt);
+  const auto defsLength = static_cast<size_t>(arguments[2].asNumber());
+  auto opsBuffer = arguments[3].asObject(rt).getArrayBuffer(rt);
+  const auto opsLength = static_cast<size_t>(arguments[4].asNumber());
+  if (defsLength * sizeof(double) > defsBuffer.size(rt) ||
+      opsLength * sizeof(double) > opsBuffer.size(rt)) {
+    throw jsi::JSError(rt, "loomCommit: a length is larger than its buffer");
+  }
+  auto side = arguments[5].asObject(rt).asArray(rt);
+
+  std::shared_ptr<LoomRenderer> owner;
+  std::shared_ptr<SurfaceToken> token;
+  {
+    std::lock_guard state(stateMutex_);
+    const auto renderer = renderers_.find(surface);
+    const auto surfaceToken = surfaceTokens_.find(surface);
+    if (renderer == renderers_.end() || surfaceToken == surfaceTokens_.end() ||
+        !surfaceToken->second->active) {
+      return; // the surface is gone: its commit has nowhere to go
+    }
+    owner = renderer->second;
+    token = surfaceToken->second;
+  }
+  // First commit: React only renders once startup has finished. Resolving here
+  // also seeds the text capability answer from the UI thread.
+  (void)platformUIExecutor();
+
+  if (loomCommitTables_ == nullptr) {
+    loomCommitTables_ = std::make_shared<loom_commit::Tables>();
+  }
+  auto& surfaceState = loomSurfaceStates_[surface];
+  if (surfaceState == nullptr) {
+    surfaceState = std::make_shared<loom_commit::SurfaceState>();
+  }
+  loom_commit::Stats* stats = nullptr;
+  if (LoomWorkerProfile::enabled()) {
+    loomCommitStats_ = std::make_shared<loom_commit::Stats>();
+    stats = loomCommitStats_.get();
+  }
+  const auto readStart = std::chrono::steady_clock::now();
+  auto commit = std::make_shared<loom_commit::Commit>(loom_commit::readCommit(
+      rt,
+      *loomCommitTables_,
+      surface,
+      reinterpret_cast<const double*>(defsBuffer.data(rt)),
+      defsLength,
+      reinterpret_cast<const double*>(opsBuffer.data(rt)),
+      opsLength,
+      side,
+      nextDraftIdentity_,
+      stats));
+  if (stats != nullptr) {
+    stats->readMs = std::chrono::duration<double, std::milli>(
+                        std::chrono::steady_clock::now() - readStart)
+                        .count();
+  }
+  if (commit->ops.empty()) {
+    return;
+  }
+
+  // Text is measured on the worker only when the host can do that; a commit
+  // whose props reach host text state is computed on the UI thread.
+  bool unsafeTextProps = false;
+  if (commit->hasText) {
+    for (const auto& entry : commit->entries) {
+      if (entry.side != nullptr && propsContainTextEffects(*entry.side)) {
+        unsafeTextProps = true;
+        break;
+      }
+    }
+  }
+  const bool textSafe = !commit->hasText || canMeasureTextOnWorker();
+  const bool forceSync = forceNextCommitSync_ ||
+      (commit->hasText && (!textSafe || unsafeTextProps));
+  forceNextCommitSync_ = false;
+
+  // Readers that look a node up before its commit is mounted find it here.
+  {
+    std::lock_guard state(stateMutex_);
+    auto& submitted = submittedIdentities_[surface];
+    for (const auto& op : commit->ops) {
+      if (op.code == loom_commit::Opcode::Create ||
+          op.code == loom_commit::Opcode::CreateText) {
+        submitted[op.tag] = op.identity;
+      }
+    }
+  }
+  std::shared_ptr<const InstanceHandle> documentHandle;
+  if (auto document = pendingDocumentInstanceHandles_.find(surface);
+      document != pendingDocumentInstanceHandles_.end()) {
+    documentHandle = std::move(document->second);
+    pendingDocumentInstanceHandles_.erase(document);
+  }
+
+  const bool animationFrame = AnimationFrameWork::active();
+  const double units = 1.0 + static_cast<double>(commit->ops.size()) +
+      (commit->hasText ? 4.0 : 0.0);
+  const bool smallCommit = units <= kInlineMaxUnits;
+  const bool inlineEligible = !forceSync &&
+      (LoomSettings::enabled(LoomSettingId::InlineCommits) ||
+       (smallCommit &&
+        smallCommitMs_.load(std::memory_order_relaxed) < kInlineBudgetMs));
+
+  auto identities = std::make_shared<TagMap<uint64_t>>();
+  auto removedTags = std::make_shared<std::vector<Tag>>();
+  auto fullIdentities = std::make_shared<bool>(false);
+  auto result = std::make_shared<loom_commit::ApplyResult>();
+  auto applied = [this, token, identities, removedTags, fullIdentities] {
+    applyPublishedIdentities(
+        token,
+        *identities,
+        std::vector<std::shared_ptr<DraftNode>>{},
+        *fullIdentities ? nullptr : removedTags.get());
+  };
+  auto tables = loomCommitTables_;
+  auto state = surfaceState;
+  auto statsOwner = loomCommitStats_; // keeps the numbers alive until applied
+  auto compute = LoomWorker::Task([this,
+                                   owner,
+                                   commit,
+                                   tables,
+                                   state,
+                                   statsOwner,
+                                   result,
+                                   identities,
+                                   removedTags,
+                                   fullIdentities,
+                                   documentHandle,
+                                   animationFrame,
+                                   forceSync,
+                                   smallCommit,
+                                   publishIdentities = applied] {
+    const auto computeStart = std::chrono::steady_clock::now();
+    const bool fullCommit =
+        owner->nextCommitIsFull() || documentHandle != nullptr;
+    owner->setAnimationFrameCommit(animationFrame);
+    loom_commit::applyCommit(
+        *owner, *tables, *state, *commit, *result, statsOwner.get());
+    if (documentHandle != nullptr) {
+      owner->setInstanceHandle(commit->surface, documentHandle);
+    }
+    owner->setAnimationFrameCommit(false);
+    if (smallCommit) {
+      const double ms = std::chrono::duration<double, std::milli>(
+                            std::chrono::steady_clock::now() - computeStart)
+                            .count();
+      const double previous = smallCommitMs_.load(std::memory_order_relaxed);
+      smallCommitMs_.store(
+          static_cast<float>(previous * 0.7 + ms * 0.3),
+          std::memory_order_relaxed);
+    }
+    *removedTags = owner->takeDroppedTags();
+    loom_commit::forgetNodes(*state, *removedTags);
+    for (const auto& [tag, identity] : result->created) {
+      (*identities)[tag] = identity;
+    }
+    if (fullCommit) {
+      // A commit that walked the whole tree reports the whole live set.
+      *fullIdentities = true;
+      removedTags->clear();
+      identities->clear();
+      std::function<void(Tag)> collect = [&](Tag tag) {
+        if (identities->count(tag)) {
+          return;
+        }
+        (*identities)[tag] = owner->identityOf(tag);
+        if (const auto* children = owner->childrenOfRef(tag);
+            children != nullptr) {
+          for (const auto child : *children) {
+            collect(child);
+          }
+        }
+      };
+      collect(owner->rootTag());
+    }
+    if (forceSync) {
+      publishIdentities();
+    }
+  });
+  submitWorkerOperation(
+      token,
+      std::move(compute),
+      forceSync ? std::function<void()>{} : std::move(applied),
+      forceSync,
+      true,
+      inlineEligible);
+  if (forceSync && worker_->onUIThread()) {
+    worker_->synchronize();
+  }
+}
+
+} // namespace facebook::react
+#endif // LOOM_RENDERER

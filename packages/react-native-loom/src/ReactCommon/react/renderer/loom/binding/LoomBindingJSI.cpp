@@ -776,7 +776,25 @@ jsi::Value LoomBinding::get(
         });
   }
 
-  if (method == "findShadowNodeByTag_DEPRECATED") {
+  // The JS renderer's commit buffer (see LoomBindingLoomCommit.cpp).
+  if (method == "loomCommit") {
+    return jsi::Function::createFromHostFunction(
+        runtime,
+        name,
+        6,
+        [this](
+            jsi::Runtime& rt,
+            const jsi::Value&,
+            const jsi::Value* arguments,
+            size_t count) -> jsi::Value {
+          loomCommit(rt, arguments, count);
+          return jsi::Value::undefined();
+        });
+  }
+
+  // `loomNode(tag)`: the JS renderer's lazy node handle, the same object
+  // `findShadowNodeByTag_DEPRECATED` returns.
+  if (method == "findShadowNodeByTag_DEPRECATED" || method == "loomNode") {
     return jsi::Function::createFromHostFunction(
         runtime,
         name,
