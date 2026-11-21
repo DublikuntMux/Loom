@@ -129,7 +129,12 @@ function TextInstance(tag, text, handle, container) {
 const accessors = {
   node: {
     get() {
-      return this._node !== null ? this._node : (this._node = global.nativeFabricUIManager.loomNode(this.nativeTag));
+      if (this._node === null) {
+        // Libraries turn the handle into a ShadowNode, which needs the component name and the fiber.
+        const name = this.type !== undefined ? this.type.name : 'RCTRawText';
+        this._node = global.nativeFabricUIManager.loomNode(this.nativeTag, name, this.internalInstanceHandle);
+      }
+      return this._node;
     },
   },
   publicRootInstance: {

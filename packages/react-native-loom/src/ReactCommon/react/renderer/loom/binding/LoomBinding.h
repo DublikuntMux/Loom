@@ -633,7 +633,11 @@ class LoomBinding final : public UIManagerBinding {
    * `loomCommit` recorded, or the mounted one), without waiting for the worker.
    * Null for a tag it has never seen.
    */
-  std::shared_ptr<NodeRef> makeLoomNodeRef(Tag tag);
+  std::shared_ptr<NodeRef> makeLoomNodeRef(
+      jsi::Runtime& runtime,
+      Tag tag,
+      const std::string& componentName,
+      const jsi::Value& fiber);
   /**
    * createNode: interned component name -> its compat descriptor (null for a
    * component that has none). Looked up once per name (JS thread only).

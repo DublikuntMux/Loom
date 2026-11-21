@@ -255,7 +255,11 @@ void LoomBinding::loomCommit(
   }
 }
 
-std::shared_ptr<LoomBinding::NodeRef> LoomBinding::makeLoomNodeRef(Tag tag) {
+std::shared_ptr<LoomBinding::NodeRef> LoomBinding::makeLoomNodeRef(
+    jsi::Runtime& rt,
+    Tag tag,
+    const std::string& componentName,
+    const jsi::Value& fiber) {
   SurfaceId surface = 0;
   uint64_t identity = 0;
   std::shared_ptr<SurfaceToken> token;
@@ -286,6 +290,17 @@ std::shared_ptr<LoomBinding::NodeRef> LoomBinding::makeLoomNodeRef(Tag tag) {
   draft->surfaceGeneration = token->generation;
   draft->identity = identity;
   draft->tag = tag;
+  // What a library that turns the handle into a ShadowNode needs (see `handleShadowNode`).
+  auto& interned = internedComponentNames_[componentName];
+  if (interned == nullptr) {
+    interned = std::make_shared<const std::string>(componentName);
+  }
+  draft->componentName = interned;
+  classifyDraft(*draft);
+  draft->compatDescriptor = compatDescriptorFor(interned);
+  if (fiber.isObject()) {
+    draft->instanceHandle = instanceHandleFromValue(rt, fiber, jsi::Value(static_cast<double>(tag)));
+  }
   draft->committedSnapshot = true;
   draft->childrenExplicit = false;
   return std::make_shared<NodeRef>(surface, tag, std::move(token), std::move(draft));

@@ -809,14 +809,19 @@ jsi::Value LoomBinding::get(
     return jsi::Function::createFromHostFunction(
         runtime,
         name,
-        1,
+        3,
         [this](
             jsi::Runtime& rt,
             const jsi::Value&,
             const jsi::Value* arguments,
             size_t count) -> jsi::Value {
-          requireArguments(rt, "loomNode", 1, count);
-          auto ref = makeLoomNodeRef(tagFromValue(arguments[0]));
+          // loomNode(tag, componentName, fiber)
+          requireArguments(rt, "loomNode", 3, count);
+          auto ref = makeLoomNodeRef(
+              rt,
+              tagFromValue(arguments[0]),
+              stringFromValue(rt, arguments[1]),
+              arguments[2]);
           return ref == nullptr ? jsi::Value::null()
                                 : jsi::Object::createFromHostObject(rt, std::move(ref));
         });
