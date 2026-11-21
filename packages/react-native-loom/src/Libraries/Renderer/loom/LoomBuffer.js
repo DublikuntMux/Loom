@@ -235,7 +235,9 @@ function writeStyleLayers(style) {
 function writeStyle(style) {
   const countSlot = len;
   put(0);
-  buf[countSlot] = writeStyleLayers(style);
+  // The count first: writing the layers can grow `buf`, and `buf[slot] = f()` would store into the old array.
+  const count = writeStyleLayers(style);
+  buf[countSlot] = count;
 }
 
 /** The props block of a `CREATE`. Returns the number of keys in `props`. */

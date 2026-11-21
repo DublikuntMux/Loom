@@ -2,6 +2,7 @@
 
 #include "LoomCommitReader.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <stdexcept>
 #include <string>
@@ -377,7 +378,13 @@ Commit readCommit(
     while (reader.cursor < reader.end) {
       const auto code = static_cast<size_t>(*reader.cursor++);
       if (code >= OpcodeCount || kOpHandlers[code] == nullptr) {
-        reader.fail("an unknown, reserved or misplaced opcode");
+        const auto at = static_cast<long>(reader.cursor - 1 - ops);
+        std::string around;
+        for (long i = std::max(0L, at - 24); i < std::min<long>(static_cast<long>(opsLength), at + 8); i++) {
+          around += (i == at ? " [" : " ") + std::to_string(ops[i]) + (i == at ? "]" : "");
+        }
+        reader.fail(("an unknown, reserved or misplaced opcode " + std::to_string(code) + " at slot " +
+                     std::to_string(at) + " of " + std::to_string(opsLength) + " after" + around).c_str());
       }
       kOpHandlers[code](reader);
       if (stats != nullptr) {
