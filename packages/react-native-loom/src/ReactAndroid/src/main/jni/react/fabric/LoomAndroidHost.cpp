@@ -185,6 +185,10 @@ LoomPlatformTraits LoomAndroidHost::platformTraits() {
   traits.components = loomViewManagerComponentTable();
   traits.sendsPropDiffs = loomSendsPropDiffs;
   traits.hasPreparedTextLayout = true;
+  // PreparedLayoutTextView draws the prepared layout as built, at the width it was built for, so a
+  // paragraph whose box changes without its text changing (a tab label whose tab is sized after
+  // its siblings are measured) needs a new layout, as Fabric's paragraph state gives it.
+  traits.republishTextStateOnResize = true;
   traits.liveScrollOffsetsOnAnyThread = true;
   traits.log = loomLogToLogcat;
   traits.isUIThread = loomIsUIThread;
