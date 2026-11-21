@@ -17,9 +17,7 @@ import ReactNativeStyleAttributes from '../Components/View/ReactNativeStyleAttri
 import flatten from './flattenStyle';
 
 // Loom: under the Loom JS renderer, each style gets an ID so it is written once.
-const loomRegisterStyle = require('../Renderer/loom/LoomSelect').enabled
-  ? require('../Renderer/loom/LoomStyleIds').registerStyle
-  : null;
+const loomSelect = require('../Renderer/loom/LoomSelect');
 
 let _hairlineWidth: ?number;
 
@@ -190,9 +188,10 @@ export default {
     // TODO: This should return S as the return type. But first,
     // we need to codemod all the callsites that are typing this
     // return value as a number (even though it was opaque).
-    if (loomRegisterStyle !== null) {
+    if (loomSelect.isEnabled()) {
+      const registerStyle = require('../Renderer/loom/LoomStyleIds').registerStyle;
       for (const key in obj) {
-        loomRegisterStyle(obj[key]);
+        registerStyle(obj[key]);
       }
     }
     if (__DEV__) {

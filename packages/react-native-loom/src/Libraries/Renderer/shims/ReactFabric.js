@@ -19,7 +19,7 @@ import type {ReactFabricType} from './ReactNativeTypes';
 let ReactFabric: ReactFabricType;
 
 // Loom: the JS renderer is chosen once, before React loads (see loom/LoomSelect).
-if (require('../loom/LoomSelect').enabled) {
+if (require('../loom/LoomSelect').isEnabled()) {
   ReactFabric = require('../loom/LoomRenderer');
 } else if (__DEV__) {
   ReactFabric = require('../implementations/ReactFabric-dev');
