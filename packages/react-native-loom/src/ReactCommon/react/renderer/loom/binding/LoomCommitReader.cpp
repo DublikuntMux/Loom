@@ -18,6 +18,7 @@ struct Reader {
   jsi::Runtime& runtime;
   Tables& tables;
   const jsi::Array& side;
+  const size_t sideSize;
   const double* cursor;
   const double* end;
   Commit& commit;
@@ -42,7 +43,7 @@ struct Reader {
   }
 
   jsi::Value sideValue(double index) {
-    if (index < 0 || index >= static_cast<double>(side.size(runtime))) {
+    if (index < 0 || index >= static_cast<double>(sideSize)) {
       fail("a side index is out of range");
     }
     return side.getValueAtIndex(runtime, static_cast<size_t>(index));
@@ -283,7 +284,7 @@ Commit readCommit(
   Commit commit;
   commit.surface = surface;
   commit.ops.reserve(opsLength / 4 + 1);
-  Reader reader{runtime, tables, side, defs, defs + defsLength, commit, nextIdentity};
+  Reader reader{runtime, tables, side, side.size(runtime), defs, defs + defsLength, commit, nextIdentity};
 
   {
     LOOM_TRACE("loomCommit.read.definitions");
@@ -313,7 +314,7 @@ Commit readCommit(
   if (stats != nullptr) {
     stats->defsSlots = static_cast<uint32_t>(defsLength);
     stats->opsSlots = static_cast<uint32_t>(opsLength);
-    stats->sideEntries = static_cast<uint32_t>(side.size(runtime));
+    stats->sideEntries = static_cast<uint32_t>(reader.sideSize);
   }
   return commit;
 }

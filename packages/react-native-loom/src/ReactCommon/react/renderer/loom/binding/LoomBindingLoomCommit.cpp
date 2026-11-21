@@ -217,5 +217,41 @@ void LoomBinding::loomCommit(
   }
 }
 
+std::shared_ptr<LoomBinding::NodeRef> LoomBinding::makeLoomNodeRef(Tag tag) {
+  SurfaceId surface = 0;
+  uint64_t identity = 0;
+  std::shared_ptr<SurfaceToken> token;
+  {
+    std::lock_guard state(stateMutex_);
+    if (const auto mounted = mounted_.find(tag); mounted != mounted_.end()) {
+      surface = mounted->second.token->surfaceId;
+      identity = mounted->second.identity;
+      token = mounted->second.token;
+    } else {
+      for (const auto& [surfaceId, submitted] : submittedIdentities_) {
+        if (const auto entry = submitted.find(tag); entry != submitted.end()) {
+          surface = surfaceId;
+          identity = entry->second;
+          break;
+        }
+      }
+    }
+  }
+  if (identity == 0) {
+    return nullptr;
+  }
+  if (token == nullptr) {
+    token = tokenFor(surface);
+  }
+  auto draft = std::make_shared<DraftNode>();
+  draft->surfaceId = surface;
+  draft->surfaceGeneration = token->generation;
+  draft->identity = identity;
+  draft->tag = tag;
+  draft->committedSnapshot = true;
+  draft->childrenExplicit = false;
+  return std::make_shared<NodeRef>(surface, tag, std::move(token), std::move(draft));
+}
+
 } // namespace facebook::react
 #endif // LOOM_RENDERER

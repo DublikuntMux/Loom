@@ -792,9 +792,26 @@ jsi::Value LoomBinding::get(
         });
   }
 
-  // `loomNode(tag)`: the JS renderer's lazy node handle, the same object
-  // `findShadowNodeByTag_DEPRECATED` returns.
-  if (method == "findShadowNodeByTag_DEPRECATED" || method == "loomNode") {
+  // `loomNode(tag)`: the JS renderer's lazy node handle. It never waits for the
+  // worker: native consumers resolve the live node on their own thread.
+  if (method == "loomNode") {
+    return jsi::Function::createFromHostFunction(
+        runtime,
+        name,
+        1,
+        [this](
+            jsi::Runtime& rt,
+            const jsi::Value&,
+            const jsi::Value* arguments,
+            size_t count) -> jsi::Value {
+          requireArguments(rt, "loomNode", 1, count);
+          auto ref = makeLoomNodeRef(tagFromValue(arguments[0]));
+          return ref == nullptr ? jsi::Value::null()
+                                : jsi::Object::createFromHostObject(rt, std::move(ref));
+        });
+  }
+
+  if (method == "findShadowNodeByTag_DEPRECATED") {
     return jsi::Function::createFromHostFunction(
         runtime,
         name,
