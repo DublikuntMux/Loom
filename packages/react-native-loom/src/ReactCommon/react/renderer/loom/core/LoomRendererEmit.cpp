@@ -97,6 +97,20 @@ void LoomRenderer::emitCreate(Node& node) {
   if (!propsDeltas_.empty()) {
     propsDeltas_.erase(node.tag);
   }
+  if (node.hostDeferred) {
+    // `deferHiddenViews`: a view deferred while hidden is created now that it is shown, by the
+    // commit loop or ahead of it (`emitEarlyCreates`). Either way its host parent has to insert
+    // it, and it has to stop counting as deferred.
+    node.hostDeferred = false;
+    node.deferredUnder = 0;
+    node.childrenDirty = true;
+    if (auto* parentNode = find(node.parent); parentNode != nullptr) {
+      parentNode->childrenDirty = true;
+    }
+    if (node.needsState) {
+      stateUpdates_.push_back(node.tag);
+    }
+  }
   pendingOperations_.append(DirectCreateOperation{
       node.tag,
       !node.virtualNode && !node.layoutOnlyNode,
