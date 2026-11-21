@@ -321,6 +321,17 @@ void applyCommit(
   if (!renderer.exists(rootTag)) {
     renderer.completeRoot(rootTag, {}, /*runCommit*/ false);
   }
+  // A removed subtree keeps the edges of its own views for this commit's diff (and for layout
+  // animations), as the draft path does before it applies a commit.
+  std::vector<Tag> removalRoots;
+  for (const auto& op : commit.ops) {
+    if (op.code == Opcode::Remove) {
+      removalRoots.push_back(op.a);
+    }
+  }
+  if (!removalRoots.empty()) {
+    renderer.captureRemovedMountedEdgesFrom(TagMap<uint64_t>{}, removalRoots);
+  }
   const bool onlyUpdates = !commit.ops.empty() &&
       std::all_of(commit.ops.begin(), commit.ops.end(), [](const Op& op) {
         return op.code == Opcode::Update;
