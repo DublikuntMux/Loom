@@ -88,7 +88,22 @@ export function log(line: string) {
 export function loomProfile(label: string) {
   const take = (globalThis as {__loomProfile?: () => unknown}).__loomProfile;
   if (take) {
-    log(`[bench] loom-profile ${label} ${JSON.stringify(take())}`);
+    // Sum the per-commit native entries: a logcat line is cut at about 4 KB.
+    const profile = take() as {js: unknown; native: Array<Record<string, unknown>>};
+    const sum: Record<string, number> = {commits: profile.native.length};
+    const ops: Record<string, number> = {};
+    for (const entry of profile.native) {
+      for (const [key, value] of Object.entries(entry)) {
+        if (typeof value === 'number') {
+          sum[key] = (sum[key] ?? 0) + value;
+        } else if (key === 'opsByCode') {
+          for (const [op, count] of Object.entries(value as Record<string, number>)) {
+            ops[op] = (ops[op] ?? 0) + count;
+          }
+        }
+      }
+    }
+    log(`[bench] loom-profile ${label} ${JSON.stringify({js: profile.js, native: sum, ops})}`);
   }
 }
 
