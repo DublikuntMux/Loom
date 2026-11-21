@@ -83,6 +83,30 @@
       "baseHash": "acea16f570697b8a1c271b3e523b008938989f4925c4b0d13b2b468001b82fea"
     },
     {
+      "type": "platform",
+      "file": "Libraries/Renderer/loom/LoomBuffer.js",
+      "area": "js-renderer",
+      "layer": "core"
+    },
+    {
+      "type": "platform",
+      "file": "Libraries/Renderer/loom/LoomRNContract.js",
+      "area": "js-renderer",
+      "layer": "core"
+    },
+    {
+      "type": "platform",
+      "file": "Libraries/Renderer/loom/LoomStyleIds.js",
+      "area": "js-renderer",
+      "layer": "core"
+    },
+    {
+      "type": "platform",
+      "file": "Libraries/Renderer/loom/LoomTypes.js",
+      "area": "js-renderer",
+      "layer": "core"
+    },
+    {
       "type": "patch",
       "file": "Libraries/StyleSheet/processColor.js",
       "area": "js-renderer",
