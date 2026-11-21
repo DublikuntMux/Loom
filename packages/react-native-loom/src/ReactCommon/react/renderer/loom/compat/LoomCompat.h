@@ -57,6 +57,15 @@ class LoomCompat {
     return *contextContainer_;
   }
 
+  /**
+   * Whether a node of `componentName` styled `display: contents` still mounts a view. Fabric
+   * force-flattens such a node (ShadowNodeTraits::ForceFlattenView) unless its ShadowNode clears
+   * that trait, as gesture-handler's RNGestureHandlerDetector does: it mounts a view sized to the
+   * bounding box of its children and attaches its handlers to it. Only components with a compat
+   * descriptor can opt out. Probed once per name with a throwaway ShadowNode. Thread-safe.
+   */
+  bool keepsViewWithDisplayContents(const std::string& componentName);
+
  private:
   std::shared_ptr<const ComponentDescriptorRegistry> registry();
   const ComponentDescriptor* classify(const std::string& componentName);
@@ -66,6 +75,7 @@ class LoomCompat {
   std::shared_ptr<const ComponentDescriptorRegistry> registry_;
   /** Null for a component that does not need a compat node. */
   std::unordered_map<std::string, const ComponentDescriptor*> cache_;
+  std::unordered_map<std::string, bool> keepsContentsView_;
 };
 
 /**

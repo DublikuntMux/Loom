@@ -107,6 +107,34 @@ const ComponentDescriptor* LoomCompat::descriptorFor(
   return descriptor;
 }
 
+bool LoomCompat::keepsViewWithDisplayContents(const std::string& componentName) {
+  const auto* descriptor = descriptorFor(componentName);
+  if (descriptor == nullptr) {
+    return false;
+  }
+  std::lock_guard lock(mutex_);
+  if (auto cached = keepsContentsView_.find(componentName);
+      cached != keepsContentsView_.end()) {
+    return cached->second;
+  }
+  bool keeps = false;
+  try {
+    PropsParserContext context{-1, *contextContainer_};
+    auto props = descriptor->cloneProps(
+        context, nullptr, RawProps(folly::dynamic::object("display", "contents")));
+    auto family = descriptor->createFamily(
+        ShadowNodeFamilyFragment{.tag = -1, .surfaceId = -1, .instanceHandle = nullptr});
+    auto state = descriptor->createInitialState(props, family);
+    auto probe = descriptor->createShadowNode(
+        ShadowNodeFragment{.props = props, .state = state}, family);
+    keeps = !probe->getTraits().check(ShadowNodeTraits::Trait::ForceFlattenView);
+  } catch (const std::exception& error) {
+    LOG(WARNING) << "Loom compat: cannot probe " << componentName << ": " << error.what();
+  }
+  keepsContentsView_.emplace(componentName, keeps);
+  return keeps;
+}
+
 const ComponentDescriptor* LoomCompat::registeredDescriptorFor(
     const std::string& componentName) {
   std::lock_guard lock(mutex_);
