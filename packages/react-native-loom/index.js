@@ -34,7 +34,7 @@ const WRITABLE = {
   inlineCommits: false,
   presentFirst: false,
 };
-const READ_ONLY = ['renderer', 'jsOnMainThread', 'worker', 'version'];
+const READ_ONLY = ['renderer', 'jsRenderer', 'jsOnMainThread', 'worker', 'version'];
 
 let cached = null;
 
@@ -89,8 +89,8 @@ READ_ONLY.forEach(name => {
         return version;
       }
       const native = host();
-      if (name === 'renderer') {
-        return native != null ? native.renderer : 'fabric';
+      if (name === 'renderer' || name === 'jsRenderer') {
+        return native != null ? native[name] : 'fabric';
       }
       return native != null ? native[name] : false;
     },

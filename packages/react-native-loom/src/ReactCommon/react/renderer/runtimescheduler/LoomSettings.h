@@ -95,6 +95,13 @@ enum class LoomSettingId : uint8_t {
    * Only where the host provides `presentNow` (iOS). Off by default.
    */
   PresentFirst,
+  /**
+   * Which JS renderer React runs on: 0 the Fabric one (`ReactFabric`), 1 Loom's own. A startup
+   * setting: the renderer is chosen before React loads, so JavaScript sees it as read-only
+   * (`'fabric' | 'loom'`). Set by the manifest / `Loom` dictionary, `debug.loom.js_renderer` or
+   * the `LoomJsRenderer` user default.
+   */
+  JsRenderer,
   /** Read-only build info. */
   JsOnMainThread,
   Worker,
@@ -163,6 +170,7 @@ class LoomSettings {
       {"computeAhead", LoomSettingType::Bool, kAll, false, 1, 1, 1, 1, 0, "LoomComputeAhead", "debug.loom.computeahead"},
       {"inlineCommits", LoomSettingType::Bool, kAll, false, 0, 1, 1, 1, 0, "LoomInlineCommits", "debug.loom.inlinecommits"},
       {"presentFirst", LoomSettingType::Bool, kAll, false, 1, 1, 1, 1, 0, "LoomPresentFirst", "debug.loom.presentfirst"},
+      {"jsRenderer", LoomSettingType::Bool, kAll, false, 0, 0, 0, 0, 0, "LoomJsRenderer", "debug.loom.js_renderer"},
       {"jsOnMainThread", LoomSettingType::Bool, kAll, true, 1, 1, 1, 1, 0, nullptr, nullptr},
       {"worker", LoomSettingType::Bool, kAll, true, 0, 0, 0, 0, 0, nullptr, nullptr},
   };
@@ -323,7 +331,7 @@ class LoomSettings {
   static std::atomic<int>* values() {
     return values_;
   }
-  static inline std::atomic<int> values_[kCount]{1, 1, 1, 0, 0, 1, 50, 0, 0, 0, 1, 0, 1, 1, 0};
+  static inline std::atomic<int> values_[kCount]{1, 1, 1, 0, 0, 1, 50, 0, 0, 0, 1, 0, 1, 0, 1, 0};
 
   static std::atomic<uint8_t>& platform_() {
     return platformSlot_;

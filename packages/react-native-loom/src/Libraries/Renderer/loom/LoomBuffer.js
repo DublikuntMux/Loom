@@ -350,6 +350,7 @@ function hasOps() {
  * nothing needs re-sending either. `side` keeps no reference afterwards.
  */
 function commit(rootTag) {
+  const start = profile !== null ? now() : 0;
   const defsBuffer = defs.buffer;
   const defsLength = defsLen;
   const opsLength = len;
@@ -362,7 +363,39 @@ function commit(rootTag) {
     loomCommit(rootTag, defsBuffer, defsLength, buf.buffer, opsLength, side);
   } finally {
     side.length = 0;
+    if (profile !== null) {
+      profile.flushMs += now() - start;
+      profile.commits++;
+    }
   }
+}
+
+// Profiling: the writer's and the flush's time per commit, kept only in a profiling
+// build (`global.__LOOM_PROFILE`, set by the native binding there). Off, `profile` is
+// null and the exports below are the plain functions.
+const profile = global.__LOOM_PROFILE === true ? {propsMs: 0, flushMs: 0, commits: 0} : null;
+
+function now() {
+  return global.performance.now();
+}
+
+function timed(write) {
+  return function timedWrite(a, b, c) {
+    const start = now();
+    const result = write(a, b, c);
+    profile.propsMs += now() - start;
+    return result;
+  };
+}
+
+/** The writer numbers since the last call, or null when not profiling. */
+function takeProfile() {
+  if (profile === null) {
+    return null;
+  }
+  const taken = {...profile};
+  profile.propsMs = profile.flushMs = profile.commits = 0;
+  return taken;
 }
 
 module.exports = {
@@ -380,9 +413,10 @@ module.exports = {
   defineType,
   sideIndex,
   writeStyle,
-  writeProps,
-  writeUpdate,
+  writeProps: profile !== null ? timed(writeProps) : writeProps,
+  writeUpdate: profile !== null ? timed(writeUpdate) : writeUpdate,
   writeOp,
   hasOps,
   commit,
+  takeProfile,
 };

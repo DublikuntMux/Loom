@@ -12,10 +12,10 @@ function loadConfigPlugins() {
   }
 }
 
-const {withSettingsGradle, withAppBuildGradle, withGradleProperties, withPodfile, withPodfileProperties, withDangerousMod} =
+const {withSettingsGradle, withAppBuildGradle, withGradleProperties, withPodfile, withPodfileProperties, withDangerousMod, withAndroidManifest, withInfoPlist, AndroidConfig} =
   loadConfigPlugins();
 
-const DEFAULTS = {renderer: true, js: 'background', compileFromSource: false, releaseProfiling: false};
+const DEFAULTS = {renderer: true, js: 'background', jsRenderer: 'fabric', compileFromSource: false, releaseProfiling: false};
 
 function resolveOptions(props) {
   const options = {...DEFAULTS, ...(props || {})};
@@ -26,6 +26,9 @@ function resolveOptions(props) {
   }
   if (options.js !== 'main' && options.js !== 'background') {
     throw new Error(`react-native-loom: "js" must be "main" or "background", got ${JSON.stringify(options.js)}`);
+  }
+  if (options.jsRenderer !== 'fabric' && options.jsRenderer !== 'loom') {
+    throw new Error(`react-native-loom: "jsRenderer" must be "fabric" or "loom", got ${JSON.stringify(options.jsRenderer)}`);
   }
   return options;
 }
@@ -46,6 +49,21 @@ function apply(transform, contents, file) {
     console.warn(`react-native-loom: ${file}: ${result.warning}. Left unchanged; see the getting-started guide.`);
   }
   return result.contents;
+}
+
+// The JS renderer is a startup setting the runtime reads (LoomSettings `jsRenderer`).
+function withLoomJsRenderer(config, options) {
+  const value = options.jsRenderer === 'loom';
+  config = withAndroidManifest(config, c => {
+    const app = AndroidConfig.Manifest.getMainApplicationOrThrow(c.modResults);
+    app['meta-data'] = (app['meta-data'] || []).filter(item => item.$['android:name'] !== 'loom.jsRenderer');
+    app['meta-data'].push({$: {'android:name': 'loom.jsRenderer', 'android:value': value ? '1' : '0'}});
+    return c;
+  });
+  return withInfoPlist(config, c => {
+    c.modResults.Loom = {...(c.modResults.Loom || {}), jsRenderer: value};
+    return c;
+  });
 }
 
 function withLoomAndroid(config, options) {
@@ -144,6 +162,8 @@ function withLoomMainThreadFix(config) {
  *   renderer           boolean  Loom renderer on (default true); false builds stock React Native and
  *                               changes nothing else in the native projects
  *   js                 'main' | 'background'  where JavaScript runs (default 'background')
+ *   jsRenderer         'fabric' | 'loom'  which JS renderer React runs on, read at app startup
+ *                               (default 'fabric'; Android also `setprop debug.loom.js_renderer loom`)
  *   compileFromSource  boolean  build Loom from source instead of the prebuilt (default false)
  *   releaseProfiling   boolean  Release builds keep DevTools and tracing (default false)
  *
@@ -158,6 +178,7 @@ function withLoom(config, props) {
   }
   config = withLoomAndroid(config, options);
   config = withLoomIos(config, options);
+  config = withLoomJsRenderer(config, options);
   if (options.js === 'main') {
     config = withLoomMainThreadFix(config);
   }

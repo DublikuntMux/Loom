@@ -60,10 +60,11 @@ void LoomBinding::loomCommit(
   if (surfaceState == nullptr) {
     surfaceState = std::make_shared<loom_commit::SurfaceState>();
   }
+  std::shared_ptr<loom_commit::Stats> statsOwner;
   loom_commit::Stats* stats = nullptr;
   if (LoomWorkerProfile::enabled()) {
-    loomCommitStats_ = std::make_shared<loom_commit::Stats>();
-    stats = loomCommitStats_.get();
+    statsOwner = std::make_shared<loom_commit::Stats>();
+    stats = statsOwner.get();
   }
   const auto readStart = std::chrono::steady_clock::now();
   auto commit = std::make_shared<loom_commit::Commit>(loom_commit::readCommit(
@@ -81,6 +82,13 @@ void LoomBinding::loomCommit(
     stats->readMs = std::chrono::duration<double, std::milli>(
                         std::chrono::steady_clock::now() - readStart)
                         .count();
+  }
+  if (statsOwner != nullptr) {
+    std::lock_guard lock(loomCommitStatsMutex_);
+    loomCommitStatsLog_.push_back(statsOwner);
+    if (loomCommitStatsLog_.size() > 64) {
+      loomCommitStatsLog_.pop_front();
+    }
   }
   if (commit->ops.empty()) {
     return;
@@ -156,7 +164,6 @@ void LoomBinding::loomCommit(
   };
   auto tables = loomCommitTables_;
   auto state = surfaceState;
-  auto statsOwner = loomCommitStats_; // keeps the numbers alive until applied
   auto compute = LoomWorker::Task([this,
                                    owner,
                                    commit,
@@ -177,8 +184,22 @@ void LoomBinding::loomCommit(
     const bool fullCommit =
         owner->nextCommitIsFull() || documentHandle != nullptr;
     owner->setAnimationFrameCommit(animationFrame);
+    loom_commit::Stats applied;
     loom_commit::applyCommit(
-        *owner, *tables, *state, compat.get(), *commit, *result, statsOwner.get());
+        *owner,
+        *tables,
+        *state,
+        compat.get(),
+        *commit,
+        *result,
+        statsOwner != nullptr ? &applied : nullptr);
+    if (statsOwner != nullptr) {
+      std::lock_guard lock(loomCommitStatsMutex_);
+      statsOwner->applyMs = applied.applyMs;
+      statsOwner->nodesCreated = applied.nodesCreated;
+      statsOwner->nodesUpdated = applied.nodesUpdated;
+      statsOwner->nodesRemoved = applied.nodesRemoved;
+    }
     if (documentHandle != nullptr) {
       owner->setInstanceHandle(commit->surface, documentHandle);
     }
@@ -266,6 +287,38 @@ std::shared_ptr<LoomBinding::NodeRef> LoomBinding::makeLoomNodeRef(Tag tag) {
   draft->committedSnapshot = true;
   draft->childrenExplicit = false;
   return std::make_shared<NodeRef>(surface, tag, std::move(token), std::move(draft));
+}
+
+jsi::Value LoomBinding::loomCommitStats(jsi::Runtime& rt) {
+  std::deque<std::shared_ptr<loom_commit::Stats>> recent;
+  {
+    std::lock_guard lock(loomCommitStatsMutex_);
+    recent.swap(loomCommitStatsLog_);
+  }
+  jsi::Array result(rt, recent.size());
+  size_t index = 0;
+  for (const auto& entry : recent) {
+    std::lock_guard lock(loomCommitStatsMutex_);
+    jsi::Object object(rt);
+    object.setProperty(rt, "defsSlots", static_cast<double>(entry->defsSlots));
+    object.setProperty(rt, "opsSlots", static_cast<double>(entry->opsSlots));
+    object.setProperty(rt, "sideEntries", static_cast<double>(entry->sideEntries));
+    object.setProperty(rt, "readMs", entry->readMs);
+    object.setProperty(rt, "applyMs", entry->applyMs);
+    object.setProperty(rt, "nodesCreated", static_cast<double>(entry->nodesCreated));
+    object.setProperty(rt, "nodesUpdated", static_cast<double>(entry->nodesUpdated));
+    object.setProperty(rt, "nodesRemoved", static_cast<double>(entry->nodesRemoved));
+    jsi::Object ops(rt);
+    static const char* const kNames[loom_commit::OpcodeCount] = {
+        "", "defineKey", "defineType", "defineString", "defineStyle", "create",
+        "createText", "update", "text", "append", "insert", "remove", "hide", "unhide"};
+    for (int code = loom_commit::Create; code < loom_commit::OpcodeCount; code++) {
+      ops.setProperty(rt, kNames[code], static_cast<double>(entry->opsByCode[code]));
+    }
+    object.setProperty(rt, "opsByCode", std::move(ops));
+    result.setValueAtIndex(rt, index++, std::move(object));
+  }
+  return result;
 }
 
 } // namespace facebook::react

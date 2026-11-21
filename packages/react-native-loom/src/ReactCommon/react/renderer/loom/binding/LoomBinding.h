@@ -615,8 +615,15 @@ class LoomBinding final : public UIManagerBinding {
   std::shared_ptr<loom_commit::Tables> loomCommitTables_;
   std::unordered_map<SurfaceId, std::shared_ptr<loom_commit::SurfaceState>>
       loomSurfaceStates_;
-  /** Per-commit numbers of the last `loomCommit`, kept only when profiling. */
-  std::shared_ptr<loom_commit::Stats> loomCommitStats_;
+  /**
+   * Per-commit numbers of the recent `loomCommit`s (newest last), kept only
+   * when profiling. A commit's entry is filled by the JS thread (read) and by
+   * whoever applies it (apply), so every access takes `loomCommitStatsMutex_`.
+   */
+  std::deque<std::shared_ptr<loom_commit::Stats>> loomCommitStatsLog_;
+  std::mutex loomCommitStatsMutex_;
+  /** `loomCommitStats()`: the recent commits' numbers, as objects; clears them. */
+  jsi::Value loomCommitStats(jsi::Runtime& runtime);
   void loomCommit(
       jsi::Runtime& runtime,
       const jsi::Value* arguments,

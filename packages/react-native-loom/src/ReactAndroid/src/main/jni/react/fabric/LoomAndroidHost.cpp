@@ -57,7 +57,7 @@ bool loomReadProperty(const char* name, LoomSettingType type, int& out) {
     return false;
   }
   out = type == LoomSettingType::Bool
-      ? (value[0] == '1' || value[0] == 't' || value[0] == 'y' ? 1 : 0)
+      ? (value[0] == '1' || value[0] == 't' || value[0] == 'y' || value[0] == 'l' ? 1 : 0) // 'l' is "loom"
       : std::atoi(value);
   return true;
 }

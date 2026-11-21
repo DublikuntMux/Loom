@@ -16,6 +16,7 @@ const {
 const {hostConfig, getPublicInstance, getPublicTextInstance} = require('./LoomHostConfig');
 const {registerRoot, unregisterRoot} = require('./LoomTypes');
 const {createDispatch} = require('./LoomEvents');
+const {takeProfile} = require('./LoomBuffer');
 
 const HOST_TEXT = 6;
 const CONCURRENT_ROOT = 1;
@@ -177,4 +178,9 @@ module.exports = {
   getPublicInstanceFromRootTag,
   isChildPublicInstance,
   reconciler,
+  // Profiling builds only: the writer's numbers and the native per-commit numbers.
+  __loomProfile:
+    takeProfile() !== null
+      ? () => ({js: takeProfile(), native: UIManager.loomCommitStats()})
+      : undefined,
 };

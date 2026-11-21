@@ -45,6 +45,8 @@ export interface LoomSettings {
 export interface LoomBuildInfo {
   /** 'loom' under the Loom renderer, 'fabric' under stock React Native. */
   readonly renderer: 'loom' | 'fabric';
+  /** The JS renderer React runs on: Loom's own, or React Native's `ReactFabric`. A startup setting (Android `debug.loom.js_renderer` or manifest `loom.jsRenderer`, iOS `LoomJsRenderer` or the `Loom` dictionary). */
+  readonly jsRenderer: 'loom' | 'fabric';
   /** JavaScript runs on the thread that owns native views (the app's `loom.js` startup setting is `main`). */
   readonly jsOnMainThread: boolean;
   /** Layout runs on a worker thread (LOOM_WORKER). */

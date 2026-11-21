@@ -792,6 +792,17 @@ jsi::Value LoomBinding::get(
         });
   }
 
+  // Per-commit numbers of the recent loomCommit calls; only filled when the
+  // worker is profiled (`Loom.profileWorker`), empty otherwise.
+  if (method == "loomCommitStats") {
+    return jsi::Function::createFromHostFunction(
+        runtime,
+        name,
+        0,
+        [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value*, size_t)
+            -> jsi::Value { return loomCommitStats(rt); });
+  }
+
   // `loomNode(tag)`: the JS renderer's lazy node handle. It never waits for the
   // worker: native consumers resolve the live node on their own thread.
   if (method == "loomNode") {

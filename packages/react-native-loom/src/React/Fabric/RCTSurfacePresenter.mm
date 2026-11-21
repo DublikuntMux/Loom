@@ -170,6 +170,10 @@ class ReactRevisionMergeRunLoopObserverDelegate final : public RunLoopObserver::
 static int LoomSettingNumber(id value, facebook::react::LoomSettingType type, bool *found)
 {
   const bool isBool = type == facebook::react::LoomSettingType::Bool;
+  if (isBool && [value isKindOfClass:NSString.class] && [value caseInsensitiveCompare:@"loom"] == NSOrderedSame) {
+    *found = true; // `-LoomJsRenderer loom`
+    return 1;
+  }
   *found = [value respondsToSelector:isBool ? @selector(boolValue) : @selector(intValue)];
   if (!*found) {
     return 0;
