@@ -4,13 +4,8 @@
  */
 'use strict';
 
-const {FeatureFlags} = require('./LoomRNContract');
-
 const settings = global.nativeFabricUIManager != null ? global.nativeFabricUIManager.loomSettings : null;
 
-const enabled =
-  settings != null &&
-  settings.jsRenderer === 'loom' &&
-  FeatureFlags.enableNativeEventTargetEventDispatching() === false;
+const enabled = settings != null && settings.jsRenderer === 'loom';
 
 module.exports = {enabled};

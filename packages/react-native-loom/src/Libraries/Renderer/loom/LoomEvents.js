@@ -5,7 +5,7 @@
 'use strict';
 
 const {DiscreteEventPriority, ContinuousEventPriority, DefaultEventPriority, IdleEventPriority} = require('react-reconciler/constants');
-const {RawEventEmitter, ViewConfigRegistry} = require('./LoomRNContract');
+const {RawEventEmitter, ViewConfigRegistry, FeatureFlags, dispatchNativeEvent} = require('./LoomRNContract');
 const SyntheticEvent = require('./LoomSyntheticEvent');
 const {eventPath, collectTwoPhase, collectDirect, executeDispatches, rethrowCaughtError} = require('./LoomEventUtils');
 const {extractResponderEvents} = require('./LoomResponder');
@@ -45,14 +45,23 @@ function extractAndRun(handle, topLevelType, nativeEvent, eventTarget) {
   rethrowCaughtError();
 }
 
+// As in Fabric: with the flag on, events go to RN's EventTarget dispatch, not the plugins below.
+let eventTargetDispatching = null;
+
 function dispatchInBatch(handle, topLevelType, nativeEvent) {
   const instance = handle !== null ? handle.stateNode : null;
   const eventTarget = instance != null && instance.type !== undefined ? getPublicInstance(instance) : null;
   const rawEvent = {eventName: topLevelType, nativeEvent};
   RawEventEmitter.emit(topLevelType, rawEvent);
   RawEventEmitter.emit('*', rawEvent);
-  // enableNativeEventTargetEventDispatching is off whenever this renderer is selected.
-  extractAndRun(handle, topLevelType, nativeEvent, eventTarget);
+  if (eventTargetDispatching === null) {
+    eventTargetDispatching = FeatureFlags.enableNativeEventTargetEventDispatching();
+  }
+  if (eventTargetDispatching) {
+    dispatchNativeEvent(eventTarget, topLevelType, nativeEvent);
+  } else {
+    extractAndRun(handle, topLevelType, nativeEvent, eventTarget);
+  }
 }
 
 function createDispatch(reconciler) {

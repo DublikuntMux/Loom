@@ -18,6 +18,9 @@ module.exports = {
   get RawEventEmitter() {
     return PrivateInterface.RawEventEmitter;
   },
+  get dispatchNativeEvent() {
+    return PrivateInterface.dispatchNativeEvent;
+  },
   get FeatureFlags() {
     return require('../../../src/private/featureflags/ReactNativeFeatureFlags');
   },
