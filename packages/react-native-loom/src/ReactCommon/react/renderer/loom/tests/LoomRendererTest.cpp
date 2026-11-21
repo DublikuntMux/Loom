@@ -469,6 +469,85 @@ TEST(LoomRendererTest, StateUpdateRemeasuresAComponentThatMeasuresItself) {
   measuredSelfFamily.reset();
 }
 
+namespace {
+
+// Places its content below its layout origin by an offset its native view reports in state, as
+// react-native-screens' screen does on iOS (the height of the native header above it).
+struct ContentOffsetStateData {
+  float offsetY{0};
+};
+inline constexpr char kContentOffsetName[] = "LoomTestContentOffset";
+ShadowNodeFamily::Shared contentOffsetFamily;
+class ContentOffsetShadowNode final
+    : public ConcreteViewShadowNode<
+          kContentOffsetName,
+          ViewProps,
+          ViewEventEmitter,
+          ContentOffsetStateData> {
+ public:
+  using ConcreteViewShadowNode::ConcreteViewShadowNode;
+  Point getContentOriginOffset(bool /*includeTransform*/) const override {
+    contentOffsetFamily = getFamilyShared();
+    return {0, getStateData().offsetY};
+  }
+};
+using ContentOffsetDescriptor =
+    ConcreteComponentDescriptor<ContentOffsetShadowNode>;
+
+} // namespace
+
+// Fabric's measure (getRelativeLayoutMetrics with transforms) adds every ancestor's
+// getContentOriginOffset; measureLayout, without transforms, does not. Pressability compares a
+// touch against `measure`'s page position, so a missing offset cancels every press below it.
+TEST(LoomRendererTest, MeasureIncludesAnAncestorsContentOriginOffset) {
+  auto contextContainer = std::make_shared<ContextContainer>();
+  ComponentDescriptorProviderRegistry providerRegistry{};
+  providerRegistry.add(
+      concreteComponentDescriptorProvider<ContentOffsetDescriptor>());
+  std::shared_ptr<const ComponentDescriptorRegistry> registry =
+      providerRegistry.createComponentDescriptorRegistry(
+          ComponentDescriptorParameters{
+              .eventDispatcher = EventDispatcher::Shared{},
+              .contextContainer = contextContainer,
+              .flavor = nullptr});
+  contextContainer->insert(
+      "ComponentDescriptorRegistry_DO_NOT_USE_PRETTY_PLEASE",
+      std::weak_ptr<const ComponentDescriptorRegistry>(registry));
+
+  LoomRenderer renderer(1, testOperations());
+  renderer.setCompat(std::make_shared<LoomCompat>(contextContainer));
+  makeRoot(renderer, 400, 400);
+  renderer.createNode(
+      2, kContentOffsetName, folly::dynamic::object("flex", 1.0)("collapsable", false));
+  renderer.createNode(
+      3,
+      "RCTView",
+      folly::dynamic::object("marginTop", 10.0)("height", 20.0)("collapsable", false));
+  renderer.setChildren(2, {3});
+  renderer.completeRoot(1, {2});
+
+  LoomRenderer::Metrics metrics;
+  ASSERT_TRUE(renderer.metricsRelativeTo(3, 0, metrics));
+  EXPECT_EQ(metrics.y, 10);
+  ASSERT_NE(contentOffsetFamily, nullptr);
+
+  ASSERT_TRUE(renderer.applyComponentState(StateUpdate{
+      .family = contentOffsetFamily,
+      .callback = [](const StateData::Shared&) -> StateData::Shared {
+        auto data = std::make_shared<ContentOffsetStateData>();
+        data->offsetY = 64;
+        return data;
+      }}));
+  ASSERT_TRUE(renderer.metricsRelativeTo(3, 0, metrics));
+  EXPECT_EQ(metrics.y, 74) << "measure must include the screen's content offset";
+  EXPECT_EQ(metrics.height, 20);
+  ASSERT_TRUE(renderer.metricsRelativeTo(3, 2, metrics));
+  EXPECT_EQ(metrics.y, 74) << "relative to the screen itself, as Fabric adds the ancestor's too";
+  ASSERT_TRUE(renderer.metricsRelativeTo(3, 0, metrics, false, false));
+  EXPECT_EQ(metrics.y, 10) << "measureLayout leaves content offsets out";
+  contentOffsetFamily.reset();
+}
+
 TEST(
     LoomRendererTest,
     RetainedNodeWithUnchangedGeometryDoesNotReemitLayout) {
