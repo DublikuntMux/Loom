@@ -90,6 +90,18 @@
     },
     {
       "type": "platform",
+      "file": "Libraries/Renderer/loom/LoomEvents.js",
+      "area": "js-renderer",
+      "layer": "core"
+    },
+    {
+      "type": "platform",
+      "file": "Libraries/Renderer/loom/LoomEventUtils.js",
+      "area": "js-renderer",
+      "layer": "core"
+    },
+    {
+      "type": "platform",
       "file": "Libraries/Renderer/loom/LoomHostConfig.js",
       "area": "js-renderer",
       "layer": "core"
@@ -114,6 +126,12 @@
     },
     {
       "type": "platform",
+      "file": "Libraries/Renderer/loom/LoomResponder.js",
+      "area": "js-renderer",
+      "layer": "core"
+    },
+    {
+      "type": "platform",
       "file": "Libraries/Renderer/loom/LoomRNContract.js",
       "area": "js-renderer",
       "layer": "core"
@@ -127,6 +145,18 @@
     {
       "type": "platform",
       "file": "Libraries/Renderer/loom/LoomStyleIds.js",
+      "area": "js-renderer",
+      "layer": "core"
+    },
+    {
+      "type": "platform",
+      "file": "Libraries/Renderer/loom/LoomSyntheticEvent.js",
+      "area": "js-renderer",
+      "layer": "core"
+    },
+    {
+      "type": "platform",
+      "file": "Libraries/Renderer/loom/LoomTouchHistory.js",
       "area": "js-renderer",
       "layer": "core"
     },

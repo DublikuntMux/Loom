@@ -15,6 +15,7 @@ const {
 } = require('./LoomRNContract');
 const {hostConfig, getPublicInstance, getPublicTextInstance} = require('./LoomHostConfig');
 const {registerRoot, unregisterRoot} = require('./LoomTypes');
+const {createDispatch} = require('./LoomEvents');
 
 const HOST_TEXT = 6;
 const CONCURRENT_ROOT = 1;
@@ -23,6 +24,7 @@ const reconciler = createReconciler(
   __DEV__ ? {...hostConfig, extraDevToolsConfig: require('./LoomInspector')} : hostConfig,
 );
 reconciler.injectIntoDevTools();
+UIManager.registerEventHandler(createDispatch(reconciler));
 
 const roots = new Map(); // root tag -> {container, root}
 
