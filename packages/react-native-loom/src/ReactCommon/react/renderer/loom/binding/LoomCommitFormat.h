@@ -193,6 +193,11 @@ struct Stats {
   uint32_t opsByCode[OpcodeCount]{};
   double readMs{0};
   double applyMs{0};
+  double submitMs{0}; // JS thread: handing the job to the worker (or running it inline)
+  double rendererMs{0}; // JS thread: until the surface's renderer is found or created
+  double executorMs{0}; // JS thread: resolving the UI executor
+  double entryMs{0}; // JS thread: from the entry to the start of the read
+  double afterReadMs{0}; // JS thread: from the end of the read to the end of the call
   uint32_t nodesCreated{0};
   uint32_t nodesUpdated{0};
   uint32_t nodesRemoved{0};

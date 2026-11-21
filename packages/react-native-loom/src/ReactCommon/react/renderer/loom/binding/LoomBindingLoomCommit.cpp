@@ -24,6 +24,7 @@ void LoomBinding::loomCommit(
     const jsi::Value* arguments,
     size_t count) {
   // loomCommit(rootTag, defsBuffer, defsLength, opsBuffer, opsLength, side)
+  const auto entryStart = std::chrono::steady_clock::now();
   requireArguments(rt, "loomCommit", 6, count);
   const auto surface = surfaceIdFromValue(rt, arguments[0]);
   auto defsBuffer = arguments[1].asObject(rt).getArrayBuffer(rt);
@@ -38,6 +39,7 @@ void LoomBinding::loomCommit(
 
   // The renderer of a surface is created by its first commit, as `publishWorkerCommit` does.
   (void)renderer(surface);
+  const auto afterRenderer = std::chrono::steady_clock::now();
   std::shared_ptr<LoomRenderer> owner;
   std::shared_ptr<SurfaceToken> token;
   {
@@ -54,6 +56,7 @@ void LoomBinding::loomCommit(
   // First commit: React only renders once startup has finished. Resolving here
   // also seeds the text capability answer from the UI thread.
   (void)platformUIExecutor();
+  const auto afterExecutor = std::chrono::steady_clock::now();
 
   if (loomCommitTables_ == nullptr) {
     loomCommitTables_ = std::make_shared<loom_commit::Tables>();
@@ -252,6 +255,7 @@ void LoomBinding::loomCommit(
       publishIdentities();
     }
   });
+  const auto submitStart = std::chrono::steady_clock::now();
   submitWorkerOperation(
       token,
       std::move(compute),
@@ -261,6 +265,15 @@ void LoomBinding::loomCommit(
       inlineEligible);
   if (forceSync && worker_->onUIThread()) {
     worker_->synchronize();
+  }
+  if (statsOwner != nullptr) {
+    const auto end = std::chrono::steady_clock::now();
+    std::lock_guard lock(loomCommitStatsMutex_);
+    statsOwner->submitMs = std::chrono::duration<double, std::milli>(end - submitStart).count();
+    statsOwner->rendererMs = std::chrono::duration<double, std::milli>(afterRenderer - entryStart).count();
+    statsOwner->executorMs = std::chrono::duration<double, std::milli>(afterExecutor - afterRenderer).count();
+    statsOwner->entryMs = std::chrono::duration<double, std::milli>(readStart - entryStart).count();
+    statsOwner->afterReadMs = std::chrono::duration<double, std::milli>(end - readStart).count() - statsOwner->readMs;
   }
 }
 
@@ -331,6 +344,11 @@ jsi::Value LoomBinding::loomCommitStats(jsi::Runtime& rt) {
     object.setProperty(rt, "sideEntries", static_cast<double>(entry->sideEntries));
     object.setProperty(rt, "readMs", entry->readMs);
     object.setProperty(rt, "applyMs", entry->applyMs);
+    object.setProperty(rt, "submitMs", entry->submitMs);
+    object.setProperty(rt, "rendererMs", entry->rendererMs);
+    object.setProperty(rt, "executorMs", entry->executorMs);
+    object.setProperty(rt, "entryMs", entry->entryMs);
+    object.setProperty(rt, "afterReadMs", entry->afterReadMs);
     object.setProperty(rt, "nodesCreated", static_cast<double>(entry->nodesCreated));
     object.setProperty(rt, "nodesUpdated", static_cast<double>(entry->nodesUpdated));
     object.setProperty(rt, "nodesRemoved", static_cast<double>(entry->nodesRemoved));
