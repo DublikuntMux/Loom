@@ -1,6 +1,6 @@
 import {SOAK_ORDER, SUITES} from './definitions';
 import type {Step, Suite, Until} from './types';
-import {arm, getLog, launchConfig, log, memory, mark, need, nowMs, progress, result, windowStart, windowStop} from '../bench/probe';
+import {arm, getLog, launchConfig, log, loomProfile, memory, mark, need, nowMs, progress, result, windowStart, windowStop} from '../bench/probe';
 import {eventCount, waitForEvent, emit} from '../bench/events';
 import {callController} from '../bench/bridge';
 import {goToScreen} from '../nav/registry';
@@ -118,6 +118,7 @@ async function runStep(step: Step, path: string): Promise<void> {
   mark('step_end', label);
   if (m?.frames) {
     windowStop(label);
+    loomProfile(label);
   }
   if (m?.memory) {
     memory(label);

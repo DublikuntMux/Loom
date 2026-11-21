@@ -164,6 +164,10 @@ function isChildPublicInstance(parent, child) {
   return false;
 }
 
+if (takeProfile() !== null) {
+  global.__loomProfile = () => ({js: takeProfile(), native: UIManager.loomCommitStats()});
+}
+
 module.exports = {
   render,
   stopSurface,
@@ -178,9 +182,4 @@ module.exports = {
   getPublicInstanceFromRootTag,
   isChildPublicInstance,
   reconciler,
-  // Profiling builds only: the writer's numbers and the native per-commit numbers.
-  __loomProfile:
-    takeProfile() !== null
-      ? () => ({js: takeProfile(), native: UIManager.loomCommitStats()})
-      : undefined,
 };

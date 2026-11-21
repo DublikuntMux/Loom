@@ -107,6 +107,7 @@ class IosDevice {
     if (request.screen) args.push('-BenchScreen', request.screen);
     if (request.suite) args.push('-BenchSuite', request.suite);
     if (request.noCache) args.push('-BenchNoCache', '1');
+    if (request.jsRenderer) args.push('-LoomJsRenderer', request.jsRenderer);
     const child = spawn('xcrun', args, {stdio: ['ignore', 'pipe', 'pipe']});
     const session = {child, variant, lines: [], seen: 0, buffer: '', exited: false, launchState: 'COLD', totalTimeMs: NaN, pid: null};
     const onData = chunk => {

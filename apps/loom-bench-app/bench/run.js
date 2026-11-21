@@ -4,6 +4,8 @@
  *
  *   node bench/run.js --platform android --device <serial> --variants stock,js,on \
  *        --suites tti:home,feed --network wifi --rounds 6
+ *   node bench/run.js --platform android --device <serial> --variants fabric-js,loom-js --suites tti:home --rounds 6
+ *        (the same Loom build, JS renderer `fabric` vs `loom`)
  *   node bench/run.js --platform ios --device <devicectl id> --host <Mac LAN ip> --products <dir> ...
  *
  * Flow (see README.md): attach to or start the local data server, set the network profile, install
@@ -90,6 +92,11 @@ function expandCases(suites) {
   return cases;
 }
 
+// JS-renderer arms: one Loom build (`js`), the JS renderer chosen at cold start (a system property on
+// Android, a launch argument on iOS). Both arms run the Loom native renderer; there is no stock arm here.
+const JS_RENDERER_ARMS = {'fabric-js': {build: 'js', jsRenderer: 'fabric'}, 'loom-js': {build: 'js', jsRenderer: 'loom'}};
+const buildOf = variant => JS_RENDERER_ARMS[variant]?.build ?? variant;
+
 const LOOM_SETTINGS = {
   stock: {renderer: false, js: 'n/a', compileFromSource: false, computeAhead: 'n/a', presentFirst: 'n/a'},
   js: {renderer: true, js: 'background', compileFromSource: true, computeAhead: 'default', presentFirst: 'default'},
@@ -109,8 +116,8 @@ function gitInfo() {
 // Runs one case on one variant. Resolves {valid, reason, metrics, parsed}.
 async function runCase(dev, args, variant, c, ctx) {
   await server.reset(args.port, args.network);
-  const request = {...c, suite: c.suite.startsWith('tti') ? 'tti' : c.suite, allVariants: args.variants};
-  const session = dev.launch(variant, request, {port: args.port, network: args.network, host: args.host, timeoutSec: args.timeout});
+  const request = {...c, suite: c.suite.startsWith('tti') ? 'tti' : c.suite, allVariants: [...new Set(args.variants.map(buildOf))], jsRenderer: JS_RENDERER_ARMS[variant]?.jsRenderer};
+  const session = dev.launch(buildOf(variant), request, {port: args.port, network: args.network, host: args.host, timeoutSec: args.timeout});
   const deadline = Date.now() + args.timeout * 1000;
   const handled = new Set();
   let parsed = parseLines([]);
@@ -176,7 +183,7 @@ async function main() {
   dev.prepare();
 
   if (!args.noInstall) {
-    for (const v of args.variants) {
+    for (const v of new Set(args.variants.map(buildOf))) {
       const artifact = args.platform === 'android' ? path.join(args.apkDir || OUT_DIR, `app-${v}.apk`) : v;
       console.log(`installing ${v}`);
       dev.installLikeStore(v, artifact);
@@ -224,7 +231,7 @@ async function main() {
         }
         const key = `${variant}/${c.suite}${c.screen ? ':' + c.screen : ''}`;
         if (!r.valid) invalid[key] = (invalid[key] || 0) + 1;
-        const base = {ts: new Date().toISOString(), round, variant, loom: LOOM_SETTINGS[variant] ?? null, suite: c.suite, screen: c.screen ?? null, order: order.join('>'), valid: r.valid, reason: r.reason ?? undefined, ...meta};
+        const base = {ts: new Date().toISOString(), round, variant, loom: {...(LOOM_SETTINGS[buildOf(variant)] ?? {}), jsRenderer: JS_RENDERER_ARMS[variant]?.jsRenderer ?? null}, suite: c.suite, screen: c.screen ?? null, order: order.join('>'), valid: r.valid, reason: r.reason ?? undefined, ...meta};
         const lines = r.metrics.length ? r.metrics : [{metric: 'run', value: r.valid ? 1 : 0, samples: []}];
         for (const m of lines) fs.appendFileSync(out, JSON.stringify({...base, metric: m.metric, value: m.value, samples: m.samples}) + '\n');
         const headline = r.metrics.find(m => /^tti\..*\.committed$/.test(m.metric));

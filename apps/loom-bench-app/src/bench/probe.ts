@@ -84,6 +84,14 @@ export function log(line: string) {
   }
 }
 
+/** The Loom JS renderer's writer numbers and the native per-commit numbers (profiling builds only). */
+export function loomProfile(label: string) {
+  const take = (globalThis as {__loomProfile?: () => unknown}).__loomProfile;
+  if (take) {
+    log(`[bench] loom-profile ${label} ${JSON.stringify(take())}`);
+  }
+}
+
 export function result(payload: Record<string, unknown>) {
   log(`[bench] result ${JSON.stringify(payload)}`);
 }
