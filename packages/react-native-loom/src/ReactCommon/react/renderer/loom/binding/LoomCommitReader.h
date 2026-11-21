@@ -30,7 +30,8 @@ Commit readCommit(
     size_t opsLength,
     const jsi::Array& side,
     uint64_t& nextIdentity,
-    Stats* stats);
+    Stats* stats,
+    CompatContext* compat);
 
 } // namespace facebook::react::loom_commit
 #endif // LOOM_RENDERER

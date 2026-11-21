@@ -7,6 +7,9 @@
 #include <string>
 
 #include "../core/LoomRendererInternals.h"
+#include <glog/logging.h>
+#include <jsi/JSIDynamic.h>
+
 #include "../worker/LoomWorkerProfile.h"
 #include "LoomCommitProfile.h"
 
@@ -23,6 +26,7 @@ struct Reader {
   const double* end;
   Commit& commit;
   uint64_t& nextIdentity;
+  CompatContext* compatContext;
 
   [[noreturn]] void fail(const char* message) const {
     throw std::runtime_error(std::string("loomCommit: ") + message);
@@ -55,6 +59,62 @@ struct Reader {
       fail("a side entry is not a string");
     }
     return value.getString(runtime).utf8(runtime);
+  }
+
+  /** An entry's value as the JS value a descriptor parses. A registered style's entries have no live `side` index. */
+  jsi::Value entryValue(const Entry& entry, bool inDefinition) {
+    switch (entry.kind) {
+      case Kind::Number:
+        return jsi::Value(entry.number);
+      case Kind::True:
+        return jsi::Value(true);
+      case Kind::False:
+        return jsi::Value(false);
+      case Kind::String:
+        return jsi::String::createFromUtf8(
+            runtime, tables.strings[static_cast<size_t>(entry.number)]);
+      case Kind::Side:
+        return inDefinition || entry.side == nullptr
+            ? (entry.side != nullptr ? jsi::valueFromDynamic(runtime, *entry.side) : jsi::Value::null())
+            : sideValue(entry.number);
+      default:
+        return jsi::Value::null();
+    }
+  }
+
+  void setProp(jsi::Object& object, const Entry& entry, bool inDefinition) {
+    object.setProperty(runtime, tables.keys[entry.key].c_str(), entryValue(entry, inDefinition));
+  }
+
+  /** Parses the props of a component with a descriptor of its own, from the same JS values React gave, as Fabric does. */
+  std::shared_ptr<const Props> parseCompatProps(
+      const Op& op,
+      const ComponentDescriptor& descriptor,
+      const std::shared_ptr<const Props>& previous) {
+    LOOM_TRACE("loomCommit.read.boundary");
+    try {
+      jsi::Object object(runtime);
+      for (uint32_t i = 0; i < op.propsCount; i++) {
+        setProp(object, commit.entries[op.propsBegin + i], false);
+      }
+      for (int32_t i = 0; i < op.styleCount; i++) {
+        const auto& entry = commit.entries[op.styleBegin + i];
+        if (entry.kind == Kind::StyleRef) {
+          if (const auto* definition = tables.styles[static_cast<size_t>(entry.number)].load()) {
+            for (const auto& inner : definition->entries) {
+              setProp(object, inner, true);
+            }
+          }
+        } else {
+          setProp(object, entry, false);
+        }
+      }
+      PropsParserContext context{commit.surface, compatContext->compat->contextContainer()};
+      return descriptor.cloneProps(context, previous, RawProps(runtime, jsi::Value(runtime, object)));
+    } catch (const std::exception& error) {
+      LOG(ERROR) << "Loom compat: cannot parse props: " << error.what();
+      return nullptr;
+    }
   }
 
   /** `count` entries, each `keyId * 8 + kind` and a value. */
@@ -180,6 +240,12 @@ void createOp(Reader& r) {
   const auto& roles = r.tables.types[op.typeId].roles;
   r.commit.hasText = r.commit.hasText || roles.carriesText();
   r.readPropsBlock(op);
+  if (r.compatContext != nullptr && r.compatContext->compat != nullptr) {
+    if (const auto* descriptor = r.compatContext->descriptorFor(r.tables.types[op.typeId].name)) {
+      op.compatProps = r.parseCompatProps(op, *descriptor, nullptr);
+      (*r.compatContext->nodes)[op.tag] = {descriptor, op.compatProps};
+    }
+  }
 }
 
 void createTextOp(Reader& r) {
@@ -198,6 +264,13 @@ void updateOp(Reader& r) {
   auto& op = newOp(r, Opcode::Update);
   op.tag = static_cast<Tag>(r.nextInteger());
   r.readPropsBlock(op);
+  if (r.compatContext != nullptr && r.compatContext->compat != nullptr) {
+    auto node = r.compatContext->nodes->find(op.tag);
+    if (node != r.compatContext->nodes->end()) {
+      op.compatProps = r.parseCompatProps(op, *node->second.descriptor, node->second.props);
+      node->second.props = op.compatProps;
+    }
+  }
 }
 
 void textOp(Reader& r) {
@@ -279,12 +352,13 @@ Commit readCommit(
     size_t opsLength,
     const jsi::Array& side,
     uint64_t& nextIdentity,
-    Stats* stats) {
+    Stats* stats,
+    CompatContext* compat) {
   LOOM_TRACE("loomCommit.read");
   Commit commit;
   commit.surface = surface;
   commit.ops.reserve(opsLength / 4 + 1);
-  Reader reader{runtime, tables, side, side.size(runtime), defs, defs + defsLength, commit, nextIdentity};
+  Reader reader{runtime, tables, side, side.size(runtime), defs, defs + defsLength, commit, nextIdentity, compat};
 
   {
     LOOM_TRACE("loomCommit.read.definitions");

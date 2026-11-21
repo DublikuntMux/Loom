@@ -291,27 +291,6 @@ std::string validate(
 }
 #endif
 
-/**
- * A compat component's props, parsed by its own descriptor from the same flat
- * props the renderer holds, on top of what it parsed before. A parse that fails
- * leaves the renderer to parse the merged props itself, as the draft path does.
- */
-std::shared_ptr<const Props> parseCompat(
-    LoomCompat& compat,
-    const ComponentDescriptor& descriptor,
-    SurfaceId surface,
-    const std::shared_ptr<const Props>& previous,
-    const folly::dynamic& props) {
-  LOOM_TRACE("loomCommit.apply.boundary");
-  try {
-    PropsParserContext context{surface, compat.contextContainer()};
-    return descriptor.cloneProps(context, previous, RawProps(props));
-  } catch (const std::exception& error) {
-    LOG(ERROR) << "Loom compat: cannot parse props: " << error.what();
-    return nullptr;
-  }
-}
-
 void skip(ApplyResult& result, const Op& op, const char* why) {
   if (result.skippedOps++ == 0) {
     result.firstProblem = std::string(why) + " (op code " +
@@ -326,7 +305,6 @@ void applyCommit(
     LoomRenderer& renderer,
     const Tables& tables,
     SurfaceState& state,
-    LoomCompat* compat,
     Commit& commit,
     ApplyResult& result,
     Stats* stats) {
@@ -357,18 +335,13 @@ void applyCommit(
         LOOM_TRACE("loomCommit.apply.create");
         auto props = std::make_shared<const folly::dynamic>(
             createProps(tables, state, commit, op));
-        std::shared_ptr<const Props> compatProps;
-        if (op.compat != nullptr && compat != nullptr) {
-          compatProps = parseCompat(*compat, *op.compat, commit.surface, nullptr, *props);
-          state.compatNodes[op.tag] = {op.compat, compatProps};
-        }
         renderer.createNode(
             op.tag,
             *tables.types[op.typeId].name,
             std::move(props),
             op.handle);
-        if (compatProps != nullptr) {
-          renderer.setCompatProps(op.tag, compatProps);
+        if (op.compatProps != nullptr) {
+          renderer.setCompatProps(op.tag, op.compatProps);
         }
         renderer.setIdentity(op.tag, op.identity);
         result.created.emplace_back(op.tag, op.identity);
@@ -387,27 +360,23 @@ void applyCommit(
         }
         auto patch = updatePatch(tables, state, commit, op);
         if (patch.empty()) {
+          if (op.compatProps != nullptr) {
+            renderer.setCompatProps(op.tag, op.compatProps);
+          }
           break;
         }
         if (stats != nullptr) {
           ++stats->nodesUpdated;
         }
-        std::shared_ptr<const Props> compatProps;
-        if (auto node = state.compatNodes.find(op.tag);
-            node != state.compatNodes.end() && compat != nullptr) {
-          compatProps = parseCompat(
-              *compat, *node->second.descriptor, commit.surface, node->second.props, patch);
-          node->second.props = compatProps;
-        }
         if (onlyUpdates) {
           updates.emplace_back(op.tag, std::move(patch));
-          if (compatProps != nullptr) {
-            pendingCompat.emplace_back(op.tag, std::move(compatProps));
+          if (op.compatProps != nullptr) {
+            pendingCompat.emplace_back(op.tag, op.compatProps);
           }
         } else {
           renderer.cloneNodeWithNewProps(op.tag, patch);
-          if (compatProps != nullptr) {
-            renderer.setCompatProps(op.tag, compatProps);
+          if (op.compatProps != nullptr) {
+            renderer.setCompatProps(op.tag, op.compatProps);
           }
         }
         break;
@@ -481,12 +450,11 @@ void applyCommit(
 }
 
 void forgetNodes(SurfaceState& state, const std::vector<Tag>& tags) {
-  if (state.styleBaseline.empty() && state.compatNodes.empty()) {
+  if (state.styleBaseline.empty()) {
     return;
   }
   for (const auto tag : tags) {
     state.styleBaseline.erase(tag);
-    state.compatNodes.erase(tag);
   }
 }
 

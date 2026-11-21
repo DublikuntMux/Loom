@@ -68,6 +68,26 @@ void LoomBinding::loomCommit(
     statsOwner = std::make_shared<loom_commit::Stats>();
     stats = statsOwner.get();
   }
+  // Components with a descriptor of their own get their props parsed while the commit is read.
+  std::shared_ptr<LoomCompat> compat;
+  {
+    std::lock_guard state(stateMutex_);
+    compat = compat_;
+  }
+  {
+    std::vector<Tag> dropped;
+    {
+      std::lock_guard lock(loomCommitTables_->droppedMutex);
+      dropped.swap(loomCommitTables_->dropped);
+    }
+    for (const auto tag : dropped) {
+      loomCommitTables_->compatNodes.erase(tag);
+    }
+  }
+  loom_commit::CompatContext compatContext{
+      compat.get(),
+      [this](const std::shared_ptr<const std::string>& name) { return compatDescriptorFor(name); },
+      &loomCommitTables_->compatNodes};
   const auto readStart = std::chrono::steady_clock::now();
   auto commit = std::make_shared<loom_commit::Commit>(loom_commit::readCommit(
       rt,
@@ -79,7 +99,8 @@ void LoomBinding::loomCommit(
       opsLength,
       side,
       nextDraftIdentity_,
-      stats));
+      stats,
+      &compatContext));
   if (stats != nullptr) {
     stats->readMs = std::chrono::duration<double, std::milli>(
                         std::chrono::steady_clock::now() - readStart)
@@ -94,20 +115,6 @@ void LoomBinding::loomCommit(
   }
   if (commit->ops.empty()) {
     return;
-  }
-
-  // Components with a descriptor of their own get their props parsed on apply.
-  std::shared_ptr<LoomCompat> compat;
-  {
-    std::lock_guard state(stateMutex_);
-    compat = compat_;
-  }
-  if (compat != nullptr) {
-    for (auto& op : commit->ops) {
-      if (op.code == loom_commit::Opcode::Create) {
-        op.compat = compatDescriptorFor(loomCommitTables_->types[op.typeId].name);
-      }
-    }
   }
 
   // Text is measured on the worker only when the host can do that; a commit
@@ -171,7 +178,6 @@ void LoomBinding::loomCommit(
                                    commit,
                                    tables,
                                    state,
-                                   compat,
                                    statsOwner,
                                    result,
                                    identities,
@@ -191,7 +197,6 @@ void LoomBinding::loomCommit(
         *owner,
         *tables,
         *state,
-        compat.get(),
         *commit,
         *result,
         statsOwner != nullptr ? &applied : nullptr);
@@ -216,6 +221,10 @@ void LoomBinding::loomCommit(
           std::memory_order_relaxed);
     }
     *removedTags = owner->takeDroppedTags();
+    {
+      std::lock_guard lock(tables->droppedMutex);
+      tables->dropped.insert(tables->dropped.end(), removedTags->begin(), removedTags->end());
+    }
     loom_commit::forgetNodes(*state, *removedTags);
     for (const auto& [tag, identity] : result->created) {
       (*identities)[tag] = identity;

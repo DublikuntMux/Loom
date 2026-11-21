@@ -26,16 +26,6 @@ struct SurfaceState {
    * converted raw value (before any native processing).
    */
   std::unordered_map<Tag, std::vector<Entry>> styleBaseline;
-  /**
-   * Nodes of components with a descriptor of their own: the descriptor and the
-   * props it last parsed, which the next patch is parsed on top of (as Fabric
-   * clones props). Only these components appear here.
-   */
-  struct CompatNode {
-    const ComponentDescriptor* descriptor{nullptr};
-    std::shared_ptr<const Props> props;
-  };
-  std::unordered_map<Tag, CompatNode> compatNodes;
   // Scratch for the style merge: per key ID, the position in the merged list.
   std::vector<uint32_t> mergedSlot;
   std::vector<uint32_t> mergedStamp;
@@ -57,7 +47,6 @@ void applyCommit(
     LoomRenderer& renderer,
     const Tables& tables,
     SurfaceState& state,
-    LoomCompat* compat,
     Commit& commit,
     ApplyResult& result,
     Stats* stats);

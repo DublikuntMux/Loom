@@ -7,9 +7,12 @@
 // src/Libraries/Renderer/loom/LoomBuffer.js; keep the two in step.
 
 #include <array>
+#include <functional>
+#include <unordered_map>
 #include <atomic>
 #include <cstdint>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -17,6 +20,7 @@
 #include <react/renderer/core/ComponentDescriptor.h>
 #include <react/renderer/core/InstanceHandle.h>
 #include <react/renderer/core/ReactPrimitives.h>
+#include <react/renderer/loom/compat/LoomCompat.h>
 #include <react/renderer/loom/host/LoomPlatformTraits.h>
 
 #if LOOM_RENDERER
@@ -123,6 +127,11 @@ struct StyleDefinition {
   std::vector<Entry> entries;
 };
 
+/** What the reader needs to parse the props of components that have a descriptor of their own. */
+struct CompatNode {
+  const ComponentDescriptor* descriptor{nullptr};
+  std::shared_ptr<const Props> props;
+};
 /** Everything `DEFINE_*` defines, for the life of the runtime. */
 class Tables {
  public:
@@ -133,6 +142,18 @@ class Tables {
   std::array<std::atomic<const StyleDefinition*>, kMaxStyles + 1> styles{};
   /** Owns the definitions `styles` points to. JS thread only. */
   std::vector<std::unique_ptr<const StyleDefinition>> styleStorage;
+  /** The props last parsed for each node of a component with a descriptor of its own. JS thread only. */
+  std::unordered_map<Tag, CompatNode> compatNodes;
+  /** Tags the renderer dropped: filled by whoever applies a commit, drained by the JS thread. */
+  std::mutex droppedMutex;
+  std::vector<Tag> dropped;
+};
+
+struct CompatContext {
+  LoomCompat* compat{nullptr};
+  std::function<const ComponentDescriptor*(const std::shared_ptr<const std::string>&)> descriptorFor;
+  /** JS thread only. */
+  std::unordered_map<Tag, CompatNode>* nodes{nullptr};
 };
 
 /** A decoded op. Entries live in `Commit::entries`, referenced by range. */
@@ -144,8 +165,8 @@ struct Op {
   uint32_t typeId{0};
   uint64_t identity{0};
   InstanceHandle::Shared handle;
-  /** `Create` of a component that has a descriptor of its own (see LoomCompat.h). */
-  const ComponentDescriptor* compat{nullptr};
+  /** A component with a descriptor of its own: its props, parsed from the JS values on the JS thread (see LoomCompat.h). */
+  std::shared_ptr<const Props> compatProps;
   std::string text;
   uint32_t propsBegin{0};
   uint32_t propsCount{0};
