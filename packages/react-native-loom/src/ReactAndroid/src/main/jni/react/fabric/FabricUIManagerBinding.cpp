@@ -1461,7 +1461,10 @@ void FabricUIManagerBinding::schedulerShouldSynchronouslyUpdateViewOnUIThread(
 
 void FabricUIManagerBinding::schedulerShouldSynchronouslyUpdateAnimatedProps(
     const std::unordered_map<Tag, AnimatedProps>& updates) {
-  if (ReactNativeFeatureFlags::cxxNativeAnimatedEnabled() && mountingManager_) {
+  // Loom's animation backend records paint-only frames as already written by this call
+  // (AnimationBackend::applySurfaceUpdates), so it must reach the views whatever
+  // cxxNativeAnimatedEnabled says, as schedulerShouldSynchronouslyUpdateViewOnUIThread does.
+  if ((LOOM_RENDERER || ReactNativeFeatureFlags::cxxNativeAnimatedEnabled()) && mountingManager_) {
     mountingManager_->synchronouslyUpdateAnimatedProps(updates);
   }
 }
