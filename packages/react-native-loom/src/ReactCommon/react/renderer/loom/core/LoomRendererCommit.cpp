@@ -679,18 +679,6 @@ void LoomRenderer::finishCommitAfterLayout() {
           }
           continue;
         }
-        if (node->hostDeferred) {
-          node->hostDeferred = false;
-          node->deferredUnder = 0;
-          node->childrenDirty = true;
-          // Its host parent inserts it now.
-          if (auto* parentNode = find(node->parent); parentNode != nullptr) {
-            parentNode->childrenDirty = true;
-          }
-          if (node->needsState) {
-            stateUpdates_.push_back(node->tag);
-          }
-        }
         emitCreate(*node);
       } else {
         emitUpdateProps(*node);

@@ -852,7 +852,8 @@ struct RecordedOps {
 
 LoomRenderer::NativeOperations recordingOperations(RecordedOps& ops) {
   auto operations = testOperations();
-  operations.applyBatch = [&ops](SurfaceId, LoomMountBatch next) {
+  // Early creates (`emitEarlyCreates`) arrive in a batch of their own, ahead of the commit's.
+  operations.applyBatch = operations.applyBatchEarly = [&ops](SurfaceId, LoomMountBatch next) {
     for (const auto& operation : next.operations) {
       if (const auto* create = std::get_if<DirectCreateOperation>(&operation)) {
         ops.created.push_back(create->tag);
@@ -936,6 +937,50 @@ TEST(LoomRendererTest, DeferHiddenViewsCreatesAHiddenWrapperViewWhenShown) {
 
 TEST(LoomRendererTest, DeferHiddenViewsCreatesAHiddenFlattenedWrapperWhenShown) {
   expectHiddenOnFirstMountIsCreatedWhenShown(false);
+}
+
+// A list in a hidden tab scene: the scene mounts hidden with an empty list, its rows arrive in
+// a later commit while it is still hidden, and then the scene is shown. Enough rows are shown at
+// once for the commit to create them ahead of itself (`emitEarlyCreates`); every one of them
+// must still be inserted.
+TEST(LoomRendererTest, DeferHiddenViewsInsertsContentAddedWhileHiddenWhenShown) {
+  ScopedLoomSetting defer(LoomSettingId::DeferHiddenViews, 1);
+  ScopedLoomSetting early(LoomSettingId::EarlyCreate, 1);
+  RecordedOps ops;
+  LoomRenderer renderer(1, recordingOperations(ops));
+  makeRoot(renderer, 400, 400);
+  const auto sceneProps = [](const char* display) {
+    return folly::dynamic::object("flex", 1.0)("display", display)("testID", "scene");
+  };
+  const auto boxProps = [](double height) {
+    return folly::dynamic::object("height", height)("collapsable", false);
+  };
+  renderer.createNode(2, "RCTView", sceneProps("none"));
+  renderer.createNode(3, "RCTView", boxProps(300));
+  renderer.setChildren(2, {3});
+  renderer.createNode(4, "RCTView", boxProps(10));
+  renderer.completeRoot(1, {2, 4});
+  EXPECT_FALSE(ops.createdTag(3));
+
+  ops.clear();
+  std::vector<Tag> rows;
+  for (Tag tag = 10; tag < 70; ++tag) {
+    renderer.createNode(tag, "RCTView", boxProps(5));
+    rows.push_back(tag);
+  }
+  renderer.setChildren(3, rows);
+  renderer.completeRoot(1, {2, 4});
+  EXPECT_FALSE(ops.createdTag(10)) << "row of a hidden scene was created";
+
+  ops.clear();
+  renderer.cloneNodeWithNewProps(2, sceneProps("flex"));
+  renderer.completeRoot(1, {2, 4});
+  EXPECT_TRUE(ops.insertedInto(1, 2)) << "scene was not inserted";
+  EXPECT_TRUE(ops.insertedInto(2, 3)) << "list was not inserted";
+  for (const Tag row : rows) {
+    EXPECT_TRUE(ops.createdTag(row)) << row << " was not created";
+    EXPECT_TRUE(ops.insertedInto(3, row)) << row << " was not inserted";
+  }
 }
 
 TEST(LoomRendererTest, DeferHiddenViewsKeepsAViewHiddenAfterItWasCreated) {
