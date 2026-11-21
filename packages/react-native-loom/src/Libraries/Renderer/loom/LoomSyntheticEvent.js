@@ -1,5 +1,5 @@
 /**
- * The synthetic event: one class, not pooled. `persist` does nothing.
+ * The synthetic event: one class, not pooled. `persist` only makes `isPersistent()` true.
  */
 'use strict';
 
@@ -54,7 +54,13 @@ SyntheticEvent.prototype.stopPropagation = function stopPropagation() {
   }
 };
 
-SyntheticEvent.prototype.persist = function persist() {};
+function returnTrue() {
+  return true;
+}
+
+SyntheticEvent.prototype.persist = function persist() {
+  this.isPersistent = returnTrue;
+};
 
 SyntheticEvent.prototype.isPersistent = function isPersistent() {
   return false;
