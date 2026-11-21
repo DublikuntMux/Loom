@@ -14,6 +14,7 @@
 #include <vector>
 
 #include <folly/dynamic.h>
+#include <react/renderer/core/ComponentDescriptor.h>
 #include <react/renderer/core/InstanceHandle.h>
 #include <react/renderer/core/ReactPrimitives.h>
 #include <react/renderer/loom/host/LoomPlatformTraits.h>
@@ -143,6 +144,8 @@ struct Op {
   uint32_t typeId{0};
   uint64_t identity{0};
   InstanceHandle::Shared handle;
+  /** `Create` of a component that has a descriptor of its own (see LoomCompat.h). */
+  const ComponentDescriptor* compat{nullptr};
   std::string text;
   uint32_t propsBegin{0};
   uint32_t propsCount{0};

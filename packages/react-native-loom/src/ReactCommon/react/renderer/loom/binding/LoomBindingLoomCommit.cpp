@@ -86,6 +86,20 @@ void LoomBinding::loomCommit(
     return;
   }
 
+  // Components with a descriptor of their own get their props parsed on apply.
+  std::shared_ptr<LoomCompat> compat;
+  {
+    std::lock_guard state(stateMutex_);
+    compat = compat_;
+  }
+  if (compat != nullptr) {
+    for (auto& op : commit->ops) {
+      if (op.code == loom_commit::Opcode::Create) {
+        op.compat = compatDescriptorFor(loomCommitTables_->types[op.typeId].name);
+      }
+    }
+  }
+
   // Text is measured on the worker only when the host can do that; a commit
   // whose props reach host text state is computed on the UI thread.
   bool unsafeTextProps = false;
@@ -148,6 +162,7 @@ void LoomBinding::loomCommit(
                                    commit,
                                    tables,
                                    state,
+                                   compat,
                                    statsOwner,
                                    result,
                                    identities,
@@ -163,7 +178,7 @@ void LoomBinding::loomCommit(
         owner->nextCommitIsFull() || documentHandle != nullptr;
     owner->setAnimationFrameCommit(animationFrame);
     loom_commit::applyCommit(
-        *owner, *tables, *state, *commit, *result, statsOwner.get());
+        *owner, *tables, *state, compat.get(), *commit, *result, statsOwner.get());
     if (documentHandle != nullptr) {
       owner->setInstanceHandle(commit->surface, documentHandle);
     }
