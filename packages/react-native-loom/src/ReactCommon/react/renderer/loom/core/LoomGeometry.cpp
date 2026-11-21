@@ -7,6 +7,7 @@
 
 #include "LoomRenderer.h"
 #include "LoomRendererInternals.h"
+#include <react/renderer/core/LayoutableShadowNode.h>
 
 #include <algorithm>
 #include <cmath>
@@ -603,6 +604,32 @@ bool LoomRenderer::metricsRelativeTo(
     const auto* parent = find(current->parent);
     if (parent == nullptr) {
       return false;
+    }
+    // Fabric's getRelativeLayoutMetrics moves a descendant by each ancestor's
+    // `getContentOriginOffset(true)` whenever it includes transforms. A component
+    // whose ShadowNode overrides it places its content natively away from its
+    // layout origin (react-native-screens' screen sits below the native header on
+    // iOS, by the height its view reports in state), so a measurement taken from
+    // the layout alone has to add it too. A ScrollView's is its scroll position,
+    // which `includeScroll` reads from the live view.
+    if (includeTransform && parent->componentName != scrollViewName_) {
+      if (const auto* compat = parent->compatNode(); compat != nullptr) {
+        if (const auto* layoutable =
+                dynamic_cast<const LayoutableShadowNode*>(&compat->shadowNode())) {
+          const auto origin = layoutable->getContentOriginOffset(true);
+          if (origin.x != 0 || origin.y != 0) {
+            accumulated = multiplyTransform(
+                DirectTransform{
+                    1,
+                    0,
+                    0,
+                    1,
+                    static_cast<float>(origin.x),
+                    static_cast<float>(origin.y)},
+                accumulated);
+          }
+        }
+      }
     }
     if (includeScroll) {
       const auto scroll = nextScroll < liveScrolls.size()
