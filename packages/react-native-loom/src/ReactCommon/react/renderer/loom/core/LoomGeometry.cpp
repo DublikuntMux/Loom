@@ -644,7 +644,10 @@ thread_local LoomRenderer::LiveReadScope* LoomRenderer::activeLiveReads_ =
 LoomRenderer::LiveReadScope::LiveReadScope(
     const LoomRenderer& renderer,
     Tag tag,
-    bool withLocation)
+    bool withLocation,
+    const std::function<bool(Tag)>* isMounted,
+    std::shared_lock<std::shared_mutex>* computeGate,
+    bool scrollContainersOnly)
     : renderer_(&renderer), previous_(activeLiveReads_) {
   if (renderer.operations_.readLive) {
     std::vector<Tag> scrollTags;
@@ -656,15 +659,47 @@ LoomRenderer::LiveReadScope::LiveReadScope(
       if (parent == nullptr) {
         break;
       }
-      scrollTags.push_back(parent->tag);
+      if (!scrollContainersOnly || parent->componentName == renderer.scrollViewName_) {
+        scrollTags.push_back(parent->tag);
+      } else {
+        unmounted_.insert(parent->tag); // no offset of its own: zero, nothing to ask
+      }
       node = parent;
+    }
+    if (scrollContainersOnly && withLocation) {
+      withLocation = false;
+      layoutLocationTag_ = tag;
+    }
+    if (isMounted != nullptr) {
+      std::vector<Tag> mounted;
+      for (const Tag scrollTag : scrollTags) {
+        if ((*isMounted)(scrollTag)) {
+          mounted.push_back(scrollTag);
+        } else {
+          unmounted_.insert(scrollTag);
+        }
+      }
+      scrollTags = std::move(mounted);
+      if (withLocation && !(*isMounted)(tag)) {
+        withLocation = false;
+        unmountedLocationTag_ = tag;
+      }
     }
     if (withLocation) {
       locationTag_ = tag;
     }
     if (!scrollTags.empty() || withLocation) {
+      // The UI thread can be waiting for the compute lock (a job that computes in its own apply),
+      // so it is not held while this thread waits for the UI thread.
+      const bool relock = computeGate != nullptr && computeGate->owns_lock();
+      if (relock) {
+        computeGate->unlock();
+      }
       auto reads = renderer.operations_.readLive(
           renderer.surfaceId_, scrollTags, locationTag_);
+      if (relock) {
+        computeGate->lock();
+      }
       for (size_t index = 0;
            index < scrollTags.size() && index < reads.scrollOffsets.size();
            ++index) {
@@ -695,6 +730,9 @@ std::vector<std::pair<float, float>> LoomRenderer::liveScrollOffsets(
         offsets[index] = known->second;
         continue;
       }
+      if (scope->unmounted_.count(tags[index]) != 0) {
+        continue; // no native view yet: offset zero, nothing to ask
+      }
     }
     missing.push_back(tags[index]);
     missingIndex.push_back(index);
@@ -718,6 +756,11 @@ std::optional<std::pair<float, float>> LoomRenderer::viewLocationInSurface(
   if (activeLiveReads_ != nullptr && activeLiveReads_->renderer_ == this &&
       activeLiveReads_->locationTag_ == tag) {
     return activeLiveReads_->location_;
+  }
+  if (activeLiveReads_ != nullptr && activeLiveReads_->renderer_ == this &&
+      (activeLiveReads_->unmountedLocationTag_ == tag ||
+       activeLiveReads_->layoutLocationTag_ == tag)) {
+    return std::nullopt; // not mounted, or the layout gives the position
   }
   if (!operations_.getViewLocationInSurface) {
     return std::nullopt;

@@ -535,30 +535,36 @@ internal class ReactInstance(
 
     private lateinit var _eagerViewManagerMap: Map<String, ViewManager<*, *>>
 
-    @get:Synchronized
+    // Loom: its own lock, not the resolver's monitor. The warm-up thread holds it for the whole
+    // eager build (~18 ms); `getLazyViewManager` is `@Synchronized` on the resolver and works on
+    // different data (the on-demand packages), so sharing one monitor made the main thread wait
+    // for the warm-up whenever it asked for a view manager meanwhile.
+    private val eagerLock = Any()
+
     val eagerViewManagerMap: Map<String, ViewManager<*, *>>
-      get() {
-        if (::_eagerViewManagerMap.isInitialized) {
-          return _eagerViewManagerMap
-        }
+      get() =
+          synchronized(eagerLock) {
+            if (::_eagerViewManagerMap.isInitialized) {
+              return _eagerViewManagerMap
+            }
 
-        val viewManagerMap: MutableMap<String, ViewManager<*, *>> = HashMap()
-        for (reactPackage in reactPackages) {
-          if (reactPackage is ViewManagerOnDemandReactPackage) {
-            continue
+            val viewManagerMap: MutableMap<String, ViewManager<*, *>> = HashMap()
+            for (reactPackage in reactPackages) {
+              if (reactPackage is ViewManagerOnDemandReactPackage) {
+                continue
+              }
+
+              val viewManagersInPackage = reactPackage.createViewManagers(context)
+              for (viewManager in viewManagersInPackage) {
+                // TODO(T173624687): Should we throw/warn when the same view manager name is
+                // registered twice?
+                viewManagerMap[viewManager.name] = viewManager
+              }
+            }
+
+            _eagerViewManagerMap = viewManagerMap
+            viewManagerMap
           }
-
-          val viewManagersInPackage = reactPackage.createViewManagers(context)
-          for (viewManager in viewManagersInPackage) {
-            // TODO(T173624687): Should we throw/warn when the same view manager name is registered
-            // twice?
-            viewManagerMap[viewManager.name] = viewManager
-          }
-        }
-
-        _eagerViewManagerMap = viewManagerMap
-        return viewManagerMap
-      }
 
     @Synchronized
     fun getLazyViewManager(viewManagerName: String): ViewManager<*, *>? {

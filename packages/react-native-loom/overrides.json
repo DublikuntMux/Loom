@@ -220,12 +220,6 @@
       "layer": "android"
     },
     {
-      "type": "platform",
-      "file": "ReactAndroid/src/main/java/com/facebook/react/fabric/LoomModalSeedSize.kt",
-      "area": "mounting",
-      "layer": "android"
-    },
-    {
       "type": "patch",
       "file": "ReactAndroid/src/main/java/com/facebook/react/fabric/FabricUIManager.java",
       "area": "mounting",
@@ -238,6 +232,12 @@
       "area": "delegate-plumbing",
       "layer": "android",
       "baseHash": "9b626d7be90f7a08e0313763d753cc7b2df75f58460cb739c1ccf34c9625dd78"
+    },
+    {
+      "type": "platform",
+      "file": "ReactAndroid/src/main/java/com/facebook/react/fabric/LoomModalSeedSize.kt",
+      "area": "mounting",
+      "layer": "android"
     },
     {
       "type": "platform",
@@ -287,17 +287,17 @@
     },
     {
       "type": "patch",
-      "file": "ReactAndroid/src/main/java/com/facebook/react/runtime/ReactSurfaceImpl.kt",
-      "area": "threading",
-      "layer": "android",
-      "baseHash": "f9e2a0fde5c0a81d9c9848a6782b2e0ac872eb3f6b5fe547e1a320fa265d69f3"
-    },
-    {
-      "type": "patch",
       "file": "ReactAndroid/src/main/java/com/facebook/react/runtime/ReactInstance.kt",
       "area": "threading",
       "layer": "android",
       "baseHash": "462b62f99dbeae8523360d3c63ae9d31414999b097bfca5a13388e6384fa6cf1"
+    },
+    {
+      "type": "patch",
+      "file": "ReactAndroid/src/main/java/com/facebook/react/runtime/ReactSurfaceImpl.kt",
+      "area": "threading",
+      "layer": "android",
+      "baseHash": "f9e2a0fde5c0a81d9c9848a6782b2e0ac872eb3f6b5fe547e1a320fa265d69f3"
     },
     {
       "type": "patch",

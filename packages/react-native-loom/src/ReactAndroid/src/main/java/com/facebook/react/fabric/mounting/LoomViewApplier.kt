@@ -98,13 +98,6 @@ internal class LoomViewApplier(
       val propsTable: LoomPropsTable?,
   )
 
-  private data class RemoveInstruction(
-      val offset: Int,
-      val parentTag: Int,
-      val reactTag: Int,
-      val position: Int,
-  )
-
   private class DirectMapBufferStateWrapper(
       override val stateDataMapBuffer: ReadableMapBuffer,
   ) : StateWrapper {
@@ -543,7 +536,8 @@ internal class LoomViewApplier(
       preparedTextTags: IntArray,
       preparedTextLayouts: Array<Any?>,
       phaseOffsets: IntArray?,
-      requiresTagReplacement: Boolean,
+      // Deprecated, always false: the batch retires a replaced view itself (see OP_DELETE below).
+      @Suppress("UNUSED_PARAMETER") requiresTagReplacement: Boolean,
       propsTable: LoomPropsTable?,
   ) {
     val profile = if (BuildConfig.LOOM_PROFILE) BatchProfile() else null
@@ -592,75 +586,6 @@ internal class LoomViewApplier(
           ?: error("Prepared text state ${preparedTextTags[stateIndex]} is not a PreparedLayout")
       statesByTag[preparedTextTags[stateIndex]] = DirectPreparedTextStateWrapper(prepared)
     }
-    var reusedTags: Set<Int> = emptySet()
-    var preAppliedRemoveOffsets: Set<Int> = emptySet()
-    if (requiresTagReplacement) {
-      // Rare identity replacement pays for a discovery pass; normal batches
-      // proceed directly to execution without allocating reuse sets or
-      // collecting remove offsets.
-      val createdTagsInBatch = HashSet<Int>()
-      val deleteTagsInBatch = HashSet<Int>()
-      val removeInstructions = ArrayList<RemoveInstruction>()
-      var scanIndex = 0
-      var scanObjectIndex = 0
-      while (scanIndex < instructions.size) {
-        val instructionOffset = scanIndex
-        failingOffset = instructionOffset
-        failingOpcode = opcodeName(instructions[scanIndex])
-        failingTag = instructions.getOrNull(scanIndex + 1)
-        when (instructions[scanIndex++]) {
-          OP_CREATE -> {
-            createdTagsInBatch.add(instructions[scanIndex])
-            scanIndex += 2
-            scanObjectIndex += 2
-          }
-          OP_UPDATE_PROPS -> {
-            scanIndex += 1
-            scanObjectIndex += 1
-          }
-          OP_INSERT -> scanIndex += 3
-          OP_REMOVE -> {
-            val parentTag = instructions[scanIndex++]
-            val tag = instructions[scanIndex++]
-            val position = instructions[scanIndex++]
-            removeInstructions.add(
-                RemoveInstruction(instructionOffset, parentTag, tag, position),
-            )
-          }
-          OP_LAYOUT -> scanIndex += 8
-          OP_DELETE -> {
-            val tag = instructions[scanIndex++]
-            deleteTagsInBatch.add(tag)
-          }
-          OP_PADDING, OP_OVERFLOW_INSET -> scanIndex += 5
-          else -> throw IllegalStateException("Unknown direct operation in UI-thread batch")
-        }
-      }
-      check(scanObjectIndex <= objects.size) {
-        "Direct operation object count exceeds the supplied object array"
-      }
-      reusedTags = createdTagsInBatch.intersect(deleteTagsInBatch)
-      val appliedRemoveOffsets = HashSet<Int>()
-      for (remove in removeInstructions) {
-        if (!surfaceGenerationIsCurrent()) return
-        if (remove.parentTag in reusedTags || remove.reactTag in reusedTags) {
-          manager.removeViewAt(remove.reactTag, remove.parentTag, remove.position)
-          appliedRemoveOffsets.add(remove.offset)
-        }
-      }
-      preAppliedRemoveOffsets = appliedRemoveOffsets
-      for (tag in reusedTags) {
-        if (!surfaceGenerationIsCurrent()) return
-        synchronized(ownershipLock) { directTags[surfaceId]?.remove(tag) }
-        if (manager.getViewExists(tag)) {
-          manager.deleteView(tag)
-          check(!manager.getViewExists(tag)) {
-            "Cannot reuse Loom renderer tag $tag while its previous view is retained " +
-                "for an active touch"
-          }
-        }
-      }
-    }
     var index = 0
     var objectIndex = 0
     val deletedTags = HashSet<Int>()
@@ -699,8 +624,8 @@ internal class LoomViewApplier(
           // Creating a tag whose ViewState is still registered would silently bind
           // the new generation to the previous view, because
           // `SurfaceMountingManager.createView` returns early when a view exists.
-          // Retire the old state first and fail loudly when it cannot be removed,
-          // exactly like the flagged reuse pre-pass above.
+          // Retire the old state first and fail loudly when it cannot be removed
+          // (the batch normally retires it itself, before this create).
           if (manager.getViewExists(tag)) {
             manager.deleteView(tag)
             check(!manager.getViewExists(tag)) {
@@ -733,9 +658,7 @@ internal class LoomViewApplier(
           val parentTag = instructions[index++]
           val tag = instructions[index++]
           val position = instructions[index++]
-          if (index - 4 !in preAppliedRemoveOffsets) {
-            profileTimed(profile, "other") { manager.removeViewAt(tag, parentTag, position) }
-          }
+          profileTimed(profile, "other") { manager.removeViewAt(tag, parentTag, position) }
         }
         OP_LAYOUT -> {
           index += 8
@@ -754,7 +677,18 @@ internal class LoomViewApplier(
         }
         OP_DELETE -> {
           val tag = instructions[index++]
-          if (tag !in reusedTags) {
+          if (phaseOffsets != null) {
+            // Only a retire reaches this loop: the core puts the delete of a view replaced under
+            // the same tag before the create that reuses the tag. It is applied here, in order.
+            synchronized(ownershipLock) { directTags[surfaceId]?.remove(tag) }
+            if (manager.getViewExists(tag)) {
+              profileTimed(profile, "other") { manager.deleteView(tag) }
+              check(!manager.getViewExists(tag)) {
+                "Cannot reuse Loom renderer tag $tag while its previous view is retained " +
+                    "for an active touch"
+              }
+            }
+          } else {
             deletedTags.add(tag)
           }
         }
@@ -804,11 +738,9 @@ internal class LoomViewApplier(
         failingTag = tag
         check(instructions[index++] == OP_DELETE) { "Expected delete in delete phase" }
         index++
-        if (tag !in reusedTags) {
-          synchronized(ownershipLock) { directTags[surfaceId]?.remove(tag) }
-          if (manager.getViewExists(tag)) {
-            profileTimed(profile, "other") { manager.deleteView(tag) }
-          }
+        synchronized(ownershipLock) { directTags[surfaceId]?.remove(tag) }
+        if (manager.getViewExists(tag)) {
+          profileTimed(profile, "other") { manager.deleteView(tag) }
         }
       }
     } else {
@@ -847,13 +779,8 @@ internal class LoomViewApplier(
         }
         OP_DELETE -> {
           val tag = instructions[index++]
-          if (tag in reusedTags) {
-            // The old generation was deleted before OP_CREATE; this trailing
-            // delete belongs to that generation and must not remove the new one.
-          } else {
-            synchronized(ownershipLock) { directTags[surfaceId]?.remove(tag) }
-          }
-          if (tag !in reusedTags && manager.getViewExists(tag)) {
+          synchronized(ownershipLock) { directTags[surfaceId]?.remove(tag) }
+          if (manager.getViewExists(tag)) {
             manager.deleteView(tag)
           }
         }

@@ -46,10 +46,30 @@ jsi::Value LoomBinding::getDirectDOM(
   // These three only need ordering against mounts, and the pointer-capture
   // writes do not read the tree at all, so they run as ordered UI effects
   // rather than draining the worker queue on the calling thread.
-  if (method != "setNativeProps" && method != "setPointerCapture" &&
-      method != "releasePointerCapture") {
+  const bool measureMethod =
+      method == "measure" || method == "measureInWindow" || method == "measureLayout";
+  // With `asyncMeasure` the measurement runs after the pending commits apply and its callback is
+  // delivered later, so JavaScript never waits for the worker or the UI thread.
+  const bool asyncMeasure = measureMethod && runtimeExecutor_ &&
+      LoomSettings::enabled(LoomSettingId::AsyncMeasure);
+  // With `computeAhead` and JavaScript on its own thread, `measure` stays synchronous but waits
+  // only for the layout of every commit submitted so far, not for them to be mounted: the layout is
+  // the renderer's own state, and nothing it reports needs a native view.
+  const bool fastMeasure = measureMethod && !asyncMeasure && worker_->computesAhead() &&
+      !worker_->onUIThread();
+  const bool timeMeasure = LoomWorkerProfile::enabled() && measureMethod;
+  const auto measureStart = timeMeasure ? LoomWorkerProfile::Clock::now() : LoomWorkerProfile::Clock::time_point{};
+  std::shared_lock<std::shared_mutex> computedReadGate;
+  bool computedOnly = false;
+  if (fastMeasure && worker_->awaitComputed()) {
+    computedReadGate = worker_->readLock();
+    computedOnly = true;
+  }
+  if (!asyncMeasure && !computedOnly && method != "setNativeProps" &&
+      method != "setPointerCapture" && method != "releasePointerCapture") {
     worker_->synchronize();
   }
+  const auto measureSynced = timeMeasure ? LoomWorkerProfile::Clock::now() : LoomWorkerProfile::Clock::time_point{};
   auto documentSurface = [&]() -> SurfaceId {
     if (!arguments[0].isNumber()) {
       return 0;
@@ -83,6 +103,103 @@ jsi::Value LoomBinding::getDirectDOM(
           "NativeDOM measurement is unsupported for viewless raw text nodes");
     }
   };
+
+  if (asyncMeasure) {
+    requireArguments(rt, method, method == "measureLayout" ? 4 : 2, count);
+    struct Callbacks {
+      std::optional<jsi::Function> primary;
+      std::optional<jsi::Function> fail;
+    };
+    struct Result {
+      bool ok{false};
+      double values[6]{0, 0, 0, 0, 0, 0};
+    };
+    auto callbacks = std::make_shared<Callbacks>();
+    if (method == "measureLayout") {
+      callbacks->fail = arguments[2].asObject(rt).asFunction(rt);
+      callbacks->primary = arguments[3].asObject(rt).asFunction(rt);
+    } else {
+      callbacks->primary = arguments[1].asObject(rt).asFunction(rt);
+    }
+    // Runs on the JavaScript thread, with the runtime, once the values are known.
+    auto deliver = [method](jsi::Runtime& runtime, Callbacks& cb, const Result& r) {
+      if (method == "measureLayout") {
+        if (!r.ok) {
+          cb.fail->call(runtime);
+        } else {
+          cb.primary->call(runtime, {r.values[0], r.values[1], r.values[2], r.values[3]});
+        }
+      } else if (method == "measureInWindow") {
+        cb.primary->call(runtime, {r.values[0], r.values[1], r.values[2], r.values[3]});
+      } else {
+        cb.primary->call(
+            runtime,
+            {r.values[0], r.values[1], r.values[2], r.values[3], r.values[4], r.values[5]});
+      }
+    };
+    auto ref = refAt(0);
+    auto relativeRef = method == "measureLayout" ? refAt(1) : nullptr;
+    if (ref == nullptr || rendererOwning(ref->tag) == nullptr) {
+      Result nothing;
+      deliver(rt, *callbacks, nothing);
+      return jsi::Value::undefined();
+    }
+    const bool relativeTargetIsSameSurfaceDocument =
+        method == "measureLayout" && arguments[1].isNumber() &&
+        static_cast<SurfaceId>(arguments[1].asNumber()) == ref->surfaceId;
+    const bool hasValidRelativeTarget = method != "measureLayout" ||
+        relativeTargetIsSameSurfaceDocument ||
+        (relativeRef != nullptr && relativeRef->surfaceId == ref->surfaceId);
+    const Tag relativeTag = relativeRef == nullptr ? 0 : tagFor(relativeRef);
+    const Tag tag = ref->tag;
+    auto executor = runtimeExecutor_;
+    // After every commit submitted so far has applied: the renderer then holds their layout and
+    // the views exist, which is what `measure` reports. The UI thread reads live view state
+    // directly, so no thread waits on another.
+    submitOrderedUIEffect(
+        ref->surfaceId,
+        [this, tag, relativeTag, hasValidRelativeTarget, method, callbacks, executor, deliver]() mutable {
+          Result result;
+          if (auto* owner = rendererOwning(tag);
+              owner != nullptr && !owner->componentRoles(tag).isRawText()) {
+            LoomRenderer::LiveReadScope liveReads(*owner, tag, method != "measureLayout");
+            LoomRenderer::Metrics metrics;
+            const bool measured = hasValidRelativeTarget &&
+                owner->metricsRelativeTo(tag, relativeTag, metrics);
+            if (method == "measureLayout") {
+              result.ok = measured;
+              result.values[0] = metrics.x;
+              result.values[1] = metrics.y;
+              result.values[2] = metrics.width;
+              result.values[3] = metrics.height;
+            } else {
+              LoomRenderer::Metrics pageMetrics;
+              const bool hasPage = windowMetrics(tag, pageMetrics);
+              if (method == "measureInWindow") {
+                result.values[0] = hasPage ? pageMetrics.x : 0;
+                result.values[1] = hasPage ? pageMetrics.y : 0;
+                result.values[2] = hasPage ? pageMetrics.width : 0;
+                result.values[3] = hasPage ? pageMetrics.height : 0;
+              } else {
+                LoomRenderer::Metrics localMetrics;
+                const bool hasLocal = parentMetrics(tag, localMetrics);
+                result.values[0] = hasLocal ? localMetrics.x : 0;
+                result.values[1] = hasLocal ? localMetrics.y : 0;
+                result.values[2] = measured ? metrics.width : 0;
+                result.values[3] = measured ? metrics.height : 0;
+                result.values[4] = hasPage ? pageMetrics.x : 0;
+                result.values[5] = hasPage ? pageMetrics.y : 0;
+              }
+            }
+          }
+          // The callbacks are released on the JavaScript thread, with the runtime: they are moved
+          // into this function, and nothing here keeps a second reference.
+          executor([callbacks = std::move(callbacks), result, deliver](jsi::Runtime& runtime) {
+            deliver(runtime, *callbacks, result);
+          });
+        });
+    return jsi::Value::undefined();
+  }
 
   if (method == "getChildNodes") {
     requireArguments(rt, method, 1, count);
@@ -354,10 +471,23 @@ jsi::Value LoomBinding::getDirectDOM(
     }
     // Pressability measures on every press-in. The metrics below all read the
     // same live view state; read it from the UI thread once, not once each.
+    // A view that is not mounted yet has no scroll offset and no position to read.
+    const std::function<bool(Tag)> isMounted = [this](Tag candidate) {
+      std::lock_guard state(stateMutex_);
+      const auto found = mounted_.find(candidate);
+      return found != mounted_.end() && found->second.token->active;
+    };
     std::optional<LoomRenderer::LiveReadScope> liveReads;
     if (ref != nullptr && owner != nullptr) {
-      liveReads.emplace(*owner, ref->tag, method != "measureLayout");
+      liveReads.emplace(
+          *owner,
+          ref->tag,
+          method != "measureLayout",
+          computedOnly ? &isMounted : nullptr,
+          computedOnly ? &computedReadGate : nullptr,
+          computedOnly && !LoomPlatformTraits::current().measureReadsLivePosition);
     }
+    const auto measureLive = timeMeasure ? LoomWorkerProfile::Clock::now() : LoomWorkerProfile::Clock::time_point{};
     LoomRenderer::Metrics metrics;
     LoomRenderer::Metrics pageMetrics;
     const Tag relativeTag = relativeRef == nullptr ? 0 : tagFor(relativeRef);
@@ -389,6 +519,20 @@ jsi::Value LoomBinding::getDirectDOM(
                          measured ? metrics.height : 0,
                          hasPageMetrics ? pageMetrics.x : 0,
                          hasPageMetrics ? pageMetrics.y : 0});
+    }
+    if (timeMeasure) {
+      loomLog(
+          LoomLogLevel::Profile,
+          "LoomMeasure",
+          "%s tag=%d size=%.1fx%.1f computedOnly=%d synchronize=%.2fms liveRead=%.2fms rest=%.2fms",
+          method.c_str(),
+          ref == nullptr ? 0 : static_cast<int>(ref->tag),
+          static_cast<double>(metrics.width),
+          static_cast<double>(metrics.height),
+          computedOnly ? 1 : 0,
+          LoomWorkerProfile::ms(measureStart, measureSynced),
+          LoomWorkerProfile::ms(measureSynced, measureLive),
+          LoomWorkerProfile::ms(measureLive, LoomWorkerProfile::Clock::now()));
     }
     return jsi::Value::undefined();
   }

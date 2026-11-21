@@ -158,6 +158,9 @@ void LoomRenderer::dropSubtree(Tag tag) {
   if (!propsDeltas_.empty()) {
     propsDeltas_.erase(tag);
   }
+  if (!deferredByHider_.empty()) {
+    deferredByHider_.erase(tag);
+  }
   nodes_.erase(tag);
 }
 
@@ -210,7 +213,7 @@ void LoomRenderer::createNode(
       if (node->hasEventTarget && operations_.unregisterEventTarget) {
         operations_.unregisterEventTarget(surfaceId_, tag);
       }
-      emitDelete(tag);
+      retireHostView(*node, /*markHost*/ true);
       node->replacesHostTagThisCommit = true;
       node->hostCreated = false;
       node->hasEventTarget = false;
@@ -450,7 +453,8 @@ void LoomRenderer::captureRemovedMountedEdgesFrom(
 void LoomRenderer::collectLayoutNodes(
     Node& node,
     LayoutParent parentView,
-    bool ancestorOffsetChanged) {
+    bool ancestorOffsetChanged,
+    bool hiddenAbove) {
   node.layoutVisitStamp = commitStamp_;
   layoutNodes_.push_back(&node);
   layoutNodeParents_.push_back(parentView);
@@ -475,6 +479,18 @@ void LoomRenderer::collectLayoutNodes(
   const auto childParentView = (!node.virtualNode && !passesThrough)
       ? LayoutParent{node.tag, 0, 0}
       : parentView;
+  // Fabric never reads layout below a `display: none` node: YogaLayoutableShadowNode::layout
+  // only descends into a child whose display is not None. Yoga zeroes a hidden subtree, so
+  // visiting it would report zero sizes (and zero-size `onLayout` events) to everything inside,
+  // which a virtualized list answers by drawing every row at the top. A hidden node with a view
+  // of its own hides its whole subtree natively, so nothing below it is visited and every
+  // descendant keeps its last frame. A hidden flattened wrapper has no view, so the views its
+  // children mount into the host are visited (to be hidden, see `emitLayout`) but not the
+  // subtrees inside them.
+  const bool hiddenHere = hiddenAbove || node.displayNone;
+  if (hiddenHere && !passesThrough && !node.virtualNode) {
+    return;
+  }
   for (const Tag childTag : node.children) {
     auto* child = find(childTag);
     if (child == nullptr || child->yogaNode == nullptr) {
@@ -485,7 +501,7 @@ void LoomRenderer::collectLayoutNodes(
     if (fullPrepare_ || offsetChanged ||
         child->visitedStamp == commitStamp_ ||
         YGNodeGetHasNewLayout(child->yogaNode)) {
-      collectLayoutNodes(*child, childParentView, offsetChanged);
+      collectLayoutNodes(*child, childParentView, offsetChanged, hiddenHere);
     }
   }
 }
@@ -520,7 +536,12 @@ void LoomRenderer::setOffscreenHidden(Tag tag, bool hidden) {
   node->displayNone =
       hidden || stringProp(node->props, "display") == "none";
   node->styleDirty = true;
+  // Everything below is read again when the node is shown (see `collectLayoutNodes`).
+  node->hoistFlipped = true;
   markNeedsPrepare(*node);
+  if (!node->displayNone) {
+    revealDeferred(*node);
+  }
 }
 
 void LoomRenderer::patchProps(
@@ -847,7 +868,8 @@ bool LoomRenderer::tryCommitPaintOnlyProps(
     if (node == nullptr || !node->hostCreated || node->hostOwned ||
         node->virtualNode || node->layoutOnlyNode || node->orderChain ||
         node->componentRoles.isParagraph() ||
-        !isConservativePaintOnlyPatch(patch)) {
+        !isConservativePaintOnlyPatch(patch) ||
+        paintPatchMayFlatten(*node, patch)) {
       return false;
     }
     if (seenChangedTags.insert(tag).second) {

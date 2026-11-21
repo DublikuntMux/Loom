@@ -108,6 +108,7 @@ void LoomHeadlessHost::drainUIQueue() {
 void LoomHeadlessHost::applyBatch(SurfaceId surfaceId, LoomMountBatch batch) {
   std::lock_guard lock(mutex_);
   batches_.push_back({surfaceId, std::move(batch)});
+  ++batchCount_;
 }
 
 void LoomHeadlessHost::failSurface(SurfaceId surfaceId, const std::string& reason) {
@@ -129,6 +130,14 @@ void LoomHeadlessHost::dispatchEvent(
     bool) {
   std::lock_guard lock(mutex_);
   events_.push_back({surfaceId, tag, eventName, std::move(payload)});
+}
+
+void LoomHeadlessHost::updateComponentState(
+    SurfaceId surfaceId,
+    Tag tag,
+    const std::shared_ptr<const State>&) {
+  std::lock_guard lock(mutex_);
+  componentStates_.push_back({surfaceId, tag, batchCount_});
 }
 
 void LoomHeadlessHost::updateTextState(const LoomTextStateUpdate& update) {
@@ -168,6 +177,7 @@ LOOM_HEADLESS_TAKE(takeEvents, LoomHeadlessEvent, events_)
 LOOM_HEADLESS_TAKE(takeCommands, LoomHeadlessCommand, commands_)
 LOOM_HEADLESS_TAKE(takeViewProps, LoomHeadlessViewProps, viewProps_)
 LOOM_HEADLESS_TAKE(takeTextStates, LoomTextStateUpdate, textStates_)
+LOOM_HEADLESS_TAKE(takeComponentStates, LoomHeadlessComponentState, componentStates_)
 
 std::vector<std::pair<SurfaceId, std::string>> LoomHeadlessHost::takeFailures() {
   std::lock_guard lock(mutex_);

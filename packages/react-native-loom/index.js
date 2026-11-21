@@ -28,6 +28,11 @@ const WRITABLE = {
   jankReporter: true,
   jankBudgetMs: 50,
   profileWorker: false,
+  asyncMeasure: false,
+  deferHiddenViews: true,
+  computeAhead: false,
+  inlineCommits: false,
+  presentFirst: false,
 };
 const READ_ONLY = ['renderer', 'jsOnMainThread', 'worker', 'version'];
 

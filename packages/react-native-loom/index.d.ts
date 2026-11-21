@@ -22,7 +22,7 @@ export interface LoomSettings {
    * they are: set it at the top of index.js to cover the first screen.
    */
   earlyCreate: boolean;
-  /** Measure the paragraphs of a large commit in parallel. Default true on iOS, false on Android. */
+  /** Measure the paragraphs of a large commit in parallel. Compile-time option (LOOM_PARALLEL_TEXT): `false` and read-only unless the build includes it. */
   parallelText: boolean;
   /** Report main-thread tasks over `jankBudgetMs` (debug builds). Default true. */
   jankReporter: boolean;
@@ -30,6 +30,16 @@ export interface LoomSettings {
   jankBudgetMs: number;
   /** Print worker and commit timing (builds with profiling compiled in). Default false. */
   profileWorker: boolean;
+  /** Deliver `measure` callbacks after the pending commits apply instead of making JavaScript wait for them. Compile-time option (LOOM_ASYNC_MEASURE): `false` and read-only unless the build includes it. */
+  asyncMeasure: boolean;
+  /** Do not create views that are `display: none` when they first mount until they are shown. */
+  deferHiddenViews: boolean;
+  /** The worker computes without waiting for the UI thread, and `measure` waits only for layout (JavaScript on its own thread). Default true. */
+  computeAhead: boolean;
+  /** Compute every commit on the submitting thread when the worker is idle (needs computeAhead). Compile-time option (LOOM_INLINE_COMMITS): `false` and read-only unless the build includes it. */
+  inlineCommits: boolean;
+  /** Commit the frame to the render server right after results are applied (iOS). Default true; only iOS acts on it. */
+  presentFirst: boolean;
 }
 
 export interface LoomBuildInfo {

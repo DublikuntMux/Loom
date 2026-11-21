@@ -256,11 +256,27 @@ struct LoomPlatformTraits {
   bool removesSubtreeRootOnly{false};
 
   /**
+   * Whether `measure` has to ask the UI thread where a mounted view really is. A host whose view
+   * hierarchy mirrors the layout tree (a scroll view is always a layout ancestor of what it scrolls,
+   * nothing is moved natively behind Loom's back) can answer from the layout plus the scroll
+   * offsets of its scroll containers, which saves a UI thread round trip per call. Default true:
+   * the host's own view positions are the source of truth (Android hosts list cells in separate
+   * scroll content views that are not layout ancestors).
+   */
+  bool measureReadsLivePosition{true};
+
+  /**
    * Runs `body(0..count-1)`, possibly in parallel, and returns when every call
    * has. Null: text is not measured speculatively, and the `parallelText`
    * setting has no effect. Required for `parallelText`.
    */
   std::function<void(size_t, const std::function<void(size_t)>&)> parallelFor;
+
+  /**
+   * UI thread. Commits the pending view changes to the render server now, instead of when the run
+   * loop turn ends (`presentFirst`). Null: the setting has no effect.
+   */
+  std::function<void()> presentNow;
 
   /**
    * Receives every log and profile line, already formatted. Null: stderr as
