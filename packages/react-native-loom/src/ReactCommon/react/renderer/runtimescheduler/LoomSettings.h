@@ -12,6 +12,26 @@
 #include <cstdint>
 #include <cstring>
 
+/*
+ * Compile-time options. Each one is off and compiled out unless the build defines it to 1 for
+ * every target that includes this header (a project-wide define, or edit the default here). A
+ * compiled-out setting keeps its name, so apps and JavaScript that write it keep working: it
+ * reads 0 and writes are refused as read-only.
+ *
+ * Compiled in and on by default is the best measured setting: earlyCreate, deferHiddenViews, the
+ * jank reporter, (iOS) async text, computeAhead (Android -21 ms to the first frame, iOS less JS
+ * blocking in `measure`) and presentFirst (iOS first frame 286 vs 365 ms). These are left out:
+ */
+#ifndef LOOM_PARALLEL_TEXT
+#define LOOM_PARALLEL_TEXT 0 // no gain on iOS in the final runs; lost on the low-end Android phone
+#endif
+#ifndef LOOM_INLINE_COMMITS
+#define LOOM_INLINE_COMMITS 0 // no measured gain
+#endif
+#ifndef LOOM_ASYNC_MEASURE
+#define LOOM_ASYNC_MEASURE 0 // breaks libraries that rely on `measure` answering synchronously
+#endif
+
 namespace facebook::react {
 
 /**
@@ -47,6 +67,34 @@ enum class LoomSettingId : uint8_t {
   JankReporter,
   JankBudgetMs,
   ProfileWorker,
+  /**
+   * `measure`, `measureInWindow` and `measureLayout` deliver their callback after the pending commits
+   * apply instead of making JavaScript wait for them. Off by default: Fabric calls these callbacks
+   * before `measure` returns, and libraries rely on it (LegendList collects every row's `measure` in one
+   * layout effect and applies the sizes as a batch; a late callback positions the rows one by one).
+   */
+  AsyncMeasure,
+  /** A view that is `display: none` (or offscreen-hidden) when it first mounts is not created until it is shown; a view hidden after it was created stays, hidden. */
+  DeferHiddenViews,
+  /**
+   * The worker computes the next commit without waiting for the UI thread to apply the previous
+   * result, and (with JavaScript on its own thread) `measure` waits only for layout to be computed,
+   * not for views to be mounted. `measure` stays synchronous. Off by default.
+   */
+  ComputeAhead,
+  /**
+   * Every commit is computed on the thread that submits it when the worker is idle (as Fabric does
+   * inside its commit), not only the small ones. Needs `computeAhead` to be useful: without it the
+   * worker is still marked busy until the UI thread has applied the previous result. Off by default.
+   */
+  InlineCommits,
+  /**
+   * After the UI thread has applied results, hand the frame to the render server right away
+   * (at most once per 16 ms) instead of when the run loop turn ends. Work queued behind the
+   * apply, such as another library's setup, then no longer holds up what was just mounted.
+   * Only where the host provides `presentNow` (iOS). Off by default.
+   */
+  PresentFirst,
   /** Read-only build info. */
   JsOnMainThread,
   Worker,
@@ -109,6 +157,12 @@ class LoomSettings {
       {"jankReporter", LoomSettingType::Bool, kAll, false, 1, 1, 1, 1, 0, "LoomJankReporter", "debug.loom.jank"},
       {"jankBudgetMs", LoomSettingType::Int, kAll, false, 50, 50, 50, 50, 1, "LoomJankBudgetMs", "debug.loom.jank_budget_ms"},
       {"profileWorker", LoomSettingType::Bool, kAll, false, 0, 0, 0, 0, 0, "LoomProfileWorker", nullptr},
+      // Compile-time options: built in means on (the defaults below); left out, they read 0.
+      {"asyncMeasure", LoomSettingType::Bool, kAll, false, 0, 1, 1, 1, 0, "LoomAsyncMeasure", nullptr},
+      {"deferHiddenViews", LoomSettingType::Bool, kAll, false, 0, 1, 1, 1, 0, "LoomDeferHiddenViews", "debug.loom.deferhidden"},
+      {"computeAhead", LoomSettingType::Bool, kAll, false, 1, 1, 1, 1, 0, "LoomComputeAhead", "debug.loom.computeahead"},
+      {"inlineCommits", LoomSettingType::Bool, kAll, false, 0, 1, 1, 1, 0, "LoomInlineCommits", "debug.loom.inlinecommits"},
+      {"presentFirst", LoomSettingType::Bool, kAll, false, 1, 1, 1, 1, 0, "LoomPresentFirst", "debug.loom.presentfirst"},
       {"jsOnMainThread", LoomSettingType::Bool, kAll, true, 1, 1, 1, 1, 0, nullptr, nullptr},
       {"worker", LoomSettingType::Bool, kAll, true, 0, 0, 0, 0, 0, nullptr, nullptr},
   };
@@ -143,7 +197,25 @@ class LoomSettings {
     return values()[static_cast<size_t>(id)].load(std::memory_order_relaxed);
   }
   static bool enabled(Id id) {
-    return get(id) != 0;
+    return compiledIn(id) && get(id) != 0;
+  }
+
+  /**
+   * Whether the build includes the setting's code (see the compile-time options above). With a
+   * constant id this folds, so `enabled` of a compiled-out setting is `false` at compile time and
+   * the code behind it is dropped.
+   */
+  static constexpr bool compiledIn(Id id) {
+    switch (id) {
+      case Id::ParallelText:
+        return LOOM_PARALLEL_TEXT != 0;
+      case Id::InlineCommits:
+        return LOOM_INLINE_COMMITS != 0;
+      case Id::AsyncMeasure:
+        return LOOM_ASYNC_MEASURE != 0;
+      default:
+        return true;
+    }
   }
 
   static uint8_t platform() {
@@ -199,7 +271,7 @@ class LoomSettings {
   /** The JavaScript write. */
   static WriteResult write(Id id, int value) {
     const auto& entry = info(id);
-    if (entry.readOnly) {
+    if (entry.readOnly || !compiledIn(id)) {
       return WriteResult::ReadOnly;
     }
     if (!applies(id)) {
@@ -243,7 +315,7 @@ class LoomSettings {
 
   static void store(Id id, int value) {
     values()[static_cast<size_t>(id)].store(
-        normalize(info(id), value), std::memory_order_relaxed);
+        compiledIn(id) ? normalize(info(id), value) : 0, std::memory_order_relaxed);
   }
 
   // Constant-initialised (no guard on the read path); keep in `kTable` order,
@@ -251,7 +323,7 @@ class LoomSettings {
   static std::atomic<int>* values() {
     return values_;
   }
-  static inline std::atomic<int> values_[kCount]{1, 1, 1, 0, 0, 1, 50, 0, 1, 0};
+  static inline std::atomic<int> values_[kCount]{1, 1, 1, 0, 0, 1, 50, 0, 0, 0, 1, 0, 1, 1, 0};
 
   static std::atomic<uint8_t>& platform_() {
     return platformSlot_;

@@ -276,6 +276,11 @@ struct LoomMountBatch {
   std::array<std::vector<size_t>, PhaseCount> phaseOperationIndexes;
   size_t instructionCount{0};
   size_t objectCount{0};
+  /**
+   * Deprecated, always false. A view replaced under the same tag is now retired by the batch
+   * itself: its removes and delete come before the create in `CreateAndProps`, so no host needs
+   * a pre-pass. Kept so hosts written against it still compile.
+   */
   bool requiresTagReplacement{false};
   /**
    * The batch is a frame of an animation (Loom's animation lane, a layout
@@ -284,9 +289,14 @@ struct LoomMountBatch {
    */
   bool animationFrame{false};
 
-  void append(DirectMountOperation operation) {
+  /**
+   * Appends to the operation's own phase, or to `phaseOverride`: the core puts the removes and
+   * delete that retire a view replaced under the same tag into `CreateAndProps`, ahead of the
+   * create that reuses the tag, so a host applies them in plain batch order.
+   */
+  void append(DirectMountOperation operation, size_t phaseOverride = PhaseCount) {
     const auto operationIndex = operations.size();
-    const auto phase = std::visit(
+    const auto phase = phaseOverride != PhaseCount ? phaseOverride : std::visit(
         [](const auto& typed) -> size_t {
           using T = std::decay_t<decltype(typed)>;
           if constexpr (std::is_same_v<T, DirectRemoveOperation>) {

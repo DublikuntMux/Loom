@@ -39,6 +39,7 @@ void UIManagerBinding::createAndInstallIfNeeded(
     // we need to create, install and return it.
 #if LOOM_RENDERER
     auto uiManagerBinding = std::make_shared<LoomBinding>(uiManager);
+    uiManagerBinding->setRuntimeExecutor(uiManager->runtimeExecutor_);
 #else
     auto uiManagerBinding = std::make_shared<UIManagerBinding>(uiManager);
 #endif

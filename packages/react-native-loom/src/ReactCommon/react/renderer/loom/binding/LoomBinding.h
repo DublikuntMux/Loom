@@ -25,6 +25,7 @@
 
 #include <folly/dynamic.h>
 #include <jsi/jsi.h>
+#include <ReactCommon/RuntimeExecutor.h>
 #include <react/renderer/uimanager/UIManagerBinding.h>
 #include <react/renderer/loom/compat/LoomCompat.h>
 #include <react/renderer/loom/host/LoomHost.h>
@@ -76,6 +77,15 @@ class LoomBinding final : public UIManagerBinding {
   };
 
   explicit LoomBinding(std::shared_ptr<UIManager> uiManager);
+
+  /**
+   * Runs a function on the JavaScript thread with the runtime. Set by the code that creates the
+   * binding (`UIManagerBinding::createAndInstallIfNeeded`), which can reach the UI manager's own.
+   * `measure` callbacks use it to be delivered from the UI thread.
+   */
+  void setRuntimeExecutor(RuntimeExecutor executor) {
+    runtimeExecutor_ = std::move(executor);
+  }
   ~LoomBinding() override;
 
   /**
@@ -497,6 +507,10 @@ class LoomBinding final : public UIManagerBinding {
       bool profileCommit = false,
       bool inlineEligible = false);
   std::unique_ptr<LoomWorker> worker_;
+
+  /** UI thread. `presentFirst`: commits what was just applied, at most once per frame. */
+  void presentIfAsked();
+  std::chrono::steady_clock::time_point lastPresent_{};
   /** Fabric compatibility layer; created with the first renderer. */
   std::shared_ptr<LoomCompat> compat_;
   bool submitComponentState(SurfaceId surfaceId, const StateUpdate& update);
@@ -943,6 +957,7 @@ class LoomBinding final : public UIManagerBinding {
   SurfaceConstraints constraintsFor(SurfaceId surfaceId) const;
   /** The renderer that owns `tag`; tags are unique across surfaces. */
   LoomRenderer* rendererOwning(Tag tag);
+  RuntimeExecutor runtimeExecutor_;
 
   void applyConstraints(
       SurfaceId surfaceId,

@@ -247,8 +247,9 @@ void LoomBinding::publishWorkerCommit(
   const double units =
       1.0 + static_cast<double>(committedDrafts->size()) + 4.0 * changedTexts;
   const bool smallCommit = units <= kInlineMaxUnits;
-  const bool inlineEligible = !forceSync && smallCommit &&
-      smallCommitMs_.load(std::memory_order_relaxed) < kInlineBudgetMs;
+  const bool inlineEligible = !forceSync &&
+      (LoomSettings::enabled(LoomSettingId::InlineCommits) ||
+       (smallCommit && smallCommitMs_.load(std::memory_order_relaxed) < kInlineBudgetMs));
   auto compute = LoomWorker::Task([this,
                                                owner,
                                                packet = std::move(packet),

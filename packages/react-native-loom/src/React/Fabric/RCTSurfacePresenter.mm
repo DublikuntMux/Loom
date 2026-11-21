@@ -234,6 +234,7 @@ static LoomPlatformTraits LoomIOSTraits()
   traits.sendsPropDiffs = LoomSendsPropDiffs;
   // Paragraph views lay their text out in the state's content size.
   traits.republishTextStateOnResize = true;
+  traits.measureReadsLivePosition = false;
   // ParagraphComponentView draws attributed-string state through TextLayoutManager; the
   // measurement API has no renderable prepared-layout handle to publish.
   traits.hasPreparedTextLayout = false;
@@ -244,6 +245,8 @@ static LoomPlatformTraits LoomIOSTraits()
     });
   };
   traits.log = LoomLog;
+  // `presentFirst`: hand the frame to the render server at once, not at the end of the run loop turn.
+  traits.presentNow = [] { [CATransaction flush]; };
   traits.isUIThread = [] { return pthread_main_np() != 0; };
   // std::thread's 512 KB default is too small for Yoga plus the worker's recursive tree
   // walks; the stack is at least as large as the JS thread's, which React Native doubles
@@ -556,7 +559,6 @@ extern "C" void LoomTextSetApplyingAnimationFrame(bool animationFrame);
   std::unordered_map<Tag, std::string> _directComponentNames;
   std::unordered_map<Tag, SurfaceId> _directSurfaceByTag;
   std::unordered_set<Tag> _directViewlessTags;
-  std::unordered_set<Tag> _directReplacedTags;
   std::unordered_map<Tag, State::Shared> _directPendingStates;
   // The last paragraph state delivered per tag, with what it was built from. A republish whose
   // string (by identity) and paragraph attributes are unchanged reuses it instead of copying the
@@ -715,7 +717,6 @@ extern "C" void LoomTextSetApplyingAnimationFrame(bool animationFrame);
       }
       self->_directEventFamilies.erase(tag);
       self->_directInstanceHandles.erase(tag);
-      self->_directReplacedTags.erase(tag);
       self->_directPendingStates.erase(tag);
       self->_directImageProps.erase(tag);
       self->_directImageStates.erase(tag);
@@ -933,6 +934,7 @@ extern "C" void LoomTextSetApplyingAnimationFrame(bool animationFrame);
     [self directDeferFinalize:view mask:RNComponentViewUpdateMaskState];
     _directImageStates[tag] = std::move(state);
   };
+  size_t applyingPhase = 0;
   auto applyOperation = [&](size_t operationIndex) {
     std::visit(
         [&](const auto &operation) {
@@ -940,16 +942,14 @@ extern "C" void LoomTextSetApplyingAnimationFrame(bool animationFrame);
           if constexpr (std::is_same_v<Operation, DirectCreateOperation>) {
             _directComponentNames[operation.tag] = componentNameByReactViewName(operation.componentName);
             _directSurfaceByTag[operation.tag] = surfaceId;
-            // A create may re-use a tag that this same batch also deletes:
-            // React switches a View between flattened and native (for example
-            // when it gains a backgroundColor), or re-uses a tag for another
-            // component after an unmount. Retire whatever the previous
-            // incarnation owned, and mark the replacement so the trailing
-            // delete for that incarnation does not tear down the live tag.
+            // A create may re-use a tag: React switches a View between flattened and
+            // native (for example when it gains a backgroundColor), or re-uses a tag
+            // for another component. The batch has already detached the previous
+            // incarnation (its retire removes come first, its delete is left to this
+            // create); retire its view here and keep the tag's bookkeeping.
             auto *oldView = [registry findComponentViewWithTag:operation.tag];
             const bool wasViewless = _directViewlessTags.erase(operation.tag) != 0;
             if (oldView != nil || wasViewless) {
-              _directReplacedTags.insert(operation.tag);
               _directLayoutMetrics.erase(operation.tag);
               if (oldView != nil) {
                 [oldView removeFromSuperview];
@@ -1077,11 +1077,10 @@ extern "C" void LoomTextSetApplyingAnimationFrame(bool animationFrame);
               }
             }
           } else if constexpr (std::is_same_v<Operation, DirectDeleteOperation>) {
-            // Check the in-batch replacement marker first: the create above
-            // already retired this tag's previous incarnation, and the tag may
-            // now be live again as a view-less (flattened) node whose
-            // bookkeeping this delete must not erase.
-            if (_directReplacedTags.erase(operation.tag) != 0) {
+            // A delete in the create phase retires a view replaced under the same tag:
+            // the create that follows retires the old view and keeps the tag's
+            // bookkeeping (instance handle, event target) for the new one.
+            if (applyingPhase == LoomMountBatch::CreateAndProps) {
               return;
             }
             if (_directViewlessTags.erase(operation.tag) != 0) {
@@ -1160,12 +1159,11 @@ extern "C" void LoomTextSetApplyingAnimationFrame(bool animationFrame);
         batch.operations.at(operationIndex));
   };
 
-  for (const auto &phase : batch.phaseOperationIndexes) {
-    for (const auto operationIndex : phase) {
+  for (applyingPhase = 0; applyingPhase < LoomMountBatch::PhaseCount; ++applyingPhase) {
+    for (const auto operationIndex : batch.phaseOperationIndexes[applyingPhase]) {
       applyOperation(operationIndex);
     }
   }
-  _directReplacedTags.clear();
   [self directFinalizeUpdates];
   LoomTextSetApplyingAnimationFrame(false);
   [self directNotifyTransactionObservers:surfaceId

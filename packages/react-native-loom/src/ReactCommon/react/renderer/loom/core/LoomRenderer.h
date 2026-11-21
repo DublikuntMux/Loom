@@ -737,7 +737,18 @@ class LoomRenderer final {
    */
   class LiveReadScope {
    public:
-    LiveReadScope(const LoomRenderer& renderer, Tag tag, bool withLocation);
+    /**
+     * `isMounted`, when set, says whether a tag has a native view yet. A view that does not exist
+     * has no scroll offset and no position to read, so nothing is asked of the UI thread about it
+     * (a measurement taken before its commit has been applied then needs no UI thread at all).
+     */
+    LiveReadScope(
+        const LoomRenderer& renderer,
+        Tag tag,
+        bool withLocation,
+        const std::function<bool(Tag)>* isMounted = nullptr,
+        std::shared_lock<std::shared_mutex>* computeGate = nullptr,
+        bool scrollContainersOnly = false);
     ~LiveReadScope();
     LiveReadScope(const LiveReadScope&) = delete;
     LiveReadScope& operator=(const LiveReadScope&) = delete;
@@ -749,6 +760,12 @@ class LoomRenderer final {
     std::unordered_map<Tag, std::pair<float, float>> scroll_;
     Tag locationTag_{0};
     std::optional<std::pair<float, float>> location_;
+    // Skipped because there is no native view: zero offset, no location, no UI thread read.
+    std::unordered_set<Tag> unmounted_;
+    Tag unmountedLocationTag_{0};
+    // `scrollContainersOnly`: only a scroll container has an offset to read; this view's position
+    // comes from the layout, so it is not asked of the UI thread either.
+    Tag layoutLocationTag_{0};
   };
 
   /**
@@ -1106,6 +1123,12 @@ class LoomRenderer final {
     /** Last values handed to the host, so only real changes are re-emitted. */
     int mountedDisplayType{1};
     int mountedDirection{1};
+    // The host view whose mounted list it was last put in (set when that list is assigned;
+    // verified against the list before use, so a stale value is harmless).
+    Tag mountedInTag{0};
+    // `deferHiddenViews`: the hidden node this deferred node is registered under in
+    // `deferredByHider_` (0: none). Re-registered whenever the node that hides it changes.
+    Tag deferredUnder{0};
     std::array<float, 4> mountedContentInsets{};
     std::array<float, 4> mountedOverflowInsets{};
     /**
@@ -1197,6 +1220,13 @@ class LoomRenderer final {
      * not a prop, so showing again needs no props to be undone.
      */
     bool offscreenHidden : 1 {false};
+    // `deferHiddenViews`: never created because it (or an ancestor) was hidden when it first
+    // mounted. It is created, and joins its host parent's list, once it is shown.
+    bool hostDeferred : 1 {false};
+    // `deferHiddenViews`: prepared for the first time in the current commit. Only such a node
+    // (or one already deferred) may be deferred: a node that existed before - a flattened
+    // wrapper that becomes a view while hidden - has children with live views to insert.
+    bool firstMountThisCommit : 1 {false};
     bool hasMountedInsets : 1 {false};
     /**
      * Incremental commit. A change marks its node (`prepareSelf`) and every
@@ -1460,7 +1490,8 @@ class LoomRenderer final {
   void collectLayoutNodes(
       Node& node,
       LayoutParent parentView,
-      bool ancestorOffsetChanged);
+      bool ancestorOffsetChanged,
+      bool hiddenAbove = false);
   /** Runs one full commit: prepare, layout, then the emission phases. */
   void commit();
   /**
@@ -1473,6 +1504,12 @@ class LoomRenderer final {
   void failSurface(const std::string& reason) noexcept;
 
   void emitCreate(Node& node);
+  /** `deferHiddenViews`: whether a not-yet-created node is hidden by itself or an ancestor. */
+  bool hiddenForCreate(const Node& node) const;
+  /** `deferHiddenViews`: the nearest node, itself or an ancestor, that hides it (0: none). */
+  Tag nearestHider(const Node& node) const;
+  /** `deferHiddenViews`: a node became visible; its never-created subtree is prepared and created. */
+  void revealDeferred(Node& node);
   void emitUpdateProps(Node& node);
   static std::shared_ptr<const Props> currentCompatProps(const Node& node);
   void emitRemovals(
@@ -1488,6 +1525,16 @@ class LoomRenderer final {
       const LayoutParent& parent,
       const std::array<float, 4>& overflowInsets);
   void emitDelete(Tag tag);
+  /**
+   * A view replaced under the same tag (another component, or a node that gains or loses its
+   * view): its old instance is detached and deleted at the start of the batch, before the
+   * create that reuses the tag. Its children's edges, then its own edge in its host parent, are
+   * removed highest index first, and the mounted lists are updated, so the rest of the commit
+   * diffs against what the host really has. `markHost` asks for the host to be prepared again
+   * (a replacement found before the prepare walk).
+   */
+  void retireHostView(Node& node, bool markHost);
+  void retireEdge(Tag parentTag, Tag childTag, size_t index);
   /** Detaches a node from whichever parent currently claims it. */
   void detachFromParent(Node& node);
   void dropSubtree(Tag tag);
@@ -1519,6 +1566,12 @@ class LoomRenderer final {
    * children hoisted into its host ancestor (`Node::hoistsChildren`).
    */
   bool hoistsChildrenUnder(Node& parent, Node& child);
+  /**
+   * A paint-only patch that resets a prop (null, `opacity: 1`) and so leaves
+   * the view with nothing that keeps it: it has to be flattened, which only the
+   * full commit does. Rare (a fade ending at 1 on a view with nothing else).
+   */
+  bool paintPatchMayFlatten(const Node& node, const folly::dynamic& patch) const;
   /** [LoomPerf item 2] `refreshStyle` through the layout shape cache. */
   void refreshStyleCached(Node& node);
   static bool shapeValid(const Node& node) {
@@ -1572,6 +1625,14 @@ class LoomRenderer final {
    * then be cleared again. Zero means "no commit yet".
    */
   uint64_t commitStamp_{0};
+  /**
+   * `deferHiddenViews`: deferred nodes keyed by the nearest hidden node that keeps them
+   * hidden (`nearestHider`; the node itself when it is hidden). Showing a node only looks at
+   * its own entry: what it reveals, wherever below it that sits (under flattened wrappers or
+   * views created before it was hidden). The cost is the views it reveals, not how much is
+   * hidden elsewhere. Entries for nodes since deleted or created are skipped and dropped.
+   */
+  std::unordered_map<Tag, std::vector<Tag>> deferredByHider_;
   /** The next commit walks everything (first commit, scale change, recovery). */
   bool fullPrepare_{true};
   std::vector<Tag> scratchMounted_;
@@ -1703,6 +1764,8 @@ class LoomRenderer final {
    * every recorded edge, which is quadratic in the number of removed edges.
    */
   std::unordered_set<uint64_t> removedMountedEdgeKeys_;
+  /** Edges removed by `retireHostView`: a captured copy of one is not removed again. */
+  std::unordered_set<uint64_t> retiredEdgeKeys_;
   std::vector<Tag> removedNodeTags_;
   TagHashSet removedNodeTagSet_;
   std::vector<Tag> commitTraversal_;
