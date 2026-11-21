@@ -94,7 +94,13 @@ function expandCases(suites) {
 
 // JS-renderer arms: one Loom build (`js`), the JS renderer chosen at cold start (a system property on
 // Android, a launch argument on iOS). Both arms run the Loom native renderer; there is no stock arm here.
-const JS_RENDERER_ARMS = {'fabric-js': {build: 'js', jsRenderer: 'fabric'}, 'loom-js': {build: 'js', jsRenderer: 'loom'}};
+// The `-prof` arms use the profiling build (`jsprof`), only to collect the profile counters, never for timings.
+const JS_RENDERER_ARMS = {
+  'fabric-js': {build: 'js', jsRenderer: 'fabric'},
+  'loom-js': {build: 'js', jsRenderer: 'loom'},
+  'fabric-prof': {build: 'jsprof', jsRenderer: 'fabric'},
+  'loom-prof': {build: 'jsprof', jsRenderer: 'loom'},
+};
 const buildOf = variant => JS_RENDERER_ARMS[variant]?.build ?? variant;
 
 const LOOM_SETTINGS = {
