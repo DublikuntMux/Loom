@@ -72,8 +72,7 @@ struct Reader {
       case Kind::False:
         return jsi::Value(false);
       case Kind::String:
-        return jsi::String::createFromUtf8(
-            runtime, tables.strings[static_cast<size_t>(entry.number)]);
+        return jsi::String::createFromUtf8(runtime, *entry.text);
       case Kind::Side:
         return inDefinition || entry.side == nullptr
             ? (entry.side != nullptr ? jsi::valueFromDynamic(runtime, *entry.side) : jsi::Value::null())
@@ -84,7 +83,7 @@ struct Reader {
   }
 
   void setProp(jsi::Object& object, const Entry& entry, bool inDefinition) {
-    object.setProperty(runtime, tables.keys[entry.key].c_str(), entryValue(entry, inDefinition));
+    object.setProperty(runtime, entry.name->c_str(), entryValue(entry, inDefinition));
   }
 
   /** Parses the props of a component with a descriptor of its own, from the same JS values React gave, as Fabric does. */
@@ -101,7 +100,7 @@ struct Reader {
       for (int32_t i = 0; i < op.styleCount; i++) {
         const auto& entry = commit.entries[op.styleBegin + i];
         if (entry.kind == Kind::StyleRef) {
-          if (const auto* definition = tables.styles[static_cast<size_t>(entry.number)].load()) {
+          if (const auto* definition = entry.style) {
             for (const auto& inner : definition->entries) {
               setProp(object, inner, true);
             }
@@ -118,6 +117,22 @@ struct Reader {
     }
   }
 
+  /** Looks the IDs of an entry up in the tables, so the apply step never reads them. */
+  void resolve(Entry& entry) const {
+    if (entry.kind == Kind::StyleRef) {
+      const auto id = static_cast<size_t>(entry.number);
+      entry.style = id > 0 && id <= kMaxStyles ? tables.styles[id].get() : nullptr;
+      return;
+    }
+    if (entry.key < tables.keys.size()) {
+      entry.name = &tables.keys[entry.key];
+    }
+    if (entry.kind == Kind::String) {
+      const auto id = static_cast<size_t>(entry.number);
+      entry.text = id < tables.strings.size() ? &tables.strings[id] : nullptr;
+    }
+  }
+
   /** `count` entries, each `keyId * 8 + kind` and a value. */
   void readEntries(size_t count, std::vector<Entry>& into) {
     need(count * 2);
@@ -129,6 +144,7 @@ struct Reader {
       entry.key = static_cast<uint32_t>(slot >> 3);
       entry.kind = static_cast<Kind>(slot & 7);
       entry.number = value;
+      resolve(entry);
       if (entry.kind == Kind::Side) {
         folly::dynamic converted;
         loom::dynamicFromJsi(runtime, sideValue(value), converted, false);
@@ -163,9 +179,7 @@ void defineKey(Reader& r) {
   const auto id = static_cast<size_t>(r.next());
   auto name = r.sideString(r.next());
   if (id == r.tables.keys.size()) {
-    if (!r.tables.keys.push(std::move(name))) {
-      r.fail("the key table is full");
-    }
+    r.tables.keys.push_back(std::move(name));
   } else if (id > r.tables.keys.size()) {
     r.fail("a key is defined out of order");
   }
@@ -179,9 +193,7 @@ void defineType(Reader& r) {
     TypeInfo info;
     info.roles = LoomPlatformTraits::current().components.classify(*name);
     info.name = std::move(name);
-    if (!r.tables.types.push(std::move(info))) {
-      r.fail("the type table is full");
-    }
+    r.tables.types.push_back(std::move(info));
   } else if (id > r.tables.types.size()) {
     r.fail("a type is defined out of order");
   }
@@ -192,9 +204,10 @@ void defineString(Reader& r) {
   const auto id = static_cast<size_t>(r.next());
   auto text = r.sideString(r.next());
   if (id == r.tables.strings.size()) {
-    if (!r.tables.strings.push(std::move(text))) {
+    if (id > kMaxStrings) {
       r.fail("the string table is full");
     }
+    r.tables.strings.push_back(std::move(text));
   } else if (id > r.tables.strings.size()) {
     r.fail("a string is defined out of order");
   }
@@ -209,9 +222,8 @@ void defineStyle(Reader& r) {
   }
   auto style = std::make_unique<StyleDefinition>();
   r.readEntries(count, style->entries);
-  if (r.tables.styles[id].load(std::memory_order_relaxed) == nullptr) {
-    r.tables.styles[id].store(style.get(), std::memory_order_release);
-    r.tables.styleStorage.push_back(std::move(style));
+  if (r.tables.styles[id] == nullptr) {
+    r.tables.styles[id] = std::move(style);
   }
 }
 
@@ -238,6 +250,7 @@ void createOp(Reader& r) {
     op.handle = std::make_shared<InstanceHandle>(r.runtime, fiber, op.tag);
   }
   op.identity = ++r.nextIdentity;
+  op.typeName = r.tables.types[op.typeId].name;
   const auto& roles = r.tables.types[op.typeId].roles;
   r.commit.hasText = r.commit.hasText || roles.carriesText();
   r.readPropsBlock(op);
@@ -371,6 +384,7 @@ Commit readCommit(
       kDefinitionHandlers[code](reader);
     }
   }
+  commit.keyCount = static_cast<uint32_t>(tables.keys.size());
   reader.cursor = ops;
   reader.end = ops + opsLength;
   {

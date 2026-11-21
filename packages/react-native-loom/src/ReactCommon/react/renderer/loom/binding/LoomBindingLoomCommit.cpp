@@ -198,7 +198,6 @@ void LoomBinding::loomCommit(
     loom_commit::Stats applied;
     loom_commit::applyCommit(
         *owner,
-        *tables,
         *state,
         *commit,
         *result,

@@ -15,7 +15,7 @@
 namespace facebook::react::loom_commit {
 namespace {
 
-folly::dynamic toDynamic(const Tables& tables, const Entry& entry) {
+folly::dynamic toDynamic(const Entry& entry) {
   switch (entry.kind) {
     case Kind::Number:
       return entry.number;
@@ -24,7 +24,7 @@ folly::dynamic toDynamic(const Tables& tables, const Entry& entry) {
     case Kind::False:
       return false;
     case Kind::String:
-      return tables.strings[static_cast<size_t>(entry.number)];
+      return entry.text != nullptr ? folly::dynamic(*entry.text) : folly::dynamic(nullptr);
     case Kind::Side:
       return entry.side != nullptr ? *entry.side : folly::dynamic(nullptr);
     case Kind::Reset:
@@ -66,18 +66,13 @@ void ensureScratch(SurfaceState& state, size_t keyCount) {
 
 /** One layer entry into the merged list: the last layer that has a key wins, `Reset` removes it. */
 void mergeLayer(
-    const Tables& tables,
     SurfaceState& state,
     const Entry& entry,
     std::vector<Entry>& merged) {
   if (entry.kind == Kind::StyleRef) {
-    const auto id = static_cast<size_t>(entry.number);
-    const auto* definition = id <= kMaxStyles
-        ? tables.styles[id].load(std::memory_order_acquire)
-        : nullptr;
-    if (definition != nullptr) {
-      for (const auto& inner : definition->entries) {
-        mergeLayer(tables, state, inner, merged);
+    if (entry.style != nullptr) {
+      for (const auto& inner : entry.style->entries) {
+        mergeLayer(state, inner, merged);
       }
     }
     return;
@@ -96,17 +91,17 @@ void mergeLayer(
 
 /** The style section as one flattened list, in the order keys first appeared. */
 std::vector<Entry> mergeStyle(
-    const Tables& tables,
+    size_t keyCount,
     SurfaceState& state,
     const Entry* layers,
     size_t count) {
   LOOM_TRACE("loomCommit.apply.styleMerge");
-  ensureScratch(state, tables.keys.size());
+  ensureScratch(state, keyCount);
   ++state.stamp;
   std::vector<Entry> merged;
   merged.reserve(count);
   for (size_t i = 0; i < count; i++) {
-    mergeLayer(tables, state, layers[i], merged);
+    mergeLayer(state, layers[i], merged);
   }
   merged.erase(
       std::remove_if(
@@ -119,7 +114,6 @@ std::vector<Entry> mergeStyle(
 
 /** Writes into `patch` what changed from `baseline` to `merged`, and a reset for what is gone. */
 void diffStyle(
-    const Tables& tables,
     SurfaceState& state,
     const std::vector<Entry>& merged,
     const std::vector<Entry>& baseline,
@@ -133,42 +127,41 @@ void diffStyle(
   for (const auto& entry : merged) {
     const bool known = state.baselineStamp[entry.key] == state.stamp;
     if (!known || !sameValue(entry, baseline[state.baselineSlot[entry.key]])) {
-      patch[tables.keys[entry.key]] = toDynamic(tables, entry);
+      patch[*entry.name] = toDynamic(entry);
     }
     state.mergedStamp[entry.key] = state.stamp; // present in the new style
   }
   for (const auto& entry : baseline) {
     if (state.mergedStamp[entry.key] != state.stamp) {
-      patch[tables.keys[entry.key]] = nullptr;
+      patch[*entry.name] = nullptr;
     }
   }
 }
 
-bool validKey(const Tables& tables, const Entry& entry) {
-  return entry.kind == Kind::StyleRef || entry.key < tables.keys.size();
+bool validKey(const Entry& entry) {
+  return entry.kind == Kind::StyleRef || entry.name != nullptr;
 }
 
 /** The props of a `CREATE`: its top-level entries, then its style over them. */
 folly::dynamic createProps(
-    const Tables& tables,
     SurfaceState& state,
     const Commit& commit,
     const Op& op) {
   folly::dynamic props = folly::dynamic::object();
   const auto* entries = commit.entries.data() + op.propsBegin;
   for (uint32_t i = 0; i < op.propsCount; i++) {
-    if (entries[i].kind != Kind::Reset && validKey(tables, entries[i])) {
-      props[tables.keys[entries[i].key]] = toDynamic(tables, entries[i]);
+    if (entries[i].kind != Kind::Reset && validKey(entries[i])) {
+      props[*entries[i].name] = toDynamic(entries[i]);
     }
   }
   if (op.styleCount > 0) {
     auto merged = mergeStyle(
-        tables,
+        commit.keyCount,
         state,
         commit.entries.data() + op.styleBegin,
         static_cast<size_t>(op.styleCount));
     for (const auto& entry : merged) {
-      props[tables.keys[entry.key]] = toDynamic(tables, entry);
+      props[*entry.name] = toDynamic(entry);
     }
     if (!merged.empty()) {
       state.styleBaseline[op.tag] = std::move(merged);
@@ -179,31 +172,29 @@ folly::dynamic createProps(
 
 /** The patch of an `UPDATE`: changed props, then the style's changes over them. */
 folly::dynamic updatePatch(
-    const Tables& tables,
     SurfaceState& state,
     const Commit& commit,
     const Op& op) {
   folly::dynamic patch = folly::dynamic::object();
   const auto* entries = commit.entries.data() + op.propsBegin;
   for (uint32_t i = 0; i < op.propsCount; i++) {
-    if (validKey(tables, entries[i])) {
-      patch[tables.keys[entries[i].key]] = toDynamic(tables, entries[i]);
+    if (validKey(entries[i])) {
+      patch[*entries[i].name] = toDynamic(entries[i]);
     }
   }
   if (op.styleCount >= 0) {
     std::vector<Entry> merged;
     if (op.styleCount > 0) {
       merged = mergeStyle(
-          tables,
+          commit.keyCount,
           state,
           commit.entries.data() + op.styleBegin,
           static_cast<size_t>(op.styleCount));
     }
-    ensureScratch(state, tables.keys.size());
+    ensureScratch(state, commit.keyCount);
     auto baseline = state.styleBaseline.find(op.tag);
     static const std::vector<Entry> kNone;
     diffStyle(
-        tables,
         state,
         merged,
         baseline != state.styleBaseline.end() ? baseline->second : kNone,
@@ -226,7 +217,6 @@ folly::dynamic updatePatch(
  */
 std::string validate(
     const LoomRenderer& renderer,
-    const Tables& tables,
     const Commit& commit) {
   std::unordered_set<Tag> created;
   const auto known = [&](Tag tag) {
@@ -234,17 +224,15 @@ std::string validate(
   };
   const auto entriesDefined = [&](const Op& op) {
     for (uint32_t i = 0; i < op.propsCount; i++) {
-      if (!validKey(tables, commit.entries[op.propsBegin + i])) {
+      if (!validKey(commit.entries[op.propsBegin + i])) {
         return false;
       }
     }
     for (int32_t i = 0; i < op.styleCount; i++) {
       const auto& entry = commit.entries[op.styleBegin + i];
-      if (!validKey(tables, entry) ||
-          (entry.kind == Kind::StyleRef &&
-           tables.styles[static_cast<size_t>(entry.number)].load() == nullptr) ||
-          (entry.kind == Kind::String &&
-           static_cast<size_t>(entry.number) >= tables.strings.size())) {
+      if (!validKey(entry) ||
+          (entry.kind == Kind::StyleRef && entry.style == nullptr) ||
+          (entry.kind == Kind::String && entry.text == nullptr)) {
         return false;
       }
     }
@@ -303,7 +291,6 @@ void skip(ApplyResult& result, const Op& op, const char* why) {
 
 void applyCommit(
     LoomRenderer& renderer,
-    const Tables& tables,
     SurfaceState& state,
     Commit& commit,
     ApplyResult& result,
@@ -312,7 +299,7 @@ void applyCommit(
   const auto start = stats != nullptr ? std::chrono::steady_clock::now()
                                       : std::chrono::steady_clock::time_point{};
 #ifndef NDEBUG
-  if (auto problem = validate(renderer, tables, commit); !problem.empty()) {
+  if (auto problem = validate(renderer, commit); !problem.empty()) {
     renderer.abortCommit("Invalid loomCommit buffer: " + problem);
     return;
   }
@@ -345,10 +332,10 @@ void applyCommit(
       case Opcode::Create: {
         LOOM_TRACE("loomCommit.apply.create");
         auto props = std::make_shared<const folly::dynamic>(
-            createProps(tables, state, commit, op));
+            createProps(state, commit, op));
         renderer.createNode(
             op.tag,
-            *tables.types[op.typeId].name,
+            *op.typeName,
             std::move(props),
             op.handle);
         if (op.compatProps != nullptr) {
@@ -369,7 +356,7 @@ void applyCommit(
           skip(result, op, "update of an unknown node");
           break;
         }
-        auto patch = updatePatch(tables, state, commit, op);
+        auto patch = updatePatch(state, commit, op);
         if (patch.empty()) {
           if (op.compatProps != nullptr) {
             renderer.setCompatProps(op.tag, op.compatProps);

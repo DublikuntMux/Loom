@@ -7,9 +7,9 @@
 // src/Libraries/Renderer/loom/LoomBuffer.js; keep the two in step.
 
 #include <array>
+#include <deque>
 #include <functional>
 #include <unordered_map>
-#include <atomic>
 #include <cstdint>
 #include <memory>
 #include <mutex>
@@ -59,62 +59,18 @@ enum Kind : uint8_t {
 constexpr size_t kMaxStrings = 4096;
 constexpr size_t kMaxStyles = 4096;
 
-/** One prop or style entry. `number` is the number, a string ID or a style ID. */
+/** One prop or style entry. `number` is the number, a string ID or a style ID; the pointers are those IDs resolved. */
+struct StyleDefinition;
 struct Entry {
   uint32_t key{0};
   Kind kind{Kind::Number};
   double number{0};
+  /** Resolved by the reader on the JS thread; the tables own what they point to. Null when the ID is not defined. */
+  const std::string* name{nullptr};
+  const std::string* text{nullptr}; // String
+  const StyleDefinition* style{nullptr}; // StyleRef
   /** Objects, arrays and long strings, already converted from the JS value. */
   std::shared_ptr<const folly::dynamic> side;
-};
-
-/**
- * An append-only table. One thread appends (the JS thread, reading a commit's
- * definitions); another may read earlier entries (the worker, applying an
- * earlier commit). Entries never move or change once published, so readers
- * need no lock.
- */
-template <typename T, size_t PageSize, size_t MaxPages>
-class AppendOnlyTable {
- public:
-  AppendOnlyTable() {
-    push(T{}); // index 0 is unused
-  }
-  ~AppendOnlyTable() {
-    for (auto& page : pages_) {
-      delete[] page.load(std::memory_order_relaxed);
-    }
-  }
-  AppendOnlyTable(const AppendOnlyTable&) = delete;
-  AppendOnlyTable& operator=(const AppendOnlyTable&) = delete;
-
-  size_t size() const {
-    return size_.load(std::memory_order_acquire);
-  }
-  /** False when the table is full. Writer thread only. */
-  bool push(T value) {
-    const auto index = size_.load(std::memory_order_relaxed);
-    const auto page = index / PageSize;
-    if (page >= MaxPages) {
-      return false;
-    }
-    auto* entries = pages_[page].load(std::memory_order_relaxed);
-    if (entries == nullptr) {
-      entries = new T[PageSize];
-      pages_[page].store(entries, std::memory_order_release);
-    }
-    entries[index % PageSize] = std::move(value);
-    size_.store(index + 1, std::memory_order_release);
-    return true;
-  }
-  const T& operator[](size_t index) const {
-    return pages_[index / PageSize].load(std::memory_order_acquire)
-        [index % PageSize];
-  }
-
- private:
-  std::array<std::atomic<T*>, MaxPages> pages_{};
-  std::atomic<size_t> size_{0};
 };
 
 struct TypeInfo {
@@ -132,16 +88,24 @@ struct CompatNode {
   const ComponentDescriptor* descriptor{nullptr};
   std::shared_ptr<const Props> props;
 };
-/** Everything `DEFINE_*` defines, for the life of the runtime. */
+/**
+ * Everything `DEFINE_*` defines, for the life of the runtime. Only the JS thread
+ * reads or changes the tables; a decoded commit carries pointers into them, which
+ * stay valid because nothing is ever removed (a deque does not move its elements).
+ */
 class Tables {
  public:
-  AppendOnlyTable<std::string, 256, 64> keys;
-  AppendOnlyTable<TypeInfo, 256, 16> types;
-  AppendOnlyTable<std::string, 256, 17> strings;
+  Tables() {
+    keys.emplace_back(); // index 0 is unused
+    types.emplace_back();
+    strings.emplace_back();
+    styles.resize(kMaxStyles + 1);
+  }
+  std::deque<std::string> keys;
+  std::deque<TypeInfo> types;
+  std::deque<std::string> strings;
   /** Null until defined. Indexed by style ID. */
-  std::array<std::atomic<const StyleDefinition*>, kMaxStyles + 1> styles{};
-  /** Owns the definitions `styles` points to. JS thread only. */
-  std::vector<std::unique_ptr<const StyleDefinition>> styleStorage;
+  std::vector<std::unique_ptr<const StyleDefinition>> styles;
   /** The props last parsed for each node of a component with a descriptor of its own. JS thread only. */
   std::unordered_map<Tag, CompatNode> compatNodes;
   /** Tags the renderer dropped: filled by whoever applies a commit, drained by the JS thread. */
@@ -163,6 +127,8 @@ struct Op {
   Tag a{0}; // Append / Insert / Remove: the child; Insert: also `b`
   Tag b{0};
   uint32_t typeId{0};
+  /** The type's name, resolved by the reader. */
+  std::shared_ptr<const std::string> typeName;
   uint64_t identity{0};
   InstanceHandle::Shared handle;
   /** A component with a descriptor of its own: its props, parsed from the JS values on the JS thread (see LoomCompat.h). */
@@ -181,6 +147,8 @@ struct Commit {
   std::vector<Entry> entries;
   /** The commit creates or changes text, so applying it may measure text. */
   bool hasText{false};
+  /** How many keys were defined when the commit was read: sizes the style scratch arrays. */
+  uint32_t keyCount{0};
   /** Any prop in the commit is one the text pipeline reads. */
   bool unsafeTextProps{false};
 };

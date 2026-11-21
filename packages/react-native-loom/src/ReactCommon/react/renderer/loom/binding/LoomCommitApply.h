@@ -45,7 +45,6 @@ struct ApplyResult {
 /** Applies one decoded commit to the renderer: creates, props, child edits, hide, text, then the commit. */
 void applyCommit(
     LoomRenderer& renderer,
-    const Tables& tables,
     SurfaceState& state,
     Commit& commit,
     ApplyResult& result,
