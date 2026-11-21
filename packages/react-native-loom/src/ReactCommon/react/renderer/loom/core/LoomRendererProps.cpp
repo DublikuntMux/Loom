@@ -1112,15 +1112,22 @@ void LoomRenderer::refreshRoleFlags(Node& node) {
   node.roleIsLayoutOnlyView = useShape && !node.shape->hasOtherKeys
       ? node.shape->layoutOnly
       : isLayoutOnlyView(roles.has(LoomComponentTable::Box), node.props);
-  // `display: contents` boxes no view of its own, whatever the component:
-  // Fabric force-flattens it (ShadowNodeTraits::ForceFlattenView), and a host
-  // view for it would be a 0x0 parent that Android routes no touches through.
+  // `display: contents` boxes no view of its own: Fabric force-flattens it
+  // (ShadowNodeTraits::ForceFlattenView), and a host view for it would be a 0x0 parent that
+  // Android routes no touches through. A component whose ShadowNode clears that trait keeps its
+  // view, framed around its children as Fabric lays it out (gesture-handler's detector).
+  node.roleContentsBox = false;
   if (!node.roleIsLayoutOnlyView && !node.roleIsText && !node.roleIsParagraph &&
       !node.roleIsTextInput) {
     if (const auto* display = findProp(node.props, "display");
         display != nullptr && display->isString() &&
         display->getString() == "contents") {
-      node.roleIsLayoutOnlyView = true;
+      if (compat_ != nullptr && !node.hostOwned &&
+          compat_->keepsViewWithDisplayContents(node.componentName)) {
+        node.roleContentsBox = true;
+      } else {
+        node.roleIsLayoutOnlyView = true;
+      }
     }
   }
   const auto previousZIndex = node.roleZIndex;
