@@ -402,6 +402,9 @@ const TextImpl: component(
  */
 const ELIDE_OWN_PROPS: {+[string]: true} = {
   'ref': true,
+  'id': true,
+  'nativeID': true,
+  'role': true,
   'children': true,
   'style': true,
   'numberOfLines': true,
@@ -430,9 +433,8 @@ export function loomHostTextProps(props: {[string]: unknown}, reasons: ?{[string
   }
   const children = props.children;
   if (Array.isArray(children)) {
-    if (children.length > 3) {
-      return refuse(reasons, 'more than 3 children');
-    }
+    // `TextImpl` wraps a long children array in a TextAncestorContext provider without looking; with only
+    // strings and numbers nothing under it can read the context, so there is no provider to keep.
     for (let i = 0; i < children.length; i++) {
       if (children[i] != null && typeof children[i] === 'object') {
         return refuse(reasons, 'element child');
@@ -452,6 +454,13 @@ export function loomHostTextProps(props: {[string]: unknown}, reasons: ?{[string
   }
   if (ReactNativeFeatureFlags.defaultTextToOverflowHidden()) {
     style = [styles.default, style];
+  }
+  const nativeID = props.id ?? props.nativeID;
+  if (nativeID !== undefined) {
+    rest.nativeID = nativeID;
+  }
+  if (props.role !== undefined) {
+    rest.role = props.role; // not pressable: TextImpl passes it on unchanged
   }
   if (numberOfLines !== undefined) {
     rest.numberOfLines = numberOfLines;

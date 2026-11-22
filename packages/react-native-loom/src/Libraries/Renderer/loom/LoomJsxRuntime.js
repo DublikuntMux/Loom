@@ -68,6 +68,8 @@ function jsx(type, props, key) {
         if (VIEW_OWN_PROPS[name] === true) {
           if (counters !== null) {
             counters.viewOwnProps++;
+            const why = 'view prop ' + name;
+            counters.reasons[why] = (counters.reasons[why] || 0) + 1;
           }
           return real.jsx(type, props, key);
         }
