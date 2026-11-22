@@ -27,22 +27,12 @@ const {
   commit,
 } = require('./LoomBuffer');
 const {allocateTags, getType, Instance, TextInstance, resolveContainer} = require('./LoomTypes');
-const {setPublicInstanceGetter, detachBlock, createBlockInstance, placeBlock, updateBlock, dumpHost: dumpHostInstance, createSlotInstance, slotAppend, slotInsert, slotRemove} = require('./LoomBlock');
+const {setPublicInstanceGetter, detachBlock, createBlockInstance, placeBlock, updateBlock, createSlotInstance, slotAppend, slotInsert, slotRemove} = require('./LoomBlock');
 const {descFor} = require('./LoomFold');
 
 const ROOT_CONTEXT = {isInAParentText: false};
 const TEXT_CONTEXT = {isInAParentText: true};
 const TEXT_TYPES = new Set(['LoomText', 'AndroidTextInput', 'RCTMultilineTextInputView', 'RCTSinglelineTextInputView', 'RCTText', 'RCTVirtualText']);
-
-// Profiling builds: `global.__loomDumpHost` logs the type and props of every created host instance, so the
-// bench can compare what the renderer creates with and without the W1 elisions (sorted keys, functions as markers).
-const dumpHost = global.__LOOM_PROFILE === true;
-function dump(instance) {
-  if (global.__loomDumpHost === true) {
-    dumpHostInstance(instance.type.name, instance.currentProps);
-  }
-  return instance;
-}
 
 let updatePriority = 0;
 
@@ -78,46 +68,23 @@ function createText(props, container, hostContext, fiber) {
   return new Instance(allocateTags(2), getType('RCTVirtualText'), virtualProps, fiber, container);
 }
 
-// Profiling builds: plain host views and texts that elision produced, by the reason they were not folded.
-const PROFILING = global.__LOOM_PROFILE === true;
-
-function countProfile(type, props, blockNodes) {
-  const stats = global.__loomW1Stats;
-  if (stats == null) {
-    return;
-  }
-  if (blockNodes > 0) {
-    stats.blockNodes += blockNodes;
-    return;
-  }
-  const reason = require('./LoomFold').unfoldedReason(props);
-  stats.unfolded[reason] = (stats.unfolded[reason] || 0) + 1;
-}
-
 function createInstance(type, props, container, hostContext, fiber) {
   if (type === 'LoomSlot') {
     return createSlotInstance();
   }
-  if (PROFILING && (type === 'LoomText' || type === 'RCTView')) {
-    countProfile(type, props, 0);
-  }
   if (type === 'LoomText') {
-    return dumpHost ? dump(createText(props, container, hostContext, fiber)) : createText(props, container, hostContext, fiber);
+    return createText(props, container, hostContext, fiber);
   }
   if (type === 'LoomBlock') {
     const desc = props.desc !== undefined ? props.desc : descFor(props.node, hostContext.isInAParentText);
-    const block = createBlockInstance(desc, props.v, props, container, fiber);
-    if (PROFILING) {
-      countProfile(type, props, desc.nodes.length);
-    }
-    return block;
+    return createBlockInstance(desc, props.v, props, container, fiber);
   }
   if (__DEV__) {
     deepFreezeAndThrowOnMutationInDev(props);
   }
   // A text view reserves a second tag: its single raw-text child can be created by the view's own CREATE.
   const instance = new Instance(allocateTags(TEXT_TYPES.has(type) ? 2 : 1), getType(type), props, fiber, container);
-  return dumpHost ? dump(instance) : instance;
+  return instance;
 }
 
 function createTextInstance(text, container, hostContext, fiber) {
@@ -247,13 +214,6 @@ function removeChildFromContainer(container, child) {
   writeOp(OP_REMOVE, containerTag(container), child.nativeTag);
 }
 
-// Profiling builds: how many commitUpdate calls there were, how many changed nothing (identical props), and
-// how many reached the writer but still wrote nothing.
-const updateStats = global.__LOOM_PROFILE === true ? {calls: 0, identical: 0, wroteNothing: 0, wrote: 0} : null;
-if (updateStats !== null) {
-  global.__loomUpdateStats = updateStats;
-}
-
 function commitUpdate(instance, type, oldProps, newProps) {
   if (instance.isSlot === true) {
     return; // a slot has no props of its own; its children are updated by their own fibers
@@ -265,29 +225,16 @@ function commitUpdate(instance, type, oldProps, newProps) {
   if (__DEV__) {
     deepFreezeAndThrowOnMutationInDev(newProps);
   }
-  if (updateStats !== null) {
-    updateStats.calls++;
-  }
   // React calls this whenever the props object changed identity, and most of the time nothing changed: the
   // values are identical, or fresh copies with the same contents (a style array of the same layers, an
   // object with the same members, a new function where there was one). One pass over the keys decides that
   // and nothing is written or touched; anything else goes to the writer, which makes the exact decision.
   if (sameProps(oldProps, newProps, instance.propCount)) {
     instance.currentProps = newProps;
-    if (updateStats !== null) {
-      updateStats.identical++;
-    }
     return;
   }
   instance.currentProps = newProps;
-  const wrote = writeUpdate(instance, oldProps, newProps);
-  if (updateStats !== null) {
-    if (wrote) {
-      updateStats.wrote++;
-    } else {
-      updateStats.wroteNothing++;
-    }
-  }
+  writeUpdate(instance, oldProps, newProps);
 }
 
 function commitTextUpdate(text, oldText, newText) {

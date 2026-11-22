@@ -183,44 +183,12 @@ function createBlockInstance(desc, values, props, container, fiber) {
   return instance;
 }
 
-// Profiling builds: `global.__loomDumpHost` logs the type and props of every node created, in the same format
-// as the host config's dump of ordinary instances (sorted keys, functions as markers, no children).
-function dumpHost(typeName, props) {
-  const replacer = (key, value) => {
-    if (key === 'ref') {
-      return undefined;
-    }
-    if (key === 'children') {
-      // Text content stays (strings, numbers, arrays of them); elements are not walked.
-      const primitive = v => typeof v === 'string' || typeof v === 'number';
-      return primitive(value) ? '' + value : Array.isArray(value) && value.every(primitive) ? value.map(String) : undefined;
-    }
-    return typeof value === 'function'
-      ? '[fn]'
-      : value !== null && typeof value === 'object' && !Array.isArray(value)
-        ? Object.keys(value).sort().reduce((sorted, name) => {
-            sorted[name] = value[name];
-            return sorted;
-          }, {})
-        : value;
-  };
-  console.log('[hostdump] ' + typeName + ' ' + JSON.stringify(props, replacer));
-}
-
 function placeNode(block, index, placeHole, parentTag) {
   const node = block.block.nodes[index];
   const tag = block.nativeTag + 2 * index;
   if (node.kind === TEXT) {
     writeCreateText(tag, sideIndex(node.textSlot >= 0 ? block.values[node.textSlot] : node.text), parentTag);
     return;
-  }
-  if (global.__loomDumpHost === true) {
-    const dumped = resolveProps(node, block.values);
-    const texts = node.children.filter(child => child.kind === TEXT).map(child => (child.textSlot >= 0 ? block.values[child.textSlot] : child.text));
-    if (texts.length > 0 && texts.length === node.children.length) {
-      dumped.children = texts.length === 1 ? texts[0] : texts;
-    }
-    dumpHost(node.type.name, dumped);
   }
   const children = node.children;
   // A text node whose only child is its text carries it in its own CREATE (the text node, the next one in
@@ -405,4 +373,4 @@ function updateBlock(block, oldProps, newProps) {
   }
 }
 
-module.exports = {setPublicInstanceGetter, detachBlock, defineBlock, slot, hole, createBlockInstance, placeBlock, updateBlock, dumpHost, createSlotInstance, slotAppend, slotInsert, slotRemove};
+module.exports = {setPublicInstanceGetter, detachBlock, defineBlock, slot, hole, createBlockInstance, placeBlock, updateBlock, createSlotInstance, slotAppend, slotInsert, slotRemove};

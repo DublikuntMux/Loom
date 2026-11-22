@@ -103,15 +103,8 @@ enum class LoomSettingId : uint8_t {
    */
   JsRenderer,
   /**
-   * With the Loom JS renderer: create the host elements of `View` and `Text` directly, without their
-   * wrapper component fibers (see LoomJsxRuntime.js). Ignored when the Fabric JS renderer runs. A startup
-   * setting, read-only for JavaScript: `debug.loom.js_elide`, the manifest `loom.jsElide` or the `LoomJsElide`
-   * user default.
-   */
-  JsElide,
-  /**
-   * With `jsElide`: fold host-only `View` / `Text` subtrees into one block fiber (see LoomFold.js). Ignored
-   * unless `jsElide` is on. A startup setting, read-only for JavaScript: `debug.loom.js_fold`, the manifest
+   * With the Loom JS renderer: fold host-only `View` / `Text` subtrees into one block fiber (see LoomFold.js).
+   * Ignored when the Fabric JS renderer runs. A startup setting, read-only for JavaScript: `debug.loom.js_fold`, the manifest
    * `loom.jsFold` or the `LoomJsFold` user default.
    */
   JsFold,
@@ -184,7 +177,6 @@ class LoomSettings {
       {"inlineCommits", LoomSettingType::Bool, kAll, false, 0, 1, 1, 1, 0, "LoomInlineCommits", "debug.loom.inlinecommits"},
       {"presentFirst", LoomSettingType::Bool, kAll, false, 1, 1, 1, 1, 0, "LoomPresentFirst", "debug.loom.presentfirst"},
       {"jsRenderer", LoomSettingType::Bool, kAll, false, 0, 0, 0, 0, 0, "LoomJsRenderer", "debug.loom.js_renderer"},
-      {"jsElide", LoomSettingType::Bool, kAll, false, 0, 0, 0, 0, 0, "LoomJsElide", "debug.loom.js_elide"},
       {"jsFold", LoomSettingType::Bool, kAll, false, 0, 0, 0, 0, 0, "LoomJsFold", "debug.loom.js_fold"},
       {"jsOnMainThread", LoomSettingType::Bool, kAll, true, 1, 1, 1, 1, 0, nullptr, nullptr},
       {"worker", LoomSettingType::Bool, kAll, true, 0, 0, 0, 0, 0, nullptr, nullptr},

@@ -411,21 +411,15 @@ const ELIDE_OWN_PROPS: {+[string]: true} = {
   'ellipsizeMode': true,
   'allowFontScaling': true,
 };
-function refuse(reasons: ?{[string]: number}, why: string): null {
-  if (reasons != null) {
-    reasons[why] = (reasons[why] ?? 0) + 1;
-  }
-  return null;
-}
-export function loomHostTextProps(props: {[string]: unknown}, reasons: ?{[string]: number}): ?{[string]: unknown} {
+export function loomHostTextProps(props: {[string]: unknown}): ?{[string]: unknown} {
   if (Platform.OS !== 'android') {
-    return refuse(reasons, 'platform');
+    return null;
   }
   const rest: {[string]: unknown} = {};
   for (const key in props) {
     if (TEXT_IMPL_OWN_PROPS[key] === true) {
       if (ELIDE_OWN_PROPS[key] !== true) {
-        return refuse(reasons, key.startsWith('on') ? 'press or responder prop' : 'prop ' + key);
+        return null;
       }
     } else {
       rest[key] = props[key];
@@ -437,20 +431,20 @@ export function loomHostTextProps(props: {[string]: unknown}, reasons: ?{[string
     // strings and numbers nothing under it can read the context, so there is no provider to keep.
     for (let i = 0; i < children.length; i++) {
       if (children[i] != null && typeof children[i] === 'object') {
-        return refuse(reasons, 'element child');
+        return null;
       }
     }
   } else if (children != null && typeof children === 'object') {
-    return refuse(reasons, 'element child');
+    return null;
   }
   const numberOfLines = props.numberOfLines;
   if (numberOfLines != null && !(numberOfLines >= 0)) {
-    return refuse(reasons, 'numberOfLines');
+    return null;
   }
   let style = props.style;
   const flat = flattenStyle<TextStyleProp>(style);
   if (flat != null && (typeof flat.fontWeight === 'number' || flat.userSelect != null || flat.verticalAlign != null)) {
-    return refuse(reasons, 'style (fontWeight number, userSelect, verticalAlign)');
+    return null;
   }
   if (ReactNativeFeatureFlags.defaultTextToOverflowHidden()) {
     style = [styles.default, style];

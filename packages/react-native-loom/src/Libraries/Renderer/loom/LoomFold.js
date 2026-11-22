@@ -1,5 +1,5 @@
 /**
- * The runtime fold. Under `jsElide`, `View` and `Text` elements are created as host elements by
+ * The runtime fold. With the Loom JS renderer, `View` and `Text` elements are created as host elements by
  * LoomJsxRuntime; here a host element whose children are host elements, strings and components (holes) is
  * turned into ONE 'LoomBlock' element instead: React reconciles a single fiber, and the block runtime
  * (LoomBlock.js) writes the inner nodes into the commit buffer and, on update, only the slots that changed.
@@ -23,47 +23,11 @@ const VIRTUAL_STRIPPED = {accessible: true, allowFontScaling: true, ellipsizeMod
 const nodes = new Map();
 let nextId = 1;
 let NativeView = null;
-let stats = null;
 let real = null;
 
-function init(nativeView, counters, jsx) {
+function init(nativeView, jsx) {
   NativeView = nativeView;
   real = jsx;
-  stats = counters;
-}
-
-// Profiling builds: why an elided element was created as a plain host element, by its props object.
-const unfolded = new WeakMap();
-let lastReason = '';
-
-/** The reason the elided host element with these props stayed a plain host element (profiling builds). */
-function unfoldedReason(props) {
-  const reason = unfolded.get(props);
-  return reason === undefined ? 'not classified' : reason;
-}
-
-function classify(props, result) {
-  if (result === null) {
-    unfolded.set(props, 'refused: ' + lastReason);
-    const children = props.children;
-    const items = Array.isArray(children) ? children : [children];
-    for (let i = 0; i < items.length; i++) {
-      const child = items[i];
-      if (isElement(child) && child.props !== null && typeof child.type === 'string') {
-        unfolded.set(child.props, 'parent refused: ' + lastReason);
-      }
-    }
-  } else {
-    unfolded.set(props, result.holes !== null ? 'standalone: component children only' : 'standalone: leaf');
-  }
-}
-
-function refuse(reason) {
-  lastReason = reason;
-  if (stats !== null) {
-    stats.reasons['fold: ' + reason] = (stats.reasons['fold: ' + reason] || 0) + 1;
-  }
-  return null;
 }
 
 function isElement(value) {
@@ -108,15 +72,15 @@ function analyze(hostType, props) {
     }
     if (typeof child === 'string' || typeof child === 'number') {
       if (!isText) {
-        return refuse('text child of a view');
+        return null;
       }
       kids.push(TEXT_KID);
       kidSigs.push('T');
       vals.push('' + child);
     } else if (Array.isArray(child)) {
-      return refuse('array child');
+      return null;
     } else if (!isElement(child)) {
-      return refuse('child that is not an element');
+      return null;
     } else if (child.type === 'LoomBlock') {
       const inner = child.props.node;
       kids.push(inner);
@@ -133,7 +97,7 @@ function analyze(hostType, props) {
       const leaf = analyze(child.type, child.props);
       if (leaf === null) {
         if (isText) {
-          return refuse('component inside a text');
+          return null;
         }
         kids.push(HOLE_KID);
         kidSigs.push('H');
@@ -151,7 +115,7 @@ function analyze(hostType, props) {
       }
     } else {
       if (isText) {
-        return refuse('component inside a text'); // its host context would have to be a text
+        return null; // its host context would have to be a text
       }
       kids.push(HOLE_KID);
       kidSigs.push('H');
@@ -178,14 +142,7 @@ function analyze(hostType, props) {
 function fold(real, hostType, props, key) {
   const result = analyze(hostType, props);
   if (result === null || result.folded === 0) {
-    if (stats !== null) {
-      classify(props, result);
-    }
     return real.jsx(hostType, props, key);
-  }
-  if (stats !== null) {
-    stats.folded += result.folded;
-    stats.blocks++;
   }
   const shape = result.node.id;
   const blockProps = {node: result.node, v: result.vals};
@@ -231,4 +188,4 @@ function descFor(node, rootInText) {
   return desc;
 }
 
-module.exports = {init, fold, descFor, unfoldedReason};
+module.exports = {init, fold, descFor};

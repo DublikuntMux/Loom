@@ -3,9 +3,8 @@
  * here; every element goes to the real runtime, except a `View` or `Text` element whose props the component
  * would turn into native props (`loomHostViewProps` / `loomHostTextProps`, next to the components), which
  * becomes the host element directly: one fiber instead of a ForwardRef or function component plus the host
- * component. The ref goes to the host element and yields the same public instance. Active only with the
- * `jsElide` startup setting on the Loom JS renderer; the profiling build counts what was elided and what was
- * kept, by reason.
+ * component. The ref goes to the host element and yields the same public instance. Active with the Loom JS
+ * renderer.
  */
 'use strict';
 
@@ -40,19 +39,8 @@ let NativeView = null;
 let Text = null;
 let hostTextProps = null;
 let hostViewProps = null;
-let stats; // undefined until the first elision check; null when not profiling
-function getStats() {
-  if (stats === undefined) {
-    stats = global.__LOOM_PROFILE === true ? {view: 0, viewElided: 0, viewOwnProps: 0, text: 0, textElided: 0, textRefused: 0, folded: 0, blocks: 0, blockNodes: 0, unfolded: {}, reasons: {}} : null;
-    if (stats !== null) {
-      global.__loomW1Stats = stats;
-    }
-  }
-  return stats;
-}
-
-// The `jsElide` startup setting, valid only with the Loom JS renderer (a host type the Fabric renderer does
-// not know must never reach it). Decided once the native binding exists, then cached.
+// Valid only with the Loom JS renderer (a host type the Fabric renderer does not know must never reach it).
+// Decided once the native binding exists, then cached.
 let enabled = null;
 let folding = false; // `jsFold`: host-only subtrees become one block fiber (LoomFold.js)
 function isEnabled() {
@@ -61,8 +49,8 @@ function isEnabled() {
     if (native == null) {
       return false;
     }
-    enabled = LoomSelect.isEnabled() && native.loomSettings != null && native.loomSettings.jsElide === true;
-    folding = enabled && native.loomSettings.jsFold === true;
+    enabled = LoomSelect.isEnabled();
+    folding = enabled && native.loomSettings != null && native.loomSettings.jsFold === true;
   }
   return enabled;
 }
@@ -82,48 +70,27 @@ function jsx(type, props, key) {
       Text = TextModule.default;
       hostTextProps = TextModule.loomHostTextProps;
       Fold = require('./LoomFold');
-      Fold.init(NativeView, getStats(), real.jsx === undefined ? real : real);
+      Fold.init(NativeView, real);
     }
     if (type === View) {
-      const counters = getStats();
-      if (counters !== null) {
-        counters.view++;
-      }
       let hostProps = props;
       for (const name in props) {
         if (VIEW_OWN_PROPS[name] === true) {
           // View.js rewrites these props: apply the same mapping here (null: the wrapper stays).
           hostProps = hostViewProps(props);
           if (hostProps === null) {
-            if (counters !== null) {
-              counters.viewOwnProps++;
-              counters.reasons['view prop ' + name] = (counters.reasons['view prop ' + name] || 0) + 1;
-            }
             return real.jsx(type, props, key);
           }
           break;
         }
       }
-      if (counters !== null) {
-        counters.viewElided++;
-      }
       return folding ? Fold.fold(real, NativeView, hostProps, key) : real.jsx(NativeView, hostProps, key);
     }
     if (type === Text) {
-      const counters = getStats();
-      if (counters !== null) {
-        counters.text++;
-      }
-      const host = hostTextProps(props, counters !== null ? counters.reasons : null);
+      const host = hostTextProps(props);
       if (host !== null) {
-        if (counters !== null) {
-          counters.textElided++;
-        }
         // Not 'RCTText': the host config decides between RCTText and RCTVirtualText from the host context.
         return folding ? Fold.fold(real, 'LoomText', host, key) : real.jsx('LoomText', host, key);
-      }
-      if (counters !== null) {
-        counters.textRefused++;
       }
     }
   }

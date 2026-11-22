@@ -21,32 +21,8 @@ const {takeProfile} = require('./LoomBuffer');
 const HOST_TEXT = 6;
 const CONCURRENT_ROOT = 1;
 
-// Profiling builds only: the benchmark's phase recorder (src/bench/phase.ts) times the host work
-// by these hooks around every host config function (outermost calls only; it keeps the depth).
-let config = hostConfig;
-if (global.__LOOM_PROFILE === true) {
-  config = {};
-  for (const key of Object.keys(hostConfig)) {
-    const member = hostConfig[key];
-    config[key] =
-      typeof member !== 'function'
-        ? member
-        : function profiledHostFunction(a, b, c, d, e, f, g) {
-            const phase = global.__loomPhase;
-            if (phase === undefined) {
-              return member(a, b, c, d, e, f, g);
-            }
-            phase.hostBegin();
-            try {
-              return member(a, b, c, d, e, f, g);
-            } finally {
-              phase.hostEnd();
-            }
-          };
-  }
-}
 const reconciler = createReconciler(
-  __DEV__ ? {...config, extraDevToolsConfig: require('./LoomInspector')} : config,
+  __DEV__ ? {...hostConfig, extraDevToolsConfig: require('./LoomInspector')} : hostConfig,
 );
 reconciler.injectIntoDevTools();
 UIManager.registerEventHandler(createDispatch(reconciler));
