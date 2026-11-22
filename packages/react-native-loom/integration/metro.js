@@ -56,6 +56,14 @@ function withLoom(config, projectRoot) {
           }
           return resolved;
         }
+        // W1: every element goes through the Loom JSX runtime (which forwards to the real one).
+        if (
+          moduleName === 'react/jsx-runtime' &&
+          !context.originModulePath.startsWith(rendererDir) &&
+          !context.originModulePath.startsWith(reconcilerDir() + path.sep)
+        ) {
+          return {type: 'sourceFile', filePath: path.join(rendererDir, 'LoomJsxRuntime.js')};
+        }
         if (moduleName === 'react-native' || moduleName.startsWith('react-native/')) {
           const rest = moduleName.slice('react-native'.length);
           return resolve(
