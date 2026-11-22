@@ -955,8 +955,12 @@ class LoomBinding final : public UIManagerBinding {
   bool isRawTextRef(const NodeRef& ref) const;
   std::shared_ptr<SurfaceToken> tokenFor(SurfaceId surfaceId);
   SurfaceConstraints constraintsFor(SurfaceId surfaceId) const;
-  /** The renderer that owns `tag`; tags are unique across surfaces. */
-  LoomRenderer* rendererOwning(Tag tag);
+  /**
+   * The renderer that owns `tag`; tags are unique across surfaces. The caller shares ownership: a surface
+   * teardown on the UI thread erases the binding's reference, and a reader on the JavaScript thread must not
+   * be left holding a destroyed renderer.
+   */
+  std::shared_ptr<LoomRenderer> rendererOwning(Tag tag);
   RuntimeExecutor runtimeExecutor_;
 
   void applyConstraints(

@@ -159,13 +159,13 @@ bool LoomBinding::isRawTextRef(const NodeRef& ref) const {
   return renderer != nullptr && renderer->componentRoles(ref.tag).isRawText();
 }
 
-LoomRenderer* LoomBinding::rendererOwning(Tag tag) {
+std::shared_ptr<LoomRenderer> LoomBinding::rendererOwning(Tag tag) {
   // Tags are unique across surfaces, so the first renderer that knows the tag
   // is the one that owns it.
   std::lock_guard state(stateMutex_);
   for (auto& entry : renderers_) {
     if (entry.second->exists(tag)) {
-      return entry.second.get();
+      return entry.second;
     }
   }
   return nullptr;

@@ -789,7 +789,7 @@ jsi::Value LoomBinding::get(
           worker_->synchronize();
           requireArguments(rt, "findShadowNodeByTag_DEPRECATED", 1, count);
           auto tag = tagFromValue(arguments[0]);
-          auto* owner = rendererOwning(tag);
+          auto owner = rendererOwning(tag);
           if (owner == nullptr) {
             return jsi::Value::null();
           }
@@ -946,7 +946,7 @@ requireArguments(rt, "setIsJSResponder", 3, count);
           auto ancestorRef = nodeRef(rt, arguments[1]);
 
           LoomRenderer::Metrics metrics;
-          auto* owner = ref == nullptr ? nullptr : rendererOwning(ref->tag);
+          auto owner = ref == nullptr ? nullptr : rendererOwning(ref->tag);
           const auto ancestorTag =
               ancestorRef == nullptr ? 0 : ancestorRef->tag;
           if (owner == nullptr ||
@@ -1036,7 +1036,7 @@ requireArguments(rt, "setIsJSResponder", 3, count);
           auto ref = nodeRef(rt, arguments[0]);
           auto otherRef = nodeRef(rt, arguments[1]);
 
-          auto* owner = ref == nullptr ? nullptr : rendererOwning(ref->tag);
+          auto owner = ref == nullptr ? nullptr : rendererOwning(ref->tag);
           if (owner == nullptr || otherRef == nullptr ||
               !owner->exists(otherRef->tag)) {
             return jsi::Value{
@@ -1064,7 +1064,7 @@ requireArguments(rt, "setIsJSResponder", 3, count);
           auto ref = nodeRef(rt, arguments[0]);
           auto callback = arguments[3].getObject(rt).getFunction(rt);
 
-          auto* owner = ref == nullptr ? nullptr : rendererOwning(ref->tag);
+          auto owner = ref == nullptr ? nullptr : rendererOwning(ref->tag);
           if (owner == nullptr) {
             callback.call(rt, jsi::Value::null());
             return jsi::Value::undefined();

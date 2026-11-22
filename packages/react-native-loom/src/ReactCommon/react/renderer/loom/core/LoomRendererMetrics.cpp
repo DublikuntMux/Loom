@@ -9,7 +9,7 @@ namespace facebook::react {
 bool LoomBinding::parentMetrics(
     Tag tag,
     LoomRenderer::Metrics& out) {
-  auto* liveRenderer = rendererOwning(tag);
+  auto liveRenderer = rendererOwning(tag);
   if (liveRenderer == nullptr) {
     return false;
   }
@@ -22,7 +22,7 @@ bool LoomBinding::windowMetrics(
     Tag tag,
     LoomRenderer::Metrics& out,
     bool includeTransform) {
-  auto* liveRenderer = rendererOwning(tag);
+  auto liveRenderer = rendererOwning(tag);
   if (liveRenderer == nullptr ||
       !liveRenderer->metricsRelativeTo(tag, 0, out, includeTransform)) {
     return false;
