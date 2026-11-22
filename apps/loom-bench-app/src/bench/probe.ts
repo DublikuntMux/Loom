@@ -86,10 +86,11 @@ export function log(line: string) {
 
 /** The Loom JS renderer's writer numbers and the native per-commit numbers (profiling builds only). */
 export function loomProfile(label: string) {
-  const take = (globalThis as {__loomProfile?: () => unknown}).__loomProfile;
-  if (take) {
+  const g = globalThis as {__loomProfile?: () => {js: unknown; native: {totals?: Record<string, number[]>}}; nativeFabricUIManager?: {loomCommitStats?: () => {totals?: Record<string, number[]>}}};
+  // The Loom renderer's profile includes its writer numbers; on the Fabric arm only the native totals (commit passes) exist.
+  const profile = g.__loomProfile ? g.__loomProfile() : g.nativeFabricUIManager?.loomCommitStats ? {js: null, native: g.nativeFabricUIManager.loomCommitStats()} : null;
+  if (profile) {
     // `totals` covers every commit since the last read: {field: [sum, max, count]}.
-    const profile = take() as {js: unknown; native: {totals?: Record<string, number[]>}};
     log(`[bench] loom-profile ${label} ${JSON.stringify({js: profile.js, totals: profile.native.totals})}`);
   }
 }

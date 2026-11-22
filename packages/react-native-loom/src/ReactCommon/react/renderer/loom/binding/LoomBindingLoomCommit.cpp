@@ -429,6 +429,16 @@ jsi::Value LoomBinding::loomCommitStats(jsi::Runtime& rt) {
     std::lock_guard lock(running.mutex);
     totals.swap(running.fields);
   }
+  {
+    // Commit passes run by the core, whichever renderer drove them.
+    auto& passes = LoomWorkerProfile::passes();
+    const double count = static_cast<double>(passes.count.exchange(0));
+    const double totalMs = static_cast<double>(passes.totalUs.exchange(0)) / 1000.0;
+    const double prepareMs = static_cast<double>(passes.prepareUs.exchange(0)) / 1000.0;
+    const double maxMs = static_cast<double>(passes.maxUs.exchange(0)) / 1000.0;
+    totals["passMs"] = {totalMs, maxMs, count};
+    totals["passPrepareMs"] = {prepareMs, 0, count};
+  }
   jsi::Object totalsObject(rt);
   for (const auto& [name, field] : totals) {
     jsi::Array triple(rt, 3);

@@ -4,6 +4,7 @@
  */
 #pragma once
 
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 
@@ -43,6 +44,14 @@ struct LoomWorkerProfile {
                time.time_since_epoch())
         .count();
   }
+  /** Commit passes (`completeRoot`) run since the last read of the totals, on any thread. Microseconds. */
+  struct Passes {
+    std::atomic<uint64_t> count{0};
+    std::atomic<uint64_t> totalUs{0};
+    std::atomic<uint64_t> maxUs{0};
+    std::atomic<uint64_t> prepareUs{0};
+  };
+  static Passes& passes();
   static Metrics& metrics();
   struct TextScope {
     Clock::time_point start{};
@@ -62,6 +71,12 @@ struct LoomWorkerProfile {
 // Per thread. A namespace-scope inline variable, not a function-local static: see
 // LoomPlatformTraits.h (per-module copies under hidden inlines and prelinking).
 inline thread_local LoomWorkerProfile::Metrics gLoomWorkerProfileMetrics{};
+
+inline LoomWorkerProfile::Passes gLoomWorkerProfilePasses{};
+
+inline LoomWorkerProfile::Passes& LoomWorkerProfile::passes() {
+  return gLoomWorkerProfilePasses;
+}
 
 inline LoomWorkerProfile::Metrics& LoomWorkerProfile::metrics() {
   return gLoomWorkerProfileMetrics;

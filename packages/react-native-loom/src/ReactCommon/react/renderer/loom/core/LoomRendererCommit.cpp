@@ -1071,6 +1071,18 @@ void LoomRenderer::finishCommitAfterLayout() {
       const auto profileMs = [](auto from, auto to) {
         return std::chrono::duration<double, std::milli>(to - from).count();
       };
+      {
+        auto& passes = LoomWorkerProfile::passes();
+        const auto totalUs = static_cast<uint64_t>(profileMs(profileCommitStart_, profileAfterFlush) * 1000.0);
+        passes.count.fetch_add(1, std::memory_order_relaxed);
+        passes.totalUs.fetch_add(totalUs, std::memory_order_relaxed);
+        passes.prepareUs.fetch_add(
+            static_cast<uint64_t>(profileMs(profileCommitStart_, profileAfterPrepare_) * 1000.0),
+            std::memory_order_relaxed);
+        auto seen = passes.maxUs.load(std::memory_order_relaxed);
+        while (totalUs > seen && !passes.maxUs.compare_exchange_weak(seen, totalUs, std::memory_order_relaxed)) {
+        }
+      }
       loomLog(
           LoomLogLevel::Profile,
           "LoomRendererProfile",
