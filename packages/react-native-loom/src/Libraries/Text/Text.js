@@ -411,29 +411,6 @@ const ELIDE_OWN_PROPS: {+[string]: true} = {
   'ellipsizeMode': true,
   'allowFontScaling': true,
 };
-/**
- * True when a style (or any layer of it) has a numeric fontWeight, a userSelect or a verticalAlign: the cases
- * `TextImpl` rewrites after flattening. Checking the layers one by one is conservative (a later layer may
- * override an earlier one) and allocates nothing, unlike flattening.
- */
-function styleNeedsTextOverrides(style: unknown): boolean {
-  if (style == null || style === false) {
-    return false;
-  }
-  if (Array.isArray(style)) {
-    for (let i = 0; i < style.length; i++) {
-      if (styleNeedsTextOverrides(style[i])) {
-        return true;
-      }
-    }
-    return false;
-  }
-  return (
-    typeof style === 'object' &&
-    (typeof style.fontWeight === 'number' || style.userSelect != null || style.verticalAlign != null)
-  );
-}
-
 function refuse(reasons: ?{[string]: number}, why: string): null {
   if (reasons != null) {
     reasons[why] = (reasons[why] ?? 0) + 1;
@@ -471,7 +448,8 @@ export function loomHostTextProps(props: {[string]: unknown}, reasons: ?{[string
     return refuse(reasons, 'numberOfLines');
   }
   let style = props.style;
-  if (styleNeedsTextOverrides(style)) {
+  const flat = flattenStyle<TextStyleProp>(style);
+  if (flat != null && (typeof flat.fontWeight === 'number' || flat.userSelect != null || flat.verticalAlign != null)) {
     return refuse(reasons, 'style (fontWeight number, userSelect, verticalAlign)');
   }
   if (ReactNativeFeatureFlags.defaultTextToOverflowHidden()) {

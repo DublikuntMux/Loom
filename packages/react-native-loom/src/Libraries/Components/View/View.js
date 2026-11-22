@@ -222,89 +222,32 @@ function View_withRef(
  */
 export function loomHostViewProps(props: {[string]: unknown}): ?{[string]: unknown} {
   const resolvedProps: {[string]: unknown} = {};
-  let accessibilityState;
-  let accessibilityValue;
-  let ariaBusy;
-  let ariaChecked;
-  let ariaDisabled;
-  let ariaExpanded;
-  let ariaHidden;
-  let ariaLabel;
-  let ariaLabelledBy;
-  let ariaLive;
-  let ariaModal;
-  let ariaSelected;
-  let ariaValueMax;
-  let ariaValueMin;
-  let ariaValueNow;
-  let ariaValueText;
-  let id;
-  let tabIndex;
-  // One pass: the rewritten props go to locals, every other prop is copied.
   for (const key in props) {
-    const value = props[key];
-    switch (key) {
-      case 'accessibilityState':
-        accessibilityState = value;
-        break;
-      case 'accessibilityValue':
-        accessibilityValue = value;
-        break;
-      case 'aria-busy':
-        ariaBusy = value;
-        break;
-      case 'aria-checked':
-        ariaChecked = value;
-        break;
-      case 'aria-disabled':
-        ariaDisabled = value;
-        break;
-      case 'aria-expanded':
-        ariaExpanded = value;
-        break;
-      case 'aria-hidden':
-        ariaHidden = value;
-        break;
-      case 'aria-label':
-        ariaLabel = value;
-        break;
-      case 'aria-labelledby':
-        ariaLabelledBy = value;
-        break;
-      case 'aria-live':
-        ariaLive = value;
-        break;
-      case 'aria-modal':
-        ariaModal = value;
-        break;
-      case 'aria-selected':
-        ariaSelected = value;
-        break;
-      case 'aria-valuemax':
-        ariaValueMax = value;
-        break;
-      case 'aria-valuemin':
-        ariaValueMin = value;
-        break;
-      case 'aria-valuenow':
-        ariaValueNow = value;
-        break;
-      case 'aria-valuetext':
-        ariaValueText = value;
-        break;
-      case 'id':
-        id = value;
-        break;
-      case 'tabIndex':
-        tabIndex = value;
-        break;
-      default:
-        resolvedProps[key] = value;
+    if (VIEW_OWN_PROPS[key] !== true) {
+      resolvedProps[key] = props[key];
     }
   }
   if (__DEV__ && resolvedProps.experimental_onSafeAreaInsetsChange != null) {
     return null;
   }
+  const accessibilityState = props.accessibilityState;
+  const accessibilityValue = props.accessibilityValue;
+  const ariaBusy = props['aria-busy'];
+  const ariaChecked = props['aria-checked'];
+  const ariaDisabled = props['aria-disabled'];
+  const ariaExpanded = props['aria-expanded'];
+  const ariaHidden = props['aria-hidden'];
+  const ariaLabel = props['aria-label'];
+  const ariaLabelledBy = props['aria-labelledby'];
+  const ariaLive = props['aria-live'];
+  const ariaModal = props['aria-modal'];
+  const ariaSelected = props['aria-selected'];
+  const ariaValueMax = props['aria-valuemax'];
+  const ariaValueMin = props['aria-valuemin'];
+  const ariaValueNow = props['aria-valuenow'];
+  const ariaValueText = props['aria-valuetext'];
+  const id = props.id;
+  const tabIndex = props.tabIndex;
 
   const parsedAriaLabelledBy = ariaLabelledBy?.split(/\s*,\s*/g);
   if (parsedAriaLabelledBy !== undefined) {
