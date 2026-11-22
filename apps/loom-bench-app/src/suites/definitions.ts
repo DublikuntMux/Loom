@@ -260,3 +260,13 @@ SUITES['commits-textdiff-view-in-text'] = {
   start: 'commits',
   steps: [1, 2, 3].map(n => ({action: 'js' as const, controller: 'commits', method: 'textdiff', args: [23, 24], name: `view-in-text-${n}`})),
 };
+
+// One shape of the differential scenario at a time (`commits-textdiff-<n>`), for diagnosing a mismatch.
+for (let n = 0; n < 46; n++) {
+  SUITES[`commits-textdiff-${n}`] = {
+    id: `commits-textdiff-${n}`,
+    description: `Differential shape ${n} alone.`,
+    start: 'commits',
+    steps: [{action: 'js', controller: 'commits', method: 'textdiff', args: [n, n + 1], name: 'textdiff'}],
+  };
+}
