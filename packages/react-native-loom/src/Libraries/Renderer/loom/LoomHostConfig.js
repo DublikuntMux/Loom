@@ -215,6 +215,13 @@ function removeChildFromContainer(container, child) {
   writeOp(OP_REMOVE, containerTag(container), child.nativeTag);
 }
 
+// Profiling builds: how many commitUpdate calls there were, how many changed nothing (identical props), and
+// how many reached the writer but still wrote nothing.
+const updateStats = global.__LOOM_PROFILE === true ? {calls: 0, identical: 0, wroteNothing: 0, wrote: 0} : null;
+if (updateStats !== null) {
+  global.__loomUpdateStats = updateStats;
+}
+
 function commitUpdate(instance, type, oldProps, newProps) {
   if (instance.block !== undefined) {
     instance.currentProps = newProps;
@@ -224,8 +231,36 @@ function commitUpdate(instance, type, oldProps, newProps) {
   if (__DEV__) {
     deepFreezeAndThrowOnMutationInDev(newProps);
   }
+  if (updateStats !== null) {
+    updateStats.calls++;
+  }
+  // React calls this whenever the props object changed identity, and most of the time every value is the
+  // same: that costs one pass over the keys and nothing is written or touched.
+  let count = 0;
+  let identical = true;
+  for (const key in newProps) {
+    count++;
+    if (newProps[key] !== oldProps[key]) {
+      identical = false;
+      break;
+    }
+  }
+  if (identical && count === instance.propCount) {
+    instance.currentProps = newProps;
+    if (updateStats !== null) {
+      updateStats.identical++;
+    }
+    return;
+  }
   instance.currentProps = newProps;
-  writeUpdate(instance, oldProps, newProps);
+  const wrote = writeUpdate(instance, oldProps, newProps);
+  if (updateStats !== null) {
+    if (wrote) {
+      updateStats.wrote++;
+    } else {
+      updateStats.wroteNothing++;
+    }
+  }
 }
 
 function commitTextUpdate(text, oldText, newText) {
