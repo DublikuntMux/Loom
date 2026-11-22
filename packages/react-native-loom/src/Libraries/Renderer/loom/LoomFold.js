@@ -32,7 +32,34 @@ function init(nativeView, counters, jsx) {
   stats = counters;
 }
 
+// Profiling builds: why an elided element was created as a plain host element, by its props object.
+const unfolded = new WeakMap();
+let lastReason = '';
+
+/** The reason the elided host element with these props stayed a plain host element (profiling builds). */
+function unfoldedReason(props) {
+  const reason = unfolded.get(props);
+  return reason === undefined ? 'not classified' : reason;
+}
+
+function classify(props, result) {
+  if (result === null) {
+    unfolded.set(props, 'refused: ' + lastReason);
+    const children = props.children;
+    const items = Array.isArray(children) ? children : [children];
+    for (let i = 0; i < items.length; i++) {
+      const child = items[i];
+      if (isElement(child) && child.props !== null && typeof child.type === 'string') {
+        unfolded.set(child.props, 'parent refused: ' + lastReason);
+      }
+    }
+  } else {
+    unfolded.set(props, result.holes !== null ? 'standalone: component children only' : 'standalone: leaf');
+  }
+}
+
 function refuse(reason) {
+  lastReason = reason;
   if (stats !== null) {
     stats.reasons['fold: ' + reason] = (stats.reasons['fold: ' + reason] || 0) + 1;
   }
@@ -151,6 +178,9 @@ function analyze(hostType, props) {
 function fold(real, hostType, props, key) {
   const result = analyze(hostType, props);
   if (result === null || result.folded === 0) {
+    if (stats !== null) {
+      classify(props, result);
+    }
     return real.jsx(hostType, props, key);
   }
   if (stats !== null) {
@@ -201,4 +231,4 @@ function descFor(node, rootInText) {
   return desc;
 }
 
-module.exports = {init, fold, descFor};
+module.exports = {init, fold, descFor, unfoldedReason};

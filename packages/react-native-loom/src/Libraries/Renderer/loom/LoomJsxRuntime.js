@@ -43,7 +43,7 @@ let hostViewProps = null;
 let stats; // undefined until the first elision check; null when not profiling
 function getStats() {
   if (stats === undefined) {
-    stats = global.__LOOM_PROFILE === true ? {view: 0, viewElided: 0, viewOwnProps: 0, text: 0, textElided: 0, textRefused: 0, folded: 0, blocks: 0, reasons: {}} : null;
+    stats = global.__LOOM_PROFILE === true ? {view: 0, viewElided: 0, viewOwnProps: 0, text: 0, textElided: 0, textRefused: 0, folded: 0, blocks: 0, blockNodes: 0, unfolded: {}, reasons: {}} : null;
     if (stats !== null) {
       global.__loomW1Stats = stats;
     }

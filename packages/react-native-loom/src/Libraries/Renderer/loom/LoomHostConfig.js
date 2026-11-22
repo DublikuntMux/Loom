@@ -78,15 +78,37 @@ function createText(props, container, hostContext, fiber) {
   return new Instance(allocateTags(2), getType('RCTVirtualText'), virtualProps, fiber, container);
 }
 
+// Profiling builds: plain host views and texts that elision produced, by the reason they were not folded.
+const PROFILING = global.__LOOM_PROFILE === true;
+
+function countProfile(type, props, blockNodes) {
+  const stats = global.__loomW1Stats;
+  if (stats == null) {
+    return;
+  }
+  if (blockNodes > 0) {
+    stats.blockNodes += blockNodes;
+    return;
+  }
+  const reason = require('./LoomFold').unfoldedReason(props);
+  stats.unfolded[reason] = (stats.unfolded[reason] || 0) + 1;
+}
+
 function createInstance(type, props, container, hostContext, fiber) {
   if (type === 'LoomSlot') {
     return createSlotInstance();
+  }
+  if (PROFILING && (type === 'LoomText' || type === 'RCTView')) {
+    countProfile(type, props, 0);
   }
   if (type === 'LoomText') {
     return dumpHost ? dump(createText(props, container, hostContext, fiber)) : createText(props, container, hostContext, fiber);
   }
   if (type === 'LoomBlock') {
     const desc = props.desc !== undefined ? props.desc : descFor(props.node, hostContext.isInAParentText);
+    if (PROFILING) {
+      countProfile(type, props, desc.nodes.length);
+    }
     return createBlockInstance(desc, props.v, props, container, fiber);
   }
   if (__DEV__) {
