@@ -300,13 +300,13 @@ const TEXT_DIFF_CASES: Array<() => React.ReactElement> = [
   ),
   () => (
     <View>
-      <View ref={DIFF_REFS[0] as React.RefObject<View>} testID="ref0">
+      <View ref={DIFF_REFS[0] as never} testID="ref0">
         <Text>ref object</Text>
       </View>
     </View>
   ),
   () => (
-    <View ref={DIFF_REFS[1] as React.RefObject<View>} testID="rootref">
+    <View ref={DIFF_REFS[1] as never} testID="rootref">
       <View>
         <Text>root ref</Text>
       </View>
