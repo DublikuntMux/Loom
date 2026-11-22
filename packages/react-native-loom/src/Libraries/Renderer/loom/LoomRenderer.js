@@ -21,8 +21,38 @@ const {takeProfile} = require('./LoomBuffer');
 const HOST_TEXT = 6;
 const CONCURRENT_ROOT = 1;
 
+// Profiling builds only: the time spent inside the host config (the writer is called from it), outermost calls only.
+const hostProfile = {hostMs: 0, hostCalls: 0};
+let config = hostConfig;
+if (global.__LOOM_PROFILE === true) {
+  config = {};
+  let depth = 0;
+  for (const key of Object.keys(hostConfig)) {
+    const member = hostConfig[key];
+    config[key] =
+      typeof member !== 'function'
+        ? member
+        : function profiledHostFunction(a, b, c, d, e, f, g) {
+            if (depth++ > 0) {
+              try {
+                return member(a, b, c, d, e, f, g);
+              } finally {
+                depth--;
+              }
+            }
+            const start = global.performance.now();
+            try {
+              return member(a, b, c, d, e, f, g);
+            } finally {
+              hostProfile.hostMs += global.performance.now() - start;
+              hostProfile.hostCalls++;
+              depth--;
+            }
+          };
+  }
+}
 const reconciler = createReconciler(
-  __DEV__ ? {...hostConfig, extraDevToolsConfig: require('./LoomInspector')} : hostConfig,
+  __DEV__ ? {...config, extraDevToolsConfig: require('./LoomInspector')} : config,
 );
 reconciler.injectIntoDevTools();
 UIManager.registerEventHandler(createDispatch(reconciler));
@@ -165,7 +195,11 @@ function isChildPublicInstance(parent, child) {
 }
 
 if (takeProfile() !== null) {
-  global.__loomProfile = () => ({js: takeProfile(), native: UIManager.loomCommitStats()});
+  global.__loomProfile = () => {
+    const js = {...takeProfile(), ...hostProfile};
+    hostProfile.hostMs = hostProfile.hostCalls = 0;
+    return {js, native: UIManager.loomCommitStats()};
+  };
 }
 
 module.exports = {
