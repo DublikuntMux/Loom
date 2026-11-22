@@ -12,6 +12,7 @@ export function InlineViews() {
   const {colors} = useTheme();
   const [taps, setTaps] = useState(0);
   const [big, setBig] = useState(false);
+  const [shade, setShade] = useState(false);
   // 0 mounted, 1 hidden (display none), 2 removed, then back.
   const [visibility, setVisibility] = useState(0);
   useScreenReady('inline', true);
@@ -131,6 +132,17 @@ export function InlineViews() {
             onPress={() => setVisibility(v => (v + 1) % 4)}
             style={smallButton}>
             <Text style={{color: colors.text}}>Next state</Text>
+          </Pressable>
+        </View>
+
+        <View style={styles.row} testID="shape-unrelated">
+          <Sub>Unrelated commit (no text change)</Sub>
+          <View
+            testID="unrelated-box"
+            style={[styles.resizeTarget, {backgroundColor: shade ? colors.primary : colors.card}]}
+          />
+          <Pressable testID="unrelated-toggle" onPress={() => setShade(v => !v)} style={smallButton}>
+            <Text style={{color: colors.text}}>Toggle unrelated</Text>
           </Pressable>
         </View>
 
