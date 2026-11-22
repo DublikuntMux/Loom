@@ -23,10 +23,14 @@ STOCK=${STOCK_PKG:-com.loombenchapp.stock}
 LOOM=${LOOM_PKG:-com.loombenchapp.js}
 SERVER=${SERVER:-http://localhost:8099}
 WAIT_MS=${WAIT_MS:-6000}
-MODE=${1:?usage: check.sh baseline|check <platform> <screens> [--install <apk>]}
-PLATFORM=${2:?platform}
-SCREENS=${3:?screens (comma separated)}
+# `baseline <platform> <screens>` or `<platform> <screens> [--install <apk>]`.
+if [ "${1:-}" = "baseline" ]; then
+  MODE=baseline; PLATFORM=${2:?platform}; SCREENS=${3:?screens}
+else
+  MODE=check; PLATFORM=${1:?usage: check.sh baseline|check <platform> <screens> [--install <apk>]}; SCREENS=${2:?screens}
+fi
 APK=""
+if [ "${3:-}" = "--install" ]; then APK=${4:?--install needs a path}; fi
 if [ "${4:-}" = "--install" ]; then APK=${5:?--install needs a path}; fi
 
 if [ "$PLATFORM" != "android" ]; then
@@ -53,6 +57,12 @@ crop_content() {
   magick "$in" -crop "${w}x$((h - 260))+0+120" +repage "$out"
 }
 
+# Presence and other live streams depend on server timing; reset before each capture so stock and
+# Loom see the same deterministic initial state.
+reset_server() {
+  curl -s -m 2 "$SERVER/control/reset" > /dev/null 2>&1 || true
+}
+
 counts_json() {
   local pkg="$1" screen="$2"
   node "$APP/bench/view-counts.js" --device "$DEVICE" --pkg "$pkg" --screen "$screen" --server "$SERVER" --wait "$WAIT_MS"
@@ -61,6 +71,7 @@ counts_json() {
 if [ "$MODE" = "baseline" ]; then
   IFS=',' read -ra LIST <<< "$SCREENS"
   for screen in "${LIST[@]}"; do
+    reset_server
     counts_json "$STOCK" "$screen" > "$BASELINE/$screen.json" || { echo "baseline $screen: FAILED"; exit 1; }
     screenshot "$BASELINE/$screen.png"
     echo "baseline $screen: saved"
@@ -84,6 +95,7 @@ IFS=',' read -ra LIST <<< "$SCREENS"
 for screen in "${LIST[@]}"; do
   [ -f "$BASELINE/$screen.json" ] || { echo "$screen: FAIL no baseline (run baseline first)"; FAILS=$((FAILS+1)); continue; }
   cur=$(mktemp)
+  reset_server
   counts_json "$LOOM" "$screen" > "$cur" || { echo "$screen: FAIL no hierarchy"; FAILS=$((FAILS+1)); rm -f "$cur"; continue; }
 
   diff_line=$(python3 - "$BASELINE/$screen.json" "$cur" "$BASELINE/allow.json" <<'PY'
