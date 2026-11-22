@@ -92,6 +92,18 @@ void LoomRenderer::prepare(
   }
   node.inlineAttachment = insideText && !node.hostOwned && !text;
   node.textRoot = !node.hostOwned && (paragraph || textInput) && !insideText;
+  // ParagraphShadowNode (Android) forms no stacking context: its inline views mount in its host
+  // ancestor. That is a platform trait, so it is known before the children are prepared; the
+  // Box hoisting decision cannot be (it needs `orderChain`, computed bottom-up).
+  if (node.textRoot) {
+    const bool hoists =
+        LoomPlatformTraits::current().paragraphHoistsAttachments;
+    if (node.hoistsChildren != hoists) {
+      node.hoistsChildren = hoists;
+      node.childrenDirty = true;
+      node.hoistFlipped = true;
+    }
+  }
   // An inline view is a real view, mounted in the paragraph's view (never flattened: its frame comes from the
   // text layout). Its own subtree is ordinary, so nothing below it is inside text.
   node.virtualNode = !node.hostOwned && !node.inlineAttachment &&

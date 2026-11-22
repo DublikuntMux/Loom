@@ -4890,8 +4890,18 @@ TEST(LoomRendererTest, ParagraphAttachmentsMountNextToTheParagraphOnAndroid) {
   EXPECT_TRUE(ops.insertedInto(2, 4)) << "inline view not mounted in the paragraph's parent";
   EXPECT_TRUE(ops.insertedInto(3, 4) == false) << "inline view mounted inside the paragraph";
   ASSERT_EQ(ops.layouts.count(4), 1u);
-  EXPECT_EQ(ops.layouts[4].parentTag, 2);
+  EXPECT_EQ(ops.layouts[4].parentTag, 2)
+      << "first commit: attachment laid out in the paragraph";
   EXPECT_GE(ops.layouts[4].y, 10.0f) << "attachment frame not offset by the paragraph origin";
+  // The paragraph must never be the host of the attachment on the first commit either.
+  for (const auto& [parent, child] : ops.inserted) {
+    EXPECT_FALSE(parent == 3 && child == 4) << "first commit: attachment inserted into the paragraph";
+  }
+  for (const auto& [tag, layout] : ops.layouts) {
+    if (tag == 4) {
+      EXPECT_NE(layout.parentTag, 3);
+    }
+  }
 }
 
 TEST(LoomRendererTest, ParagraphAttachmentsStayNestedWithoutTheAndroidTrait) {
