@@ -15,6 +15,8 @@ const out = args.out || path.join(__dirname, '..', '..', '..', '.local', 'bench'
 const COLUMNS = ['step', 'recon', 'host', 'entry', 'inline', 'total', 'calls', 'jsiOps', 'ops', 'read', 'submit', 'fibNew', 'fibUpd'];
 const BENCHES = [
   {name: 'legend scroll', base: 'commits-legend', label: 'legend-scroll'},
+  {name: 'flat scroll', base: 'commits-flat', label: 'flat-scroll'},
+  {name: 'update burst', base: 'commits-burst', label: 'update-burst'},
   {name: 'heavy mount, cold', base: 'commits-heavy', label: 'heavy-cold'},
   {name: 'heavy mount, warm', base: 'commits-heavy', label: 'heavy-warm'},
 ];
@@ -27,8 +29,9 @@ if (!args.report) {
   fs.rmSync(out + '.profile.jsonl', {force: true});
   for (const pass of [1, 2]) {
     const install = !args['no-install'] && pass === 1;
-    run('fabric-prof,loom-prof', 'commits-legend;commits-heavy', install);
+    run('fabric-prof,loom-prof', 'commits-legend;commits-flat;commits-burst;commits-heavy', install);
     run('loom-prof', 'commits-legend-blocks;commits-heavy-blocks', false);
+    run('loom-prof', 'commits-legend-w1;commits-flat-w1;commits-burst-w1;commits-heavy-w1', false);
   }
 }
 
@@ -39,8 +42,8 @@ for (const line of fs.readFileSync(out + '.profile.jsonl', 'utf8').split('\n').f
   for (const l of lines) {
     const m = l.match(/\[bench\] commits (\S+) (\d+) (\[.*\])/);
     if (!m) continue;
-    const arm = variant === 'fabric-prof' ? 'fabric' : suite.endsWith('-blocks') ? 'loom blocks on' : 'loom blocks off';
-    ((data[arm] ??= {})[m[1].replace(/-blocks$/, '')] ??= []).push(...JSON.parse(m[3]));
+    const arm = variant === 'fabric-prof' ? 'fabric' : suite.endsWith('-blocks') ? 'loom blocks on' : suite.endsWith('-w1') ? 'loom w1' : 'loom blocks off';
+    ((data[arm] ??= {})[m[1].replace(/-blocks$/, '').replace(/-w1$/, '')] ??= []).push(...JSON.parse(m[3]));
   }
 }
 const q = (values, p) => {
@@ -48,7 +51,7 @@ const q = (values, p) => {
   return sorted.length ? sorted[Math.min(sorted.length - 1, Math.floor(p * sorted.length))] : 0;
 };
 const f = v => (v >= 100 ? v.toFixed(0) : v >= 10 ? v.toFixed(1) : v.toFixed(2));
-const ARMS = ['fabric', 'loom blocks off', 'loom blocks on'];
+const ARMS = ['fabric', 'loom blocks off', 'loom blocks on', 'loom w1'];
 for (const b of BENCHES) {
   console.log(`\n## ${b.name}`);
   const stat = {};
@@ -60,13 +63,17 @@ for (const b of BENCHES) {
       stat[arm][c] = {median: q(col, 0.5), p90: q(col, 0.9), sum: col.reduce((a, x) => a + x, 0)};
     }
   }
-  console.log('| per commit (median / p90) | fabric-js | loom-js blocks off | loom-js blocks on | on / fabric | on / off |');
-  console.log('|---|---|---|---|---|---|');
+  console.log('| per commit (median / p90) | fabric-js | loom off | loom blocks | loom W1 | W1 / fabric | W1 / off |');
+  console.log('|---|---|---|---|---|---|---|');
   console.log(`| commits | ${ARMS.map(a => stat[a].n).join(' | ')} | | |`);
-  for (const c of ['recon', 'host', 'entry', 'inline', 'total', 'fibNew', 'fibUpd', 'calls', 'jsiOps', 'ops']) {
+  for (const c of ['recon', 'host', 'entry', 'total', 'fibNew', 'fibUpd', 'calls', 'jsiOps', 'ops']) {
     const cell = a => `${f(stat[a][c].median)} / ${f(stat[a][c].p90)}`;
     const ratio = (x, y) => (stat[y][c].median > 0 ? (stat[x][c].median / stat[y][c].median).toFixed(2) : '-');
-    console.log(`| ${c} | ${ARMS.map(cell).join(' | ')} | ${ratio('loom blocks on', 'fabric')} | ${ratio('loom blocks on', 'loom blocks off')} |`);
+    console.log(`| ${c} | ${ARMS.map(cell).join(' | ')} | ${ratio('loom w1', 'fabric')} | ${ratio('loom w1', 'loom blocks off')} |`);
   }
-  console.log(`total sum (ms): ${ARMS.map(a => `${a} ${f(stat[a].total.sum)}`).join(', ')}; fibers new sum: ${ARMS.map(a => f(stat[a].fibNew.sum)).join(' / ')}`);
+  console.log('| **sum (ms)** | fabric | loom off | loom blocks | loom W1 | W1 / fabric | W1 / off |');
+  for (const c of ['recon', 'host', 'entry', 'total', 'fibNew', 'fibUpd']) {
+    const sum = a => stat[a][c].sum;
+    console.log(`| ${c} | ${ARMS.map(a => f(sum(a))).join(' | ')} | ${sum('fabric') > 0 ? (sum('loom w1') / sum('fabric')).toFixed(2) : '-'} | ${sum('loom blocks off') > 0 ? (sum('loom w1') / sum('loom blocks off')).toFixed(2) : '-'} |`);
+  }
 }

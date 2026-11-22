@@ -173,6 +173,9 @@ function Heavy() {
 
 type Mode = 'idle' | 'legend' | 'flat' | 'burst' | 'heavy';
 
+const w1On = () => (globalThis as {__loomW1?: boolean}).__loomW1 === true;
+const w1Suffix = () => (w1On() ? '-w1' : '');
+
 const settle = (ms = 120) => new Promise<void>(r => setTimeout(r, ms));
 
 export function CommitsScreen() {
@@ -193,6 +196,10 @@ export function CommitsScreen() {
   useEffect(
     () =>
       registerController('commits', {
+        /** Run-time flags of the Loom JS renderer layer for the scenarios that follow (W1: elide View wrappers). */
+        flags: (flags: {w1?: boolean}) => {
+          (globalThis as {__loomW1?: boolean}).__loomW1 = !!flags.w1;
+        },
         /** Step-scrolls a list: each step jumps by `stepPx` and lets the recycling commits settle. */
         scroll: async (kind: 'legend' | 'flat', steps: number, stepPx: number, withBlocks?: boolean) => {
           setBlocks(!!withBlocks);
@@ -208,7 +215,7 @@ export function CommitsScreen() {
             }
             await settle();
           }
-          takeCommitLines(`${kind}-scroll${withBlocks ? '-blocks' : ''}`).forEach(line => log(line));
+          takeCommitLines(`${kind}-scroll${withBlocks ? '-blocks' : ''}${w1Suffix()}`).forEach(line => log(line));
           await show('idle');
         },
         /** Updates a burst of rows: each step changes a couple of props and a style on every row. */
@@ -220,7 +227,7 @@ export function CommitsScreen() {
             setTick(s);
             await settle();
           }
-          takeCommitLines('update-burst').forEach(line => log(line));
+          takeCommitLines(`update-burst${w1Suffix()}`).forEach(line => log(line));
           if (!hold) {
             await show('idle');
           }
@@ -235,8 +242,8 @@ export function CommitsScreen() {
             modeRef.current = 'heavy';
             setMode('heavy');
             await settle(900);
-            takeCommitLines(`${t === 0 ? 'heavy-cold' : 'heavy-warm'}${withBlocks ? '-blocks' : ''}`).forEach(line => log(line));
-            log(takeFiberLine(`${t === 0 ? 'heavy-cold' : 'heavy-warm'}${withBlocks ? '-blocks' : ''}`));
+            takeCommitLines(`${t === 0 ? 'heavy-cold' : 'heavy-warm'}${withBlocks ? '-blocks' : ''}${w1Suffix()}`).forEach(line => log(line));
+            log(takeFiberLine(`${t === 0 ? 'heavy-cold' : 'heavy-warm'}${withBlocks ? '-blocks' : ''}${w1Suffix()}`));
           }
           await show('idle');
         },
