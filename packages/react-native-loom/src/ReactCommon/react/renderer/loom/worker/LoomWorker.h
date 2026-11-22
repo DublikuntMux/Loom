@@ -560,6 +560,18 @@ class LoomWorker final {
         : LoomWorkerProfile::Clock::time_point{};
     if (job->profileId) {
       using P = LoomWorkerProfile;
+      {
+        auto& passes = P::passes();
+        const auto us = [](double ms) { return static_cast<uint64_t>(ms * 1000.0); };
+        const auto uiUs = us(P::ms(uiStart, uiEnd));
+        const auto deliveryUs = us(job->synchronous ? 0.0 : P::ms(result->computeEnd, uiStart));
+        passes.jobs.fetch_add(1, std::memory_order_relaxed);
+        passes.uiUs.fetch_add(uiUs, std::memory_order_relaxed);
+        P::Passes::addMax(passes.uiMaxUs, uiUs);
+        passes.computeUs.fetch_add(us(P::ms(result->computeStart, result->computeEnd)), std::memory_order_relaxed);
+        passes.deliveryUs.fetch_add(deliveryUs, std::memory_order_relaxed);
+        P::Passes::addMax(passes.deliveryMaxUs, deliveryUs);
+      }
       loomLog(
           LoomLogLevel::Profile,
           "LoomWorkerProfile",

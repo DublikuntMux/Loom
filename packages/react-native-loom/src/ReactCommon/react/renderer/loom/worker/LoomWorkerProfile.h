@@ -53,6 +53,18 @@ struct LoomWorkerProfile {
     std::atomic<uint64_t> layoutUs{0};
     std::atomic<uint64_t> diffUs{0};
     std::atomic<uint64_t> flushUs{0};
+    // The worker's jobs: the UI-thread apply, the compute, and the wait between them.
+    std::atomic<uint64_t> uiUs{0};
+    std::atomic<uint64_t> uiMaxUs{0};
+    std::atomic<uint64_t> computeUs{0};
+    std::atomic<uint64_t> deliveryUs{0};
+    std::atomic<uint64_t> deliveryMaxUs{0};
+    std::atomic<uint64_t> jobs{0};
+    static void addMax(std::atomic<uint64_t>& max, uint64_t value) {
+      auto seen = max.load(std::memory_order_relaxed);
+      while (value > seen && !max.compare_exchange_weak(seen, value, std::memory_order_relaxed)) {
+      }
+    }
   };
   static Passes& passes();
   static Metrics& metrics();
