@@ -27,7 +27,7 @@ const {
   commit,
 } = require('./LoomBuffer');
 const {allocateTags, getType, Instance, TextInstance, resolveContainer} = require('./LoomTypes');
-const {createBlockInstance, placeBlock, updateBlock} = require('./LoomBlock');
+const {createBlockInstance, placeBlock, updateBlock, dumpHost: dumpHostInstance} = require('./LoomBlock');
 const {descFor} = require('./LoomFold');
 
 const ROOT_CONTEXT = {isInAParentText: false};
@@ -39,20 +39,7 @@ const TEXT_TYPES = new Set(['LoomText', 'AndroidTextInput', 'RCTMultilineTextInp
 const dumpHost = global.__LOOM_PROFILE === true;
 function dump(instance) {
   if (global.__loomDumpHost === true) {
-    const replacer = (key, value) =>
-      key === 'children' && value !== null && typeof value === 'object'
-        ? '[children]' // elements: not walked (their owner fibers reach live instances)
-        : typeof value === 'function'
-          ? '[fn]'
-          : value !== null && typeof value === 'object' && !Array.isArray(value)
-            ? Object.keys(value).sort().reduce((sorted, name) => {
-                if (name !== 'ref') {
-                  sorted[name] = value[name];
-                }
-                return sorted;
-              }, {})
-            : value;
-    console.log('[hostdump] ' + instance.type.name + ' ' + JSON.stringify(instance.currentProps, replacer));
+    dumpHostInstance(instance.type.name, instance.currentProps);
   }
   return instance;
 }
