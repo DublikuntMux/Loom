@@ -64,8 +64,18 @@ function dispatchInBatch(handle, topLevelType, nativeEvent) {
   }
 }
 
+// Profiling builds: events received, by type, and how many arrived without a handle.
+const eventStats = global.__LOOM_PROFILE === true ? {} : null;
+if (eventStats !== null) {
+  global.__loomEventStats = eventStats;
+}
+
 function createDispatch(reconciler) {
   return function dispatch(handle, topLevelType, payload, category) {
+    if (eventStats !== null) {
+      const key = topLevelType + (handle == null || handle.stateNode == null ? ' (no handle)' : '');
+      eventStats[key] = (eventStats[key] || 0) + 1;
+    }
     const previousPriority = getCurrentUpdatePriority();
     // A deleted node has no state: the raw events still go out and nothing else runs.
     const target = handle != null && handle.stateNode != null ? handle : null;

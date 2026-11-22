@@ -323,6 +323,21 @@ const TEXT_DIFF_CASES: Array<() => React.ReactElement> = [
       <Text>callback ref</Text>
     </View>
   ),
+  () => (
+    <View>
+      <View onLayout={() => DIFF_CALLS.push('inner layout')} style={{height: 10}}>
+        <Text>inner layout</Text>
+      </View>
+      <Text>after</Text>
+    </View>
+  ),
+  () => (
+    <View onLayout={() => DIFF_CALLS.push('root layout')} style={{height: 20}}>
+      <View>
+        <Text>root layout</Text>
+      </View>
+    </View>
+  ),
 ];
 
 /** Shapes for the W1 differential check: what the host config creates must not depend on the elisions. */
