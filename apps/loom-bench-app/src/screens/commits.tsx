@@ -181,6 +181,10 @@ const TEXT_DIFF_CASES: Array<() => React.ReactElement> = [
     </Text>
   ),
   () => <View pointerEvents="none" collapsable={false} nativeID="n" />,
+  () => <Text id="tid">id</Text>,
+  () => <Text nativeID="nid">nativeID</Text>,
+  () => <Text role="heading">role</Text>,
+  () => <Text>{'a'}{'b'}{'c'}{'d'}{'e'}</Text>,
 ];
 
 /** Shapes for the W1 differential check: what the host config creates must not depend on the elisions. */
