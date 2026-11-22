@@ -84,13 +84,14 @@ function build(desc) {
 /**
  * An inner node of a block: its instance handle and its host instance in one object, shaped like a host-component
  * fiber for the code that reads handles (`tag`, `stateNode`, `return`). Everything derivable from the block is
- * read through the prototype, so a node costs one allocation with six fields.
+ * read through the prototype, so a node costs one allocation with seven fields.
  */
 function BlockNode(block, index, parent, tag) {
   this.block = block;
   this.index = index;
   this.nativeTag = tag;
   this.return = parent;
+  this.propCount = 0;
   this.publicInstance = null;
   this._node = null;
 }
@@ -104,7 +105,6 @@ Object.defineProperties(BlockNode.prototype, {
   internalInstanceHandle: {get() { return this; }},
   type: {get() { return this.block.block.nodes[this.index].type; }},
   container: {get() { return this.block.container; }},
-  propCount: {get() { return this.block.propCounts[this.index]; }},
   // The committed props: the block's slot values are updated in the commit.
   currentProps: {get() { return resolveProps(this.block.block.nodes[this.index], this.block.values); }},
 });
@@ -250,6 +250,7 @@ function placeNode(block, index, placeHole, parentTag) {
   );
   block.propCounts[index] = writeProps(node.type, props);
   if (instance !== null) {
+    instance.propCount = block.propCounts[index];
     if (node.refSlot >= 0) {
       attachRef(block, index, instance, block.values[node.refSlot]);
     }
