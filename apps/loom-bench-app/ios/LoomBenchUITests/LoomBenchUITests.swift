@@ -34,6 +34,19 @@ final class LoomBenchUITests: XCTestCase {
       app.staticTexts["Inline views"].waitForExistence(timeout: 15),
       "inline screen did not launch")
 
+    // Diagnostic: a normal, accessibility-exposed Pressable on the same screen must react to an
+    // XCUITest tap. If this works, tap injection is fine and an inline child not reacting is a
+    // renderer/touch-delivery difference, not a test-harness problem.
+    let resize = app.buttons["Resize"].firstMatch
+    for _ in 0..<6 where !resize.exists { app.swipeUp() }
+    if resize.waitForExistence(timeout: 5) {
+      resize.tap()
+      XCTAssertTrue(
+        app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "40 DIP")).firstMatch
+          .waitForExistence(timeout: 5),
+        "resize button did not react either: tap injection is broken")
+    }
+
     // The tap row is below the fold, and iOS does not expose a control inside `Text` to accessibility,
     // so tap it by coordinate after scrolling to the bottom. The offset is the pill's centre on the
     // iPhone 17 Pro simulator in this layout.
