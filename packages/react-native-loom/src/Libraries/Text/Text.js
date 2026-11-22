@@ -391,6 +391,83 @@ const TextImpl: component(
   return <TextAncestorContext value={true}>{nativeText}</TextAncestorContext>;
 };
 
+/**
+ * Loom W1: the native props `TextImpl` would hand to the host text component for the plain case, so the
+ * Loom JSX runtime can create the host element directly and skip this component's fiber. Returns null (the
+ * wrapper stays) for anything that needs more than a pass-through: any prop `TextImpl` handles itself other
+ * than style, numberOfLines, ellipsizeMode, allowFontScaling and children, press and responder props, element
+ * children, a style with a numeric fontWeight, userSelect or verticalAlign, and platforms other than Android.
+ * A text inside another text is made virtual by the host config (it knows the host context), which drops the
+ * three top-level defaults.
+ */
+const ELIDE_OWN_PROPS: {+[string]: true} = {
+  'ref': true,
+  'children': true,
+  'style': true,
+  'numberOfLines': true,
+  'ellipsizeMode': true,
+  'allowFontScaling': true,
+};
+function refuse(reasons: ?{[string]: number}, why: string): null {
+  if (reasons != null) {
+    reasons[why] = (reasons[why] ?? 0) + 1;
+  }
+  return null;
+}
+export function loomHostTextProps(props: {[string]: unknown}, reasons: ?{[string]: number}): ?{[string]: unknown} {
+  if (Platform.OS !== 'android') {
+    return refuse(reasons, 'platform');
+  }
+  const rest: {[string]: unknown} = {};
+  for (const key in props) {
+    if (TEXT_IMPL_OWN_PROPS[key] === true) {
+      if (ELIDE_OWN_PROPS[key] !== true) {
+        return refuse(reasons, key.startsWith('on') ? 'press or responder prop' : 'prop ' + key);
+      }
+    } else {
+      rest[key] = props[key];
+    }
+  }
+  const children = props.children;
+  if (Array.isArray(children)) {
+    if (children.length > 3) {
+      return refuse(reasons, 'more than 3 children');
+    }
+    for (let i = 0; i < children.length; i++) {
+      if (children[i] != null && typeof children[i] === 'object') {
+        return refuse(reasons, 'element child');
+      }
+    }
+  } else if (children != null && typeof children === 'object') {
+    return refuse(reasons, 'element child');
+  }
+  const numberOfLines = props.numberOfLines;
+  if (numberOfLines != null && !(numberOfLines >= 0)) {
+    return refuse(reasons, 'numberOfLines');
+  }
+  let style = props.style;
+  const flat = flattenStyle<TextStyleProp>(style);
+  if (flat != null && (typeof flat.fontWeight === 'number' || flat.userSelect != null || flat.verticalAlign != null)) {
+    return refuse(reasons, 'style (fontWeight number, userSelect, verticalAlign)');
+  }
+  if (ReactNativeFeatureFlags.defaultTextToOverflowHidden()) {
+    style = [styles.default, style];
+  }
+  if (numberOfLines !== undefined) {
+    rest.numberOfLines = numberOfLines;
+  }
+  if (style !== undefined) {
+    rest.style = style;
+  }
+  rest.accessible = false; // Android: `accessible == null ? onPress != null || onLongPress != null : ...`
+  rest.allowFontScaling = props.allowFontScaling !== false;
+  rest.disabled = undefined;
+  rest.ellipsizeMode = props.ellipsizeMode ?? 'tail';
+  rest.children = children;
+  rest.ref = props.ref;
+  return rest;
+}
+
 TextImpl.displayName = 'Text';
 
 type TextPressabilityProps = Readonly<{

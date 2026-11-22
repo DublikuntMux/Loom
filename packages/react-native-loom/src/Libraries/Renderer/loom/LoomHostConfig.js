@@ -30,7 +30,28 @@ const {createBlockInstance, placeBlock, updateBlock} = require('./LoomBlock');
 
 const ROOT_CONTEXT = {isInAParentText: false};
 const TEXT_CONTEXT = {isInAParentText: true};
-const TEXT_TYPES = new Set(['AndroidTextInput', 'RCTMultilineTextInputView', 'RCTSinglelineTextInputView', 'RCTText', 'RCTVirtualText']);
+const TEXT_TYPES = new Set(['LoomText', 'AndroidTextInput', 'RCTMultilineTextInputView', 'RCTSinglelineTextInputView', 'RCTText', 'RCTVirtualText']);
+
+// Profiling builds: `global.__loomDumpHost` logs the type and props of every created host instance, so the
+// bench can compare what the renderer creates with and without the W1 elisions (sorted keys, functions as markers).
+const dumpHost = global.__LOOM_PROFILE === true;
+function dump(instance) {
+  if (global.__loomDumpHost === true) {
+    const replacer = (key, value) =>
+      typeof value === 'function'
+        ? '[fn]'
+        : value !== null && typeof value === 'object' && !Array.isArray(value)
+          ? Object.keys(value).sort().reduce((sorted, name) => {
+              if (name !== 'ref') {
+                sorted[name] = value[name];
+              }
+              return sorted;
+            }, {})
+          : value;
+    console.log('[hostdump] ' + instance.type.name + ' ' + JSON.stringify(instance.currentProps, replacer));
+  }
+  return instance;
+}
 
 let updatePriority = 0;
 
@@ -52,7 +73,24 @@ function getChildHostContext(parent, type) {
   return parent.isInAParentText === isText ? parent : isText ? TEXT_CONTEXT : ROOT_CONTEXT;
 }
 
+/** The host element of an elided `Text` (see LoomJsxRuntime): a virtual text inside another text, without the top-level defaults. */
+function createText(props, container, hostContext, fiber) {
+  if (!hostContext.isInAParentText) {
+    return new Instance(allocateTags(2), getType('RCTText'), props, fiber, container);
+  }
+  const virtualProps = {};
+  for (const key in props) {
+    if (key !== 'accessible' && key !== 'allowFontScaling' && key !== 'ellipsizeMode') {
+      virtualProps[key] = props[key];
+    }
+  }
+  return new Instance(allocateTags(2), getType('RCTVirtualText'), virtualProps, fiber, container);
+}
+
 function createInstance(type, props, container, hostContext, fiber) {
+  if (type === 'LoomText') {
+    return dumpHost ? dump(createText(props, container, hostContext, fiber)) : createText(props, container, hostContext, fiber);
+  }
   if (type === 'LoomBlock') {
     return createBlockInstance(props, container, fiber);
   }
@@ -60,7 +98,8 @@ function createInstance(type, props, container, hostContext, fiber) {
     deepFreezeAndThrowOnMutationInDev(props);
   }
   // A text view reserves a second tag: its single raw-text child can be created by the view's own CREATE.
-  return new Instance(allocateTags(TEXT_TYPES.has(type) ? 2 : 1), getType(type), props, fiber, container);
+  const instance = new Instance(allocateTags(TEXT_TYPES.has(type) ? 2 : 1), getType(type), props, fiber, container);
+  return dumpHost ? dump(instance) : instance;
 }
 
 function createTextInstance(text, container, hostContext, fiber) {

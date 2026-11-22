@@ -33,9 +33,17 @@ const VIEW_OWN_PROPS = {
 
 let View = null;
 let NativeView = null;
-const stats = global.__LOOM_PROFILE === true ? {view: 0, elided: 0, ownProps: 0} : null;
-if (stats !== null) {
-  global.__loomW1Stats = stats;
+let Text = null;
+let hostTextProps = null;
+let stats; // undefined until the first elision check; null when not profiling
+function getStats() {
+  if (stats === undefined) {
+    stats = global.__LOOM_PROFILE === true ? {view: 0, viewElided: 0, viewOwnProps: 0, text: 0, textElided: 0, textRefused: 0, reasons: {}} : null;
+    if (stats !== null) {
+      global.__loomW1Stats = stats;
+    }
+  }
+  return stats;
 }
 
 function jsx(type, props, key) {
@@ -43,23 +51,44 @@ function jsx(type, props, key) {
     if (View === null) {
       View = require('../../Components/View/View').default;
       NativeView = require('../../Components/View/ViewNativeComponent').default;
+      const TextModule = require('../../Text/Text');
+      Text = TextModule.default;
+      hostTextProps = TextModule.loomHostTextProps;
     }
     if (type === View) {
-      if (stats !== null) {
-        stats.view++;
+      const counters = getStats();
+      if (counters !== null) {
+        counters.view++;
       }
       for (const name in props) {
         if (VIEW_OWN_PROPS[name] === true) {
-          if (stats !== null) {
-            stats.ownProps++;
+          if (counters !== null) {
+            counters.viewOwnProps++;
           }
           return real.jsx(type, props, key);
         }
       }
-      if (stats !== null) {
-        stats.elided++;
+      if (counters !== null) {
+        counters.viewElided++;
       }
       return real.jsx(NativeView, props, key);
+    }
+    if (type === Text) {
+      const counters = getStats();
+      if (counters !== null) {
+        counters.text++;
+      }
+      const host = hostTextProps(props, counters !== null ? counters.reasons : null);
+      if (host !== null) {
+        if (counters !== null) {
+          counters.textElided++;
+        }
+        // Not 'RCTText': the host config decides between RCTText and RCTVirtualText from the host context.
+        return real.jsx('LoomText', host, key);
+      }
+      if (counters !== null) {
+        counters.textRefused++;
+      }
     }
   }
   return real.jsx(type, props, key);
