@@ -151,9 +151,12 @@ export function InlineViews() {
           <Text accessible={false} style={[styles.paragraph, {color: colors.text}]}>
             Tap <Pressable
               testID="inline-press"
-              accessible
-              accessibilityLabel={`inline-press ${taps}`}
               onPress={() => setTaps(n => n + 1)} style={[styles.tapTarget, {backgroundColor: colors.primary}, big ? {width: 40} : null]} /> here. Taps: {taps}
+          </Text>
+          {/* Accessibility-independent observable for the UITest: the inline control above is a child of
+              `Text`, which iOS does not expose as an accessibility element. */}
+          <Text testID="tap-count" accessible accessibilityLabel={`tap-count ${taps}`} style={{fontSize: 1, opacity: 0}}>
+            {taps}
           </Text>
         </View>
       </ScrollView>

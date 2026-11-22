@@ -34,19 +34,16 @@ final class LoomBenchUITests: XCTestCase {
       app.staticTexts["Inline views"].waitForExistence(timeout: 15),
       "inline screen did not launch")
 
-    // The tap row is below the fold on the inline screen.
-    let press = app.descendants(matching: .any)
-      .matching(NSPredicate(format: "identifier BEGINSWITH %@ OR label BEGINSWITH %@", "inline-press", "inline-press"))
-      .firstMatch
-    for _ in 0..<8 where !press.exists {
+    // The tap row is below the fold, and iOS does not expose a control inside `Text` to accessibility,
+    // so tap it by coordinate after scrolling to the bottom. The offset is the pill's centre on the
+    // iPhone 17 Pro simulator in this layout.
+    for _ in 0..<8 {
       app.swipeUp()
     }
-    XCTAssertTrue(press.waitForExistence(timeout: 10), "inline-press not found")
-    press.tap()
+    app.coordinate(withNormalizedOffset: CGVector(dx: 0.155, dy: 0.905)).tap()
 
-    // The control's accessibility label carries the counter: `inline-press <n>`.
     let updated = app.descendants(matching: .any).matching(
-      NSPredicate(format: "label == %@", "inline-press 1")
+      NSPredicate(format: "label == %@", "tap-count 1")
     ).firstMatch
     XCTAssertTrue(updated.waitForExistence(timeout: 8), "inline tap did not update the counter")
   }
