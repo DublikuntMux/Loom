@@ -4,6 +4,7 @@
 // role flags, and the animated-prop classification.
 
 #include "LoomRendererShared.h"
+#include "LoomViewClassification.h"
 
 #include <react/renderer/components/view/HostPlatformViewTraitsInitializer.h>
 #include <react/renderer/components/view/ViewProps.h>
@@ -15,6 +16,11 @@
 
 #if LOOM_RENDERER
 namespace facebook::react {
+
+using loom_detail::formsStackingContext;
+using loom_detail::formsView;
+using loom_detail::isLayoutOnlyView;
+using loom_detail::parseViewProps;
 
 namespace {
 
@@ -267,6 +273,10 @@ bool isPaintKeyWithoutView(const std::string& key) {
   return key.rfind("border", 0) == 0 && (endsWith("Color") || endsWith("Radius"));
 }
 
+} // namespace
+
+namespace loom_detail {
+
 /** The props as ViewShadowNode sees them, parsed from the merged map. */
 ViewProps parseViewProps(const folly::dynamic& props) {
   static const RawPropsParser parser = [] {
@@ -303,7 +313,7 @@ bool isLayoutOnlyView(bool isBox, const folly::dynamic& props) {
     const auto& key = item.first.getString();
     if (key == "onLayout" || key == "collapsable" ||
         key == "collapsableChildren" || key == "direction" ||
-        key == "boxSizing" || key == "display" ||
+        key == "boxSizing" ||
         (isStylePropName(key) && key.rfind("border", 0) != 0) ||
         isPaintKeyWithoutView(key)) {
       continue;
@@ -366,7 +376,7 @@ bool formsView(const ViewProps& viewProps) {
       viewProps.outlineWidth > 0;
 }
 
-} // namespace
+} // namespace loom_detail
 
 /**
  * The animation fast lane's key table (design §3.2). It decides per key, not
