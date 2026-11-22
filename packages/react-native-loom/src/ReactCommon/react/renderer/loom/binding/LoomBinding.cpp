@@ -347,6 +347,17 @@ void LoomBinding::shutdownWorkerForUIManager(UIManager& manager) {
   }
 }
 
+bool LoomBinding::withAnyBinding(
+    const std::function<bool(LoomBinding&)>& body) {
+  for (const auto& lifetime : bindingSnapshot()) {
+    std::shared_lock lock(lifetime->gate);
+    if (lifetime->binding != nullptr && body(*lifetime->binding)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 bool LoomBinding::withSurfaceRenderer(
     SurfaceId surfaceId,
     const std::function<
