@@ -44,7 +44,7 @@ for (const line of fs.readFileSync(out + '.profile.jsonl', 'utf8').split('\n').f
     if (!m) continue;
     const w1 = variant === 'loom-w1-prof';
     const blocks = suite.endsWith('-blocks');
-    const arm = variant === 'fabric-prof' ? 'fabric' : w1 && blocks ? 'loom blocks+w1' : w1 ? 'loom w1' : blocks ? 'loom blocks on' : 'loom blocks off';
+    const arm = variant === 'fabric-prof' ? 'fabric' : variant === 'loom-fold-prof' ? 'loom fold' : w1 && blocks ? 'loom blocks+w1' : w1 ? 'loom w1' : blocks ? 'loom blocks on' : 'loom blocks off';
     ((data[arm] ??= {})[m[1].replace(/-w1$/, '').replace(/-blocks$/, '')] ??= []).push(...JSON.parse(m[3]));
   }
 }
@@ -53,7 +53,7 @@ const q = (values, p) => {
   return sorted.length ? sorted[Math.min(sorted.length - 1, Math.floor(p * sorted.length))] : 0;
 };
 const f = v => (v >= 100 ? v.toFixed(0) : v >= 10 ? v.toFixed(1) : v.toFixed(2));
-const ARMS = ['fabric', 'loom blocks off', 'loom blocks on', 'loom w1', 'loom blocks+w1'];
+const ARMS = ['fabric', 'loom blocks off', 'loom blocks on', 'loom w1', 'loom blocks+w1', 'loom fold'];
 for (const b of BENCHES) {
   console.log(`\n## ${b.name}`);
   const stat = {};
@@ -65,17 +65,17 @@ for (const b of BENCHES) {
       stat[arm][c] = {median: q(col, 0.5), p90: q(col, 0.9), sum: col.reduce((a, x) => a + x, 0)};
     }
   }
-  console.log('| per commit (median) | fabric-js | loom | blocks | W1 | blocks+W1 |');
-  console.log('|---|---|---|---|---|---|');
+  console.log('| per commit (median) | fabric-js | loom | blocks | W1 | blocks+W1 | FOLD |');
+  console.log('|---|---|---|---|---|---|---|');
   console.log(`| commits | ${ARMS.map(a => stat[a].n).join(' | ')} |`);
   for (const c of ['recon', 'host', 'entry', 'total', 'fibNew', 'fibUpd']) {
     console.log(`| ${c} | ${ARMS.map(a => f(stat[a][c].median)).join(' | ')} |`);
   }
-  console.log('| **sum (ms)** | fabric | loom | blocks | W1 | blocks+W1 |');
-  console.log('|---|---|---|---|---|---|');
+  console.log('| **sum (ms)** | fabric | loom | blocks | W1 | blocks+W1 | FOLD |');
+  console.log('|---|---|---|---|---|---|---|');
   for (const c of ['recon', 'host', 'entry', 'total', 'fibNew', 'fibUpd']) {
     console.log(`| ${c} | ${ARMS.map(a => f(stat[a][c].sum)).join(' | ')} |`);
   }
   const t = a => stat[a].total.sum;
-  console.log(`total / fabric: loom ${(t('loom blocks off') / t('fabric')).toFixed(2)}, blocks ${(t('loom blocks on') / t('fabric')).toFixed(2)}, W1 ${(t('loom w1') / t('fabric')).toFixed(2)}, blocks+W1 ${(t('loom blocks+w1') / t('fabric')).toFixed(2)}; W1 / loom ${(t('loom w1') / t('loom blocks off')).toFixed(2)}, blocks+W1 / W1 ${(t('loom blocks+w1') / t('loom w1')).toFixed(2)}`);
+  console.log(`total / fabric: loom ${(t('loom blocks off') / t('fabric')).toFixed(2)}, blocks ${(t('loom blocks on') / t('fabric')).toFixed(2)}, W1 ${(t('loom w1') / t('fabric')).toFixed(2)}, blocks+W1 ${(t('loom blocks+w1') / t('fabric')).toFixed(2)}, FOLD ${(t('loom fold') / t('fabric')).toFixed(2)}; FOLD / W1 ${(t('loom fold') / t('loom w1')).toFixed(2)}; W1 / loom ${(t('loom w1') / t('loom blocks off')).toFixed(2)}, blocks+W1 / W1 ${(t('loom blocks+w1') / t('loom w1')).toFixed(2)}`);
 }
