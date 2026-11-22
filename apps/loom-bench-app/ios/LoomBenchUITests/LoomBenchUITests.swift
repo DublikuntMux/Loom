@@ -37,10 +37,14 @@ final class LoomBenchUITests: XCTestCase {
     // The tap row is below the fold, and iOS does not expose a control inside `Text` to accessibility,
     // so tap it by coordinate after scrolling to the bottom. The offset is the pill's centre on the
     // iPhone 17 Pro simulator in this layout.
-    for _ in 0..<8 {
+    // Scroll to the tap row, then tap the pill between "Tap" and "here" using the row's own frame, so
+    // the position follows the layout instead of a fixed screen coordinate.
+    let row = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "here. Taps:")).firstMatch
+    for _ in 0..<8 where !row.exists {
       app.swipeUp()
     }
-    app.coordinate(withNormalizedOffset: CGVector(dx: 0.155, dy: 0.905)).tap()
+    XCTAssertTrue(row.waitForExistence(timeout: 8), "tap row not found")
+    row.coordinate(withNormalizedOffset: CGVector(dx: 0.19, dy: 0.5)).tap()
 
     let updated = app.descendants(matching: .any).matching(
       NSPredicate(format: "label == %@", "tap-count 1")
