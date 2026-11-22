@@ -149,6 +149,10 @@ function Late() {
   return ready ? <View style={{height: 3}} /> : null;
 }
 
+/** Refs used by the differential shapes: after a mount each must be set, after the unmount cleared. */
+const DIFF_REFS: {current: unknown}[] = [{current: null}, {current: null}, {current: null}];
+const DIFF_CALLS: string[] = [];
+
 const TEXT_DIFF_STYLE = {color: 'red', fontSize: 14};
 const TEXT_DIFF_CASES: Array<() => React.ReactElement> = [
   () => <Text>plain</Text>,
@@ -286,6 +290,39 @@ const TEXT_DIFF_CASES: Array<() => React.ReactElement> = [
       </View>
     </View>
   ),
+  () => (
+    <View>
+      <View onTouchStart={noop} testID="handler">
+        <Text>handler</Text>
+      </View>
+      <Text>sibling</Text>
+    </View>
+  ),
+  () => (
+    <View>
+      <View ref={DIFF_REFS[0] as React.RefObject<View>} testID="ref0">
+        <Text>ref object</Text>
+      </View>
+    </View>
+  ),
+  () => (
+    <View ref={DIFF_REFS[1] as React.RefObject<View>} testID="rootref">
+      <View>
+        <Text>root ref</Text>
+      </View>
+    </View>
+  ),
+  () => (
+    <View>
+      <View
+        ref={(el: unknown) => {
+          DIFF_CALLS.push(el ? 'set' : 'clear');
+        }}
+        onLayout={noop}
+      />
+      <Text>callback ref</Text>
+    </View>
+  ),
 ];
 
 /** Shapes for the W1 differential check: what the host config creates must not depend on the elisions. */
@@ -403,7 +440,10 @@ export function CommitsScreen() {
             setTextDiffTo(hi);
             await show('textdiff');
             (globalThis as {__loomDumpHost?: boolean}).__loomDumpHost = false;
+            log(`[hostdump] refs-mounted ${lo} ${JSON.stringify(DIFF_REFS.map(r => r.current != null))} calls ${JSON.stringify(DIFF_CALLS)}`);
             await show('idle');
+            log(`[hostdump] refs-unmounted ${lo} ${JSON.stringify(DIFF_REFS.map(r => r.current != null))} calls ${JSON.stringify(DIFF_CALLS)}`);
+            DIFF_CALLS.length = 0;
           }
           log('[hostdump] end');
         },
