@@ -84,7 +84,6 @@ object BenchProbe {
     out.put("suite", suite)
     out.put("server", i?.getStringExtra("server") ?: data?.getQueryParameter("server") ?: "http://localhost:8099")
     out.put("network", i?.getStringExtra("network") ?: data?.getQueryParameter("network") ?: "fast")
-    out.put("w1", i?.getStringExtra("w1") ?: data?.getQueryParameter("w1") ?: "0")
     out.put("nocache", i?.getBooleanExtra("nocache", false) ?: false)
     out.put("variant", variant)
     out.put("jsOnMain", jsOnMain)

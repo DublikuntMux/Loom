@@ -238,7 +238,7 @@ function Heavy() {
 
 type Mode = 'idle' | 'legend' | 'flat' | 'burst' | 'heavy' | 'textdiff';
 
-const w1On = () => (globalThis as {__loomW1?: boolean}).__loomW1 === true;
+const w1On = () => (globalThis as {nativeFabricUIManager?: {loomSettings?: {jsElide?: boolean}}}).nativeFabricUIManager?.loomSettings?.jsElide === true;
 const w1Suffix = () => (w1On() ? '-w1' : '');
 
 const logW1 = logW1Stats;
@@ -264,10 +264,6 @@ export function CommitsScreen() {
   useEffect(
     () =>
       registerController('commits', {
-        /** Run-time flags of the Loom JS renderer layer for the scenarios that follow (W1: elide View wrappers). */
-        flags: (flags: {w1?: boolean}) => {
-          (globalThis as {__loomW1?: boolean}).__loomW1 = !!flags.w1;
-        },
         /** Step-scrolls a list: each step jumps by `stepPx` and lets the recycling commits settle. */
         scroll: async (kind: 'legend' | 'flat', steps: number, stepPx: number, withBlocks?: boolean) => {
           setBlocks(!!withBlocks);

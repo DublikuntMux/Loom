@@ -245,22 +245,6 @@ export const SUITES: Record<string, Suite> = {
 
 export const SOAK_ORDER = ['feed', 'chat', 'search', 'shop', 'notes', 'editor', 'reader', 'sheets', 'dashboard', 'theme', 'stress'];
 
-// W1 variants of the per-commit benchmarks: the same steps with the View wrapper elision switched on.
-for (const base of ['commits-legend', 'commits-flat', 'commits-burst', 'commits-heavy']) {
-  SUITES[`${base}-w1`] = {
-    ...SUITES[base],
-    id: `${base}-w1`,
-    description: `${base} with the View wrapper fibers elided by the Loom JSX runtime (loom-js only).`,
-    steps: [{action: 'js', controller: 'commits', method: 'flags', args: [{w1: true}]}, ...SUITES[base].steps],
-  };
-}
-
-SUITES['commits-burst-hold-w1'] = {
-  ...SUITES['commits-burst-hold'],
-  id: 'commits-burst-hold-w1',
-  steps: [{action: 'js', controller: 'commits', method: 'flags', args: [{w1: true}]}, ...SUITES['commits-burst-hold'].steps],
-};
-
 SUITES['commits-textdiff'] = {
   id: 'commits-textdiff',
   description: 'Mounts the View/Text shapes of the W1 differential check and dumps the created host instances.',
