@@ -117,7 +117,7 @@ export function logW1Stats(label: string) {
   if (stats) {
     log(`[bench] w1stats ${label} ${JSON.stringify(stats)}`);
     for (const key of Object.keys(stats)) {
-      stats[key] = key === 'reasons' ? {} : 0;
+      stats[key] = key === 'reasons' || key === 'unfolded' ? {} : 0;
     }
   }
 }
