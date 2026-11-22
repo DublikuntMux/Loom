@@ -30,13 +30,18 @@ final class LoomBenchUITests: XCTestCase {
     app.launchArguments = ["-BenchScreen", "inline", "-BenchServer", server]
     app.launch()
 
+    XCTAssertTrue(
+      app.staticTexts["Inline views"].waitForExistence(timeout: 15),
+      "inline screen did not launch")
+
     // The tap row is below the fold on the inline screen.
-    app.swipeUp()
-    app.swipeUp()
     let press = app.descendants(matching: .any)
-      .matching(NSPredicate(format: "identifier == %@ OR label == %@", "inline-press", "inline-press"))
+      .matching(NSPredicate(format: "identifier BEGINSWITH %@ OR label BEGINSWITH %@", "inline-press", "inline-press"))
       .firstMatch
-    XCTAssertTrue(press.waitForExistence(timeout: 20), "inline-press not found")
+    for _ in 0..<8 where !press.exists {
+      app.swipeUp()
+    }
+    XCTAssertTrue(press.waitForExistence(timeout: 10), "inline-press not found")
     press.tap()
 
     // The control's accessibility label carries the counter: `inline-press <n>`.
