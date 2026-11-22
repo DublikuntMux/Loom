@@ -63,7 +63,9 @@ export function Chats() {
   const archive = useCallback((c: Chat) => setArchived(a => [...a, c.id]), []);
 
   useEffect(() => {
-    wsSend({type: 'start', stream: 'presence'});
+    if (!launchConfig.freezePresence) {
+      wsSend({type: 'start', stream: 'presence'});
+    }
     return wsSubscribe(msg => {
       if (msg.type === 'presence') {
         if (!launchConfig.freezePresence) {

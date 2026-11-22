@@ -66,7 +66,8 @@ function countClasses(lines) {
 function measure(pkg, screen) {
   adb('shell', 'am', 'force-stop', pkg);
   adb('shell', 'am', 'start', '-a', 'android.intent.action.VIEW', '-d', `loombench://screen/${screen}`,
-      '-n', `${pkg}/com.loombenchapp.MainActivity`, '--es', 'server', server);
+      '-n', `${pkg}/com.loombenchapp.MainActivity`, '--es', 'server', server,
+      '--ez', 'freezePresence', 'true');
   execFileSync('sleep', [String(waitMs / 1000)]);
   const lines = focusedHierarchy(pkg);
   return lines ? countClasses(lines) : null;
