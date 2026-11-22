@@ -97,31 +97,6 @@ export function loomProfile(label: string) {
   }
 }
 
-/** The W1 coverage counters of the Loom JSX runtime (profiling builds), logged and reset. */
-export function logW1Stats(label: string) {
-  const events = (globalThis as {__loomEventStats?: Record<string, number>}).__loomEventStats;
-  if (events) {
-    log(`[bench] w1stats ${label}:events ${JSON.stringify(events)}`);
-    for (const key of Object.keys(events)) {
-      delete events[key];
-    }
-  }
-  const updates = (globalThis as {__loomUpdateStats?: Record<string, number>}).__loomUpdateStats;
-  if (updates) {
-    log(`[bench] w1stats ${label}:updates ${JSON.stringify(updates)}`);
-    for (const key of Object.keys(updates)) {
-      updates[key] = 0;
-    }
-  }
-  const stats = (globalThis as {__loomW1Stats?: Record<string, number | Record<string, number>>}).__loomW1Stats;
-  if (stats) {
-    log(`[bench] w1stats ${label} ${JSON.stringify(stats)}`);
-    for (const key of Object.keys(stats)) {
-      stats[key] = key === 'reasons' || key === 'unfolded' ? {} : 0;
-    }
-  }
-}
-
 export function result(payload: Record<string, unknown>) {
   log(`[bench] result ${JSON.stringify(payload)}`);
 }
@@ -139,13 +114,4 @@ export function need(payload: Record<string, unknown>) {
 export function getLog(): string[] {
   const text = native.getLog?.();
   return text ? text.split('\n').filter(Boolean) : [];
-}
-
-// Profiling builds: the event and W1 counters every 10 seconds, so a run that never finishes still reports them.
-if ((globalThis as {__LOOM_PROFILE?: boolean}).__LOOM_PROFILE === true || (globalThis as {__loomEventStats?: unknown}).__loomEventStats) {
-  const tick = () => {
-    logW1Stats('periodic');
-    setTimeout(tick, 10_000);
-  };
-  setTimeout(tick, 10_000);
 }

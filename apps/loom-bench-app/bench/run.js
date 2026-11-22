@@ -98,13 +98,10 @@ function expandCases(suites) {
 const JS_RENDERER_ARMS = {
   'fabric-js': {build: 'js', jsRenderer: 'fabric'},
   'loom-js': {build: 'js', jsRenderer: 'loom'},
-  'loom-w1': {build: 'js', jsRenderer: 'loom', w1: true},
-  'loom-fold': {build: 'js', jsRenderer: 'loom', w1: true, fold: true},
-  'loom-fold-prof': {build: 'jsprof', jsRenderer: 'loom', w1: true, fold: true},
+  'loom-fold': {build: 'js', jsRenderer: 'loom', fold: true},
+  'loom-fold-prof': {build: 'jsprof', jsRenderer: 'loom', fold: true},
   'fabric-prof': {build: 'jsprof', jsRenderer: 'fabric'},
   'loom-prof': {build: 'jsprof', jsRenderer: 'loom'},
-  // W1 (View wrapper elision) is on from the first render: it changes element types, so it cannot be switched mid-run.
-  'loom-w1-prof': {build: 'jsprof', jsRenderer: 'loom', w1: true},
 };
 const buildOf = variant => JS_RENDERER_ARMS[variant]?.build ?? variant;
 
@@ -127,7 +124,7 @@ function gitInfo() {
 // Runs one case on one variant. Resolves {valid, reason, metrics, parsed}.
 async function runCase(dev, args, variant, c, ctx) {
   await server.reset(args.port, args.network);
-  const request = {...c, suite: c.suite.startsWith('tti') ? 'tti' : c.suite, allVariants: [...new Set(args.variants.map(buildOf))], jsRenderer: JS_RENDERER_ARMS[variant]?.jsRenderer, w1: JS_RENDERER_ARMS[variant]?.w1 === true, fold: JS_RENDERER_ARMS[variant]?.fold === true};
+  const request = {...c, suite: c.suite.startsWith('tti') ? 'tti' : c.suite, allVariants: [...new Set(args.variants.map(buildOf))], jsRenderer: JS_RENDERER_ARMS[variant]?.jsRenderer, fold: JS_RENDERER_ARMS[variant]?.fold === true};
   const session = dev.launch(buildOf(variant), request, {port: args.port, network: args.network, host: args.host, timeoutSec: args.timeout});
   const deadline = Date.now() + args.timeout * 1000;
   const handled = new Set();

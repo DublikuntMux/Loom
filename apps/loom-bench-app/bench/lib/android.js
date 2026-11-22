@@ -71,8 +71,6 @@ class AndroidDevice {
     this.stopAll(request.allVariants);
     // The JS renderer is read at app startup, so the property is set before the cold start.
     if (request.jsRenderer) this.sh(`setprop debug.loom.js_renderer ${request.jsRenderer}`);
-    // `jsElide` (W1: View and Text without their wrapper fibers) is a startup setting like the renderer.
-    this.sh(`setprop debug.loom.js_elide ${request.w1 ? 1 : 0}`);
     this.sh(`setprop debug.loom.js_fold ${request.fold ? 1 : 0}`);
     this.adb(30_000, 'logcat', '-b', 'all', '-c');
     const url = (request.suite ? `loombench://suite/${request.suite}` : `loombench://screen/${request.screen}`);

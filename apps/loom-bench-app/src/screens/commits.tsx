@@ -6,7 +6,7 @@ import {FlatList, Pressable, ScrollView, StyleSheet, Text, View} from 'react-nat
 import {LegendList, type LegendListRef} from '@legendapp/list/react-native';
 import {RemoteImage, ReadyMark, Screen, useScreenReady} from '../components/common';
 import {registerController} from '../bench/bridge';
-import {log, logW1Stats} from '../bench/probe';
+import {log} from '../bench/probe';
 import {takeCommitLines, takeFiberLine} from '../bench/phase';
 
 type Phase = {setStep(step: number): void; clear(): void};
@@ -308,10 +308,7 @@ function Heavy() {
 
 type Mode = 'idle' | 'legend' | 'flat' | 'burst' | 'heavy' | 'textdiff';
 
-const w1On = () => (globalThis as {nativeFabricUIManager?: {loomSettings?: {jsElide?: boolean}}}).nativeFabricUIManager?.loomSettings?.jsElide === true;
-const w1Suffix = () => (w1On() ? '-w1' : '');
 
-const logW1 = logW1Stats;
 
 const settle = (ms = 120) => new Promise<void>(r => setTimeout(r, ms));
 
@@ -347,8 +344,7 @@ export function CommitsScreen() {
             }
             await settle();
           }
-          takeCommitLines(`${kind}-scroll${w1Suffix()}`).forEach(line => log(line));
-          logW1(`${kind}-scroll${w1Suffix()}`);
+          takeCommitLines(`${kind}-scroll`).forEach(line => log(line));
           await show('idle');
         },
         /** Updates a burst of rows: each step changes a couple of props and a style on every row. */
@@ -360,8 +356,7 @@ export function CommitsScreen() {
             setTick(s);
             await settle();
           }
-          takeCommitLines(`update-burst${w1Suffix()}`).forEach(line => log(line));
-          logW1(`update-burst${w1Suffix()}`);
+          takeCommitLines(`update-burst`).forEach(line => log(line));
           if (!hold) {
             await show('idle');
           }
@@ -393,9 +388,8 @@ export function CommitsScreen() {
             modeRef.current = 'heavy';
             setMode('heavy');
             await settle(900);
-            takeCommitLines(`${t === 0 ? 'heavy-cold' : 'heavy-warm'}${w1Suffix()}`).forEach(line => log(line));
-            log(takeFiberLine(`${t === 0 ? 'heavy-cold' : 'heavy-warm'}${w1Suffix()}`));
-            logW1(`${t === 0 ? 'heavy-cold' : 'heavy-warm'}${w1Suffix()}`);
+            takeCommitLines(`${t === 0 ? 'heavy-cold' : 'heavy-warm'}`).forEach(line => log(line));
+            log(takeFiberLine(`${t === 0 ? 'heavy-cold' : 'heavy-warm'}`));
           }
           await show('idle');
         },
