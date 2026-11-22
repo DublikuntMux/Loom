@@ -1088,6 +1088,9 @@ void LoomRenderer::finishCommitAfterLayout() {
         passes.flushUs.fetch_add(
             static_cast<uint64_t>(profileMs(profileAfterDiff, profileAfterFlush) * 1000.0),
             std::memory_order_relaxed);
+        passes.textUs.fetch_add(profileTextMeasureNanoseconds_ / 1000, std::memory_order_relaxed);
+        passes.textCalls.fetch_add(profileTextMeasureCalls_, std::memory_order_relaxed);
+        passes.textCacheHits.fetch_add(profileTextMeasureCacheHits_, std::memory_order_relaxed);
         auto seen = passes.maxUs.load(std::memory_order_relaxed);
         while (totalUs > seen && !passes.maxUs.compare_exchange_weak(seen, totalUs, std::memory_order_relaxed)) {
         }

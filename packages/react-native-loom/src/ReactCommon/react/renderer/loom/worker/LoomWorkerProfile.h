@@ -60,6 +60,9 @@ struct LoomWorkerProfile {
     std::atomic<uint64_t> deliveryUs{0};
     std::atomic<uint64_t> deliveryMaxUs{0};
     std::atomic<uint64_t> jobs{0};
+    std::atomic<uint64_t> textUs{0};
+    std::atomic<uint64_t> textCalls{0};
+    std::atomic<uint64_t> textCacheHits{0};
     static void addMax(std::atomic<uint64_t>& max, uint64_t value) {
       auto seen = max.load(std::memory_order_relaxed);
       while (value > seen && !max.compare_exchange_weak(seen, value, std::memory_order_relaxed)) {
