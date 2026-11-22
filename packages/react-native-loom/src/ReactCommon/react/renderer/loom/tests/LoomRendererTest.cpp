@@ -3275,6 +3275,48 @@ TEST(LoomRendererTest, HorizontalScrollViewKeepsItsHostName) {
   EXPECT_FLOAT_EQ(reportedBounds.size.height, 80);
 }
 
+TEST(LoomRendererTest, CollapsableChildrenFalseKeepsChildViews) {
+  std::vector<Tag> created;
+  std::vector<Tag> deleted;
+  auto operations = testOperations();
+  operations.applyBatch = [&created, &deleted](SurfaceId, LoomMountBatch batch) {
+    for (const auto& operation : batch.operations) {
+      if (const auto* create = std::get_if<DirectCreateOperation>(&operation)) {
+        created.push_back(create->tag);
+      } else if (const auto* remove = std::get_if<DirectDeleteOperation>(&operation)) {
+        deleted.push_back(remove->tag);
+      }
+    }
+  };
+  const auto parentProps = [](bool collapsableChildren) {
+    return folly::dynamic::object("width", 100.0)("height", 100.0)(
+        "collapsable", false)("collapsableChildren", collapsableChildren);
+  };
+
+  LoomRenderer renderer(1, std::move(operations));
+  makeRoot(renderer);
+  renderer.createNode(2, "RCTView", parentProps(false));
+  renderer.createNode(
+      3, "RCTView", folly::dynamic::object("width", 10.0)("height", 10.0));
+  renderer.setChildren(2, {3});
+  renderer.completeRoot(1, {2});
+
+  // `collapsableChildren={false}`: the layout-only child still needs a view.
+  EXPECT_NE(std::find(created.begin(), created.end(), 3), created.end());
+
+  created.clear();
+  deleted.clear();
+  renderer.cloneNodeWithNewProps(2, parentProps(true));
+  renderer.completeRoot(1, {2});
+  // Flattened now: its view is retired.
+  EXPECT_NE(std::find(deleted.begin(), deleted.end(), 3), deleted.end());
+
+  created.clear();
+  renderer.cloneNodeWithNewProps(2, parentProps(false));
+  renderer.completeRoot(1, {2});
+  EXPECT_NE(std::find(created.begin(), created.end(), 3), created.end());
+}
+
 TEST(LoomRendererTest, GapStylesReachYogaLayout) {
   LoomRenderer renderer(1, testOperations());
   makeRoot(renderer, 100, 40);

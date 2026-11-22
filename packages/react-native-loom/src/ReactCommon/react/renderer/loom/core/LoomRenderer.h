@@ -1282,7 +1282,10 @@ class LoomRenderer final {
      */
     bool roleStackingValid : 1 {false};
     bool roleFormsStackingContext : 1 {false};
-    bool roleChildrenFormStackingContext : 1 {false};
+    /** `collapsableChildren={false}`: this node's children keep their host views (Fabric's trait). */
+    bool roleCollapsableChildrenFalse : 1 {false};
+    /** The flag flipped in this prepare; the children's skip check must not run. */
+    bool roleCollapsableChildrenFlipped : 1 {false};
     /** `overflow` is "hidden" or "scroll": the node's own bounds clip. */
     bool roleClipsOverflow : 1 {false};
     /**
@@ -1480,7 +1483,8 @@ class LoomRenderer final {
       LayoutParent parentView,
       std::vector<Tag>& traversal,
       std::vector<LayoutParent>& layoutParents,
-      std::vector<Node*>& nodes);
+      std::vector<Node*>& nodes,
+      bool parentKeepsChildViews = false);
   /** Marks `node` and the path above it for the next commit's prepare walk. */
   void markNeedsPrepare(Node& node);
   void markNeedsPrepare(Tag tag);

@@ -58,7 +58,8 @@ void LoomRenderer::prepare(
     LayoutParent parentView,
     std::vector<Tag>& traversal,
     std::vector<LayoutParent>& layoutParents,
-    std::vector<Node*>& nodes) {
+    std::vector<Node*>& nodes,
+    bool parentKeepsChildViews) {
   traversal.push_back(node.tag);
   nodes.push_back(&node);
   node.visitedStamp = commitStamp_;
@@ -97,13 +98,8 @@ void LoomRenderer::prepare(
   node.textRoot = !node.hostOwned && (paragraph || textInput) && !insideText;
   node.virtualNode = !node.hostOwned &&
       (node.inlineAttachment || insideText || (text && !node.textRoot));
-  // Fabric's Differentiator does not flatten the children of a node whose
-  // ChildrenFormStackingContext trait is set (`collapsableChildren={false}`): the trait belongs to
-  // the parent, so the child's own classification alone cannot decide it.
-  const auto* flatteningParent =
-      node.parent != 0 ? find(node.parent) : nullptr;
-  const bool parentKeepsChildViews = flatteningParent != nullptr &&
-      flatteningParent->roleChildrenFormStackingContext;
+  // Fabric's Differentiator does not flatten the children of a node with `collapsableChildren={false}`
+  // (ChildrenFormStackingContext). The trait belongs to the parent, so it arrives as a parameter.
   node.layoutOnlyNode = !node.hostOwned && !node.virtualNode &&
       node.roleIsLayoutOnlyView && !parentKeepsChildViews;
   // A role change moves this node in or out of its host parent's mounted
@@ -149,8 +145,8 @@ void LoomRenderer::prepare(
       // this walk would compute for it, so it is not visited at all - unless
       // this node's props moved it between hoisting and keeping its children,
       // which re-derives its mounted list.
-      const bool skip = !fullPrepare_ && !child->prepareSelf &&
-          !child->prepareDescendant && child->preparedOnce &&
+      const bool skip = !fullPrepare_ && !node.roleCollapsableChildrenFlipped &&
+          !child->prepareSelf && !child->prepareDescendant && child->preparedOnce &&
           child->lastInsideText == childrenInsideText &&
           child->inheritedStrictLayout == node.strictLayout &&
           child->lastParentViewTag == childParentView.tag &&
@@ -163,7 +159,8 @@ void LoomRenderer::prepare(
             childParentView,
             traversal,
             layoutParents,
-            nodes);
+            nodes,
+            node.roleCollapsableChildrenFalse);
       }
       if (child->virtualNode) {
         if (child->hoistsChildren) {
@@ -195,6 +192,7 @@ void LoomRenderer::prepare(
     }
   }
   node.orderChain = orderChain;
+  node.roleCollapsableChildrenFlipped = false;
   if (!node.virtualNode) {
     syncYogaChildren(node);
   }
