@@ -241,6 +241,32 @@ bool isConservativePaintOnlyPatch(const folly::dynamic& patch) {
 
 namespace {
 
+/** O(1) membership test for `kStyleProps` names. */
+bool isStylePropName(const std::string& key) {
+  static const std::unordered_set<std::string> names = [] {
+    std::unordered_set<std::string> set;
+    for (const auto& entry : kStyleProps) {
+      set.insert(entry.name);
+    }
+    return set;
+  }();
+  return names.count(key) != 0;
+}
+
+/** Paint props that never form a view on their own (a border color without a width, a shadow offset). */
+bool isPaintKeyWithoutView(const std::string& key) {
+  if (key == "borderStyle" || key == "borderCurve" || key == "shadowOffset" ||
+      key == "shadowOpacity" || key == "shadowRadius") {
+    return true;
+  }
+  const auto endsWith = [&](const char* suffix) {
+    const size_t length = std::char_traits<char>::length(suffix);
+    return key.size() > length &&
+        key.compare(key.size() - length, length, suffix) == 0;
+  };
+  return key.rfind("border", 0) == 0 && (endsWith("Color") || endsWith("Radius"));
+}
+
 /** The props as ViewShadowNode sees them, parsed from the merged map. */
 ViewProps parseViewProps(const folly::dynamic& props) {
   static const RawPropsParser parser = [] {
@@ -266,11 +292,28 @@ bool isLayoutOnlyView(bool isBox, const folly::dynamic& props) {
       !collapsable->asBool()) {
     return false;
   }
-  // Fabric's rule, not a key allowlist: `ViewShadowNode::initialize` decides from parsed `ViewProps`,
-  // value by value (`pointerEvents: "auto"`, `accessible: false`, `importantForAccessibility: "auto"`
-  // and the rest of the defaults keep no view). A key allowlist cannot express that, and was keeping
-  // an extra host view for every prop whose default value the app spelled out.
-  return !formsView(parseViewProps(props));
+  // Fast path: a props map with only layout and paint keys that can never form a view needs no parse.
+  for (const auto& item : props.items()) {
+    if (!item.first.isString()) {
+      return false;
+    }
+    if (item.second.isNull()) {
+      continue;
+    }
+    const auto& key = item.first.getString();
+    if (key == "onLayout" || key == "collapsable" ||
+        key == "collapsableChildren" || key == "direction" ||
+        key == "boxSizing" || key == "display" ||
+        (isStylePropName(key) && key.rfind("border", 0) != 0) ||
+        isPaintKeyWithoutView(key)) {
+      continue;
+    }
+    // A key that can form a view or a stacking context: Fabric's rule, value by value
+    // (`pointerEvents: "auto"`, `accessible: false`, `importantForAccessibility: "auto"` and the
+    // other defaults keep no view).
+    return !formsView(parseViewProps(props));
+  }
+  return true;
 }
 
 /**

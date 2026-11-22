@@ -1595,6 +1595,12 @@ class LoomRenderer final {
   std::shared_ptr<LoomCompat> compat_;
   /** The host name of `ScrollView`, resolved once. */
   const std::string scrollViewName_;
+  /** Android's horizontal ScrollView host name; on other platforms it never occurs. */
+  const std::string horizontalScrollViewName_;
+  /** Either ScrollView host name. */
+  bool isScrollViewName(const LoomComponentName& name) const {
+    return name == scrollViewName_ || name == horizontalScrollViewName_;
+  }
   YGConfigRef yogaConfig_{nullptr};
   /** Strict `experimental_LayoutConformance` subtrees (Fabric's resolveErrata). */
   YGConfigRef strictYogaConfig_{nullptr};

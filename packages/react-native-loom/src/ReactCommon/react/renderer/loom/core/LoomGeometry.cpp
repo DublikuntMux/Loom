@@ -612,7 +612,7 @@ bool LoomRenderer::metricsRelativeTo(
     // iOS, by the height its view reports in state), so a measurement taken from
     // the layout alone has to add it too. A ScrollView's is its scroll position,
     // which `includeScroll` reads from the live view.
-    if (includeTransform && parent->componentName != scrollViewName_) {
+    if (includeTransform && !isScrollViewName(parent->componentName)) {
       if (const auto* compat = parent->compatNode(); compat != nullptr) {
         if (const auto* layoutable =
                 dynamic_cast<const LayoutableShadowNode*>(&compat->shadowNode())) {
@@ -686,7 +686,7 @@ LoomRenderer::LiveReadScope::LiveReadScope(
       if (parent == nullptr) {
         break;
       }
-      if (!scrollContainersOnly || parent->componentName == renderer.scrollViewName_) {
+      if (!scrollContainersOnly || renderer.isScrollViewName(parent->componentName)) {
         scrollTags.push_back(parent->tag);
       } else {
         unmounted_.insert(parent->tag); // no offset of its own: zero, nothing to ask

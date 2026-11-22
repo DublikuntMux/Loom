@@ -81,6 +81,9 @@ void LoomRenderer::prepare(
   if (!node.roleFlagsValid) {
     refreshRoleFlags(node);
   }
+  // The children's layout-only decision reads this node's ChildrenFormStackingContext trait, so it
+  // has to be current before the walk descends.
+  refreshStackingRoles(node);
   const bool text = node.roleIsText;
   const bool paragraph = node.roleIsParagraph;
   const bool textInput = node.roleIsTextInput;
@@ -94,8 +97,15 @@ void LoomRenderer::prepare(
   node.textRoot = !node.hostOwned && (paragraph || textInput) && !insideText;
   node.virtualNode = !node.hostOwned &&
       (node.inlineAttachment || insideText || (text && !node.textRoot));
-  node.layoutOnlyNode =
-      !node.hostOwned && !node.virtualNode && node.roleIsLayoutOnlyView;
+  // Fabric's Differentiator does not flatten the children of a node whose
+  // ChildrenFormStackingContext trait is set (`collapsableChildren={false}`): the trait belongs to
+  // the parent, so the child's own classification alone cannot decide it.
+  const auto* flatteningParent =
+      node.parent != 0 ? find(node.parent) : nullptr;
+  const bool parentKeepsChildViews = flatteningParent != nullptr &&
+      flatteningParent->roleChildrenFormStackingContext;
+  node.layoutOnlyNode = !node.hostOwned && !node.virtualNode &&
+      node.roleIsLayoutOnlyView && !parentKeepsChildViews;
   // A role change moves this node in or out of its host parent's mounted
   // list (or flattens its children into it); the parent must re-derive it.
   if (hadPrepared &&
@@ -971,7 +981,7 @@ void LoomRenderer::finishCommitAfterLayout() {
     }
     for (size_t index = 0; index < layoutNodes_.size(); ++index) {
       auto* node = layoutNodes_[index];
-      if (node->componentName != scrollViewName_ ||
+      if (!isScrollViewName(node->componentName) ||
           node->yogaNode == nullptr || node->hostDeferred) {
         continue;
       }

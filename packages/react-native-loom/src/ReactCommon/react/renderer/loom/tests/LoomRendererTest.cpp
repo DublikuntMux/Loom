@@ -3234,6 +3234,47 @@ TEST(LoomRendererTest, ScrollContentBoundsUseLaidOutContentChild) {
   EXPECT_FLOAT_EQ(reportedBounds.size.height, 600);
 }
 
+TEST(LoomRendererTest, HorizontalScrollViewKeepsItsHostName) {
+  std::string createdName;
+  Rect reportedBounds{};
+  int scrollBoundsUpdates = 0;
+  auto operations = testOperations();
+  operations.applyBatch = [&createdName](SurfaceId, LoomMountBatch batch) {
+    for (const auto& operation : batch.operations) {
+      if (const auto* create = std::get_if<DirectCreateOperation>(&operation)) {
+        if (create->tag == 2) {
+          createdName = create->componentName;
+        }
+      }
+    }
+  };
+  operations.updateScrollContentBounds =
+      [&reportedBounds, &scrollBoundsUpdates](
+          SurfaceId, Tag tag, const folly::dynamic&, const Rect& bounds) {
+        ASSERT_EQ(tag, 2);
+        reportedBounds = bounds;
+        ++scrollBoundsUpdates;
+      };
+
+  LoomRenderer renderer(1, std::move(operations));
+  makeRoot(renderer, 100, 100);
+  renderer.createNode(2, "AndroidHorizontalScrollView", sizedProps(80));
+  renderer.createNode(
+      3,
+      "RCTView",
+      folly::dynamic::object("width", 600.0)("height", 80.0)(
+          "collapsable", false));
+  renderer.setChildren(2, {3});
+  renderer.completeRoot(1, {2});
+
+  // The JS component name is already the Android horizontal manager's name; the core must not
+  // translate it to the vertical one.
+  EXPECT_EQ(createdName, "AndroidHorizontalScrollView");
+  EXPECT_EQ(scrollBoundsUpdates, 1);
+  EXPECT_FLOAT_EQ(reportedBounds.size.width, 600);
+  EXPECT_FLOAT_EQ(reportedBounds.size.height, 80);
+}
+
 TEST(LoomRendererTest, GapStylesReachYogaLayout) {
   LoomRenderer renderer(1, testOperations());
   makeRoot(renderer, 100, 40);
