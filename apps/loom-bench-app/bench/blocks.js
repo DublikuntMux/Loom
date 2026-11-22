@@ -45,7 +45,7 @@ for (const line of fs.readFileSync(out + '.profile.jsonl', 'utf8').split('\n').f
     const w1 = variant === 'loom-w1-prof';
     const blocks = suite.endsWith('-blocks');
     const arm = variant === 'fabric-prof' ? 'fabric' : w1 && blocks ? 'loom blocks+w1' : w1 ? 'loom w1' : blocks ? 'loom blocks on' : 'loom blocks off';
-    ((data[arm] ??= {})[m[1].replace(/-blocks$/, '').replace(/-w1$/, '')] ??= []).push(...JSON.parse(m[3]));
+    ((data[arm] ??= {})[m[1].replace(/-w1$/, '').replace(/-blocks$/, '')] ??= []).push(...JSON.parse(m[3]));
   }
 }
 const q = (values, p) => {
