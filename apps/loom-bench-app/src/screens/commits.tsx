@@ -54,7 +54,7 @@ const V = (props: object, children: unknown[] = []) => ['RCTView', props, childr
 const T = (props: object, children: unknown[] = []) => ['RCTText', {...TEXT, ...props}, children];
 const {slot, hole} = Block;
 const block = (type: string, desc: unknown, v: unknown[], ...children: React.ReactNode[]) =>
-  React.createElement(type as unknown as React.ElementType, {desc, v}, ...children);
+  React.createElement(type as unknown as React.ElementType, {desc, v}, ...children.map(child => React.createElement('LoomSlot' as unknown as React.ElementType, null, child)));
 
 const LABEL = (label: string) => Block.defineBlock(T({style: styles.small}, [label]));
 const LIKE = LABEL('Like');
@@ -140,6 +140,15 @@ const DATA = Array.from({length: ROWS}, (_, i) => ({id: String(i), i}));
 
 
 /** Shapes for the W1 differential check: what the host config creates must not depend on the elisions. */
+/** Renders nothing on its first pass and a view after an effect: a hole whose host children appear later (like ReadyMark). */
+function Late() {
+  const [ready, setReady] = useState(false);
+  useEffect(() => {
+    setReady(true);
+  }, []);
+  return ready ? <View style={{height: 3}} /> : null;
+}
+
 const TEXT_DIFF_STYLE = {color: 'red', fontSize: 14};
 const TEXT_DIFF_CASES: Array<() => React.ReactElement> = [
   () => <Text>plain</Text>,
@@ -258,6 +267,13 @@ const TEXT_DIFF_CASES: Array<() => React.ReactElement> = [
       <View>
         <Text>list sibling</Text>
       </View>
+    </View>
+  ),
+  () => (
+    <View>
+      <Late />
+      <Text>after late</Text>
+      <Late />
     </View>
   ),
   () => (
