@@ -221,24 +221,27 @@ void LoomRenderer::calculateAttachmentLayout(
   if (attachment.yogaNode == nullptr) {
     return;
   }
-  const auto bounded = [](float value) { return std::isfinite(value); };
-  const auto minimumWidth =
-      bounded(minimumSize.width) ? std::max(0.0f, minimumSize.width) : 0.0f;
-  const auto minimumHeight =
-      bounded(minimumSize.height) ? std::max(0.0f, minimumSize.height) : 0.0f;
+  // `Float` is float on Android and double on iOS; keep the whole calculation in it and convert once.
+  const auto bounded = [](Float value) { return std::isfinite(value); };
+  const auto minimumWidth = bounded(minimumSize.width)
+      ? std::max(static_cast<Float>(0), minimumSize.width)
+      : static_cast<Float>(0);
+  const auto minimumHeight = bounded(minimumSize.height)
+      ? std::max(static_cast<Float>(0), minimumSize.height)
+      : static_cast<Float>(0);
   const auto maximumWidth = bounded(maximumSize.width)
       ? std::max(minimumWidth, maximumSize.width)
-      : YGUndefined;
+      : static_cast<Float>(YGUndefined);
   const auto maximumHeight = bounded(maximumSize.height)
       ? std::max(minimumHeight, maximumSize.height)
-      : YGUndefined;
+      : static_cast<Float>(YGUndefined);
   // Yoga infers a root's sizing mode from its style, so the constraint has to be written there; the maximum is
   // also the owner size, which is what makes percent styles resolve. Fabric does exactly this on the attachment's
   // clone (`YogaLayoutableShadowNode::layoutTree`).
-  YGNodeStyleSetMinWidth(attachment.yogaNode, minimumWidth);
-  YGNodeStyleSetMinHeight(attachment.yogaNode, minimumHeight);
-  YGNodeStyleSetMaxWidth(attachment.yogaNode, maximumWidth);
-  YGNodeStyleSetMaxHeight(attachment.yogaNode, maximumHeight);
+  YGNodeStyleSetMinWidth(attachment.yogaNode, static_cast<float>(minimumWidth));
+  YGNodeStyleSetMinHeight(attachment.yogaNode, static_cast<float>(minimumHeight));
+  YGNodeStyleSetMaxWidth(attachment.yogaNode, static_cast<float>(maximumWidth));
+  YGNodeStyleSetMaxHeight(attachment.yogaNode, static_cast<float>(maximumHeight));
   YGNodeCalculateLayout(
       attachment.yogaNode,
       maximumWidth,
