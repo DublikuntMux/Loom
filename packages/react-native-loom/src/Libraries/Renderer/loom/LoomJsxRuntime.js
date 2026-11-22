@@ -35,6 +35,7 @@ let View = null;
 let NativeView = null;
 let Text = null;
 let hostTextProps = null;
+let hostViewProps = null;
 let stats; // undefined until the first elision check; null when not profiling
 function getStats() {
   if (stats === undefined) {
@@ -50,6 +51,8 @@ function jsx(type, props, key) {
   if (global.__loomW1 === true) {
     if (View === null) {
       View = require('../../Components/View/View').default;
+      const ViewModule = require('../../Components/View/View');
+      hostViewProps = ViewModule.loomHostViewProps;
       NativeView = require('../../Components/View/ViewNativeComponent').default;
       // Evaluating these registers the host components' view configs, which the elided paths no longer touch.
       const TextNative = require('../../Text/TextNativeComponent');
@@ -64,20 +67,25 @@ function jsx(type, props, key) {
       if (counters !== null) {
         counters.view++;
       }
+      let hostProps = props;
       for (const name in props) {
         if (VIEW_OWN_PROPS[name] === true) {
-          if (counters !== null) {
-            counters.viewOwnProps++;
-            const why = 'view prop ' + name;
-            counters.reasons[why] = (counters.reasons[why] || 0) + 1;
+          // View.js rewrites these props: apply the same mapping here (null: the wrapper stays).
+          hostProps = hostViewProps(props);
+          if (hostProps === null) {
+            if (counters !== null) {
+              counters.viewOwnProps++;
+              counters.reasons['view prop ' + name] = (counters.reasons['view prop ' + name] || 0) + 1;
+            }
+            return real.jsx(type, props, key);
           }
-          return real.jsx(type, props, key);
+          break;
         }
       }
       if (counters !== null) {
         counters.viewElided++;
       }
-      return real.jsx(NativeView, props, key);
+      return real.jsx(NativeView, hostProps, key);
     }
     if (type === Text) {
       const counters = getStats();
