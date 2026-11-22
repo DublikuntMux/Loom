@@ -215,6 +215,58 @@ function removeChildFromContainer(container, child) {
   writeOp(OP_REMOVE, containerTag(container), child.nativeTag);
 }
 
+/** True for two arrays of the same length whose elements are identical, or two objects with identical members. */
+function sameContents(a, b) {
+  if (a === null || b === null || typeof a !== 'object' || typeof b !== 'object') {
+    return false;
+  }
+  if (Array.isArray(a)) {
+    if (!Array.isArray(b) || a.length !== b.length) {
+      return false;
+    }
+    for (let i = 0; i < a.length; i++) {
+      if (a[i] !== b[i]) {
+        return false;
+      }
+    }
+    return true;
+  }
+  if (Array.isArray(b)) {
+    return false;
+  }
+  let count = 0;
+  for (const key in a) {
+    count++;
+    if (a[key] !== b[key]) {
+      return false;
+    }
+  }
+  for (const key in b) {
+    count--;
+  }
+  return count === 0;
+}
+
+/** No prop of `newProps` differs from `oldProps` in a way the writer would write (see `commitUpdate`). */
+function sameProps(oldProps, newProps, propCount) {
+  let count = 0;
+  for (const key in newProps) {
+    count++;
+    const value = newProps[key];
+    const before = oldProps[key];
+    if (value === before || key === 'children') {
+      continue;
+    }
+    if (typeof value === 'function' && typeof before === 'function') {
+      continue;
+    }
+    if (!sameContents(before, value)) {
+      return false;
+    }
+  }
+  return count === propCount;
+}
+
 // Profiling builds: how many commitUpdate calls there were, how many changed nothing (identical props), and
 // how many reached the writer but still wrote nothing.
 const updateStats = global.__LOOM_PROFILE === true ? {calls: 0, identical: 0, wroteNothing: 0, wrote: 0} : null;
@@ -234,18 +286,11 @@ function commitUpdate(instance, type, oldProps, newProps) {
   if (updateStats !== null) {
     updateStats.calls++;
   }
-  // React calls this whenever the props object changed identity, and most of the time every value is the
-  // same: that costs one pass over the keys and nothing is written or touched.
-  let count = 0;
-  let identical = true;
-  for (const key in newProps) {
-    count++;
-    if (newProps[key] !== oldProps[key]) {
-      identical = false;
-      break;
-    }
-  }
-  if (identical && count === instance.propCount) {
+  // React calls this whenever the props object changed identity, and most of the time nothing changed: the
+  // values are identical, or fresh copies with the same contents (a style array of the same layers, an
+  // object with the same members, a new function where there was one). One pass over the keys decides that
+  // and nothing is written or touched; anything else goes to the writer, which makes the exact decision.
+  if (sameProps(oldProps, newProps, instance.propCount)) {
     instance.currentProps = newProps;
     if (updateStats !== null) {
       updateStats.identical++;
