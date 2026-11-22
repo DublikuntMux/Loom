@@ -161,16 +161,26 @@ std::shared_ptr<const ShadowNode> LoomBinding::shadowNodeFromJs(
     return nullptr;
   }
   std::shared_ptr<const ShadowNode> result;
-  withSurfaceRenderer(
+  const bool surfaceLive = withSurfaceRenderer(
       ref->surfaceId,
       [&](LoomBinding& binding, const std::shared_ptr<LoomRenderer>&) {
         result = binding.handleShadowNode(*ref);
       });
+  if (!surfaceLive) {
+    // The handle outlived its surface. Fabric's nodes are plain objects that outlive theirs, and a library that
+    // still holds one (Reanimated, from a frame on the UI thread) must not find it unusable: an update to a
+    // node that is no longer mounted does nothing.
+    withAnyBinding([&](LoomBinding& binding) {
+      result = binding.handleShadowNode(*ref, false);
+      return result != nullptr;
+    });
+  }
   return result;
 }
 
 std::shared_ptr<const ShadowNode> LoomBinding::handleShadowNode(
-    const NodeRef& ref) {
+    const NodeRef& ref,
+    bool surfaceLive) {
   if (compat_ == nullptr) {
     return nullptr;
   }
@@ -185,9 +195,14 @@ std::shared_ptr<const ShadowNode> LoomBinding::handleShadowNode(
   Props::Shared props;
   {
     std::lock_guard lock(fabricFamiliesMutex_);
-    family = fabricFamilyLocked(
-        *descriptor, ref.surfaceId, ref.tag, draft.identity,
-        draft.instanceHandle);
+    family = surfaceLive
+        ? fabricFamilyLocked(
+              *descriptor, ref.surfaceId, ref.tag, draft.identity,
+              draft.instanceHandle)
+        : descriptor->createFamily(ShadowNodeFamilyFragment{
+              .tag = ref.tag,
+              .surfaceId = ref.surfaceId,
+              .instanceHandle = draft.instanceHandle});
     if (draft.compatDescriptor != nullptr && draft.compatProps != nullptr) {
       props = draft.compatProps;
     } else {
