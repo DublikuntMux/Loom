@@ -156,6 +156,7 @@ inline LoomWorkerProfile::Metrics& LoomWorkerProfile::metrics() {
 }
 } // namespace facebook::react
 
+namespace facebook::react {
 /** Adds the time of its scope to a read counter when profiling; otherwise costs one branch. */
 struct LoomReadTimer {
   std::atomic<uint64_t>* into;
@@ -171,6 +172,8 @@ struct LoomReadTimer {
     }
   }
 };
+
+} // namespace facebook::react
 
 // Counts a JSI value operation on the JS thread; compiled out with the profile.
 #if LOOM_PROFILE_WORKER
