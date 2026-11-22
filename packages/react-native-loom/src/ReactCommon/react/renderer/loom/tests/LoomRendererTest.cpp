@@ -4843,4 +4843,84 @@ TEST(LoomRendererTest, ChangingAChildOfAnInlineViewRemeasuresTheParagraph) {
   EXPECT_FLOAT_EQ(layouts.at(3).width, 31);
 }
 
+namespace {
+
+struct ScopedParagraphHoist {
+  explicit ScopedParagraphHoist(bool value)
+      : saved_(LoomPlatformTraits::current()) {
+    auto traits = saved_;
+    traits.paragraphHoistsAttachments = value;
+    LoomPlatformTraits::install(std::move(traits));
+  }
+  ~ScopedParagraphHoist() {
+    LoomPlatformTraits::install(saved_);
+  }
+  LoomPlatformTraits saved_;
+};
+
+// root > View(2) > Text(3, marginTop 10) > ["a ", View(4, 16x16), " b"]
+void buildParagraphWithInlineView(LoomRenderer& renderer, Tag textTag = 3) {
+  renderer.createNode(
+      2, "RCTView",
+      folly::dynamic::object("width", 200.0)("height", 200.0)("collapsable", false));
+  renderer.createNode(
+      textTag, "RCTText",
+      folly::dynamic::object("width", 200.0)("height", 40.0)("marginTop", 10.0));
+  renderer.createNode(
+      4, "RCTView",
+      folly::dynamic::object("width", 16.0)("height", 16.0)("collapsable", false));
+  renderer.createNode(5, "RCTRawText", folly::dynamic::object("text", "a "));
+  renderer.createNode(6, "RCTRawText", folly::dynamic::object("text", " b"));
+  renderer.setChildren(textTag, {5, 4, 6});
+  renderer.setChildren(2, {textTag});
+  renderer.completeRoot(1, {2});
+}
+
+} // namespace
+
+TEST(LoomRendererTest, ParagraphAttachmentsMountNextToTheParagraphOnAndroid) {
+  ScopedParagraphHoist hoist(true);
+  RecordedOps ops;
+  LoomRenderer renderer(1, recordingOperations(ops));
+  makeRoot(renderer, 400, 400);
+  buildParagraphWithInlineView(renderer);
+
+  // Fabric on Android: the paragraph forms no stacking context, so its inline view mounts next to
+  // it in the host ancestor, after it, with the frame offset by the paragraph's origin.
+  EXPECT_TRUE(ops.insertedInto(2, 4)) << "inline view not mounted in the paragraph's parent";
+  EXPECT_TRUE(ops.insertedInto(3, 4) == false) << "inline view mounted inside the paragraph";
+  ASSERT_EQ(ops.layouts.count(4), 1u);
+  EXPECT_EQ(ops.layouts[4].parentTag, 2);
+  EXPECT_GE(ops.layouts[4].y, 10.0f) << "attachment frame not offset by the paragraph origin";
+}
+
+TEST(LoomRendererTest, ParagraphAttachmentsStayNestedWithoutTheAndroidTrait) {
+  ScopedParagraphHoist hoist(false);
+  RecordedOps ops;
+  LoomRenderer renderer(1, recordingOperations(ops));
+  makeRoot(renderer, 400, 400);
+  buildParagraphWithInlineView(renderer);
+  EXPECT_TRUE(ops.insertedInto(3, 4)) << "inline view not mounted inside the paragraph (iOS)";
+  EXPECT_FALSE(ops.insertedInto(2, 4));
+}
+
+TEST(LoomRendererTest, HoistedAttachmentsMoveWithTheParagraph) {
+  ScopedParagraphHoist hoist(true);
+  RecordedOps ops;
+  LoomRenderer renderer(1, recordingOperations(ops));
+  makeRoot(renderer, 400, 400);
+  buildParagraphWithInlineView(renderer);
+  ASSERT_EQ(ops.layouts.count(4), 1u);
+  const float before = ops.layouts[4].y;
+
+  ops.clear();
+  renderer.cloneNodeWithNewProps(
+      3, folly::dynamic::object("width", 200.0)("height", 40.0)("marginTop", 30.0));
+  renderer.completeRoot(1, {2});
+  ASSERT_EQ(ops.layouts.count(4), 1u);
+  EXPECT_FLOAT_EQ(ops.layouts[4].y - before, 20.0f) << "attachment did not move with its paragraph";
+  EXPECT_FALSE(ops.createdTag(4)) << "moving the paragraph recreated the attachment";
+  EXPECT_EQ(std::count(ops.deleted.begin(), ops.deleted.end(), Tag{4}), 0);
+}
+
 } // namespace facebook::react

@@ -1200,10 +1200,14 @@ void LoomRenderer::refreshStackingRoles(Node& node) {
 }
 
 bool LoomRenderer::hoistsChildrenUnder(Node& parent, Node& child) {
+  if (child.textRoot) {
+    // ParagraphShadowNode (Android) forms no stacking context, whatever its props.
+    return LoomPlatformTraits::current().paragraphHoistsAttachments;
+  }
   // Nothing to order among the children it would hoist: nesting them is
   // indistinguishable from hoisting them, so the expensive parse is skipped.
   if (!child.orderChain || child.layoutOnlyNode || child.virtualNode ||
-      child.hostOwned || child.textRoot ||
+      child.hostOwned ||
       !child.componentRoles.has(LoomComponentTable::Box)) {
     return false;
   }
