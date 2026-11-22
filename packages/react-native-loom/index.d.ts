@@ -49,6 +49,8 @@ export interface LoomBuildInfo {
   readonly jsRenderer: 'loom' | 'fabric';
   /** With the Loom JS renderer, `View` and `Text` create their host elements directly, without their wrapper fibers. A startup setting (Android `debug.loom.js_elide` or manifest `loom.jsElide`, iOS `LoomJsElide`), read-only; ignored on the Fabric JS renderer. */
   readonly jsElide: boolean;
+  /** With `jsElide`, host-only `View` / `Text` subtrees are folded into one block fiber. A startup setting (Android `debug.loom.js_fold` or manifest `loom.jsFold`, iOS `LoomJsFold`), read-only. */
+  readonly jsFold: boolean;
   /** JavaScript runs on the thread that owns native views (the app's `loom.js` startup setting is `main`). */
   readonly jsOnMainThread: boolean;
   /** Layout runs on a worker thread (LOOM_WORKER). */

@@ -12,7 +12,7 @@
  */
 'use strict';
 
-const {OP_TEXT, sideIndex, writeProps, writeUpdate, writeOp, writeCreate, writeCreateText} = require('./LoomBuffer');
+const {OP_TEXT, sideIndex, writeProps, writeUpdate, writeOp, writeCreate, writeCreateText, sameProps} = require('./LoomBuffer');
 const {allocateTags, getType, Instance} = require('./LoomTypes');
 
 function Slot(index) {
@@ -85,15 +85,17 @@ function resolveProps(node, values) {
   return props;
 }
 
-/** The host instance of a block element: an `Instance` for the root node plus the block state. */
-function createBlockInstance(props, container, fiber) {
-  const desc = props.desc;
+/**
+ * The host instance of a block element: an `Instance` for the root node plus the block state. `desc` is the
+ * block's description and `values` its slot values (`props.v`).
+ */
+function createBlockInstance(desc, values, props, container, fiber) {
   if (desc.nodes === null) {
     build(desc);
   }
   const instance = new Instance(allocateTags(desc.nodes.length), desc.nodes[0].type, props, fiber, container);
   instance.block = desc;
-  instance.values = props.v;
+  instance.values = values;
   instance.holes = [];
   instance.propCounts = [];
   instance.pseudo = null;
@@ -107,10 +109,19 @@ function placeNode(block, index, placeHole, parentTag) {
     writeCreateText(tag, sideIndex(node.textSlot >= 0 ? block.values[node.textSlot] : node.text), parentTag);
     return;
   }
-  writeCreate(tag, node.type.id, sideIndex(index === 0 ? block.internalInstanceHandle : null), parentTag, -1);
-  block.propCounts[index] = writeProps(node.type, resolveProps(node, block.values));
   const children = node.children;
-  for (let i = 0; i < children.length; i++) {
+  // A text node whose only child is its text carries it in its own CREATE (the text node, the next one in
+  // preorder, has the tag + 2 that native gives an inline raw text).
+  const inline = children.length === 1 && children[0].kind === TEXT && node.type.name !== 'RCTView';
+  writeCreate(
+    tag,
+    node.type.id,
+    sideIndex(index === 0 ? block.internalInstanceHandle : null),
+    parentTag,
+    inline ? sideIndex(children[0].textSlot >= 0 ? block.values[children[0].textSlot] : children[0].text) : -1,
+  );
+  block.propCounts[index] = writeProps(node.type, resolveProps(node, block.values));
+  for (let i = inline ? 1 : 0; i < children.length; i++) {
     const child = children[i];
     if (child.kind === HOLE) {
       const instance = block.holes[child.hole];
@@ -167,7 +178,11 @@ function updateBlock(block, oldProps, newProps) {
       if (pseudo === undefined) {
         pseudo = block.pseudo[index] = {nativeTag: block.nativeTag + 2 * index, type: node.type, propCount: block.propCounts[index]};
       }
-      writeUpdate(pseudo, resolveProps(node, oldValues), resolveProps(node, newValues));
+      const before = resolveProps(node, oldValues);
+      const after = resolveProps(node, newValues);
+      if (!sameProps(before, after, pseudo.propCount)) {
+        writeUpdate(pseudo, before, after);
+      }
     }
   }
 }

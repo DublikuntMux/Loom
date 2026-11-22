@@ -481,6 +481,58 @@ function writeCreateText(tag, text, parent) {
   }
 }
 
+/** True for two arrays of the same length whose elements are identical, or two objects with identical members. */
+function sameContents(a, b) {
+  if (a === null || b === null || typeof a !== 'object' || typeof b !== 'object') {
+    return false;
+  }
+  if (Array.isArray(a)) {
+    if (!Array.isArray(b) || a.length !== b.length) {
+      return false;
+    }
+    for (let i = 0; i < a.length; i++) {
+      if (a[i] !== b[i]) {
+        return false;
+      }
+    }
+    return true;
+  }
+  if (Array.isArray(b)) {
+    return false;
+  }
+  let count = 0;
+  for (const key in a) {
+    count++;
+    if (a[key] !== b[key]) {
+      return false;
+    }
+  }
+  for (const key in b) {
+    count--;
+  }
+  return count === 0;
+}
+
+/** No prop of `newProps` differs from `oldProps` in a way the writer would write (see `commitUpdate`). */
+function sameProps(oldProps, newProps, propCount) {
+  let count = 0;
+  for (const key in newProps) {
+    count++;
+    const value = newProps[key];
+    const before = oldProps[key];
+    if (value === before || key === 'children') {
+      continue;
+    }
+    if (typeof value === 'function' && typeof before === 'function') {
+      continue;
+    }
+    if (!sameContents(before, value)) {
+      return false;
+    }
+  }
+  return count === propCount;
+}
+
 function hasOps() {
   return len > 0;
 }
@@ -559,6 +611,7 @@ module.exports = {
   writeOp,
   writeCreate,
   writeCreateText,
+  sameProps,
   hasOps,
   commit,
   takeProfile,

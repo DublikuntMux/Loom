@@ -22,11 +22,13 @@ const {
   writeOp,
   writeCreate,
   writeCreateText,
+  sameProps,
   hasOps,
   commit,
 } = require('./LoomBuffer');
 const {allocateTags, getType, Instance, TextInstance, resolveContainer} = require('./LoomTypes');
 const {createBlockInstance, placeBlock, updateBlock} = require('./LoomBlock');
+const {descFor} = require('./LoomFold');
 
 const ROOT_CONTEXT = {isInAParentText: false};
 const TEXT_CONTEXT = {isInAParentText: true};
@@ -94,7 +96,8 @@ function createInstance(type, props, container, hostContext, fiber) {
     return dumpHost ? dump(createText(props, container, hostContext, fiber)) : createText(props, container, hostContext, fiber);
   }
   if (type === 'LoomBlock') {
-    return createBlockInstance(props, container, fiber);
+    const desc = props.desc !== undefined ? props.desc : descFor(props.node, hostContext.isInAParentText);
+    return createBlockInstance(desc, props.v, props, container, fiber);
   }
   if (__DEV__) {
     deepFreezeAndThrowOnMutationInDev(props);
@@ -213,58 +216,6 @@ function removeChild(parent, child) {
 
 function removeChildFromContainer(container, child) {
   writeOp(OP_REMOVE, containerTag(container), child.nativeTag);
-}
-
-/** True for two arrays of the same length whose elements are identical, or two objects with identical members. */
-function sameContents(a, b) {
-  if (a === null || b === null || typeof a !== 'object' || typeof b !== 'object') {
-    return false;
-  }
-  if (Array.isArray(a)) {
-    if (!Array.isArray(b) || a.length !== b.length) {
-      return false;
-    }
-    for (let i = 0; i < a.length; i++) {
-      if (a[i] !== b[i]) {
-        return false;
-      }
-    }
-    return true;
-  }
-  if (Array.isArray(b)) {
-    return false;
-  }
-  let count = 0;
-  for (const key in a) {
-    count++;
-    if (a[key] !== b[key]) {
-      return false;
-    }
-  }
-  for (const key in b) {
-    count--;
-  }
-  return count === 0;
-}
-
-/** No prop of `newProps` differs from `oldProps` in a way the writer would write (see `commitUpdate`). */
-function sameProps(oldProps, newProps, propCount) {
-  let count = 0;
-  for (const key in newProps) {
-    count++;
-    const value = newProps[key];
-    const before = oldProps[key];
-    if (value === before || key === 'children') {
-      continue;
-    }
-    if (typeof value === 'function' && typeof before === 'function') {
-      continue;
-    }
-    if (!sameContents(before, value)) {
-      return false;
-    }
-  }
-  return count === propCount;
 }
 
 // Profiling builds: how many commitUpdate calls there were, how many changed nothing (identical props), and

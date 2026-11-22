@@ -11,6 +11,7 @@
 
 const real = require('react/jsx-runtime');
 const LoomSelect = require('./LoomSelect');
+let Fold = null; // loaded when the elision is on: the renderer's modules stay out of the Fabric arm
 
 // The props `View.js` rewrites (its VIEW_OWN_PROPS): a View with any of them keeps its wrapper.
 const VIEW_OWN_PROPS = {
@@ -42,7 +43,7 @@ let hostViewProps = null;
 let stats; // undefined until the first elision check; null when not profiling
 function getStats() {
   if (stats === undefined) {
-    stats = global.__LOOM_PROFILE === true ? {view: 0, viewElided: 0, viewOwnProps: 0, text: 0, textElided: 0, textRefused: 0, reasons: {}} : null;
+    stats = global.__LOOM_PROFILE === true ? {view: 0, viewElided: 0, viewOwnProps: 0, text: 0, textElided: 0, textRefused: 0, folded: 0, blocks: 0, reasons: {}} : null;
     if (stats !== null) {
       global.__loomW1Stats = stats;
     }
@@ -53,6 +54,7 @@ function getStats() {
 // The `jsElide` startup setting, valid only with the Loom JS renderer (a host type the Fabric renderer does
 // not know must never reach it). Decided once the native binding exists, then cached.
 let enabled = null;
+let folding = false; // `jsFold`: host-only subtrees become one block fiber (LoomFold.js)
 function isEnabled() {
   if (enabled === null) {
     const native = global.nativeFabricUIManager;
@@ -60,6 +62,7 @@ function isEnabled() {
       return false;
     }
     enabled = LoomSelect.isEnabled() && native.loomSettings != null && native.loomSettings.jsElide === true;
+    folding = enabled && native.loomSettings.jsFold === true;
   }
   return enabled;
 }
@@ -78,6 +81,8 @@ function jsx(type, props, key) {
       const TextModule = require('../../Text/Text');
       Text = TextModule.default;
       hostTextProps = TextModule.loomHostTextProps;
+      Fold = require('./LoomFold');
+      Fold.init(NativeView, getStats());
     }
     if (type === View) {
       const counters = getStats();
@@ -102,7 +107,7 @@ function jsx(type, props, key) {
       if (counters !== null) {
         counters.viewElided++;
       }
-      return real.jsx(NativeView, hostProps, key);
+      return folding ? Fold.fold(real, NativeView, hostProps, key) : real.jsx(NativeView, hostProps, key);
     }
     if (type === Text) {
       const counters = getStats();
@@ -115,7 +120,7 @@ function jsx(type, props, key) {
           counters.textElided++;
         }
         // Not 'RCTText': the host config decides between RCTText and RCTVirtualText from the host context.
-        return real.jsx('LoomText', host, key);
+        return folding ? Fold.fold(real, 'LoomText', host, key) : real.jsx('LoomText', host, key);
       }
       if (counters !== null) {
         counters.textRefused++;
