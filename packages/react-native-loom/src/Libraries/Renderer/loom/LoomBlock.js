@@ -12,7 +12,7 @@
  */
 'use strict';
 
-const {OP_CREATE, OP_CREATE_TEXT, OP_APPEND, OP_TEXT, sideIndex, writeProps, writeUpdate, writeOp} = require('./LoomBuffer');
+const {OP_TEXT, sideIndex, writeProps, writeUpdate, writeOp, writeCreate, writeCreateText} = require('./LoomBuffer');
 const {allocateTags, getType, Instance} = require('./LoomTypes');
 
 function Slot(index) {
@@ -22,6 +22,7 @@ function Slot(index) {
 const slot = index => new Slot(index);
 const hole = index => ({hole: index});
 
+const OP_APPEND_TAG = 9; // OP_APPEND
 const ELEMENT = 0;
 const TEXT = 1;
 const HOLE = 2;
@@ -99,14 +100,14 @@ function createBlockInstance(props, container, fiber) {
   return instance;
 }
 
-function placeNode(block, index, placeHole) {
+function placeNode(block, index, placeHole, parentTag) {
   const node = block.block.nodes[index];
   const tag = block.nativeTag + 2 * index;
   if (node.kind === TEXT) {
-    writeOp(OP_CREATE_TEXT, tag, sideIndex(node.textSlot >= 0 ? block.values[node.textSlot] : node.text), sideIndex(null));
+    writeCreateText(tag, sideIndex(node.textSlot >= 0 ? block.values[node.textSlot] : node.text), parentTag);
     return;
   }
-  writeOp(OP_CREATE, tag, node.type.id, sideIndex(index === 0 ? block.internalInstanceHandle : null));
+  writeCreate(tag, node.type.id, sideIndex(index === 0 ? block.internalInstanceHandle : null), parentTag, -1);
   block.propCounts[index] = writeProps(node.type, resolveProps(node, block.values));
   const children = node.children;
   for (let i = 0; i < children.length; i++) {
@@ -114,22 +115,22 @@ function placeNode(block, index, placeHole) {
     if (child.kind === HOLE) {
       const instance = block.holes[child.hole];
       if (instance !== undefined) {
-        if (!instance.placed) {
-          placeHole(instance);
-        }
         instance.holeParent = tag;
-        writeOp(OP_APPEND, tag, instance.nativeTag);
+        if (instance.placed) {
+          writeOp(OP_APPEND_TAG, tag, instance.nativeTag);
+        } else {
+          placeHole(instance, tag);
+        }
       }
     } else {
-      placeNode(block, child.index, placeHole);
-      writeOp(OP_APPEND, tag, block.nativeTag + 2 * child.index);
+      placeNode(block, child.index, placeHole, tag);
     }
   }
 }
 
-/** Writes the whole block (every inner node, and the holes' own subtrees). */
-function placeBlock(block, placeHole) {
-  placeNode(block, 0, placeHole);
+/** Writes the whole block (every inner node, and the holes' own subtrees), linked to `parentTag`. */
+function placeBlock(block, placeHole, parentTag) {
+  placeNode(block, 0, placeHole, parentTag);
 }
 
 /** Writes only what the changed slots touch. */

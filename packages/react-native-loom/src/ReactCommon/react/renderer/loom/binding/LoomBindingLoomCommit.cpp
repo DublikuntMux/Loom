@@ -190,6 +190,9 @@ void LoomBinding::loomCommit(
       if (op.code == loom_commit::Opcode::Create ||
           op.code == loom_commit::Opcode::CreateText) {
         submitted[op.tag] = op.identity;
+        if (op.inlineText) {
+          submitted[op.tag + 2] = op.textIdentity;
+        }
       }
     }
   }

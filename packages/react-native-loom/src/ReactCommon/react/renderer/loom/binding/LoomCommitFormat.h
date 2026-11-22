@@ -124,7 +124,7 @@ struct CompatContext {
 struct Op {
   Opcode code{Opcode::Create};
   Tag tag{0};
-  Tag a{0}; // Append / Insert / Remove: the child; Insert: also `b`
+  Tag a{0}; // Append / Insert / Remove: the child; Insert: also `b`; Create / CreateText: the parent to append to, or 0
   Tag b{0};
   uint32_t typeId{0};
   /** The type's name, resolved by the reader. */
@@ -134,6 +134,9 @@ struct Op {
   /** A component with a descriptor of its own: its props, parsed from the JS values on the JS thread (see LoomCompat.h). */
   std::shared_ptr<const Props> compatProps;
   std::string text;
+  /** A `Create` of a text view carries its single raw-text child (tag + 2) in `text`. */
+  bool inlineText{false};
+  uint64_t textIdentity{0};
   uint32_t propsBegin{0};
   uint32_t propsCount{0};
   /** The style section's entries; -1 when the style is unchanged. */

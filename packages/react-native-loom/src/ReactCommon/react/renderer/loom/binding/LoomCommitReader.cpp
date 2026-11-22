@@ -247,10 +247,23 @@ void createOp(Reader& r) {
   r.need(3);
   auto& op = newOp(r, Opcode::Create);
   op.tag = static_cast<Tag>(r.nextInteger());
-  op.typeId = static_cast<uint32_t>(r.nextInteger());
+  // The type word is `typeId * 4 + flags`: bit 0, the parent follows the handle; bit 1, so does an inline raw text.
+  const auto typeWord = r.nextInteger();
+  op.typeId = static_cast<uint32_t>(typeWord >> 2);
+  const bool hasParent = (typeWord & 1) != 0;
+  const bool hasText = (typeWord & 2) != 0;
   const auto handleIndex = r.next();
   if (op.typeId == 0 || op.typeId >= r.tables.types.size()) {
     r.fail("a type is used before it is defined");
+  }
+  if (hasParent) {
+    r.need(1);
+    op.a = static_cast<Tag>(r.nextInteger());
+  }
+  if (hasText) {
+    r.need(1);
+    op.text = r.sideString(r.next());
+    op.inlineText = true;
   }
   auto fiber = r.sideValue(handleIndex);
   if (!fiber.isNull() && !fiber.isUndefined()) {
@@ -259,6 +272,10 @@ void createOp(Reader& r) {
     op.handle = std::make_shared<InstanceHandle>(r.runtime, fiber, op.tag);
   }
   op.identity = ++r.nextIdentity;
+  if (op.inlineText) {
+    op.textIdentity = ++r.nextIdentity;
+    r.commit.hasText = true;
+  }
   op.typeName = r.tables.types[op.typeId].name;
   const auto& roles = r.tables.types[op.typeId].roles;
   r.commit.hasText = r.commit.hasText || roles.carriesText();
@@ -272,12 +289,16 @@ void createOp(Reader& r) {
 }
 
 void createTextOp(Reader& r) {
-  r.need(3);
+  r.need(2);
   auto& op = newOp(r, Opcode::CreateText);
   op.tag = static_cast<Tag>(r.nextInteger());
-  const auto textIndex = r.next();
-  r.next(); // the fiber: raw text has no instance handle
-  op.text = r.sideString(textIndex);
+  // `textIndex * 2 + hasParent`, then the parent when there is one.
+  const auto word = r.nextInteger();
+  op.text = r.sideString(static_cast<double>(word >> 1));
+  if ((word & 1) != 0) {
+    r.need(1);
+    op.a = static_cast<Tag>(r.nextInteger());
+  }
   op.identity = ++r.nextIdentity;
   r.commit.hasText = true;
 }

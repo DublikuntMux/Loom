@@ -20,6 +20,8 @@ const {
   writeProps,
   writeUpdate,
   writeOp,
+  writeCreate,
+  writeCreateText,
   hasOps,
   commit,
 } = require('./LoomBuffer');
@@ -57,7 +59,8 @@ function createInstance(type, props, container, hostContext, fiber) {
   if (__DEV__) {
     deepFreezeAndThrowOnMutationInDev(props);
   }
-  return new Instance(allocateTags(1), getType(type), props, fiber, container);
+  // A text view reserves a second tag: its single raw-text child can be created by the view's own CREATE.
+  return new Instance(allocateTags(TEXT_TYPES.has(type) ? 2 : 1), getType(type), props, fiber, container);
 }
 
 function createTextInstance(text, container, hostContext, fiber) {
@@ -79,30 +82,46 @@ function appendInitialChild(parent, child) {
   }
 }
 
-/** Writes a node and its pending subtree. Children are created before they are appended. */
-function place(node) {
+/**
+ * Writes a node and its pending subtree, linking each node to its parent in its own `CREATE`:
+ * `parentTag` is the node's parent (0: none, the caller places it with an `INSERT`).
+ */
+function place(node, parentTag) {
   if (node.block !== undefined) {
     node.placed = true;
-    placeBlock(node, place);
+    placeBlock(node, place, parentTag);
     return;
   }
   const tag = node.nativeTag;
   if (node.type === undefined) {
-    writeOp(OP_CREATE_TEXT, tag, sideIndex(node.text), sideIndex(node.internalInstanceHandle));
-  } else {
-    writeOp(OP_CREATE, tag, node.type.id, sideIndex(node.internalInstanceHandle));
-    node.propCount = writeProps(node.type, node.currentProps);
+    writeCreateText(tag, sideIndex(node.text), parentTag);
+    if (node.hidden) {
+      writeOp(OP_HIDE, tag);
+    }
+    node.placed = true;
+    return;
   }
+  const children = node.children;
+  let inlineText = -1;
+  if (children !== null && children.length === 1 && children[0].type === undefined && !children[0].hidden && TEXT_TYPES.has(node.type.name)) {
+    // The text view's only child is a string: it goes into this CREATE and gets the reserved tag `tag + 2`.
+    const text = children[0];
+    inlineText = sideIndex(text.text);
+    text.nativeTag = tag + 2;
+    text.placed = true;
+    node.children = null;
+  }
+  writeCreate(tag, node.type.id, sideIndex(node.internalInstanceHandle), parentTag, inlineText);
+  node.propCount = writeProps(node.type, node.currentProps);
   if (node.hidden) {
     writeOp(OP_HIDE, tag);
   }
   node.placed = true;
-  const children = node.children;
-  if (children !== undefined && children !== null) {
+  const pending = node.children;
+  if (pending !== undefined && pending !== null) {
     node.children = null;
-    for (let i = 0; i < children.length; i++) {
-      place(children[i]);
-      writeOp(OP_APPEND, tag, children[i].nativeTag);
+    for (let i = 0; i < pending.length; i++) {
+      place(pending[i], tag);
     }
   }
 }
@@ -116,14 +135,16 @@ function appendChild(parent, child) {
     throw new Error('LoomBlock: mounting a hole after the block was created is not supported yet.');
   }
   if (!child.placed) {
-    place(child);
+    place(child, parent.nativeTag);
+    return;
   }
   writeOp(OP_APPEND, parent.nativeTag, child.nativeTag);
 }
 
 function appendChildToContainer(container, child) {
   if (!child.placed) {
-    place(child);
+    place(child, containerTag(container));
+    return;
   }
   writeOp(OP_APPEND, containerTag(container), child.nativeTag);
 }
@@ -133,14 +154,14 @@ function insertBefore(parent, child, before) {
     throw new Error('LoomBlock: inserting a hole is not supported yet.');
   }
   if (!child.placed) {
-    place(child);
+    place(child, 0);
   }
   writeOp(OP_INSERT, parent.nativeTag, child.nativeTag, before.nativeTag);
 }
 
 function insertInContainerBefore(container, child, before) {
   if (!child.placed) {
-    place(child);
+    place(child, 0);
   }
   writeOp(OP_INSERT, containerTag(container), child.nativeTag, before.nativeTag);
 }

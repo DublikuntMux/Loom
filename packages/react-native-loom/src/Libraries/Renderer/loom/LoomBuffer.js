@@ -342,6 +342,40 @@ function writeOp(op, a, b, c) {
   }
 }
 
+/**
+ * A `CREATE`: `[op, tag, typeId * 4 + flags, handle, parent?, text?]`. Flag 1: `parent` follows and the
+ * node is appended to it, so a newly placed subtree needs no `APPEND`. Flag 2: `text` (a side index)
+ * follows, the single raw-text child of a text view, which native creates with the tag `tag + 2`.
+ */
+function writeCreate(tag, typeId, handle, parent, text) {
+  if (len + 6 > buf.length) {
+    buf = grow(buf, len + 6);
+  }
+  buf[len++] = OP_CREATE;
+  buf[len++] = tag;
+  buf[len++] = typeId * 4 + (parent !== 0 ? 1 : 0) + (text !== -1 ? 2 : 0);
+  buf[len++] = handle;
+  if (parent !== 0) {
+    buf[len++] = parent;
+  }
+  if (text !== -1) {
+    buf[len++] = text;
+  }
+}
+
+/** A `CREATE_TEXT`: `[op, tag, textIndex * 2 + hasParent, parent?]`. */
+function writeCreateText(tag, text, parent) {
+  if (len + 4 > buf.length) {
+    buf = grow(buf, len + 4);
+  }
+  buf[len++] = OP_CREATE_TEXT;
+  buf[len++] = tag;
+  buf[len++] = text * 2 + (parent !== 0 ? 1 : 0);
+  if (parent !== 0) {
+    buf[len++] = parent;
+  }
+}
+
 function hasOps() {
   return len > 0;
 }
@@ -418,6 +452,8 @@ module.exports = {
   writeProps: profile !== null ? timed(writeProps) : writeProps,
   writeUpdate: profile !== null ? timed(writeUpdate) : writeUpdate,
   writeOp,
+  writeCreate,
+  writeCreateText,
   hasOps,
   commit,
   takeProfile,

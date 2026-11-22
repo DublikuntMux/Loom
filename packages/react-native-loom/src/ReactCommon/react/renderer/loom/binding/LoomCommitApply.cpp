@@ -243,10 +243,14 @@ std::string validate(
     bool ok = true;
     switch (op.code) {
       case Opcode::Create:
-        ok = entriesDefined(op);
+        ok = entriesDefined(op) && (op.a == 0 || known(op.a));
         created.insert(op.tag);
+        if (op.inlineText) {
+          created.insert(op.tag + 2);
+        }
         break;
       case Opcode::CreateText:
+        ok = op.a == 0 || known(op.a);
         created.insert(op.tag);
         break;
       case Opcode::Update:
@@ -363,12 +367,28 @@ void applyCommit(
         }
         renderer.setIdentity(op.tag, op.identity);
         result.created.emplace_back(op.tag, op.identity);
+        if (op.inlineText) {
+          // The raw text child of a text view: its tag is the view's tag + 2 (the writer reserves it).
+          const Tag textTag = op.tag + 2;
+          renderer.createRawTextNode(textTag, std::move(op.text));
+          renderer.setIdentity(textTag, op.textIdentity);
+          result.created.emplace_back(textTag, op.textIdentity);
+          if (!renderer.insertChildTag(op.tag, textTag, 0)) {
+            skip(result, op, "inline text insert failed");
+          }
+        }
+        if (op.a != 0 && !renderer.insertChildTag(op.a, op.tag, 0)) {
+          skip(result, op, "child insert failed");
+        }
         break;
       }
       case Opcode::CreateText:
         renderer.createRawTextNode(op.tag, std::move(op.text));
         renderer.setIdentity(op.tag, op.identity);
         result.created.emplace_back(op.tag, op.identity);
+        if (op.a != 0 && !renderer.insertChildTag(op.a, op.tag, 0)) {
+          skip(result, op, "child insert failed");
+        }
         break;
       case Opcode::Update: {
         LOOM_TRACE("loomCommit.apply.update");
