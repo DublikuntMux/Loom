@@ -31,7 +31,7 @@ if (!args.report) {
     const install = !args['no-install'] && pass === 1;
     run('fabric-prof,loom-prof', 'commits-legend;commits-flat;commits-burst;commits-heavy', install);
     run('loom-prof', 'commits-legend-blocks;commits-heavy-blocks', false);
-    run('loom-w1-prof', 'commits-legend;commits-flat;commits-burst;commits-heavy', false);
+    run('loom-w1-prof', 'commits-legend;commits-flat;commits-burst;commits-heavy;commits-legend-blocks;commits-heavy-blocks', false);
   }
 }
 
@@ -42,7 +42,9 @@ for (const line of fs.readFileSync(out + '.profile.jsonl', 'utf8').split('\n').f
   for (const l of lines) {
     const m = l.match(/\[bench\] commits (\S+) (\d+) (\[.*\])/);
     if (!m) continue;
-    const arm = variant === 'fabric-prof' ? 'fabric' : variant === 'loom-w1-prof' ? 'loom w1' : suite.endsWith('-blocks') ? 'loom blocks on' : 'loom blocks off';
+    const w1 = variant === 'loom-w1-prof';
+    const blocks = suite.endsWith('-blocks');
+    const arm = variant === 'fabric-prof' ? 'fabric' : w1 && blocks ? 'loom blocks+w1' : w1 ? 'loom w1' : blocks ? 'loom blocks on' : 'loom blocks off';
     ((data[arm] ??= {})[m[1].replace(/-blocks$/, '').replace(/-w1$/, '')] ??= []).push(...JSON.parse(m[3]));
   }
 }
@@ -51,7 +53,7 @@ const q = (values, p) => {
   return sorted.length ? sorted[Math.min(sorted.length - 1, Math.floor(p * sorted.length))] : 0;
 };
 const f = v => (v >= 100 ? v.toFixed(0) : v >= 10 ? v.toFixed(1) : v.toFixed(2));
-const ARMS = ['fabric', 'loom blocks off', 'loom blocks on', 'loom w1'];
+const ARMS = ['fabric', 'loom blocks off', 'loom blocks on', 'loom w1', 'loom blocks+w1'];
 for (const b of BENCHES) {
   console.log(`\n## ${b.name}`);
   const stat = {};
@@ -63,17 +65,17 @@ for (const b of BENCHES) {
       stat[arm][c] = {median: q(col, 0.5), p90: q(col, 0.9), sum: col.reduce((a, x) => a + x, 0)};
     }
   }
-  console.log('| per commit (median / p90) | fabric-js | loom off | loom blocks | loom W1 | W1 / fabric | W1 / off |');
-  console.log('|---|---|---|---|---|---|---|');
-  console.log(`| commits | ${ARMS.map(a => stat[a].n).join(' | ')} | | |`);
-  for (const c of ['recon', 'host', 'entry', 'total', 'fibNew', 'fibUpd', 'calls', 'jsiOps', 'ops']) {
-    const cell = a => `${f(stat[a][c].median)} / ${f(stat[a][c].p90)}`;
-    const ratio = (x, y) => (stat[y][c].median > 0 ? (stat[x][c].median / stat[y][c].median).toFixed(2) : '-');
-    console.log(`| ${c} | ${ARMS.map(cell).join(' | ')} | ${ratio('loom w1', 'fabric')} | ${ratio('loom w1', 'loom blocks off')} |`);
-  }
-  console.log('| **sum (ms)** | fabric | loom off | loom blocks | loom W1 | W1 / fabric | W1 / off |');
+  console.log('| per commit (median) | fabric-js | loom | blocks | W1 | blocks+W1 |');
+  console.log('|---|---|---|---|---|---|');
+  console.log(`| commits | ${ARMS.map(a => stat[a].n).join(' | ')} |`);
   for (const c of ['recon', 'host', 'entry', 'total', 'fibNew', 'fibUpd']) {
-    const sum = a => stat[a][c].sum;
-    console.log(`| ${c} | ${ARMS.map(a => f(sum(a))).join(' | ')} | ${sum('fabric') > 0 ? (sum('loom w1') / sum('fabric')).toFixed(2) : '-'} | ${sum('loom blocks off') > 0 ? (sum('loom w1') / sum('loom blocks off')).toFixed(2) : '-'} |`);
+    console.log(`| ${c} | ${ARMS.map(a => f(stat[a][c].median)).join(' | ')} |`);
   }
+  console.log('| **sum (ms)** | fabric | loom | blocks | W1 | blocks+W1 |');
+  console.log('|---|---|---|---|---|---|');
+  for (const c of ['recon', 'host', 'entry', 'total', 'fibNew', 'fibUpd']) {
+    console.log(`| ${c} | ${ARMS.map(a => f(stat[a][c].sum)).join(' | ')} |`);
+  }
+  const t = a => stat[a].total.sum;
+  console.log(`total / fabric: loom ${(t('loom blocks off') / t('fabric')).toFixed(2)}, blocks ${(t('loom blocks on') / t('fabric')).toFixed(2)}, W1 ${(t('loom w1') / t('fabric')).toFixed(2)}, blocks+W1 ${(t('loom blocks+w1') / t('fabric')).toFixed(2)}; W1 / loom ${(t('loom w1') / t('loom blocks off')).toFixed(2)}, blocks+W1 / W1 ${(t('loom blocks+w1') / t('loom w1')).toFixed(2)}`);
 }
