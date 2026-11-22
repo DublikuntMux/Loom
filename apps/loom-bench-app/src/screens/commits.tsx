@@ -6,7 +6,7 @@ import {FlatList, Pressable, ScrollView, StyleSheet, Text, View} from 'react-nat
 import {LegendList, type LegendListRef} from '@legendapp/list/react-native';
 import {RemoteImage, ReadyMark, Screen, useScreenReady} from '../components/common';
 import {registerController} from '../bench/bridge';
-import {log} from '../bench/probe';
+import {log, logW1Stats} from '../bench/probe';
 import {takeCommitLines, takeFiberLine} from '../bench/phase';
 
 // The block runtime of the Loom JS renderer (a no-op arm elsewhere: blocks are only used when asked for).
@@ -230,16 +230,7 @@ type Mode = 'idle' | 'legend' | 'flat' | 'burst' | 'heavy' | 'textdiff';
 const w1On = () => (globalThis as {__loomW1?: boolean}).__loomW1 === true;
 const w1Suffix = () => (w1On() ? '-w1' : '');
 
-/** The W1 coverage counters of the JSX runtime (profiling builds), logged per scenario. */
-function logW1(label: string) {
-  const stats = (globalThis as {__loomW1Stats?: Record<string, number>}).__loomW1Stats;
-  if (stats) {
-    log(`[bench] w1stats ${label} ${JSON.stringify(stats)}`);
-    for (const key of Object.keys(stats)) {
-      stats[key] = 0;
-    }
-  }
-}
+const logW1 = logW1Stats;
 
 const settle = (ms = 120) => new Promise<void>(r => setTimeout(r, ms));
 

@@ -1,6 +1,6 @@
 import {SOAK_ORDER, SUITES} from './definitions';
 import type {Step, Suite, Until} from './types';
-import {arm, getLog, launchConfig, log, loomProfile, memory, mark, need, nowMs, progress, result, windowStart, windowStop} from '../bench/probe';
+import {arm, getLog, launchConfig, log, logW1Stats, loomProfile, memory, mark, need, nowMs, progress, result, windowStart, windowStop} from '../bench/probe';
 import {eventCount, waitForEvent, emit} from '../bench/events';
 import {callController} from '../bench/bridge';
 import {goToScreen} from '../nav/registry';
@@ -156,6 +156,7 @@ export async function runSuite(spec: string): Promise<void> {
     }
   }
   memory('suite-end');
+  logW1Stats(`suite:${spec}`);
   result({suite: spec, ok: true, steps: steps.length});
   log('[bench] done');
   await flushLog();
