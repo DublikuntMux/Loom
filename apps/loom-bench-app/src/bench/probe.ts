@@ -28,6 +28,7 @@ export type LaunchConfig = {
   network?: string;
   variant?: string;
   nocache?: boolean;
+  freezePresence?: boolean;
   round?: number;
   jsOnMain?: boolean;
   loom?: boolean;
