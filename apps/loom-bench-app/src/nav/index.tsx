@@ -14,6 +14,7 @@ import {Chats, ChatThread} from '../screens/chats';
 import {Shop, ProductScreen} from '../screens/shop';
 import {Search} from '../screens/search';
 import {Notes, Editor, Reader} from '../screens/notes';
+import {InlineViews} from '../screens/inline';
 import {Sheets} from '../screens/sheets';
 import {Dashboard, Calendar} from '../screens/dashboard';
 import {Settings, Profile} from '../screens/settings';
@@ -65,6 +66,7 @@ const TITLES: Record<string, string> = {
   'stress-mount': 'Stress',
   'stress-target': '3,000 views',
   'onboarding-detail': 'Done',
+  inline: 'Inline views',
 };
 
 function makeStack(screens: [string, React.ComponentType<any>][]) {
@@ -83,7 +85,7 @@ function makeStack(screens: [string, React.ComponentType<any>][]) {
 const FeedStack = makeStack([['home', Home], ['home-legend', HomeLegend], ['feed-detail', FeedDetail], ['search', Search], ['dashboard', Dashboard], ['media', Media]]);
 const ChatsStack = makeStack([['chats', Chats], ['chat-thread', ChatThread]]);
 const ShopStack = makeStack([['shop', Shop], ['product', ProductScreen]]);
-const NotesStack = makeStack([['notes', Notes], ['editor', Editor], ['reader', Reader], ['sheets', Sheets]]);
+const NotesStack = makeStack([['notes', Notes], ['editor', Editor], ['reader', Reader], ['sheets', Sheets], ['inline', InlineViews]]);
 const ProfileStack = makeStack([
   ['profile', Profile],
   ['settings', Settings],
