@@ -39,16 +39,15 @@ final class LoomBenchUITests: XCTestCase {
     // iPhone 17 Pro simulator in this layout.
     // Scroll to the tap row, then tap the pill between "Tap" and "here" using the row's own frame, so
     // the position follows the layout instead of a fixed screen coordinate.
-    let row = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "here. Taps:")).firstMatch
+    let row = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "Taps: 0")).firstMatch
     for _ in 0..<8 where !row.exists {
       app.swipeUp()
     }
     XCTAssertTrue(row.waitForExistence(timeout: 8), "tap row not found")
-    row.coordinate(withNormalizedOffset: CGVector(dx: 0.19, dy: 0.5)).tap()
+    row.coordinate(withNormalizedOffset: CGVector(dx: 0.16, dy: 0.5)).tap()
 
-    let updated = app.descendants(matching: .any).matching(
-      NSPredicate(format: "label == %@", "tap-count 1")
-    ).firstMatch
+    // The row's text carries the counter; after tapping the pill it becomes "… Taps: 1".
+    let updated = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "Taps: 1")).firstMatch
     XCTAssertTrue(updated.waitForExistence(timeout: 8), "inline tap did not update the counter")
   }
 
