@@ -149,6 +149,34 @@ function Late() {
   return ready ? <View style={{height: 3}} /> : null;
 }
 
+function PlainRow({label, extra}: {label: string; extra?: boolean}) {
+  return (
+    <View style={{height: 8}}>
+      <Text>{label}</Text>
+      {extra ? <Text>extra</Text> : null}
+    </View>
+  );
+}
+function HookRow({label}: {label: string}) {
+  const [n] = React.useState(1);
+  return (
+    <View>
+      <Text>
+        {label} {n}
+      </Text>
+    </View>
+  );
+}
+function NullRow({show}: {show: boolean}) {
+  return show ? <Text>shown</Text> : null;
+}
+function ArrayRow() {
+  return [<Text key="a">a</Text>, <Text key="b">b</Text>] as never;
+}
+function KeyedChildRow() {
+  return <View key="k"><Text>keyed child</Text></View>;
+}
+
 /** Refs used by the differential shapes: after a mount each must be set, after the unmount cleared. */
 const DIFF_REFS: {current: unknown}[] = [{current: null}, {current: null}, {current: null}];
 const DIFF_CALLS: string[] = [];
@@ -335,6 +363,41 @@ const TEXT_DIFF_CASES: Array<() => React.ReactElement> = [
     <View onLayout={() => DIFF_CALLS.push('root layout')} style={{height: 20}}>
       <View>
         <Text>root layout</Text>
+      </View>
+    </View>
+  ),
+  () => (
+    <View>
+      <PlainRow label="plain" />
+      <PlainRow label="plain extra" extra />
+    </View>
+  ),
+  () => (
+    <View>
+      <HookRow label="hook" />
+      <PlainRow label="after hook" />
+    </View>
+  ),
+  () => (
+    <View>
+      {['a', 'b', 'c'].map(l => (
+        <PlainRow key={l} label={l} />
+      ))}
+    </View>
+  ),
+  () => (
+    <View>
+      <NullRow show />
+      <NullRow show={false} />
+      <ArrayRow />
+      <KeyedChildRow />
+    </View>
+  ),
+  () => (
+    <View>
+      <PlainRow label="nested" />
+      <View>
+        <PlainRow label="inner" extra />
       </View>
     </View>
   ),

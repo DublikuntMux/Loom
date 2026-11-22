@@ -262,7 +262,7 @@ SUITES['commits-textdiff-view-in-text'] = {
 };
 
 // One shape of the differential scenario at a time (`commits-textdiff-<n>`), for diagnosing a mismatch.
-for (let n = 0; n < 54; n++) {
+for (let n = 0; n < 59; n++) {
   SUITES[`commits-textdiff-${n}`] = {
     id: `commits-textdiff-${n}`,
     description: `Differential shape ${n} alone.`,
