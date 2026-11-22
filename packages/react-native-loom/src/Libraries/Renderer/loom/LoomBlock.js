@@ -199,12 +199,13 @@ function placeNode(block, index, placeHole, parentTag) {
   // preorder, has the tag + 2 that native gives an inline raw text).
   const inline = children.length === 1 && children[0].kind === TEXT && node.type.name !== 'RCTView';
   const props = resolveProps(node, block.values);
-  // A node with a handler or a ref (and each ancestor of one) gets an instance handle shaped like the parts of
-  // a fiber the event and public-instance code reads: the Instance as `stateNode`, the nearest handled
-  // ancestor (or the block's own fiber) as `return`.
+  // Every element node gets an instance handle shaped like the parts of a fiber the event and public-instance
+  // code reads: the Instance as `stateNode`, the parent node's handle (or the block's own fiber) as `return`.
+  // Native reports an event only for a node that has a handle, and a touch lands on the innermost node, so a
+  // handler on an ancestor is reached only if every node below it has one too.
   let handle = index === 0 ? block.internalInstanceHandle : null;
   let instance = index === 0 ? block : null;
-  if (index > 0 && node.needsHandle) {
+  if (index > 0) {
     const parentInstance = node.parentIndex === 0 ? block : block.instances[node.parentIndex];
     const pseudo = {tag: 5, stateNode: null, return: parentInstance.internalInstanceHandle};
     instance = new Instance(tag, node.type, props, pseudo, block.container);
@@ -369,8 +370,8 @@ function updateBlock(block, oldProps, newProps) {
       }
       const before = resolveProps(node, oldValues);
       const after = resolveProps(node, newValues);
-      if (node.needsHandle || index === 0) {
-        pseudo.currentProps = after; // the handlers listeners read are the committed ones
+      if (owner !== undefined && owner !== null) {
+        owner.currentProps = after; // the handlers listeners read are the committed ones
       }
       if (!sameProps(before, after, pseudo.propCount)) {
         writeUpdate(pseudo, before, after);
