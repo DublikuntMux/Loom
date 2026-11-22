@@ -56,6 +56,20 @@ void LoomBinding::loomCommit(
     size_t count) {
   // loomCommit(rootTag, defsBuffer, defsLength, opsBuffer, opsLength, side)
   const auto entryStart = std::chrono::steady_clock::now();
+  if (LoomWorkerProfile::enabled()) {
+    LoomWorkerProfile::countEntry("loomCommit");
+  }
+  struct CallTimer {
+    std::chrono::steady_clock::time_point start{std::chrono::steady_clock::now()};
+    bool on{LoomWorkerProfile::enabled()};
+    ~CallTimer() {
+      if (on) {
+        LoomWorkerProfile::passes().commitCallCumUs.fetch_add(
+            static_cast<uint64_t>(std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - start).count()),
+            std::memory_order_relaxed);
+      }
+    }
+  } callTimer;
   requireArguments(rt, "loomCommit", 6, count);
   const auto surface = surfaceIdFromValue(rt, arguments[0]);
   auto defsBuffer = arguments[1].asObject(rt).getArrayBuffer(rt);
@@ -448,6 +462,21 @@ jsi::Value LoomBinding::loomCommitStats(jsi::Runtime& rt) {
     totals["textCacheHits"] = {static_cast<double>(passes.textCacheHits.exchange(0)), 0, count};
     totals["inlineApplyMs"] = {static_cast<double>(passes.inlineUs.exchange(0)) / 1000.0, 0, static_cast<double>(passes.inlineCount.exchange(0))};
     totals["boundaryMs"] = {static_cast<double>(passes.boundaryUs.exchange(0)) / 1000.0, 0, static_cast<double>(passes.boundaryCount.exchange(0))};
+    {
+      auto& ops = LoomWorkerProfile::jsiOps();
+      const auto take = [&](const char* name, std::atomic<uint64_t>& counter) {
+        totals[name] = {static_cast<double>(counter.exchange(0)), 0, 0};
+      };
+      take("jsi.getProperty", ops.getProperty);
+      take("jsi.getPropertyNames", ops.getPropertyNames);
+      take("jsi.getValueAtIndex", ops.getValueAtIndex);
+      take("jsi.utf8", ops.utf8);
+      take("jsi.setProperty", ops.setProperty);
+      take("jsi.createString", ops.createString);
+      for (const auto& [method, count] : LoomWorkerProfile::takeEntries()) {
+        totals["entry." + method] = {static_cast<double>(count), 0, 0};
+      }
+    }
     totals["passFlushMs"] = {static_cast<double>(passes.flushUs.exchange(0)) / 1000.0, 0, count};
   }
   jsi::Object totalsObject(rt);

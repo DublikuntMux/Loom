@@ -70,6 +70,9 @@ void LoomBinding::submitWorkerJob(
           static_cast<uint64_t>(LoomWorkerProfile::ms(inlineStart, LoomWorkerProfile::Clock::now()) * 1000.0),
           std::memory_order_relaxed);
       passes.inlineCount.fetch_add(1, std::memory_order_relaxed);
+      passes.inlineCumUs.fetch_add(
+          static_cast<uint64_t>(LoomWorkerProfile::ms(inlineStart, LoomWorkerProfile::Clock::now()) * 1000.0),
+          std::memory_order_relaxed);
     }
   };
   if (job->synchronous && worker_->runIfIdle(job)) {

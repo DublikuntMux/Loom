@@ -29,20 +29,19 @@ jsi::Value LoomBinding::get(
 #if LOOM_PROFILE
   // Profiling: time the Fabric arm's JSI calls, so the two renderers' binding entries compare.
   static thread_local bool inBoundaryWrap = false;
-  if (!inBoundaryWrap && LoomWorkerProfile::enabled() &&
-      (method == "createNode" || method == "cloneNode" || method == "cloneNodeHidden" ||
-       method == "cloneNodeWithNewProps" || method == "cloneNodeWithNewChildren" ||
-       method == "cloneNodeWithNewChildrenAndProps" || method == "cloneNodeReplacingChildren" ||
-       method == "appendChild" || method == "appendChildToSet" || method == "createChildSet" ||
-       method == "completeRoot")) {
+  if (!inBoundaryWrap && LoomWorkerProfile::enabled() && method != "loomCommit" && method != "loomCommitStats") {
     inBoundaryWrap = true;
-    auto real = std::make_shared<jsi::Function>(get(runtime, name).asObject(runtime).asFunction(runtime));
+    auto value = get(runtime, name);
     inBoundaryWrap = false;
+    if (!value.isObject() || !value.getObject(runtime).isFunction(runtime)) {
+      return value;
+    }
+    auto real = std::make_shared<jsi::Function>(value.getObject(runtime).asFunction(runtime));
     return jsi::Function::createFromHostFunction(
         runtime,
         name,
         0,
-        [real](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* arguments, size_t count) -> jsi::Value {
+        [real, method](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* arguments, size_t count) -> jsi::Value {
           const auto start = LoomWorkerProfile::Clock::now();
           auto result = real->call(rt, arguments, count);
           auto& passes = LoomWorkerProfile::passes();
@@ -50,6 +49,10 @@ jsi::Value LoomBinding::get(
               static_cast<uint64_t>(LoomWorkerProfile::ms(start, LoomWorkerProfile::Clock::now()) * 1000.0),
               std::memory_order_relaxed);
           passes.boundaryCount.fetch_add(1, std::memory_order_relaxed);
+          passes.boundaryCumUs.fetch_add(
+              static_cast<uint64_t>(LoomWorkerProfile::ms(start, LoomWorkerProfile::Clock::now()) * 1000.0),
+              std::memory_order_relaxed);
+          LoomWorkerProfile::countEntry(method);
           return result;
         });
   }
@@ -820,6 +823,24 @@ jsi::Value LoomBinding::get(
           return jsi::Value::undefined();
         });
   }
+
+#if LOOM_PROFILE
+  // Cumulative [Fabric JSI calls, loomCommit calls, inline apply] in ms, for per-commit deltas.
+  if (method == "loomProfileClock") {
+    return jsi::Function::createFromHostFunction(
+        runtime,
+        name,
+        0,
+        [](jsi::Runtime& rt, const jsi::Value&, const jsi::Value*, size_t) -> jsi::Value {
+          auto& passes = LoomWorkerProfile::passes();
+          jsi::Array clock(rt, 3);
+          clock.setValueAtIndex(rt, 0, static_cast<double>(passes.boundaryCumUs.load()) / 1000.0);
+          clock.setValueAtIndex(rt, 1, static_cast<double>(passes.commitCallCumUs.load()) / 1000.0);
+          clock.setValueAtIndex(rt, 2, static_cast<double>(passes.inlineCumUs.load()) / 1000.0);
+          return clock;
+        });
+  }
+#endif
 
   // Per-commit numbers of the recent loomCommit calls; only filled when the
   // worker is profiled (`Loom.profileWorker`), empty otherwise.
