@@ -20,6 +20,7 @@ export const SCREEN_TAB: Record<string, TabName> = {
   editor: 'NotesTab',
   reader: 'NotesTab',
   sheets: 'NotesTab',
+  inline: 'NotesTab',
   profile: 'ProfileTab',
   settings: 'ProfileTab',
   calendar: 'ProfileTab',
