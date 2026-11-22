@@ -192,6 +192,84 @@ const TEXT_DIFF_CASES: Array<() => React.ReactElement> = [
   () => <View tabIndex={0} aria-modal aria-live="off" />,
   () => <View accessibilityValue={{now: 1, min: 0}} aria-valuemax={5} aria-valuetext="t" />,
   () => <View id="vid2" tabIndex={-1} style={{flex: 1}} />,
+  () => (
+    <View style={{flex: 1}}>
+      <View>
+        <Text>a</Text>
+      </View>
+      <Text>b</Text>
+    </View>
+  ),
+  () => (
+    <View>
+      <Text>{'x'}{'y'}</Text>
+      <Text numberOfLines={1} style={TEXT_DIFF_STYLE}>{`n${1}`}</Text>
+    </View>
+  ),
+  () => (
+    <View>
+      <Text>
+        outer <Text>inner</Text> tail
+      </Text>
+    </View>
+  ),
+  () => (
+    <View accessibilityState={{selected: true}} testID="root">
+      <View aria-hidden>
+        <Text role="heading">h</Text>
+      </View>
+      <View id="x" tabIndex={0}>
+        <Text>{7}</Text>
+      </View>
+    </View>
+  ),
+  () => (
+    <View>
+      {false && <View />}
+      <View style={[{margin: 1}, null]}>
+        <Text>cond</Text>
+      </View>
+      {null}
+    </View>
+  ),
+  () => (
+    <View>
+      <Pressable onPress={noop} style={{padding: 2}}>
+        <Text>press child</Text>
+      </Pressable>
+      <View>
+        <Text>after hole</Text>
+      </View>
+    </View>
+  ),
+  () => (
+    <View>
+      <View onLayout={noop}>
+        <Text>fn prop child</Text>
+      </View>
+      <Text>sibling</Text>
+    </View>
+  ),
+  () => (
+    <View>
+      {[1, 2].map(n => (
+        <Text key={n}>{n}</Text>
+      ))}
+      <View>
+        <Text>list sibling</Text>
+      </View>
+    </View>
+  ),
+  () => (
+    <View style={{width: 5}}>
+      <View style={{height: 2}}>
+        <View style={{margin: 1}}>
+          <Text>deep a</Text>
+          <Text>deep b</Text>
+        </View>
+      </View>
+    </View>
+  ),
 ];
 
 /** Shapes for the W1 differential check: what the host config creates must not depend on the elisions. */
