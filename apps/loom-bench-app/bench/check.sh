@@ -121,12 +121,19 @@ PY
   screenshot "/tmp/check-$screen.png"
   crop_content "/tmp/check-$screen.png" "/tmp/check-$screen-crop.png"
   crop_content "$BASELINE/$screen.png" "/tmp/check-$screen-base-crop.png"
-  ae=$(magick compare -metric AE "/tmp/check-$screen-base-crop.png" "/tmp/check-$screen-crop.png" null: 2>&1 | awk '{print $1}')
+  pixels=$(magick "/tmp/check-$screen-base-crop.png" "/tmp/check-$screen-crop.png" -alpha off -compose difference -composite -threshold 0 -format "%[fx:round(mean*w*h)]" info:)
+  bbox=$(magick "/tmp/check-$screen-base-crop.png" "/tmp/check-$screen-crop.png" -alpha off -compose difference -composite -threshold 0 -format "%@" info:)
 
-  if [ -z "$diff_line" ]; then
-    echo "$screen: PASS counts, AE=$ae"
+  allowance=$(python3 - "\$BASELINE\$screen.json" "$BASELINE/allow.json" <<'PY'
+import json, sys, os
+allow = json.load(open(sys.argv[2])) if os.path.exists(sys.argv[2]) else {}
+print(allow.get('_pixels', {}).get(json.load(open(sys.argv[1]))['screen'], 0))
+PY
+)
+  if [ -z "$diff_line" ] && [ "${pixels:-0}" -le "${allowance:-0}" ]; then
+    echo "$screen: PASS counts, pixels=$pixels (bbox=$bbox)"
   else
-    echo "$screen: FAIL counts [$diff_line] AE=$ae"
+    echo "$screen: FAIL counts [$diff_line] pixels=$pixels bbox=$bbox"
     FAILS=$((FAILS+1))
   fi
   rm -f "$cur"
