@@ -33,6 +33,17 @@ export function InlineViews() {
         <Title>Inline views in Text</Title>
         <Sub>Same JavaScript on stock and Loom; frames within 1 px.</Sub>
 
+        <View style={styles.row} testID="shape-unrelated">
+          <Sub>Unrelated commit (no text change)</Sub>
+          <View
+            testID="unrelated-box"
+            style={[styles.resizeTarget, {backgroundColor: shade ? colors.primary : colors.card}]}
+          />
+          <Pressable testID="unrelated-toggle" onPress={() => setShade(v => !v)} style={smallButton}>
+            <Text style={{color: colors.text}}>Toggle unrelated</Text>
+          </Pressable>
+        </View>
+
         <View style={styles.row} testID="shape-icon">
           <Sub>Icon in text</Sub>
           <Text style={[styles.paragraph, {color: colors.text}]}>
@@ -132,17 +143,6 @@ export function InlineViews() {
             onPress={() => setVisibility(v => (v + 1) % 4)}
             style={smallButton}>
             <Text style={{color: colors.text}}>Next state</Text>
-          </Pressable>
-        </View>
-
-        <View style={styles.row} testID="shape-unrelated">
-          <Sub>Unrelated commit (no text change)</Sub>
-          <View
-            testID="unrelated-box"
-            style={[styles.resizeTarget, {backgroundColor: shade ? colors.primary : colors.card}]}
-          />
-          <Pressable testID="unrelated-toggle" onPress={() => setShade(v => !v)} style={smallButton}>
-            <Text style={{color: colors.text}}>Toggle unrelated</Text>
           </Pressable>
         </View>
 
