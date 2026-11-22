@@ -35,6 +35,9 @@ target 'LoomBenchApp' do
       installer,
       RN_PATH,
       :mac_catalyst_enabled => false,
+      # RN's ccache-clang.sh wrappers, sharing the machine-wide config so a worktree's
+      # identical C/C++/ObjC files hit the cache across worktrees.
+      :ccache_enabled => true,
     )
   end
 end
