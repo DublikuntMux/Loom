@@ -27,6 +27,8 @@ export type LaunchConfig = {
   server: string;
   network?: string;
   variant?: string;
+  /** `1`: the Loom JSX runtime elides View wrapper fibers (W1, profiling arm). */
+  w1?: string;
   nocache?: boolean;
   round?: number;
   jsOnMain?: boolean;
@@ -48,6 +50,9 @@ function readConfig(): LaunchConfig {
 }
 
 export const launchConfig: LaunchConfig = readConfig();
+if (launchConfig.w1 === '1') {
+  (globalThis as {__loomW1?: boolean}).__loomW1 = true;
+}
 
 export function nowMs(): number {
   return native.now ? native.now() : Date.now();

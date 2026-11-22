@@ -170,7 +170,7 @@ async function runCase(dev, args, variant, c, ctx) {
     dev.poll(session);
     parsed = parseLines(session.lines);
     // The profiling build logs `loom-profile` lines; keep them beside the results.
-    const prof = session.lines.filter(l => l.includes('[bench] loom-profile') || l.includes('[bench] commits ') || l.includes('[bench] fibers '));
+    const prof = session.lines.filter(l => l.includes('[bench] loom-profile') || l.includes('[bench] commits ') || l.includes('[bench] fibers ') || l.includes('[bench] w1stats '));
     if (prof.length) fs.appendFileSync((args.out || 'profile') + '.profile.jsonl', JSON.stringify({variant, suite: c.suite, screen: c.screen ?? null, lines: prof}) + '\n');
   } finally {
     dev.stop(session);

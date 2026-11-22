@@ -176,6 +176,17 @@ type Mode = 'idle' | 'legend' | 'flat' | 'burst' | 'heavy';
 const w1On = () => (globalThis as {__loomW1?: boolean}).__loomW1 === true;
 const w1Suffix = () => (w1On() ? '-w1' : '');
 
+/** The W1 coverage counters of the JSX runtime (profiling builds), logged per scenario. */
+function logW1(label: string) {
+  const stats = (globalThis as {__loomW1Stats?: Record<string, number>}).__loomW1Stats;
+  if (stats) {
+    log(`[bench] w1stats ${label} ${JSON.stringify(stats)}`);
+    for (const key of Object.keys(stats)) {
+      stats[key] = 0;
+    }
+  }
+}
+
 const settle = (ms = 120) => new Promise<void>(r => setTimeout(r, ms));
 
 export function CommitsScreen() {
@@ -216,6 +227,7 @@ export function CommitsScreen() {
             await settle();
           }
           takeCommitLines(`${kind}-scroll${withBlocks ? '-blocks' : ''}${w1Suffix()}`).forEach(line => log(line));
+          logW1(`${kind}-scroll${w1Suffix()}`);
           await show('idle');
         },
         /** Updates a burst of rows: each step changes a couple of props and a style on every row. */
@@ -228,6 +240,7 @@ export function CommitsScreen() {
             await settle();
           }
           takeCommitLines(`update-burst${w1Suffix()}`).forEach(line => log(line));
+          logW1(`update-burst${w1Suffix()}`);
           if (!hold) {
             await show('idle');
           }
@@ -244,6 +257,7 @@ export function CommitsScreen() {
             await settle(900);
             takeCommitLines(`${t === 0 ? 'heavy-cold' : 'heavy-warm'}${withBlocks ? '-blocks' : ''}${w1Suffix()}`).forEach(line => log(line));
             log(takeFiberLine(`${t === 0 ? 'heavy-cold' : 'heavy-warm'}${withBlocks ? '-blocks' : ''}${w1Suffix()}`));
+            logW1(`${t === 0 ? 'heavy-cold' : 'heavy-warm'}${w1Suffix()}`);
           }
           await show('idle');
         },
