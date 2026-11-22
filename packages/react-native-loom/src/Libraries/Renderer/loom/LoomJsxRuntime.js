@@ -82,7 +82,7 @@ function jsx(type, props, key) {
       Text = TextModule.default;
       hostTextProps = TextModule.loomHostTextProps;
       Fold = require('./LoomFold');
-      Fold.init(NativeView, getStats());
+      Fold.init(NativeView, getStats(), real.jsx === undefined ? real : real);
     }
     if (type === View) {
       const counters = getStats();

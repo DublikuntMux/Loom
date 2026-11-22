@@ -27,7 +27,7 @@ const {
   commit,
 } = require('./LoomBuffer');
 const {allocateTags, getType, Instance, TextInstance, resolveContainer} = require('./LoomTypes');
-const {createBlockInstance, placeBlock, updateBlock, dumpHost: dumpHostInstance} = require('./LoomBlock');
+const {createBlockInstance, placeBlock, updateBlock, dumpHost: dumpHostInstance, createSlotInstance, slotAppend, slotInsert, slotRemove} = require('./LoomBlock');
 const {descFor} = require('./LoomFold');
 
 const ROOT_CONTEXT = {isInAParentText: false};
@@ -79,6 +79,9 @@ function createText(props, container, hostContext, fiber) {
 }
 
 function createInstance(type, props, container, hostContext, fiber) {
+  if (type === 'LoomSlot') {
+    return createSlotInstance();
+  }
   if (type === 'LoomText') {
     return dumpHost ? dump(createText(props, container, hostContext, fiber)) : createText(props, container, hostContext, fiber);
   }
@@ -102,6 +105,10 @@ function createTextInstance(text, container, hostContext, fiber) {
 }
 
 function appendInitialChild(parent, child) {
+  if (parent.isSlot === true) {
+    parent.children.push(child);
+    return;
+  }
   if (parent.block !== undefined) {
     parent.holes.push(child);
     return;
@@ -162,6 +169,10 @@ function containerTag(container) {
 }
 
 function appendChild(parent, child) {
+  if (parent.isSlot === true) {
+    slotAppend(parent, child, place);
+    return;
+  }
   if (parent.block !== undefined) {
     throw new Error('LoomBlock: mounting a hole after the block was created is not supported yet.');
   }
@@ -181,6 +192,10 @@ function appendChildToContainer(container, child) {
 }
 
 function insertBefore(parent, child, before) {
+  if (parent.isSlot === true) {
+    slotInsert(parent, child, before, place);
+    return;
+  }
   if (parent.block !== undefined) {
     throw new Error('LoomBlock: inserting a hole is not supported yet.');
   }
@@ -198,6 +213,10 @@ function insertInContainerBefore(container, child, before) {
 }
 
 function removeChild(parent, child) {
+  if (parent.isSlot === true) {
+    slotRemove(parent, child);
+    return;
+  }
   writeOp(OP_REMOVE, parent.block !== undefined ? child.holeParent : parent.nativeTag, child.nativeTag);
 }
 
@@ -213,6 +232,9 @@ if (updateStats !== null) {
 }
 
 function commitUpdate(instance, type, oldProps, newProps) {
+  if (instance.isSlot === true) {
+    return; // a slot has no props of its own; its children are updated by their own fibers
+  }
   if (instance.block !== undefined) {
     instance.currentProps = newProps;
     updateBlock(instance, oldProps, newProps);
@@ -253,6 +275,10 @@ function commitTextUpdate(text, oldText, newText) {
 
 /** Hidden state is separate from props. An unplaced node is hidden when it is written. */
 function hide(node) {
+  if (node.isSlot === true) {
+    node.children.forEach(hide);
+    return;
+  }
   if (node.placed) {
     writeOp(OP_HIDE, node.nativeTag);
   } else {
@@ -261,6 +287,10 @@ function hide(node) {
 }
 
 function unhide(node) {
+  if (node.isSlot === true) {
+    node.children.forEach(unhide);
+    return;
+  }
   if (node.placed) {
     writeOp(OP_UNHIDE, node.nativeTag);
   } else {

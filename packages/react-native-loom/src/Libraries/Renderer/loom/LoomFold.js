@@ -23,9 +23,11 @@ const nodes = new Map();
 let nextId = 1;
 let NativeView = null;
 let stats = null;
+let real = null;
 
-function init(nativeView, counters) {
+function init(nativeView, counters, jsx) {
   NativeView = nativeView;
+  real = jsx;
   stats = counters;
 }
 
@@ -107,7 +109,7 @@ function analyze(hostType, props) {
         }
         kids.push(HOLE_KID);
         kidSigs.push('H');
-        (holes || (holes = [])).push(child);
+        (holes || (holes = [])).push(real.jsx('LoomSlot', {children: child}));
       } else {
         kids.push(leaf.node);
         kidSigs.push(leaf.node.sig);
@@ -125,7 +127,7 @@ function analyze(hostType, props) {
       }
       kids.push(HOLE_KID);
       kidSigs.push('H');
-      (holes || (holes = [])).push(child);
+      (holes || (holes = [])).push(real.jsx('LoomSlot', {children: child}));
     }
   }
   const sig = (isText ? 'T(' : 'V(') + keys.join(',') + ')[' + kidSigs.join(',') + ']';

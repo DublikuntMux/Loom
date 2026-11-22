@@ -23,6 +23,8 @@ const slot = index => new Slot(index);
 const hole = index => ({hole: index});
 
 const OP_APPEND_TAG = 9; // OP_APPEND
+const OP_INSERT_TAG = 10; // OP_INSERT
+const OP_REMOVE_TAG = 11; // OP_REMOVE
 const ELEMENT = 0;
 const TEXT = 1;
 const HOLE = 2;
@@ -38,7 +40,7 @@ function build(desc) {
   const target = (slotIndex, entry) => {
     (slots[slotIndex] || (slots[slotIndex] = [])).push(entry);
   };
-  const add = (child, parent) => {
+  const add = (child, parent, position) => {
     const index = nodes.length;
     if (typeof child === 'string' || child instanceof Slot) {
       const node = {kind: TEXT, index, text: typeof child === 'string' ? child : null, textSlot: child instanceof Slot ? child.index : -1, children: null};
@@ -49,7 +51,7 @@ function build(desc) {
       return node;
     }
     if (!Array.isArray(child)) {
-      const node = {kind: HOLE, index, hole: child.hole, children: null};
+      const node = {kind: HOLE, index, hole: child.hole, children: null, parent, position};
       nodes.push(node);
       return node;
     }
@@ -67,7 +69,7 @@ function build(desc) {
     }
     const children = child[2] || [];
     for (let i = 0; i < children.length; i++) {
-      node.children.push(add(children[i], node));
+      node.children.push(add(children[i], node, i));
     }
     return node;
   };
@@ -156,18 +158,92 @@ function placeNode(block, index, placeHole, parentTag) {
   for (let i = inline ? 1 : 0; i < children.length; i++) {
     const child = children[i];
     if (child.kind === HOLE) {
-      const instance = block.holes[child.hole];
-      if (instance !== undefined) {
-        instance.holeParent = tag;
-        if (instance.placed) {
-          writeOp(OP_APPEND_TAG, tag, instance.nativeTag);
-        } else {
-          placeHole(instance, tag);
+      // A hole is a LoomSlot instance: the host children of one component, which may be none, one or
+      // several, and may change later. Its children link themselves to this node in their CREATEs.
+      const slot = block.holes[child.hole];
+      if (slot !== undefined) {
+        slot.owner = block;
+        slot.hole = child;
+        slot.parentTag = tag;
+        slot.placed = true;
+        for (let k = 0; k < slot.children.length; k++) {
+          const hosted = slot.children[k];
+          if (hosted.placed) {
+            writeOp(OP_APPEND_TAG, tag, hosted.nativeTag);
+          } else {
+            placeHole(hosted, tag);
+          }
         }
       }
     } else {
       placeNode(block, child.index, placeHole, tag);
     }
+  }
+}
+
+/** The host instance of a `LoomSlot`: no native node of its own, only the place in the block where its children go. */
+function createSlotInstance() {
+  return {isSlot: true, children: [], owner: null, hole: null, parentTag: 0, placed: false};
+}
+
+/** The tag of the first native node after a slot in its parent (a later static node, or a later slot's first child); 0 for the end. */
+function beforeTagOf(slot) {
+  const node = slot.hole.parent;
+  const kids = node.children;
+  for (let i = slot.hole.position + 1; i < kids.length; i++) {
+    const kid = kids[i];
+    if (kid.kind === HOLE) {
+      const later = slot.owner.holes[kid.hole];
+      if (later !== undefined && later.children.length > 0) {
+        return later.children[0].nativeTag;
+      }
+    } else {
+      return slot.owner.nativeTag + 2 * kid.index;
+    }
+  }
+  return 0;
+}
+
+/** A host child appears in a placed slot: it goes before whatever follows the slot in the block. */
+function slotAppend(slot, child, placeChild) {
+  slot.children.push(child);
+  if (!slot.placed) {
+    return; // placed with the block
+  }
+  const before = beforeTagOf(slot);
+  if (before === 0) {
+    if (child.placed) {
+      writeOp(OP_APPEND_TAG, slot.parentTag, child.nativeTag);
+    } else {
+      placeChild(child, slot.parentTag);
+    }
+  } else {
+    if (!child.placed) {
+      placeChild(child, 0);
+    }
+    writeOp(OP_INSERT_TAG, slot.parentTag, child.nativeTag, before);
+  }
+}
+
+function slotInsert(slot, child, beforeChild, placeChild) {
+  const index = slot.children.indexOf(beforeChild);
+  slot.children.splice(index < 0 ? slot.children.length : index, 0, child);
+  if (!slot.placed) {
+    return;
+  }
+  if (!child.placed) {
+    placeChild(child, 0);
+  }
+  writeOp(OP_INSERT_TAG, slot.parentTag, child.nativeTag, beforeChild.nativeTag);
+}
+
+function slotRemove(slot, child) {
+  const index = slot.children.indexOf(child);
+  if (index >= 0) {
+    slot.children.splice(index, 1);
+  }
+  if (slot.placed) {
+    writeOp(OP_REMOVE_TAG, slot.parentTag, child.nativeTag);
   }
 }
 
@@ -219,4 +295,4 @@ function updateBlock(block, oldProps, newProps) {
   }
 }
 
-module.exports = {defineBlock, slot, hole, createBlockInstance, placeBlock, updateBlock, dumpHost};
+module.exports = {defineBlock, slot, hole, createBlockInstance, placeBlock, updateBlock, dumpHost, createSlotInstance, slotAppend, slotInsert, slotRemove};
