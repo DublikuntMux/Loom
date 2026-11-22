@@ -1,27 +1,41 @@
 /**
- * Profiling builds only: per-commit phases of a JS render. The reconciler bundles are patched
- * at profiling-build time to call these hooks around the render passes and `commitRoot`
- * (see the build note in bench/README.md); nothing here runs in a timing build.
+ * Profiling builds only: per-commit time breakdown of a JS render. The reconciler bundles are
+ * patched at profiling-build time to call these hooks around the render passes, `commitRoot` and
+ * the host work (see bench/instrument-phases.js); nothing here runs in a timing build.
+ *
+ * Per commit, in ms, with T the time from render start to entering the shared core (inline core
+ * apply excluded):
+ *   recon  reconciler plus components (everything that is not host work or a binding call)
+ *   host   JS host work (host config / writer / placement for loom-js; payloads, clones, child
+ *          sets for fabric-js), without the binding calls made inside it
+ *   entry  binding calls on the JS thread (loomCommit; createNode, clone*, appendChild*, completeRoot)
+ *   inline the core's apply when it ran on the JS thread, reported separately
  */
-type Phase = {render: number; commit: number; entry: number; inline: number};
-type Clock = () => number[];
-
 declare const performance: {now(): number};
 const now = () => performance.now();
 
+type Clock = () => number[];
 const g = globalThis as {
   __loomPhase?: unknown;
   nativeFabricUIManager?: {loomProfileClock?: Clock};
 };
 
-const records: Phase[] = [];
+// Row layout of a commit record, also the column order of the emitted lines.
+export const COLUMNS = ['step', 'recon', 'host', 'entry', 'inline', 'total', 'calls', 'jsiOps', 'ops', 'read', 'submit'] as const;
+type Row = number[];
+
+const rows: Row[] = [];
+let step = 0;
 let renderStart = 0;
 let renderTotal = 0;
 let commitStart = 0;
-let before: number[] = [0, 0, 0];
+let before: number[] = [];
+let hostDepth = 0;
+let hostStart = 0;
+let hostTotal = 0;
 
 function clock(): number[] {
-  return g.nativeFabricUIManager?.loomProfileClock?.() ?? [0, 0, 0];
+  return g.nativeFabricUIManager?.loomProfileClock?.() ?? new Array(10).fill(0);
 }
 
 g.__loomPhase = {
@@ -31,23 +45,68 @@ g.__loomPhase = {
   renderEnd() {
     renderTotal += now() - renderStart;
   },
+  hostBegin() {
+    if (hostDepth++ === 0) {
+      hostStart = now();
+    }
+  },
+  hostEnd() {
+    if (--hostDepth === 0) {
+      hostTotal += now() - hostStart;
+    }
+  },
   commitBegin() {
     commitStart = now();
     before = clock();
   },
   commitEnd() {
     const after = clock();
-    const inline = after[2] - before[2];
-    records.push({
-      render: renderTotal,
-      commit: now() - commitStart,
-      // The binding entry on the JS thread, without the core's inline apply.
-      entry: after[0] - before[0] + (after[1] - before[1]) - inline,
-      inline,
-    });
+    const d = (i: number) => after[i] - before[i];
+    const inline = d(2);
+    const entry = d(0) + d(1) - inline; // all binding calls, without the inline core apply
+    const insideHost = d(0) - d(3) + d(1); // binding calls made inside host work (completeRoot is outside it)
+    const wall = renderTotal + (now() - commitStart);
+    const host = Math.max(0, hostTotal - insideHost);
+    const calls = d(6);
+    if (entry > 0 || inline > 0 || calls > 0) {
+      rows.push([
+        step,
+        wall - inline - host - entry,
+        host,
+        entry,
+        inline,
+        wall - inline,
+        calls,
+        d(7),
+        d(8) > 0 ? d(8) : d(9), // loom: ops in the commit; fabric: createNode / clone / append calls
+        d(4),
+        d(5) - inline,
+      ]);
+    }
     renderTotal = 0;
+    hostTotal = 0;
+  },
+  setStep(value: number) {
+    step = value;
+  },
+  clear() {
+    rows.length = 0;
+    renderTotal = 0;
+    hostTotal = 0;
   },
 };
+
+const round = (value: number) => Math.round(value * 1000) / 1000;
+
+/** The per-commit rows since the last call, as lines of at most ~40 rows (a logcat line is cut at about 4 KB). */
+export function takeCommitLines(label: string): string[] {
+  const lines: string[] = [];
+  for (let i = 0; i < rows.length; i += 40) {
+    lines.push(`[bench] commits ${label} ${i / 40} ${JSON.stringify(rows.slice(i, i + 40).map(row => row.map(round)))}`);
+  }
+  rows.length = 0;
+  return lines;
+}
 
 const median = (values: number[]) => {
   const sorted = [...values].sort((a, b) => a - b);
@@ -56,17 +115,13 @@ const median = (values: number[]) => {
 
 /** The commits that reached the binding since the last call: count, totals and medians (ms). */
 export function takePhases() {
-  const reached = records.filter(record => record.entry > 0 || record.inline > 0);
-  records.length = 0;
-  const field = (name: keyof Phase) => reached.map(record => record[name]);
+  const reached = rows.slice();
+  rows.length = 0;
+  const column = (name: (typeof COLUMNS)[number]) => reached.map(row => row[COLUMNS.indexOf(name)]);
   const sum = (values: number[]) => values.reduce((a, b) => a + b, 0);
   const summary: Record<string, {sum: number; median: number}> = {};
-  for (const name of ['render', 'commit', 'entry', 'inline'] as const) {
-    summary[name] = {sum: sum(field(name)), median: median(field(name))};
+  for (const name of ['recon', 'host', 'entry', 'inline', 'total'] as const) {
+    summary[name] = {sum: sum(column(name)), median: median(column(name))};
   }
-  summary.total = {
-    sum: sum(reached.map(record => record.render + record.commit)),
-    median: median(reached.map(record => record.render + record.commit - record.inline)),
-  };
   return {n: reached.length, phases: summary};
 }

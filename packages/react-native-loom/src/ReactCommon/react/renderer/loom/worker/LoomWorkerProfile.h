@@ -71,6 +71,13 @@ struct LoomWorkerProfile {
     std::atomic<uint64_t> boundaryCumUs{0};
     std::atomic<uint64_t> commitCallCumUs{0};
     std::atomic<uint64_t> inlineCumUs{0};
+    std::atomic<uint64_t> completeRootCumUs{0};
+    std::atomic<uint64_t> readCumUs{0};
+    std::atomic<uint64_t> submitCumUs{0};
+    std::atomic<uint64_t> commitCalls{0}; // cumulative loomCommit entries
+    std::atomic<uint64_t> boundaryCumCount{0};
+    std::atomic<uint64_t> opsCum{0};     // loomCommit ops
+    std::atomic<uint64_t> jsiOpsCum{0};  // JSI value operations (see LOOM_JSI_OP)
     std::atomic<uint64_t> textUs{0};
     std::atomic<uint64_t> textCalls{0};
     std::atomic<uint64_t> textCacheHits{0};
@@ -147,7 +154,8 @@ inline LoomWorkerProfile::Metrics& LoomWorkerProfile::metrics() {
 // Counts a JSI value operation on the JS thread; compiled out with the profile.
 #if LOOM_PROFILE_WORKER
 #define LOOM_JSI_OP(field, n) \
-  ::facebook::react::LoomWorkerProfile::jsiOps().field.fetch_add((n), std::memory_order_relaxed)
+  (::facebook::react::LoomWorkerProfile::passes().jsiOpsCum.fetch_add((n), std::memory_order_relaxed), \
+   ::facebook::react::LoomWorkerProfile::jsiOps().field.fetch_add((n), std::memory_order_relaxed))
 #else
 #define LOOM_JSI_OP(field, n) \
   do {                        \

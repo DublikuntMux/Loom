@@ -21,32 +21,26 @@ const {takeProfile} = require('./LoomBuffer');
 const HOST_TEXT = 6;
 const CONCURRENT_ROOT = 1;
 
-// Profiling builds only: the time spent inside the host config (the writer is called from it), outermost calls only.
-const hostProfile = {hostMs: 0, hostCalls: 0};
+// Profiling builds only: the benchmark's phase recorder (src/bench/phase.ts) times the host work
+// by these hooks around every host config function (outermost calls only; it keeps the depth).
 let config = hostConfig;
 if (global.__LOOM_PROFILE === true) {
   config = {};
-  let depth = 0;
   for (const key of Object.keys(hostConfig)) {
     const member = hostConfig[key];
     config[key] =
       typeof member !== 'function'
         ? member
         : function profiledHostFunction(a, b, c, d, e, f, g) {
-            if (depth++ > 0) {
-              try {
-                return member(a, b, c, d, e, f, g);
-              } finally {
-                depth--;
-              }
+            const phase = global.__loomPhase;
+            if (phase === undefined) {
+              return member(a, b, c, d, e, f, g);
             }
-            const start = global.performance.now();
+            phase.hostBegin();
             try {
               return member(a, b, c, d, e, f, g);
             } finally {
-              hostProfile.hostMs += global.performance.now() - start;
-              hostProfile.hostCalls++;
-              depth--;
+              phase.hostEnd();
             }
           };
   }
@@ -196,9 +190,7 @@ function isChildPublicInstance(parent, child) {
 
 if (takeProfile() !== null) {
   global.__loomProfile = () => {
-    const js = {...takeProfile(), ...hostProfile};
-    hostProfile.hostMs = hostProfile.hostCalls = 0;
-    return {js, native: UIManager.loomCommitStats()};
+    return {js: takeProfile(), native: UIManager.loomCommitStats()};
   };
 }
 

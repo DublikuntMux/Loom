@@ -49,6 +49,12 @@ jsi::Value LoomBinding::get(
               static_cast<uint64_t>(LoomWorkerProfile::ms(start, LoomWorkerProfile::Clock::now()) * 1000.0),
               std::memory_order_relaxed);
           passes.boundaryCount.fetch_add(1, std::memory_order_relaxed);
+          passes.boundaryCumCount.fetch_add(1, std::memory_order_relaxed);
+          if (method == "completeRoot") {
+            passes.completeRootCumUs.fetch_add(
+                static_cast<uint64_t>(LoomWorkerProfile::ms(start, LoomWorkerProfile::Clock::now()) * 1000.0),
+                std::memory_order_relaxed);
+          }
           passes.boundaryCumUs.fetch_add(
               static_cast<uint64_t>(LoomWorkerProfile::ms(start, LoomWorkerProfile::Clock::now()) * 1000.0),
               std::memory_order_relaxed);
@@ -833,10 +839,17 @@ jsi::Value LoomBinding::get(
         0,
         [](jsi::Runtime& rt, const jsi::Value&, const jsi::Value*, size_t) -> jsi::Value {
           auto& passes = LoomWorkerProfile::passes();
-          jsi::Array clock(rt, 3);
+          jsi::Array clock(rt, 10);
           clock.setValueAtIndex(rt, 0, static_cast<double>(passes.boundaryCumUs.load()) / 1000.0);
           clock.setValueAtIndex(rt, 1, static_cast<double>(passes.commitCallCumUs.load()) / 1000.0);
           clock.setValueAtIndex(rt, 2, static_cast<double>(passes.inlineCumUs.load()) / 1000.0);
+          clock.setValueAtIndex(rt, 3, static_cast<double>(passes.completeRootCumUs.load()) / 1000.0);
+          clock.setValueAtIndex(rt, 4, static_cast<double>(passes.readCumUs.load()) / 1000.0);
+          clock.setValueAtIndex(rt, 5, static_cast<double>(passes.submitCumUs.load()) / 1000.0);
+          clock.setValueAtIndex(rt, 6, static_cast<double>(passes.boundaryCount.load()) + static_cast<double>(passes.commitCalls.load()));
+          clock.setValueAtIndex(rt, 7, static_cast<double>(passes.jsiOpsCum.load()));
+          clock.setValueAtIndex(rt, 8, static_cast<double>(passes.opsCum.load()));
+          clock.setValueAtIndex(rt, 9, static_cast<double>(passes.boundaryCumCount.load()));
           return clock;
         });
   }

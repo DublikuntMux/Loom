@@ -26,6 +26,7 @@ export const SCREEN_TAB: Record<string, TabName> = {
   onboarding: 'ProfileTab',
   map: 'ProfileTab',
   'stress-mount': 'ProfileTab',
+  commits: 'ProfileTab',
 };
 
 export const SCREEN_IDS = Object.keys(SCREEN_TAB);

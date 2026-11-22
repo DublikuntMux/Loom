@@ -17,6 +17,7 @@ import {Notes, Editor, Reader} from '../screens/notes';
 import {Sheets} from '../screens/sheets';
 import {Dashboard, Calendar} from '../screens/dashboard';
 import {Settings, Profile} from '../screens/settings';
+import {CommitsScreen} from '../screens/commits';
 import {Media, Onboarding, OnboardingDetail, MapScreen, StressMount, StressTarget} from '../screens/media';
 
 function HeaderLeft() {
@@ -91,6 +92,7 @@ const ProfileStack = makeStack([
   ['onboarding-detail', OnboardingDetail],
   ['map', MapScreen],
   ['stress-mount', StressMount],
+  ['commits', CommitsScreen],
   ['stress-target', StressTarget],
 ]);
 

@@ -58,6 +58,7 @@ void LoomBinding::loomCommit(
   const auto entryStart = std::chrono::steady_clock::now();
   if (LoomWorkerProfile::enabled()) {
     LoomWorkerProfile::countEntry("loomCommit");
+    LoomWorkerProfile::passes().commitCalls.fetch_add(1, std::memory_order_relaxed);
   }
   struct CallTimer {
     std::chrono::steady_clock::time_point start{std::chrono::steady_clock::now()};
@@ -337,6 +338,12 @@ void LoomBinding::loomCommit(
     statsOwner->afterReadMs = std::chrono::duration<double, std::milli>(end - readStart).count() - statsOwner->readMs;
     auto& totals = statTotals();
     totals.add("readMs", statsOwner->readMs);
+    {
+      auto& cumulative = LoomWorkerProfile::passes();
+      cumulative.readCumUs.fetch_add(static_cast<uint64_t>(statsOwner->readMs * 1000.0), std::memory_order_relaxed);
+      cumulative.submitCumUs.fetch_add(static_cast<uint64_t>(statsOwner->submitMs * 1000.0), std::memory_order_relaxed);
+      cumulative.opsCum.fetch_add(commit->ops.size(), std::memory_order_relaxed);
+    }
     totals.add("submitMs", statsOwner->submitMs);
     totals.add("entryMs", statsOwner->entryMs);
     totals.add("afterReadMs", statsOwner->afterReadMs);
