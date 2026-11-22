@@ -73,6 +73,7 @@ class AndroidDevice {
     if (request.jsRenderer) this.sh(`setprop debug.loom.js_renderer ${request.jsRenderer}`);
     // `jsElide` (W1: View and Text without their wrapper fibers) is a startup setting like the renderer.
     this.sh(`setprop debug.loom.js_elide ${request.w1 ? 1 : 0}`);
+    this.sh(`setprop debug.loom.js_fold ${request.fold ? 1 : 0}`);
     this.adb(30_000, 'logcat', '-b', 'all', '-c');
     const url = (request.suite ? `loombench://suite/${request.suite}` : `loombench://screen/${request.screen}`);
     const args = ['shell', 'am', 'start', '-S', '-W', '-a', 'android.intent.action.VIEW', '-d', `'${url}'`, '-n', `${this.pkg(variant)}/com.loombenchapp.MainActivity`, '--es', 'server', `http://localhost:${port}`, '--es', 'network', network];
