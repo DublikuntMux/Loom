@@ -99,6 +99,13 @@ export function loomProfile(label: string) {
 
 /** The W1 coverage counters of the Loom JSX runtime (profiling builds), logged and reset. */
 export function logW1Stats(label: string) {
+  const updates = (globalThis as {__loomUpdateStats?: Record<string, number>}).__loomUpdateStats;
+  if (updates) {
+    log(`[bench] w1stats ${label}:updates ${JSON.stringify(updates)}`);
+    for (const key of Object.keys(updates)) {
+      updates[key] = 0;
+    }
+  }
   const stats = (globalThis as {__loomW1Stats?: Record<string, number | Record<string, number>>}).__loomW1Stats;
   if (stats) {
     log(`[bench] w1stats ${label} ${JSON.stringify(stats)}`);
