@@ -185,6 +185,13 @@ const TEXT_DIFF_CASES: Array<() => React.ReactElement> = [
   () => <Text nativeID="nid">nativeID</Text>,
   () => <Text role="heading">role</Text>,
   () => <Text>{'a'}{'b'}{'c'}{'d'}{'e'}</Text>,
+  () => <View aria-hidden />,
+  () => <View aria-hidden={false} aria-label="lbl" aria-labelledby="a, b" />,
+  () => <View aria-busy aria-checked={false} aria-expanded aria-selected />,
+  () => <View accessibilityState={{busy: true}} aria-disabled />,
+  () => <View tabIndex={0} aria-modal aria-live="off" />,
+  () => <View accessibilityValue={{now: 1, min: 0}} aria-valuemax={5} aria-valuetext="t" />,
+  () => <View id="vid2" tabIndex={-1} style={{flex: 1}} />,
 ];
 
 /** Shapes for the W1 differential check: what the host config creates must not depend on the elisions. */
