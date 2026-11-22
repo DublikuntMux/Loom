@@ -51,6 +51,10 @@ function jsx(type, props, key) {
     if (View === null) {
       View = require('../../Components/View/View').default;
       NativeView = require('../../Components/View/ViewNativeComponent').default;
+      // Evaluating these registers the host components' view configs, which the elided paths no longer touch.
+      const TextNative = require('../../Text/TextNativeComponent');
+      TextNative.NativeText; // eslint-disable-line no-unused-expressions
+      TextNative.NativeVirtualText; // eslint-disable-line no-unused-expressions
       const TextModule = require('../../Text/Text');
       Text = TextModule.default;
       hostTextProps = TextModule.loomHostTextProps;
