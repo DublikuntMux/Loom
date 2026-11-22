@@ -51,9 +51,6 @@ struct Reader {
     if (index < 0 || index >= static_cast<double>(sideSize)) {
       fail("a side index is out of range");
     }
-    LOOM_JSI_OP(getValueAtIndex, 1);
-    LoomWorkerProfile::passes().readJsiCount.fetch_add(1, std::memory_order_relaxed);
-    LoomReadTimer timer(LoomWorkerProfile::passes().readJsiUs);
     return side.getValueAtIndex(runtime, static_cast<size_t>(index));
   }
 
@@ -62,7 +59,6 @@ struct Reader {
     if (!value.isString()) {
       fail("a side entry is not a string");
     }
-    LOOM_JSI_OP(utf8, 1);
     return value.getString(runtime).utf8(runtime);
   }
 
@@ -76,7 +72,6 @@ struct Reader {
       case Kind::False:
         return jsi::Value(false);
       case Kind::String:
-        LOOM_JSI_OP(createString, 1);
         return jsi::String::createFromUtf8(runtime, *entry.text);
       case Kind::Side:
         return inDefinition || entry.side == nullptr
@@ -88,7 +83,6 @@ struct Reader {
   }
 
   void setProp(jsi::Object& object, const Entry& entry, bool inDefinition) {
-    LOOM_JSI_OP(setProperty, 1);
     object.setProperty(runtime, entry.name->c_str(), entryValue(entry, inDefinition));
   }
 
@@ -98,7 +92,6 @@ struct Reader {
       const ComponentDescriptor& descriptor,
       const std::shared_ptr<const Props>& previous) {
     LOOM_TRACE("loomCommit.read.boundary");
-    LoomReadTimer compatTimer(LoomWorkerProfile::passes().readCompatUs);
     try {
       jsi::Object object(runtime);
       for (uint32_t i = 0; i < op.propsCount; i++) {
@@ -153,7 +146,6 @@ struct Reader {
       resolve(entry);
       if (entry.kind == Kind::Side) {
         folly::dynamic converted;
-        LoomReadTimer timer(LoomWorkerProfile::passes().readSideUs);
         loom::dynamicFromJsi(runtime, sideValue(value), converted, false);
         entry.side = std::make_shared<const folly::dynamic>(std::move(converted));
       }
@@ -272,8 +264,6 @@ void createOp(Reader& r) {
   }
   auto fiber = r.sideValue(handleIndex);
   if (!fiber.isNull() && !fiber.isUndefined()) {
-    LoomReadTimer timer(LoomWorkerProfile::passes().readHandleUs);
-    LoomWorkerProfile::passes().readHandleCount.fetch_add(1, std::memory_order_relaxed);
     op.handle = std::make_shared<InstanceHandle>(r.runtime, fiber, op.tag);
   }
   op.identity = ++r.nextIdentity;

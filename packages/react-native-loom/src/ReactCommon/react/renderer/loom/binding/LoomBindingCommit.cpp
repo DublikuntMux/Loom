@@ -61,22 +61,7 @@ void LoomBinding::submitWorkerJob(
   // A forced-sync commit computes on the UI thread either way. Running it here
   // when the worker is idle skips the worker round trip; when the worker still
   // owns work the job is queued behind it, which is what preserves ordering.
-  const bool profileInline = LoomWorkerProfile::enabled();
-  const auto inlineStart = profileInline ? LoomWorkerProfile::Clock::now() : LoomWorkerProfile::Clock::time_point{};
-  const auto countInline = [&] {
-    if (profileInline) {
-      auto& passes = LoomWorkerProfile::passes();
-      passes.inlineUs.fetch_add(
-          static_cast<uint64_t>(LoomWorkerProfile::ms(inlineStart, LoomWorkerProfile::Clock::now()) * 1000.0),
-          std::memory_order_relaxed);
-      passes.inlineCount.fetch_add(1, std::memory_order_relaxed);
-      passes.inlineCumUs.fetch_add(
-          static_cast<uint64_t>(LoomWorkerProfile::ms(inlineStart, LoomWorkerProfile::Clock::now()) * 1000.0),
-          std::memory_order_relaxed);
-    }
-  };
   if (job->synchronous && worker_->runIfIdle(job)) {
-    countInline();
     if (ranSynchronously != nullptr) {
       *ranSynchronously = true;
     }
@@ -86,7 +71,6 @@ void LoomBinding::submitWorkerJob(
   // here (UI thread in main-thread mode, JS thread otherwise) when no other
   // work is outstanding.
   if (worker_->tryRunInline(job)) {
-    countInline();
     return;
   }
   worker_->submit(std::move(job));

@@ -56,21 +56,6 @@ void LoomBinding::loomCommit(
     size_t count) {
   // loomCommit(rootTag, defsBuffer, defsLength, opsBuffer, opsLength, side)
   const auto entryStart = std::chrono::steady_clock::now();
-  if (LoomWorkerProfile::enabled()) {
-    LoomWorkerProfile::countEntry("loomCommit");
-    LoomWorkerProfile::passes().commitCalls.fetch_add(1, std::memory_order_relaxed);
-  }
-  struct CallTimer {
-    std::chrono::steady_clock::time_point start{std::chrono::steady_clock::now()};
-    bool on{LoomWorkerProfile::enabled()};
-    ~CallTimer() {
-      if (on) {
-        LoomWorkerProfile::passes().commitCallCumUs.fetch_add(
-            static_cast<uint64_t>(std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - start).count()),
-            std::memory_order_relaxed);
-      }
-    }
-  } callTimer;
   requireArguments(rt, "loomCommit", 6, count);
   const auto surface = surfaceIdFromValue(rt, arguments[0]);
   auto defsBuffer = arguments[1].asObject(rt).getArrayBuffer(rt);
@@ -341,12 +326,6 @@ void LoomBinding::loomCommit(
     statsOwner->afterReadMs = std::chrono::duration<double, std::milli>(end - readStart).count() - statsOwner->readMs;
     auto& totals = statTotals();
     totals.add("readMs", statsOwner->readMs);
-    {
-      auto& cumulative = LoomWorkerProfile::passes();
-      cumulative.readCumUs.fetch_add(static_cast<uint64_t>(statsOwner->readMs * 1000.0), std::memory_order_relaxed);
-      cumulative.submitCumUs.fetch_add(static_cast<uint64_t>(statsOwner->submitMs * 1000.0), std::memory_order_relaxed);
-      cumulative.opsCum.fetch_add(commit->ops.size(), std::memory_order_relaxed);
-    }
     totals.add("submitMs", statsOwner->submitMs);
     totals.add("entryMs", statsOwner->entryMs);
     totals.add("afterReadMs", statsOwner->afterReadMs);
@@ -452,46 +431,6 @@ jsi::Value LoomBinding::loomCommitStats(jsi::Runtime& rt) {
     auto& running = statTotals();
     std::lock_guard lock(running.mutex);
     totals.swap(running.fields);
-  }
-  {
-    // Commit passes run by the core, whichever renderer drove them.
-    auto& passes = LoomWorkerProfile::passes();
-    const double count = static_cast<double>(passes.count.exchange(0));
-    const double totalMs = static_cast<double>(passes.totalUs.exchange(0)) / 1000.0;
-    const double prepareMs = static_cast<double>(passes.prepareUs.exchange(0)) / 1000.0;
-    const double maxMs = static_cast<double>(passes.maxUs.exchange(0)) / 1000.0;
-    totals["passMs"] = {totalMs, maxMs, count};
-    totals["passPrepareMs"] = {prepareMs, 0, count};
-    totals["passLayoutMs"] = {static_cast<double>(passes.layoutUs.exchange(0)) / 1000.0, 0, count};
-    totals["passDiffMs"] = {static_cast<double>(passes.diffUs.exchange(0)) / 1000.0, 0, count};
-    const double jobs = static_cast<double>(passes.jobs.exchange(0));
-    totals["workerUiMs"] = {static_cast<double>(passes.uiUs.exchange(0)) / 1000.0, static_cast<double>(passes.uiMaxUs.exchange(0)) / 1000.0, jobs};
-    totals["workerComputeMs"] = {static_cast<double>(passes.computeUs.exchange(0)) / 1000.0, 0, jobs};
-    totals["workerDeliveryMs"] = {static_cast<double>(passes.deliveryUs.exchange(0)) / 1000.0, static_cast<double>(passes.deliveryMaxUs.exchange(0)) / 1000.0, jobs};
-    totals["textMeasureMs"] = {static_cast<double>(passes.textUs.exchange(0)) / 1000.0, 0, static_cast<double>(passes.textCalls.exchange(0))};
-    totals["textCacheHits"] = {static_cast<double>(passes.textCacheHits.exchange(0)), 0, count};
-    totals["inlineApplyMs"] = {static_cast<double>(passes.inlineUs.exchange(0)) / 1000.0, 0, static_cast<double>(passes.inlineCount.exchange(0))};
-    totals["boundaryMs"] = {static_cast<double>(passes.boundaryUs.exchange(0)) / 1000.0, 0, static_cast<double>(passes.boundaryCount.exchange(0))};
-    {
-      auto& ops = LoomWorkerProfile::jsiOps();
-      const auto take = [&](const char* name, std::atomic<uint64_t>& counter) {
-        totals[name] = {static_cast<double>(counter.exchange(0)), 0, 0};
-      };
-      take("jsi.getProperty", ops.getProperty);
-      take("jsi.getPropertyNames", ops.getPropertyNames);
-      take("jsi.getValueAtIndex", ops.getValueAtIndex);
-      take("jsi.utf8", ops.utf8);
-      take("jsi.setProperty", ops.setProperty);
-      take("jsi.createString", ops.createString);
-      for (const auto& [method, count] : LoomWorkerProfile::takeEntries()) {
-        totals["entry." + method] = {static_cast<double>(count), 0, 0};
-      }
-    }
-    totals["readHandleMs"] = {static_cast<double>(passes.readHandleUs.exchange(0)) / 1.0e6, 0, static_cast<double>(passes.readHandleCount.exchange(0))};
-    totals["readJsiMs"] = {static_cast<double>(passes.readJsiUs.exchange(0)) / 1.0e6, 0, static_cast<double>(passes.readJsiCount.exchange(0))};
-    totals["readSideMs"] = {static_cast<double>(passes.readSideUs.exchange(0)) / 1.0e6, 0, 0};
-    totals["readCompatMs"] = {static_cast<double>(passes.readCompatUs.exchange(0)) / 1.0e6, 0, 0};
-    totals["passFlushMs"] = {static_cast<double>(passes.flushUs.exchange(0)) / 1000.0, 0, count};
   }
   jsi::Object totalsObject(rt);
   for (const auto& [name, field] : totals) {

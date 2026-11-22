@@ -9,8 +9,6 @@
 #include <jsi/JSIDynamic.h>
 #include <jsi/jsi.h>
 
-#include "../worker/LoomWorkerProfile.h"
-
 #if LOOM_RENDERER
 namespace facebook::react {
 namespace loom {
@@ -87,7 +85,6 @@ inline void dynamicFromJsiObject(
   if (object.isArray(runtime)) {
     auto array = object.getArray(runtime);
     const auto size = array.size(runtime);
-    LOOM_JSI_OP(getValueAtIndex, size);
     output = folly::dynamic::array();
     output.reserve(size);
     for (size_t i = 0; i < size; ++i) {
@@ -100,9 +97,6 @@ inline void dynamicFromJsiObject(
   output = folly::dynamic::object();
   auto names = object.getPropertyNames(runtime);
   const auto count = names.size(runtime);
-  LOOM_JSI_OP(getPropertyNames, 1);
-  LOOM_JSI_OP(getValueAtIndex, count);
-  LOOM_JSI_OP(getProperty, count);
   // [LoomPerf item 4] One allocation for the whole table instead of rehashing
   // as it grows, and scalar members go straight into the map without the
   // temporary dynamic and the recursive call.
@@ -113,7 +107,6 @@ inline void dynamicFromJsiObject(
     if (member.isUndefined()) {
       continue;
     }
-    LOOM_JSI_OP(utf8, member.isString() ? 2 : 1);
     if (member.isNumber()) {
       output.insert(name.utf8(runtime), member.getNumber());
     } else if (member.isString()) {
@@ -137,7 +130,6 @@ inline void dynamicFromJsi(
   if (value.isNumber()) {
     output = value.getNumber();
   } else if (value.isString()) {
-    LOOM_JSI_OP(utf8, 1);
     output = value.getString(runtime).utf8(runtime);
   } else if (value.isBool()) {
     output = value.getBool();
