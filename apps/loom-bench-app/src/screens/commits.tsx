@@ -9,14 +9,6 @@ import {registerController} from '../bench/bridge';
 import {log, logW1Stats} from '../bench/probe';
 import {takeCommitLines, takeFiberLine} from '../bench/phase';
 
-// The block runtime of the Loom JS renderer (a no-op arm elsewhere: blocks are only used when asked for).
-// eslint-disable-next-line @typescript-eslint/no-var-requires
-const Block = require('react-native/Libraries/Renderer/loom/LoomBlock') as {
-  defineBlock(spec: unknown): unknown;
-  slot(index: number): unknown;
-  hole(index: number): unknown;
-};
-
 type Phase = {setStep(step: number): void; clear(): void};
 const phase = () => (globalThis as {__loomPhase?: Phase}).__loomPhase;
 
@@ -46,74 +38,6 @@ const styles = StyleSheet.create({
   bar: {height: 4, backgroundColor: '#fff5', marginTop: 4},
   barFill: {height: 4, backgroundColor: '#fff'},
 });
-
-// Hand-written blocks (phase 0 of the fiber-block plan): the same host trees as Row and the heavy card, with
-// the components (RemoteImage, Pressable) left as holes. Props are the native props RN's View / Text produce.
-const TEXT = {accessible: false, allowFontScaling: true, ellipsizeMode: 'tail'};
-const V = (props: object, children: unknown[] = []) => ['RCTView', props, children];
-const T = (props: object, children: unknown[] = []) => ['RCTText', {...TEXT, ...props}, children];
-const {slot, hole} = Block;
-const block = (type: string, desc: unknown, v: unknown[], ...children: React.ReactNode[]) =>
-  React.createElement(type as unknown as React.ElementType, {desc, v}, ...children.map(child => React.createElement('LoomSlot' as unknown as React.ElementType, null, child)));
-
-const LABEL = (label: string) => Block.defineBlock(T({style: styles.small}, [label]));
-const LIKE = LABEL('Like');
-const OPEN = LABEL('Open');
-const ROW_BLOCK = Block.defineBlock(
-  V({style: styles.row}, [
-    hole(0),
-    V({style: styles.col}, [
-      T({numberOfLines: 1, style: styles.title}, [slot(0)]),
-      T({numberOfLines: 2, style: slot(1)}, [slot(2)]),
-      V({style: styles.meta}, [V({style: slot(3)}), T({style: styles.small}, [slot(4)])]),
-    ]),
-    hole(1),
-  ]),
-);
-const CARD_BLOCK = Block.defineBlock(
-  V({style: slot(0)}, [
-    V({style: styles.cardHead}, [hole(0), V({style: styles.col}, [T({style: styles.title}, [slot(1)]), T({style: styles.small}, [slot(2)])])]),
-    V({style: styles.cardBody}, [0, 1, 2].map(k => V({style: slot(3 + k)}, [T({style: styles.statText}, [slot(6 + k)]), V({style: styles.bar}, [V({style: slot(9 + k)})])]))),
-    hole(1),
-  ]),
-);
-
-const RowAsBlock = memo(function RowAsBlock({i, tick = 0}: {i: number; tick?: number}) {
-  return block(
-    'LoomBlock',
-    ROW_BLOCK,
-    [`#${i} ${text(i, 4)}`, [styles.body, tick % 2 ? styles.bodyAlt : null], text(i + 1, 14), [styles.dot, {backgroundColor: COLORS[(i + tick) % COLORS.length], width: 8 + (tick % 4)}], `${i * 3 + tick} likes`],
-    <RemoteImage url={`/img/row${i % 60}/`} size={128} style={styles.avatar} />,
-    <Pressable onPress={noop} style={styles.button}>
-      {block('LoomBlock', LIKE, [])}
-    </Pressable>,
-  );
-});
-
-function HeavyAsBlock() {
-  return (
-    <View style={styles.heavy}>
-      {Array.from({length: 60}, (_, i) =>
-        block(
-          'LoomBlock',
-          CARD_BLOCK,
-          [
-            [styles.card, {borderLeftColor: COLORS[i % COLORS.length], marginTop: i % 3}],
-            `Card ${i}`,
-            text(i, 3),
-            ...[0, 1, 2].map(k => [styles.stat, {backgroundColor: COLORS[(i + k) % COLORS.length], opacity: 0.6 + k * 0.1}]),
-            ...[0, 1, 2].map(k => `${i * 11 + k}`),
-            ...[0, 1, 2].map(k => [styles.barFill, {width: 20 + ((i * 7 + k * 13) % 60)}]),
-          ],
-          <RemoteImage url={`/img/card${i % 40}/`} size={128} style={styles.avatar} />,
-          <Pressable onPress={noop} style={styles.button}>
-            {block('LoomBlock', OPEN, [])}
-          </Pressable>,
-        ),
-      ).map((el, i) => React.cloneElement(el, {key: i}))}
-    </View>
-  );
-}
 
 // A realistic row: avatar image, title and body text, nested views, a pressable.
 const Row = memo(function Row({i, tick = 0}: {i: number; tick?: number}) {
@@ -394,7 +318,6 @@ const settle = (ms = 120) => new Promise<void>(r => setTimeout(r, ms));
 export function CommitsScreen() {
   const [mode, setMode] = useState<Mode>('idle');
   const [tick, setTick] = useState(0);
-  const [blocks, setBlocks] = useState(false);
   const [textDiffTo, setTextDiffTo] = useState(0);
   const legend = useRef<LegendListRef>(null);
   const flat = useRef<FlatList>(null);
@@ -411,8 +334,7 @@ export function CommitsScreen() {
     () =>
       registerController('commits', {
         /** Step-scrolls a list: each step jumps by `stepPx` and lets the recycling commits settle. */
-        scroll: async (kind: 'legend' | 'flat', steps: number, stepPx: number, withBlocks?: boolean) => {
-          setBlocks(!!withBlocks);
+        scroll: async (kind: 'legend' | 'flat', steps: number, stepPx: number) => {
           await show(kind);
           phase()?.clear();
           for (let s = 1; s <= steps; s++) {
@@ -425,7 +347,7 @@ export function CommitsScreen() {
             }
             await settle();
           }
-          takeCommitLines(`${kind}-scroll${withBlocks ? '-blocks' : ''}${w1Suffix()}`).forEach(line => log(line));
+          takeCommitLines(`${kind}-scroll${w1Suffix()}`).forEach(line => log(line));
           logW1(`${kind}-scroll${w1Suffix()}`);
           await show('idle');
         },
@@ -463,8 +385,7 @@ export function CommitsScreen() {
           log('[hostdump] end');
         },
         /** Mounts the heavy screen from nothing, `times` times: the first is cold, the rest are warm. */
-        heavy: async (times: number, withBlocks?: boolean) => {
-          setBlocks(!!withBlocks);
+        heavy: async (times: number) => {
           for (let t = 0; t < times; t++) {
             await show('idle');
             phase()?.clear();
@@ -472,8 +393,8 @@ export function CommitsScreen() {
             modeRef.current = 'heavy';
             setMode('heavy');
             await settle(900);
-            takeCommitLines(`${t === 0 ? 'heavy-cold' : 'heavy-warm'}${withBlocks ? '-blocks' : ''}${w1Suffix()}`).forEach(line => log(line));
-            log(takeFiberLine(`${t === 0 ? 'heavy-cold' : 'heavy-warm'}${withBlocks ? '-blocks' : ''}${w1Suffix()}`));
+            takeCommitLines(`${t === 0 ? 'heavy-cold' : 'heavy-warm'}${w1Suffix()}`).forEach(line => log(line));
+            log(takeFiberLine(`${t === 0 ? 'heavy-cold' : 'heavy-warm'}${w1Suffix()}`));
             logW1(`${t === 0 ? 'heavy-cold' : 'heavy-warm'}${w1Suffix()}`);
           }
           await show('idle');
@@ -491,7 +412,7 @@ export function CommitsScreen() {
           estimatedItemSize={ROW_HEIGHT}
           recycleItems
           keyExtractor={item => item.id}
-          renderItem={({item}) => (blocks ? <RowAsBlock i={item.i} /> : <Row i={item.i} />)}
+          renderItem={({item}) => <Row i={item.i} />}
         />
       ) : null}
       {mode === 'flat' ? (
@@ -513,7 +434,7 @@ export function CommitsScreen() {
       ) : null}
       {mode === 'heavy' ? (
         <ScrollView>
-          {blocks ? <HeavyAsBlock /> : <Heavy />}
+          <Heavy />
         </ScrollView>
       ) : null}
       <ReadyMark id="commits" />

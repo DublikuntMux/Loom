@@ -41,18 +41,6 @@ export const SUITES: Record<string, Suite> = {
     start: 'commits',
     steps: [{action: 'js', controller: 'commits', method: 'scroll', args: ['flat', 60, 300], name: 'flat-scroll', measure: {frames: true}}],
   },
-  'commits-legend-blocks': {
-    id: 'commits-legend-blocks',
-    description: 'commits-legend with the row as one LoomBlock fiber (loom-js only).',
-    start: 'commits',
-    steps: [{action: 'js', controller: 'commits', method: 'scroll', args: ['legend', 60, 300, true], name: 'legend-scroll-blocks', measure: {frames: true}}],
-  },
-  'commits-heavy-blocks': {
-    id: 'commits-heavy-blocks',
-    description: 'commits-heavy with every card as one LoomBlock fiber (loom-js only).',
-    start: 'commits',
-    steps: [{action: 'js', controller: 'commits', method: 'heavy', args: [6, true], name: 'heavy-mount-blocks', measure: {frames: true}}],
-  },
   'commits-burst': {
     id: 'commits-burst',
     description: 'Update 100 rows at once, 40 times: a couple of props and a style change per row.',
