@@ -83,6 +83,8 @@ struct LoomWorkerProfile {
     std::atomic<uint64_t> readSideUs{0};
     std::atomic<uint64_t> readCompatUs{0};
     std::atomic<uint64_t> readHandleCount{0};
+    std::atomic<uint64_t> readJsiUs{0};    // side fetches and string reads in the reader
+    std::atomic<uint64_t> readJsiCount{0};
     std::atomic<uint64_t> textUs{0};
     std::atomic<uint64_t> textCalls{0};
     std::atomic<uint64_t> textCacheHits{0};

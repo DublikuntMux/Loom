@@ -52,6 +52,8 @@ struct Reader {
       fail("a side index is out of range");
     }
     LOOM_JSI_OP(getValueAtIndex, 1);
+    LoomWorkerProfile::passes().readJsiCount.fetch_add(1, std::memory_order_relaxed);
+    LoomReadTimer timer(LoomWorkerProfile::passes().readJsiUs);
     return side.getValueAtIndex(runtime, static_cast<size_t>(index));
   }
 
