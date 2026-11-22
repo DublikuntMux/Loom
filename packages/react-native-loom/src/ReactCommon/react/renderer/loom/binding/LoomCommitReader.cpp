@@ -96,6 +96,7 @@ struct Reader {
       const ComponentDescriptor& descriptor,
       const std::shared_ptr<const Props>& previous) {
     LOOM_TRACE("loomCommit.read.boundary");
+    LoomReadTimer compatTimer(LoomWorkerProfile::passes().readCompatUs);
     try {
       jsi::Object object(runtime);
       for (uint32_t i = 0; i < op.propsCount; i++) {
@@ -151,6 +152,7 @@ struct Reader {
       resolve(entry);
       if (entry.kind == Kind::Side) {
         folly::dynamic converted;
+        LoomReadTimer timer(LoomWorkerProfile::passes().readSideUs);
         loom::dynamicFromJsi(runtime, sideValue(value), converted, false);
         entry.side = std::make_shared<const folly::dynamic>(std::move(converted));
       }
@@ -251,6 +253,8 @@ void createOp(Reader& r) {
   }
   auto fiber = r.sideValue(handleIndex);
   if (!fiber.isNull() && !fiber.isUndefined()) {
+    LoomReadTimer timer(LoomWorkerProfile::passes().readHandleUs);
+    LoomWorkerProfile::passes().readHandleCount.fetch_add(1, std::memory_order_relaxed);
     op.handle = std::make_shared<InstanceHandle>(r.runtime, fiber, op.tag);
   }
   op.identity = ++r.nextIdentity;

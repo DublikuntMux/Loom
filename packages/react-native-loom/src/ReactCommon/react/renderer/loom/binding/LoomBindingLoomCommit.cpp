@@ -484,6 +484,9 @@ jsi::Value LoomBinding::loomCommitStats(jsi::Runtime& rt) {
         totals["entry." + method] = {static_cast<double>(count), 0, 0};
       }
     }
+    totals["readHandleMs"] = {static_cast<double>(passes.readHandleUs.exchange(0)) / 1000.0, 0, static_cast<double>(passes.readHandleCount.exchange(0))};
+    totals["readSideMs"] = {static_cast<double>(passes.readSideUs.exchange(0)) / 1000.0, 0, 0};
+    totals["readCompatMs"] = {static_cast<double>(passes.readCompatUs.exchange(0)) / 1000.0, 0, 0};
     totals["passFlushMs"] = {static_cast<double>(passes.flushUs.exchange(0)) / 1000.0, 0, count};
   }
   jsi::Object totalsObject(rt);

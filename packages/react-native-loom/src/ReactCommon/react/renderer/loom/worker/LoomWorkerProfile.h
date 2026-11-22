@@ -78,6 +78,11 @@ struct LoomWorkerProfile {
     std::atomic<uint64_t> boundaryCumCount{0};
     std::atomic<uint64_t> opsCum{0};     // loomCommit ops
     std::atomic<uint64_t> jsiOpsCum{0};  // JSI value operations (see LOOM_JSI_OP)
+    // The read's parts (JS thread), reset with the totals.
+    std::atomic<uint64_t> readHandleUs{0};
+    std::atomic<uint64_t> readSideUs{0};
+    std::atomic<uint64_t> readCompatUs{0};
+    std::atomic<uint64_t> readHandleCount{0};
     std::atomic<uint64_t> textUs{0};
     std::atomic<uint64_t> textCalls{0};
     std::atomic<uint64_t> textCacheHits{0};
@@ -150,6 +155,22 @@ inline LoomWorkerProfile::Metrics& LoomWorkerProfile::metrics() {
   return gLoomWorkerProfileMetrics;
 }
 } // namespace facebook::react
+
+/** Adds the time of its scope to a read counter when profiling; otherwise costs one branch. */
+struct LoomReadTimer {
+  std::atomic<uint64_t>* into;
+  LoomWorkerProfile::Clock::time_point start;
+  explicit LoomReadTimer(std::atomic<uint64_t>& counter)
+      : into(LoomWorkerProfile::enabled() ? &counter : nullptr),
+        start(into != nullptr ? LoomWorkerProfile::Clock::now() : LoomWorkerProfile::Clock::time_point{}) {}
+  ~LoomReadTimer() {
+    if (into != nullptr) {
+      into->fetch_add(
+          static_cast<uint64_t>(LoomWorkerProfile::ms(start, LoomWorkerProfile::Clock::now()) * 1000.0),
+          std::memory_order_relaxed);
+    }
+  }
+};
 
 // Counts a JSI value operation on the JS thread; compiled out with the profile.
 #if LOOM_PROFILE_WORKER
