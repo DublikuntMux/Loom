@@ -38,16 +38,18 @@ const dumpHost = global.__LOOM_PROFILE === true;
 function dump(instance) {
   if (global.__loomDumpHost === true) {
     const replacer = (key, value) =>
-      typeof value === 'function'
-        ? '[fn]'
-        : value !== null && typeof value === 'object' && !Array.isArray(value)
-          ? Object.keys(value).sort().reduce((sorted, name) => {
-              if (name !== 'ref') {
-                sorted[name] = value[name];
-              }
-              return sorted;
-            }, {})
-          : value;
+      key === 'children' && value !== null && typeof value === 'object'
+        ? '[children]' // elements: not walked (their owner fibers reach live instances)
+        : typeof value === 'function'
+          ? '[fn]'
+          : value !== null && typeof value === 'object' && !Array.isArray(value)
+            ? Object.keys(value).sort().reduce((sorted, name) => {
+                if (name !== 'ref') {
+                  sorted[name] = value[name];
+                }
+                return sorted;
+              }, {})
+            : value;
     console.log('[hostdump] ' + instance.type.name + ' ' + JSON.stringify(instance.currentProps, replacer));
   }
   return instance;
