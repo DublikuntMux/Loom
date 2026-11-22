@@ -614,13 +614,12 @@ jsi::Value LoomBinding::get(
             if (!draft.childrenExplicit) {
               worker_->synchronize();
               std::vector<RetainedLiveChild> currentChildren;
-              auto owner = renderers_.find(parent->surfaceId);
-              if (owner != renderers_.end() &&
-                  owner->second->identityOf(parent->tag) == draft.identity) {
-                for (const auto childTag :
-                     owner->second->childrenOf(parent->tag)) {
+              const auto owner = findRenderer(parent->surfaceId);
+              if (owner != nullptr &&
+                  owner->identityOf(parent->tag) == draft.identity) {
+                for (const auto childTag : owner->childrenOf(parent->tag)) {
                   currentChildren.push_back(
-                      {childTag, owner->second->identityOf(childTag)});
+                      {childTag, owner->identityOf(childTag)});
                 }
               }
               draft.children =
