@@ -1,13 +1,16 @@
 /**
- * W1: elides RN's `View` wrapper fiber. The Metro integration routes `react/jsx-runtime` here; every
- * element goes to the real runtime, except a `View` element whose props `View.js` would hand on
- * unchanged, which becomes the host element directly (one fiber instead of a ForwardRef plus the host
- * component). The ref goes to the host element and yields the same public instance. Active only while
- * `global.__loomW1` is true; the profiling build counts what was elided and what was kept, by reason.
+ * W1: elides the wrapper fibers of RN's `View` and `Text`. The Metro integration routes `react/jsx-runtime`
+ * here; every element goes to the real runtime, except a `View` or `Text` element whose props the component
+ * would turn into native props (`loomHostViewProps` / `loomHostTextProps`, next to the components), which
+ * becomes the host element directly: one fiber instead of a ForwardRef or function component plus the host
+ * component. The ref goes to the host element and yields the same public instance. Active only with the
+ * `jsElide` startup setting on the Loom JS renderer; the profiling build counts what was elided and what was
+ * kept, by reason.
  */
 'use strict';
 
 const real = require('react/jsx-runtime');
+const LoomSelect = require('./LoomSelect');
 
 // The props `View.js` rewrites (its VIEW_OWN_PROPS): a View with any of them keeps its wrapper.
 const VIEW_OWN_PROPS = {
@@ -47,8 +50,22 @@ function getStats() {
   return stats;
 }
 
+// The `jsElide` startup setting, valid only with the Loom JS renderer (a host type the Fabric renderer does
+// not know must never reach it). Decided once the native binding exists, then cached.
+let enabled = null;
+function isEnabled() {
+  if (enabled === null) {
+    const native = global.nativeFabricUIManager;
+    if (native == null) {
+      return false;
+    }
+    enabled = LoomSelect.isEnabled() && native.loomSettings != null && native.loomSettings.jsElide === true;
+  }
+  return enabled;
+}
+
 function jsx(type, props, key) {
-  if (global.__loomW1 === true) {
+  if (isEnabled()) {
     if (View === null) {
       View = require('../../Components/View/View').default;
       const ViewModule = require('../../Components/View/View');

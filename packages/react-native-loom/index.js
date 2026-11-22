@@ -33,8 +33,9 @@ const WRITABLE = {
   computeAhead: false,
   inlineCommits: false,
   presentFirst: false,
+  jsElide: false,
 };
-const READ_ONLY = ['renderer', 'jsRenderer', 'jsOnMainThread', 'worker', 'version'];
+const READ_ONLY = ['renderer', 'jsRenderer', 'jsElide', 'jsOnMainThread', 'worker', 'version'];
 
 let cached = null;
 
