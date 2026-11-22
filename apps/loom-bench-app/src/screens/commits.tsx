@@ -9,6 +9,14 @@ import {registerController} from '../bench/bridge';
 import {log} from '../bench/probe';
 import {takeCommitLines} from '../bench/phase';
 
+// The block runtime of the Loom JS renderer (a no-op arm elsewhere: blocks are only used when asked for).
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const Block = require('react-native/Libraries/Renderer/loom/LoomBlock') as {
+  defineBlock(spec: unknown): unknown;
+  slot(index: number): unknown;
+  hole(index: number): unknown;
+};
+
 type Phase = {setStep(step: number): void; clear(): void};
 const phase = () => (globalThis as {__loomPhase?: Phase}).__loomPhase;
 
@@ -16,6 +24,96 @@ const COLORS = ['#1d9bf0', '#7856ff', '#f4511e', '#0b8043', '#e67c73', '#8e24aa'
 const WORDS = ['alpha', 'bravo', 'charlie', 'delta', 'echo', 'foxtrot', 'golf', 'hotel', 'india', 'juliet', 'kilo', 'lima'];
 const text = (i: number, n: number) => Array.from({length: n}, (_, k) => WORDS[(i * 7 + k * 3) % WORDS.length]).join(' ');
 const noop = () => {};
+const ROW_HEIGHT = 88;
+
+const styles = StyleSheet.create({
+  row: {flexDirection: 'row', alignItems: 'center', padding: 8, height: ROW_HEIGHT, borderBottomWidth: StyleSheet.hairlineWidth, borderColor: '#8883'},
+  avatar: {width: 48, height: 48, borderRadius: 24, overflow: 'hidden'},
+  col: {flex: 1, marginHorizontal: 10},
+  title: {fontSize: 15, fontWeight: '600', color: '#111'},
+  body: {fontSize: 13, color: '#444', marginTop: 2},
+  bodyAlt: {color: '#06c'},
+  meta: {flexDirection: 'row', alignItems: 'center', marginTop: 4},
+  dot: {height: 8, borderRadius: 4, marginRight: 6},
+  small: {fontSize: 12, color: '#666'},
+  button: {paddingHorizontal: 12, paddingVertical: 6, borderRadius: 14, borderWidth: 1, borderColor: '#8885'},
+  heavy: {padding: 8},
+  card: {borderLeftWidth: 4, backgroundColor: '#fafafa', padding: 8, marginBottom: 8, borderRadius: 6},
+  cardHead: {flexDirection: 'row', alignItems: 'center'},
+  cardBody: {flexDirection: 'row', marginVertical: 6},
+  stat: {flex: 1, padding: 6, marginRight: 6, borderRadius: 4},
+  statText: {fontSize: 14, color: '#fff'},
+  bar: {height: 4, backgroundColor: '#fff5', marginTop: 4},
+  barFill: {height: 4, backgroundColor: '#fff'},
+});
+
+// Hand-written blocks (phase 0 of the fiber-block plan): the same host trees as Row and the heavy card, with
+// the components (RemoteImage, Pressable) left as holes. Props are the native props RN's View / Text produce.
+const TEXT = {accessible: false, allowFontScaling: true, ellipsizeMode: 'tail'};
+const V = (props: object, children: unknown[] = []) => ['RCTView', props, children];
+const T = (props: object, children: unknown[] = []) => ['RCTText', {...TEXT, ...props}, children];
+const {slot, hole} = Block;
+const block = (type: string, desc: unknown, v: unknown[], ...children: React.ReactNode[]) =>
+  React.createElement(type as unknown as React.ElementType, {desc, v}, ...children);
+
+const LABEL = (label: string) => Block.defineBlock(T({style: styles.small}, [label]));
+const LIKE = LABEL('Like');
+const OPEN = LABEL('Open');
+const ROW_BLOCK = Block.defineBlock(
+  V({style: styles.row}, [
+    hole(0),
+    V({style: styles.col}, [
+      T({numberOfLines: 1, style: styles.title}, [slot(0)]),
+      T({numberOfLines: 2, style: slot(1)}, [slot(2)]),
+      V({style: styles.meta}, [V({style: slot(3)}), T({style: styles.small}, [slot(4)])]),
+    ]),
+    hole(1),
+  ]),
+);
+const CARD_BLOCK = Block.defineBlock(
+  V({style: slot(0)}, [
+    V({style: styles.cardHead}, [hole(0), V({style: styles.col}, [T({style: styles.title}, [slot(1)]), T({style: styles.small}, [slot(2)])])]),
+    V({style: styles.cardBody}, [0, 1, 2].map(k => V({style: slot(3 + k)}, [T({style: styles.statText}, [slot(6 + k)]), V({style: styles.bar}, [V({style: slot(9 + k)})])]))),
+    hole(1),
+  ]),
+);
+
+const RowAsBlock = memo(function RowAsBlock({i, tick = 0}: {i: number; tick?: number}) {
+  return block(
+    'LoomBlock',
+    ROW_BLOCK,
+    [`#${i} ${text(i, 4)}`, [styles.body, tick % 2 ? styles.bodyAlt : null], text(i + 1, 14), [styles.dot, {backgroundColor: COLORS[(i + tick) % COLORS.length], width: 8 + (tick % 4)}], `${i * 3 + tick} likes`],
+    <RemoteImage url={`/img/row${i % 60}/`} size={128} style={styles.avatar} />,
+    <Pressable onPress={noop} style={styles.button}>
+      {block('LoomBlock', LIKE, [])}
+    </Pressable>,
+  );
+});
+
+function HeavyAsBlock() {
+  return (
+    <View style={styles.heavy}>
+      {Array.from({length: 60}, (_, i) =>
+        block(
+          'LoomBlock',
+          CARD_BLOCK,
+          [
+            [styles.card, {borderLeftColor: COLORS[i % COLORS.length], marginTop: i % 3}],
+            `Card ${i}`,
+            text(i, 3),
+            ...[0, 1, 2].map(k => [styles.stat, {backgroundColor: COLORS[(i + k) % COLORS.length], opacity: 0.6 + k * 0.1}]),
+            ...[0, 1, 2].map(k => `${i * 11 + k}`),
+            ...[0, 1, 2].map(k => [styles.barFill, {width: 20 + ((i * 7 + k * 13) % 60)}]),
+          ],
+          <RemoteImage url={`/img/card${i % 40}/`} size={128} style={styles.avatar} />,
+          <Pressable onPress={noop} style={styles.button}>
+            {block('LoomBlock', OPEN, [])}
+          </Pressable>,
+        ),
+      ).map((el, i) => React.cloneElement(el, {key: i}))}
+    </View>
+  );
+}
 
 // A realistic row: avatar image, title and body text, nested views, a pressable.
 const Row = memo(function Row({i, tick = 0}: {i: number; tick?: number}) {
@@ -39,7 +137,6 @@ const Row = memo(function Row({i, tick = 0}: {i: number; tick?: number}) {
 
 const ROWS = 400;
 const DATA = Array.from({length: ROWS}, (_, i) => ({id: String(i), i}));
-const ROW_HEIGHT = 88;
 
 /** A big dashboard-like screen: a couple of thousand host nodes with inline and StyleSheet styles mixed. */
 function Heavy() {
@@ -81,6 +178,7 @@ const settle = (ms = 120) => new Promise<void>(r => setTimeout(r, ms));
 export function CommitsScreen() {
   const [mode, setMode] = useState<Mode>('idle');
   const [tick, setTick] = useState(0);
+  const [blocks, setBlocks] = useState(false);
   const legend = useRef<LegendListRef>(null);
   const flat = useRef<FlatList>(null);
   const modeRef = useRef<Mode>('idle');
@@ -96,7 +194,8 @@ export function CommitsScreen() {
     () =>
       registerController('commits', {
         /** Step-scrolls a list: each step jumps by `stepPx` and lets the recycling commits settle. */
-        scroll: async (kind: 'legend' | 'flat', steps: number, stepPx: number) => {
+        scroll: async (kind: 'legend' | 'flat', steps: number, stepPx: number, withBlocks?: boolean) => {
+          setBlocks(!!withBlocks);
           await show(kind);
           phase()?.clear();
           for (let s = 1; s <= steps; s++) {
@@ -109,7 +208,7 @@ export function CommitsScreen() {
             }
             await settle();
           }
-          takeCommitLines(`${kind}-scroll`).forEach(line => log(line));
+          takeCommitLines(`${kind}-scroll${withBlocks ? '-blocks' : ''}`).forEach(line => log(line));
           await show('idle');
         },
         /** Updates a burst of rows: each step changes a couple of props and a style on every row. */
@@ -125,7 +224,8 @@ export function CommitsScreen() {
           await show('idle');
         },
         /** Mounts the heavy screen from nothing, `times` times: the first is cold, the rest are warm. */
-        heavy: async (times: number) => {
+        heavy: async (times: number, withBlocks?: boolean) => {
+          setBlocks(!!withBlocks);
           for (let t = 0; t < times; t++) {
             await show('idle');
             phase()?.clear();
@@ -133,7 +233,7 @@ export function CommitsScreen() {
             modeRef.current = 'heavy';
             setMode('heavy');
             await settle(900);
-            takeCommitLines(t === 0 ? 'heavy-cold' : `heavy-warm`).forEach(line => log(line));
+            takeCommitLines(`${t === 0 ? 'heavy-cold' : 'heavy-warm'}${withBlocks ? '-blocks' : ''}`).forEach(line => log(line));
           }
           await show('idle');
         },
@@ -150,7 +250,7 @@ export function CommitsScreen() {
           estimatedItemSize={ROW_HEIGHT}
           recycleItems
           keyExtractor={item => item.id}
-          renderItem={({item}) => <Row i={item.i} />}
+          renderItem={({item}) => (blocks ? <RowAsBlock i={item.i} /> : <Row i={item.i} />)}
         />
       ) : null}
       {mode === 'flat' ? (
@@ -171,7 +271,7 @@ export function CommitsScreen() {
       ) : null}
       {mode === 'heavy' ? (
         <ScrollView>
-          <Heavy />
+          {blocks ? <HeavyAsBlock /> : <Heavy />}
         </ScrollView>
       ) : null}
       <ReadyMark id="commits" />
@@ -179,23 +279,3 @@ export function CommitsScreen() {
   );
 }
 
-const styles = StyleSheet.create({
-  row: {flexDirection: 'row', alignItems: 'center', padding: 8, height: ROW_HEIGHT, borderBottomWidth: StyleSheet.hairlineWidth, borderColor: '#8883'},
-  avatar: {width: 48, height: 48, borderRadius: 24, overflow: 'hidden'},
-  col: {flex: 1, marginHorizontal: 10},
-  title: {fontSize: 15, fontWeight: '600', color: '#111'},
-  body: {fontSize: 13, color: '#444', marginTop: 2},
-  bodyAlt: {color: '#06c'},
-  meta: {flexDirection: 'row', alignItems: 'center', marginTop: 4},
-  dot: {height: 8, borderRadius: 4, marginRight: 6},
-  small: {fontSize: 12, color: '#666'},
-  button: {paddingHorizontal: 12, paddingVertical: 6, borderRadius: 14, borderWidth: 1, borderColor: '#8885'},
-  heavy: {padding: 8},
-  card: {borderLeftWidth: 4, backgroundColor: '#fafafa', padding: 8, marginBottom: 8, borderRadius: 6},
-  cardHead: {flexDirection: 'row', alignItems: 'center'},
-  cardBody: {flexDirection: 'row', marginVertical: 6},
-  stat: {flex: 1, padding: 6, marginRight: 6, borderRadius: 4},
-  statText: {fontSize: 14, color: '#fff'},
-  bar: {height: 4, backgroundColor: '#fff5', marginTop: 4},
-  barFill: {height: 4, backgroundColor: '#fff'},
-});

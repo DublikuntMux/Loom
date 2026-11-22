@@ -24,6 +24,7 @@ const {
   commit,
 } = require('./LoomBuffer');
 const {allocateTags, getType, Instance, TextInstance, resolveContainer} = require('./LoomTypes');
+const {createBlockInstance, placeBlock, updateBlock} = require('./LoomBlock');
 
 const ROOT_CONTEXT = {isInAParentText: false};
 const TEXT_CONTEXT = {isInAParentText: true};
@@ -50,6 +51,9 @@ function getChildHostContext(parent, type) {
 }
 
 function createInstance(type, props, container, hostContext, fiber) {
+  if (type === 'LoomBlock') {
+    return createBlockInstance(props, container, fiber);
+  }
   if (__DEV__) {
     deepFreezeAndThrowOnMutationInDev(props);
   }
@@ -64,6 +68,10 @@ function createTextInstance(text, container, hostContext, fiber) {
 }
 
 function appendInitialChild(parent, child) {
+  if (parent.block !== undefined) {
+    parent.holes.push(child);
+    return;
+  }
   if (parent.children === null) {
     parent.children = [child];
   } else {
@@ -73,6 +81,11 @@ function appendInitialChild(parent, child) {
 
 /** Writes a node and its pending subtree. Children are created before they are appended. */
 function place(node) {
+  if (node.block !== undefined) {
+    node.placed = true;
+    placeBlock(node, place);
+    return;
+  }
   const tag = node.nativeTag;
   if (node.type === undefined) {
     writeOp(OP_CREATE_TEXT, tag, sideIndex(node.text), sideIndex(node.internalInstanceHandle));
@@ -99,6 +112,9 @@ function containerTag(container) {
 }
 
 function appendChild(parent, child) {
+  if (parent.block !== undefined) {
+    throw new Error('LoomBlock: mounting a hole after the block was created is not supported yet.');
+  }
   if (!child.placed) {
     place(child);
   }
@@ -113,6 +129,9 @@ function appendChildToContainer(container, child) {
 }
 
 function insertBefore(parent, child, before) {
+  if (parent.block !== undefined) {
+    throw new Error('LoomBlock: inserting a hole is not supported yet.');
+  }
   if (!child.placed) {
     place(child);
   }
@@ -127,7 +146,7 @@ function insertInContainerBefore(container, child, before) {
 }
 
 function removeChild(parent, child) {
-  writeOp(OP_REMOVE, parent.nativeTag, child.nativeTag);
+  writeOp(OP_REMOVE, parent.block !== undefined ? child.holeParent : parent.nativeTag, child.nativeTag);
 }
 
 function removeChildFromContainer(container, child) {
@@ -135,6 +154,11 @@ function removeChildFromContainer(container, child) {
 }
 
 function commitUpdate(instance, type, oldProps, newProps) {
+  if (instance.block !== undefined) {
+    instance.currentProps = newProps;
+    updateBlock(instance, oldProps, newProps);
+    return;
+  }
   if (__DEV__) {
     deepFreezeAndThrowOnMutationInDev(newProps);
   }

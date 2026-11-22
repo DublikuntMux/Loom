@@ -17,7 +17,7 @@ const args = Object.fromEntries(process.argv.slice(2).map((a, i, all) => (a.star
 const device = args.device || process.env.ANDROID_SERIAL;
 const suites = (args.suites || 'commits-legend,commits-flat,commits-burst,commits-heavy').split(',');
 const out = args.out || path.join(__dirname, '..', '..', '..', '.local', 'bench', 'real-world', `commits-${new Date().toISOString().slice(0, 10)}.jsonl`);
-const COLUMNS = ['step', 'recon', 'host', 'entry', 'inline', 'total', 'calls', 'jsiOps', 'ops', 'read', 'submit'];
+const COLUMNS = ['step', 'recon', 'host', 'entry', 'inline', 'total', 'calls', 'jsiOps', 'ops', 'read', 'submit', 'fibNew', 'fibUpd'];
 
 if (!args.report) {
   fs.rmSync(out + '.profile.jsonl', {force: true});

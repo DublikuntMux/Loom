@@ -21,7 +21,7 @@ const g = globalThis as {
 };
 
 // Row layout of a commit record, also the column order of the emitted lines.
-export const COLUMNS = ['step', 'recon', 'host', 'entry', 'inline', 'total', 'calls', 'jsiOps', 'ops', 'read', 'submit'] as const;
+export const COLUMNS = ['step', 'recon', 'host', 'entry', 'inline', 'total', 'calls', 'jsiOps', 'ops', 'read', 'submit', 'fibNew', 'fibUpd'] as const;
 type Row = number[];
 
 const rows: Row[] = [];
@@ -34,6 +34,8 @@ let pending = false; // a render started since the last commit: `before` is its 
 let hostDepth = 0;
 let hostStart = 0;
 let hostTotal = 0;
+let fibNew = 0;
+let fibUpd = 0;
 const hooks = {renderBegin: 0, commitBegin: 0, commitEnd: 0, hostBegin: 0, skipped: 0};
 
 function clock(): number[] {
@@ -52,6 +54,13 @@ g.__loomPhase = {
   },
   renderEnd() {
     renderTotal += now() - renderStart;
+  },
+  fiber(isNew: boolean) {
+    if (isNew) {
+      fibNew++;
+    } else {
+      fibUpd++;
+    }
   },
   hostBegin() {
     hooks.hostBegin++;
@@ -94,6 +103,8 @@ g.__loomPhase = {
         d(8) > 0 ? d(8) : d(9), // loom: ops in the commit; fabric: createNode / clone / append calls
         d(4),
         Math.max(0, d(5) - inline),
+        fibNew,
+        fibUpd,
       ]);
     }
     if (!(entry > 0 || inline > 0 || calls > 0)) {
@@ -102,11 +113,15 @@ g.__loomPhase = {
     pending = false;
     renderTotal = 0;
     hostTotal = 0;
+    fibNew = 0;
+    fibUpd = 0;
   },
   setStep(value: number) {
     step = value;
   },
   clear() {
+    fibNew = 0;
+    fibUpd = 0;
     pending = false;
     rows.length = 0;
     renderTotal = 0;

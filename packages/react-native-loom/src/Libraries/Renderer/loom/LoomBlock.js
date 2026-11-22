@@ -1,0 +1,174 @@
+/**
+ * Blocks (phase 0 spike): a subtree of host views, texts and raw strings reconciled as ONE host
+ * fiber of type 'LoomBlock'. React sees a single instance; this layer writes the inner nodes into
+ * the commit buffer on mount and only the changed slots on update. Components inside the subtree
+ * stay normal fibers as holes: they are the LoomBlock element's children, in hole order.
+ *
+ * A block is described statically with `defineBlock`:
+ *   [typeName, props, children]   an element; props values may be `slot(n)` (dynamic)
+ *   string | slot(n)              a raw text child (RCTRawText)
+ *   hole(k)                       the k-th React child of the block element
+ * and rendered as  createElement('LoomBlock', {desc, v: [slot values]}, ...holes).
+ */
+'use strict';
+
+const {OP_CREATE, OP_CREATE_TEXT, OP_APPEND, OP_TEXT, sideIndex, writeProps, writeUpdate, writeOp} = require('./LoomBuffer');
+const {allocateTags, getType, Instance} = require('./LoomTypes');
+
+function Slot(index) {
+  this.index = index;
+}
+
+const slot = index => new Slot(index);
+const hole = index => ({hole: index});
+
+const ELEMENT = 0;
+const TEXT = 1;
+const HOLE = 2;
+
+/** A block description; the structure is built on first use, when the host types are registered. */
+function defineBlock(spec) {
+  return {spec, nodes: null, slots: null};
+}
+
+function build(desc) {
+  const nodes = [];
+  const slots = [];
+  const target = (slotIndex, entry) => {
+    (slots[slotIndex] || (slots[slotIndex] = [])).push(entry);
+  };
+  const add = (child, parent) => {
+    const index = nodes.length;
+    if (typeof child === 'string' || child instanceof Slot) {
+      const node = {kind: TEXT, index, text: typeof child === 'string' ? child : null, textSlot: child instanceof Slot ? child.index : -1, children: null};
+      nodes.push(node);
+      if (node.textSlot >= 0) {
+        target(node.textSlot, {node: index, text: true});
+      }
+      return node;
+    }
+    if (!Array.isArray(child)) {
+      const node = {kind: HOLE, index, hole: child.hole, children: null};
+      nodes.push(node);
+      return node;
+    }
+    const props = child[2] === undefined ? child[1] : child[1];
+    const node = {kind: ELEMENT, index, type: getType(child[0]), staticProps: {}, dynamic: [], children: []};
+    nodes.push(node);
+    for (const key in props) {
+      const value = props[key];
+      if (value instanceof Slot) {
+        node.dynamic.push(key, value.index);
+        target(value.index, {node: index, text: false});
+      } else {
+        node.staticProps[key] = value;
+      }
+    }
+    const children = child[2] || [];
+    for (let i = 0; i < children.length; i++) {
+      node.children.push(add(children[i], node));
+    }
+    return node;
+  };
+  add(desc.spec, null);
+  desc.nodes = nodes;
+  desc.slots = slots;
+}
+
+function resolveProps(node, values) {
+  const props = {...node.staticProps};
+  const dynamic = node.dynamic;
+  for (let i = 0; i < dynamic.length; i += 2) {
+    props[dynamic[i]] = values[dynamic[i + 1]];
+  }
+  return props;
+}
+
+/** The host instance of a block element: an `Instance` for the root node plus the block state. */
+function createBlockInstance(props, container, fiber) {
+  const desc = props.desc;
+  if (desc.nodes === null) {
+    build(desc);
+  }
+  const instance = new Instance(allocateTags(desc.nodes.length), desc.nodes[0].type, props, fiber, container);
+  instance.block = desc;
+  instance.values = props.v;
+  instance.holes = [];
+  instance.propCounts = [];
+  instance.pseudo = null;
+  return instance;
+}
+
+function placeNode(block, index, placeHole) {
+  const node = block.block.nodes[index];
+  const tag = block.nativeTag + 2 * index;
+  if (node.kind === TEXT) {
+    writeOp(OP_CREATE_TEXT, tag, sideIndex(node.textSlot >= 0 ? block.values[node.textSlot] : node.text), sideIndex(null));
+    return;
+  }
+  writeOp(OP_CREATE, tag, node.type.id, sideIndex(index === 0 ? block.internalInstanceHandle : null));
+  block.propCounts[index] = writeProps(node.type, resolveProps(node, block.values));
+  const children = node.children;
+  for (let i = 0; i < children.length; i++) {
+    const child = children[i];
+    if (child.kind === HOLE) {
+      const instance = block.holes[child.hole];
+      if (instance !== undefined) {
+        if (!instance.placed) {
+          placeHole(instance);
+        }
+        instance.holeParent = tag;
+        writeOp(OP_APPEND, tag, instance.nativeTag);
+      }
+    } else {
+      placeNode(block, child.index, placeHole);
+      writeOp(OP_APPEND, tag, block.nativeTag + 2 * child.index);
+    }
+  }
+}
+
+/** Writes the whole block (every inner node, and the holes' own subtrees). */
+function placeBlock(block, placeHole) {
+  placeNode(block, 0, placeHole);
+}
+
+/** Writes only what the changed slots touch. */
+function updateBlock(block, oldProps, newProps) {
+  const oldValues = block.values;
+  const newValues = newProps.v;
+  block.values = newValues;
+  const desc = block.block;
+  let changedNodes = null;
+  for (let s = 0; s < newValues.length; s++) {
+    if (oldValues[s] === newValues[s]) {
+      continue;
+    }
+    const targets = desc.slots[s];
+    if (targets === undefined) {
+      continue;
+    }
+    for (let t = 0; t < targets.length; t++) {
+      const target = targets[t];
+      if (target.text) {
+        writeOp(OP_TEXT, block.nativeTag + 2 * target.node, sideIndex(newValues[s]));
+      } else {
+        (changedNodes || (changedNodes = new Set())).add(target.node);
+      }
+    }
+  }
+  if (changedNodes !== null) {
+    if (block.pseudo === null) {
+      block.pseudo = [];
+    }
+    for (const index of changedNodes) {
+      const node = desc.nodes[index];
+      let pseudo = block.pseudo[index];
+      if (pseudo === undefined) {
+        pseudo = block.pseudo[index] = {nativeTag: block.nativeTag + 2 * index, type: node.type, propCount: block.propCounts[index]};
+      }
+      writeUpdate(pseudo, resolveProps(node, oldValues), resolveProps(node, newValues));
+    }
+  }
+}
+
+module.exports = {defineBlock, slot, hole, createBlockInstance, placeBlock, updateBlock};
