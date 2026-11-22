@@ -98,27 +98,6 @@ void LoomRenderer::prepare(
       (insideText || (text && !node.textRoot));
   node.layoutOnlyNode = !node.hostOwned && !node.virtualNode &&
       !node.inlineAttachment && node.roleIsLayoutOnlyView;
-  // A prop change anywhere inside an inline view resizes it, which changes the paragraph's placeholders: mark the
-  // paragraph for a text rebuild and a new measurement. Only a dirty node pays the parent lookup.
-  if (node.propsDirty) {
-    const auto* treeParent = node.parent != 0 ? find(node.parent) : nullptr;
-    node.inlineAttachmentAncestor = node.inlineAttachment
-        ? node.tag
-        : (treeParent != nullptr ? treeParent->inlineAttachmentAncestor : 0);
-    if (node.inlineAttachmentAncestor != 0) {
-      const auto* attachmentRoot = find(node.inlineAttachmentAncestor);
-      if (attachmentRoot != nullptr &&
-          attachmentRoot->attachmentParagraph != 0) {
-        if (auto* paragraph = find(attachmentRoot->attachmentParagraph);
-            paragraph != nullptr && !paragraph->textDirty) {
-          paragraph->textDirty = true;
-          if (paragraph->yogaNode != nullptr) {
-            YGNodeMarkDirty(paragraph->yogaNode);
-          }
-        }
-      }
-    }
-  }
   // A role change moves this node in or out of its host parent's mounted
   // list (or flattens its children into it); the parent must re-derive it.
   if (hadPrepared &&
@@ -553,7 +532,6 @@ bool LoomRenderer::beginCommitLayout() {
     profileTextBoringLayouts_ = 0;
     profileTextStaticLayouts_ = 0;
 #endif
-    attachmentParagraphs_.clear();
     // Opening a new commit invalidates every previous mark at once. The counter
     // starts above zero, and zero is what an untouched node still carries, so a
     // node that was reached in commit k is not mistaken for one reached in k+1.

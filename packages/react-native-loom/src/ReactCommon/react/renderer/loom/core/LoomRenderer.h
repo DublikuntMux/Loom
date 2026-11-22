@@ -1178,11 +1178,6 @@ class LoomRenderer final {
     /** The platform text layout reported the placeholder as not shown (a clipped line). */
     bool attachmentClipped : 1 {false};
     /**
-     * Nearest enclosing inline view, itself when it is one. A prop change anywhere in that subtree resizes the
-     * attachment, so the paragraph's text has to be measured again.
-     */
-    Tag inlineAttachmentAncestor{0};
-    /**
      * No Yoga node, no host view, no operations. A text node nested in another
      * text node is rendered by the enclosing paragraph and must not create a
      * second TextView; the same is true of raw text and of the non-text
@@ -1463,6 +1458,21 @@ class LoomRenderer final {
    * pass. A clipped attachment is left to `emitLayout`, which hides it.
    */
   void layoutAttachments();
+  /**
+   * Lays out an attachment's detached Yoga root with explicit constraints, as Fabric's
+   * `YogaLayoutableShadowNode::layoutTree` does: the constraints become the root's min/max style (Yoga infers its
+   * sizing mode from them) and the maximum is also the owner size for percent styles.
+   */
+  void calculateAttachmentLayout(
+      Node& attachment,
+      const Size& minimumSize,
+      const Size& maximumSize) const;
+  /**
+   * Before the main Yoga pass: if any attachment root is dirty (a child changed, a nested text changed), its
+   * paragraph's text is out of date. Marks those paragraphs for a rebuild. Zero cost when no paragraph has
+   * attachments.
+   */
+  void measureDirtyAttachmentParagraphs();
   /** An inline view's frame is the platform text layout's, not Yoga's (Yoga only lays out its subtree). */
   bool inlineAttachmentFrame(
       const Node& node,
@@ -1784,8 +1794,8 @@ class LoomRenderer final {
   bool commitPending_{false};
   std::vector<Tag> buildingAttachmentTags_;
   std::vector<uint32_t> buildingAttachmentFragments_;
-  /** Paragraphs rebuilt with inline views this commit; `layoutAttachments` walks this, not the tree. */
-  std::vector<Tag> attachmentParagraphs_;
+  /** Paragraphs whose text contains inline views; filled by `buildTextContent`, never scanned when empty. */
+  TagHashSet attachmentParagraphs_;
   struct SpeculativeTextRequest {
     const Node* node;
     Size minimumSize;

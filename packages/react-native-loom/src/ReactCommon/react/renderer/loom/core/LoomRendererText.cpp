@@ -314,7 +314,11 @@ void LoomRenderer::buildTextContent(Node& root) {
         attachment->attachmentClipped = false;
       }
     }
-    attachmentParagraphs_.push_back(root.tag);
+    // Persistent: `layoutTree` and `layoutAttachments` walk this set, never the tree. Never cleared per commit, so
+    // a paragraph whose text did not change is still checked for dirty attachments.
+    attachmentParagraphs_.insert(root.tag);
+  } else {
+    attachmentParagraphs_.erase(root.tag);
   }
   // What Yoga measures. For an empty input with a hint this is the hint, which
   // is what keeps an auto-height `TextInput` from collapsing to zero height;
@@ -357,20 +361,12 @@ bool LoomRenderer::measureAttachments(
     return false;
   }
   auto& text = *paragraph.text;
-  // Registered even when no size changed: the frames (and clipping) can change with the paragraph's width, and
-  // `layoutAttachments` has to apply the latest ones.
-  attachmentParagraphs_.push_back(paragraph.tag);
   const float scale = pointScaleFactor_ > 0 ? pointScaleFactor_ : 1.0f;
   // Fabric's rounding: bias by 0.01 so a size that landed a hair below the pixel grid still fills its line, then
   // round up to the nearest pixel.
   const auto roundUp = [scale](float value) {
     return std::ceil((std::max(0.0f, value) + 0.01f) * scale) / scale;
   };
-  const auto ownerWidth =
-      std::isfinite(maximumSize.width) ? maximumSize.width : YGUndefined;
-  const auto ownerHeight =
-      std::isfinite(maximumSize.height) ? maximumSize.height : YGUndefined;
-  const auto direction = isRTL_ ? YGDirectionRTL : YGDirectionLTR;
   if (text.attachmentSizes.size() != text.attachmentTags.size()) {
     text.attachmentSizes.assign(text.attachmentTags.size(), Size{-1, -1});
   }
@@ -380,10 +376,11 @@ bool LoomRenderer::measureAttachments(
     if (attachment == nullptr || attachment->yogaNode == nullptr) {
       continue;
     }
-    // The paragraph's constraint is the attachment's owner size, so percent sizes inside it resolve. Its own
-    // style still decides the result; nothing here mutates it.
-    YGNodeCalculateLayout(
-        attachment->yogaNode, ownerWidth, ownerHeight, direction);
+    // The paragraph's constraint is the attachment's sizing constraint, exactly as Fabric measures an attachment
+    // (min 0, max = the paragraph's). The estimating pass of `speculateTextMeasurements` runs this too, serially,
+    // which is what gives the parallel measurements already-sized fragments.
+    calculateAttachmentLayout(
+        *attachment, Size{0, 0}, maximumSize);
     const auto size = Size{
         roundUp(YGNodeLayoutGetWidth(attachment->yogaNode)),
         roundUp(YGNodeLayoutGetHeight(attachment->yogaNode))};

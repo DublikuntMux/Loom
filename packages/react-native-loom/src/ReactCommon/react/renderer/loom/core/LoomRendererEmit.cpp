@@ -5,6 +5,7 @@
 
 #include "LoomRendererShared.h"
 
+#include <cmath>
 #include <limits>
 
 #if LOOM_RENDERER
@@ -256,25 +257,23 @@ void LoomRenderer::emitLayout(
     height = box.size.height;
   }
   if (node.inlineAttachment) {
-    // An inline view is placed by the text layout, not by Yoga: its placeholder's frame comes from the
-    // paragraph's measurement, in the paragraph's content box.
-    const auto* paragraph =
-        node.attachmentParagraph != 0 ? find(node.attachmentParagraph) : nullptr;
-    if (paragraph != nullptr && paragraph->text) {
-      const auto frames = paragraph->text->latestAttachments();
-      if (frames != nullptr && node.attachmentFragmentIndex < frames->size()) {
-        const auto& frame = (*frames)[node.attachmentFragmentIndex];
-        const auto edge = [&](YGEdge yogaEdge) {
-          return paragraph->yogaNode != nullptr
-              ? YGNodeLayoutGetBorder(paragraph->yogaNode, yogaEdge) +
-                  YGNodeLayoutGetPadding(paragraph->yogaNode, yogaEdge)
-              : 0.0f;
-        };
-        left = edge(YGEdgeLeft) + frame.x;
-        top = edge(YGEdgeTop) + frame.y;
-        width = frame.width;
-        height = frame.height;
-      }
+    // An inline view is placed by the text layout, not by Yoga; the frame is computed in one place.
+    float attachmentLeft = 0;
+    float attachmentTop = 0;
+    float attachmentWidth = 0;
+    float attachmentHeight = 0;
+    if (inlineAttachmentFrame(
+            node,
+            attachmentLeft,
+            attachmentTop,
+            attachmentWidth,
+            attachmentHeight)) {
+      const float scale = pointScaleFactor_ > 0 ? pointScaleFactor_ : 1.0f;
+      // Fabric's rounding for an attachment frame: origin to the nearest pixel, size up to the next.
+      left = std::round(attachmentLeft * scale) / scale;
+      top = std::round(attachmentTop * scale) / scale;
+      width = std::ceil(attachmentWidth * scale) / scale;
+      height = std::ceil(attachmentHeight * scale) / scale;
     }
   }
   const auto direction =
