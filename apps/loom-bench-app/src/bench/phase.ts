@@ -30,6 +30,7 @@ let renderStart = 0;
 let renderTotal = 0;
 let commitStart = 0;
 let before: number[] = [];
+let pending = false; // a render started since the last commit: `before` is its clock
 let hostDepth = 0;
 let hostStart = 0;
 let hostTotal = 0;
@@ -42,6 +43,11 @@ function clock(): number[] {
 g.__loomPhase = {
   renderBegin() {
     hooks.renderBegin++;
+    if (!pending) {
+      // Fabric calls createNode / clone* / appendChild in the render phase, so the clock starts here.
+      pending = true;
+      before = clock();
+    }
     renderStart = now();
   },
   renderEnd() {
@@ -61,7 +67,9 @@ g.__loomPhase = {
   commitBegin() {
     hooks.commitBegin++;
     commitStart = now();
-    before = clock();
+    if (!pending) {
+      before = clock();
+    }
   },
   commitEnd() {
     hooks.commitEnd++;
@@ -85,12 +93,13 @@ g.__loomPhase = {
         d(7),
         d(8) > 0 ? d(8) : d(9), // loom: ops in the commit; fabric: createNode / clone / append calls
         d(4),
-        d(5) - inline,
+        Math.max(0, d(5) - inline),
       ]);
     }
     if (!(entry > 0 || inline > 0 || calls > 0)) {
       hooks.skipped++;
     }
+    pending = false;
     renderTotal = 0;
     hostTotal = 0;
   },
@@ -98,6 +107,7 @@ g.__loomPhase = {
     step = value;
   },
   clear() {
+    pending = false;
     rows.length = 0;
     renderTotal = 0;
     hostTotal = 0;
