@@ -138,6 +138,49 @@ const Row = memo(function Row({i, tick = 0}: {i: number; tick?: number}) {
 const ROWS = 400;
 const DATA = Array.from({length: ROWS}, (_, i) => ({id: String(i), i}));
 
+
+/** Shapes for the W1 differential check: what the host config creates must not depend on the elisions. */
+function TextDiff() {
+  const style = {color: 'red', fontSize: 14};
+  return (
+    <View testID="td-root">
+      <Text>plain</Text>
+      <Text style={style} numberOfLines={2}>styled</Text>
+      <Text>{'a'}{'b'}</Text>
+      <Text>{1}</Text>
+      <Text allowFontScaling={false} ellipsizeMode="middle">flags</Text>
+      <Text style={{fontWeight: 700}}>weight</Text>
+      <Text style={[{color: 'red'}, null, {fontSize: 12}]}>style array</Text>
+      <Text>
+        <Text>nested</Text> tail
+      </Text>
+      <Text onPress={noop}>press</Text>
+      <Text accessibilityLabel="label">a11y</Text>
+      <Text testID="t1">testID</Text>
+      <Text numberOfLines={-1}>lines</Text>
+      <Text selectable>select</Text>
+      <Text style={{userSelect: 'none'}}>userSelect</Text>
+      <Text style={{verticalAlign: 'middle'}}>vertical</Text>
+      <Text>{null}</Text>
+      <Text>{undefined}</Text>
+      <View style={{flex: 1}}>
+        <Text>in view</Text>
+      </View>
+      <View aria-label="x" />
+      <View testID="v" onLayout={noop} />
+      <View id="vid" />
+      <View accessibilityState={{disabled: true}} />
+      <View style={[{margin: 1}, {padding: 2}]} />
+      <Text>
+        <View style={{width: 5}}>
+          <Text>deep</Text>
+        </View>
+      </Text>
+      <View pointerEvents="none" collapsable={false} nativeID="n" />
+    </View>
+  );
+}
+
 /** A big dashboard-like screen: a couple of thousand host nodes with inline and StyleSheet styles mixed. */
 function Heavy() {
   const cards = Array.from({length: 60}, (_, i) => i);
@@ -171,7 +214,7 @@ function Heavy() {
   );
 }
 
-type Mode = 'idle' | 'legend' | 'flat' | 'burst' | 'heavy';
+type Mode = 'idle' | 'legend' | 'flat' | 'burst' | 'heavy' | 'textdiff';
 
 const w1On = () => (globalThis as {__loomW1?: boolean}).__loomW1 === true;
 const w1Suffix = () => (w1On() ? '-w1' : '');
@@ -245,6 +288,14 @@ export function CommitsScreen() {
             await show('idle');
           }
         },
+        /** Mounts the shapes of the W1 differential check once; the host config dumps what it creates. */
+        textdiff: async () => {
+          (globalThis as {__loomDumpHost?: boolean}).__loomDumpHost = true;
+          await show('textdiff');
+          (globalThis as {__loomDumpHost?: boolean}).__loomDumpHost = false;
+          log('[hostdump] end');
+          await show('idle');
+        },
         /** Mounts the heavy screen from nothing, `times` times: the first is cold, the rest are warm. */
         heavy: async (times: number, withBlocks?: boolean) => {
           setBlocks(!!withBlocks);
@@ -286,6 +337,7 @@ export function CommitsScreen() {
           renderItem={({item}) => <Row i={item.i} />}
         />
       ) : null}
+      {mode === 'textdiff' ? <TextDiff /> : null}
       {mode === 'burst' ? (
         <ScrollView>
           {DATA.slice(0, 100).map(item => (

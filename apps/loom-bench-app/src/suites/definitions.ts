@@ -260,3 +260,10 @@ SUITES['commits-burst-hold-w1'] = {
   id: 'commits-burst-hold-w1',
   steps: [{action: 'js', controller: 'commits', method: 'flags', args: [{w1: true}]}, ...SUITES['commits-burst-hold'].steps],
 };
+
+SUITES['commits-textdiff'] = {
+  id: 'commits-textdiff',
+  description: 'Mounts the View/Text shapes of the W1 differential check and dumps the created host instances.',
+  start: 'commits',
+  steps: [{action: 'js', controller: 'commits', method: 'textdiff', name: 'textdiff'}],
+};
