@@ -831,12 +831,18 @@ namespace {
 // wrapper: the content of the hidden scenes must not take up space.
 void expectDisplayToggleSwitchesScenes(bool wrapperIsAView) {
   std::map<Tag, DirectLayoutOperation> layouts;
+  std::vector<Tag> deleted;
+  std::vector<Tag> created;
   auto operations = testOperations();
-  operations.applyBatch = [&layouts](SurfaceId, LoomMountBatch next) {
+  operations.applyBatch = [&layouts, &deleted, &created](SurfaceId, LoomMountBatch next) {
     for (const auto& operation : next.operations) {
       if (const auto* layout = std::get_if<DirectLayoutOperation>(&operation);
           layout != nullptr) {
         layouts[layout->tag] = *layout;
+      } else if (const auto* remove = std::get_if<DirectDeleteOperation>(&operation)) {
+        deleted.push_back(remove->tag);
+      } else if (const auto* create = std::get_if<DirectCreateOperation>(&operation)) {
+        created.push_back(create->tag);
       }
     }
   };
@@ -869,19 +875,22 @@ void expectDisplayToggleSwitchesScenes(bool wrapperIsAView) {
         found->second.width <= 0 || found->second.height <= 0) {
       return false;
     }
-    if (wrapperIsAView) {
-      const auto wrapper = layouts.find(tag == 4 ? 2 : 3);
-      return wrapper != layouts.end() && wrapper->second.displayType != 0;
+    const auto wrapper = layouts.find(tag == 4 ? 2 : 3);
+    if (wrapper != layouts.end()) {
+      return wrapper->second.displayType != 0;
     }
     return true;
   };
   EXPECT_TRUE(visible(4));
   EXPECT_FALSE(visible(5));
 
-  // Show the second scene and hide the first, as a tab switch does.
+  // Show the second scene and hide the first, as a tab switch does. The scenes must be moved, not
+  // recreated: a tab switch is not a mount.
   renderer.cloneNodeWithNewProps(2, wrapperProps("none"));
   renderer.cloneNodeWithNewProps(3, wrapperProps("flex"));
   renderer.completeRoot(1, {2, 3});
+  EXPECT_TRUE(deleted.empty()) << "a tab switch recreated the scenes";
+  EXPECT_TRUE(created.empty()) << "a tab switch recreated the scenes";
   EXPECT_FALSE(visible(4)) << "content of the hidden scene: w=" << layouts[4].width
                            << " h=" << layouts[4].height
                            << " display=" << layouts[4].displayType;
@@ -1102,10 +1111,9 @@ TEST(LoomRendererTest, DeferHiddenViewsKeepsAViewHiddenAfterItWasCreated) {
   EXPECT_TRUE(ops.insertedInto(2, 5));
 }
 
-TEST(LoomRendererTest, HidingAFlattenedWrapperHidesTheViewsUnderIt) {
-  // A tab view's scene wrapper is a plain View (flattened, no view of its own). When it is hidden
-  // the views under it must hide themselves: Yoga zeroes their frames, and a deeper view would
-  // otherwise keep its old frame and be drawn at the wrapper's new origin.
+TEST(LoomRendererTest, HidingAWrapperGivesItAHiddenViewAndKeepsItsChildren) {
+  // Fabric: `display:none` forms a stacking context, so the wrapper keeps a view of its own and
+  // that view is hidden. The children stay mounted under it with their last frames.
   RecordedOps ops;
   LoomRenderer renderer(1, recordingOperations(ops));
   makeRoot(renderer, 400, 400);
@@ -1130,7 +1138,10 @@ TEST(LoomRendererTest, HidingAFlattenedWrapperHidesTheViewsUnderIt) {
 
   renderer.cloneNodeWithNewProps(2, wrapperProps("none"));
   renderer.completeRoot(1, {2});
-  EXPECT_EQ(ops.layouts[3].displayType, 0) << "the view under a hidden flattened wrapper is not hidden";
+  ASSERT_EQ(ops.layouts.count(2), 1u) << "the hidden wrapper has no view";
+  EXPECT_EQ(ops.layouts[2].displayType, 0) << "the wrapper's view was not hidden";
+  EXPECT_NE(ops.layouts[3].displayType, 0)
+      << "the child was hidden itself instead of by its wrapper's view";
   // Hidden, not collapsed: Fabric never reads layout below a display:none node, so the view keeps
   // its last frame and nothing under it is told it has no size.
   EXPECT_GT(ops.layouts[3].height, 0) << "the hidden view was collapsed";
@@ -1140,12 +1151,19 @@ TEST(LoomRendererTest, HidingAFlattenedWrapperHidesTheViewsUnderIt) {
     EXPECT_FALSE(eventWidth == 0 && eventHeight == 0)
         << "tag " << tag << " was told it has no size";
   }
+  // Hiding moves views into the wrapper's view; it must not recreate them.
+  EXPECT_TRUE(ops.deleted.empty()) << "hiding deleted a child view";
+  EXPECT_FALSE(ops.createdTag(3)) << "hiding recreated the child";
+  EXPECT_FALSE(ops.createdTag(4)) << "hiding recreated the grandchild";
   ops.clear();
 
   renderer.cloneNodeWithNewProps(2, wrapperProps("flex"));
   renderer.completeRoot(1, {2});
   EXPECT_NE(ops.layouts[3].displayType, 0) << "the view did not show again";
   EXPECT_GT(ops.layouts[3].height, 0);
+  EXPECT_TRUE(ops.deleted.empty()) << "showing deleted a child view";
+  EXPECT_FALSE(ops.createdTag(3)) << "showing recreated the child";
+  EXPECT_FALSE(ops.createdTag(4)) << "showing recreated the grandchild";
 }
 
 TEST(LoomRendererTest, ScrollContainersOnlyAsksTheUIThreadAboutScrollViewsNotAboutPositions) {
