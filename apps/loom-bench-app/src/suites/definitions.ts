@@ -258,3 +258,16 @@ for (let n = 0; n < 54; n++) {
     steps: [{action: 'js', controller: 'commits', method: 'textdiff', args: [n, n + 1], name: 'textdiff'}],
   };
 }
+
+// Inline views: a commit beside a paragraph must not re-measure that paragraph. The screen's
+// `unrelated-toggle` only changes the background of a non-text View, so the commit's profile line
+// (`LoomRendererProfile`) should report textMeasure(inPrepare)=0 on both JS renderers.
+SUITES['inline-unrelated-commit'] = {
+  id: 'inline-unrelated-commit',
+  description: 'Inline views steady, then a non-text sibling changes: the commit must measure no text.',
+  start: 'inline',
+  steps: [
+    {action: 'wait', ms: 1500, measure: {frames: true}, name: 'inline-steady'},
+    {action: 'tap', target: 'unrelated-toggle', until: {ms: 700}, measure: {frames: true}, name: 'unrelated-commit'},
+  ],
+};
