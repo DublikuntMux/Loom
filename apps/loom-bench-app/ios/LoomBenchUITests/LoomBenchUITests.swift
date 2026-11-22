@@ -19,6 +19,29 @@ final class LoomBenchUITests: XCTestCase {
     continueAfterFailure = true
   }
 
+  /// Opens the inline-views screen and taps the inline `Pressable`; the counter in the surrounding
+  /// text must become `Taps: 1`. Run directly (not through the suite driver):
+  ///   TEST_RUNNER_BENCH_BUNDLE=<bundle> xcodebuild test -only-testing:LoomBenchUITests/LoomBenchUITests/testInlineTap
+  func testInlineTap() throws {
+    let env = ProcessInfo.processInfo.environment
+    server = env["BENCH_SERVER"] ?? "http://localhost:8099"
+    let bundle = env["BENCH_BUNDLE"] ?? "com.loombenchapp.bench.stock"
+    let app = XCUIApplication(bundleIdentifier: bundle)
+    app.launchArguments = ["-BenchScreen", "inline", "-BenchServer", server]
+    app.launch()
+
+    let press = app.descendants(matching: .any)
+      .matching(NSPredicate(format: "identifier == %@ OR label == %@", "inline-press", "inline-press"))
+      .firstMatch
+    XCTAssertTrue(press.waitForExistence(timeout: 20), "inline-press not found")
+    press.tap()
+
+    let counter = app.staticTexts.containing(
+      NSPredicate(format: "label CONTAINS %@", "Taps: 1")
+    ).firstMatch
+    XCTAssertTrue(counter.waitForExistence(timeout: 8), "inline tap did not update the counter")
+  }
+
   func testRunSuite() throws {
     let env = ProcessInfo.processInfo.environment
     server = env["BENCH_SERVER"] ?? "http://localhost:8099"

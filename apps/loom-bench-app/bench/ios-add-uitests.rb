@@ -13,11 +13,20 @@ app.build_configurations.each do |c|
   v = c.build_settings['REACT_NATIVE_PATH']
   app_react_native_path[c.name] = v if v
 end
+# RNAndroid sets CC/CXX/LD at the *project* level (pod post_install), and those configs have no
+# REACT_NATIVE_PATH, so any non-app target with a C/C++ file expands it to nothing. Define it there.
+project_fallback = '${PODS_ROOT}/../../node_modules/.loom/react-native'
+proj.build_configurations.each do |c|
+  c.build_settings['REACT_NATIVE_PATH'] ||= project_fallback
+end
 existing = proj.targets.find { |t| t.name == 'LoomBenchUITests' }
 if existing
+  # The app target inherits the value from the Pods xcconfig, so it may not be a target setting;
+  # use the known relative path as the fallback.
+  fallback = '${PODS_ROOT}/../../node_modules/.loom/react-native'
   existing.build_configurations.each do |c|
-    v = app_react_native_path[c.name]
-    c.build_settings['REACT_NATIVE_PATH'] = v if v
+    v = app_react_native_path[c.name] || fallback
+    c.build_settings['REACT_NATIVE_PATH'] = v
   end
   proj.save
   puts 'updated LoomBenchUITests REACT_NATIVE_PATH'
