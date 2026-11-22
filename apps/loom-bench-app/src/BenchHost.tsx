@@ -13,6 +13,7 @@ export function BenchHost({initial}: {initial: string}) {
     mark('host_mounted', initial);
     const g = globalThis as {nativeFabricUIManager?: {loomSettings?: {jsRenderer?: string; profileWorker?: boolean}; loomCommitStats?: () => unknown[]}; __loomProfile?: unknown; __LOOM_PROFILE?: unknown};
     // Which JS renderer this run uses; `loomProfile` exists only when the Loom one runs in a profiling build.
+    log(`[bench] hermes ${JSON.stringify(Object.keys((globalThis as {HermesInternal?: object}).HermesInternal ?? {}))}`);
     log(`[bench] js-renderer ${g.nativeFabricUIManager?.loomSettings?.jsRenderer ?? 'n/a'} loomProfile=${typeof g.__loomProfile} profileMarker=${String(g.__LOOM_PROFILE)} profileWorker=${String(g.nativeFabricUIManager?.loomSettings?.profileWorker)} loomCommits=${g.nativeFabricUIManager?.loomCommitStats?.().length}`);
     (async () => {
       try {
