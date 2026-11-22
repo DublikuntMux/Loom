@@ -59,6 +59,12 @@ export const SUITES: Record<string, Suite> = {
     start: 'commits',
     steps: [{action: 'js', controller: 'commits', method: 'burst', args: [40], name: 'update-burst', measure: {frames: true}}],
   },
+  'commits-burst-hold': {
+    id: 'commits-burst-hold',
+    description: 'commits-burst, leaving the final state on screen (for screenshots).',
+    start: 'commits',
+    steps: [{action: 'js', controller: 'commits', method: 'burst', args: [41, true], name: 'update-burst-hold'}, {action: 'wait', ms: 20000}],
+  },
   'commits-heavy': {
     id: 'commits-heavy',
     description: 'Mount a large dashboard-like screen from nothing: the first mount is cold, the next ones warm.',

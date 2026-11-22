@@ -212,7 +212,7 @@ export function CommitsScreen() {
           await show('idle');
         },
         /** Updates a burst of rows: each step changes a couple of props and a style on every row. */
-        burst: async (steps: number) => {
+        burst: async (steps: number, hold?: boolean) => {
           await show('burst');
           phase()?.clear();
           for (let s = 1; s <= steps; s++) {
@@ -221,7 +221,9 @@ export function CommitsScreen() {
             await settle();
           }
           takeCommitLines('update-burst').forEach(line => log(line));
-          await show('idle');
+          if (!hold) {
+            await show('idle');
+          }
         },
         /** Mounts the heavy screen from nothing, `times` times: the first is cold, the rest are warm. */
         heavy: async (times: number, withBlocks?: boolean) => {
