@@ -3,22 +3,29 @@ import {Image, Pressable, ScrollView, StyleSheet, Text, View} from 'react-native
 import {Screen, Sub, Title, useScreenReady} from '../components/common';
 import {useTheme} from '../theme';
 
-// A 1x1 transparent PNG: deterministic and offline, so the inline `Image` shape is the same on both arms.
-const PIXEL =
-  'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=';
-
 /**
  * Correctness shapes for inline views inside `Text`, shared by the `stock` and Loom builds so the screenshot and
- * frame comparison runs the same JavaScript. Static on purpose: nothing here animates, so two screenshots taken
- * at any time show the same thing.
+ * frame comparison runs the same JavaScript. The resize and hide/remove rows have buttons so both states can be
+ * captured from the same screen.
  */
 export function InlineViews() {
   const {colors} = useTheme();
   const [taps, setTaps] = useState(0);
-  // Static screen: ready as soon as it mounts, so the splash hides.
+  const [big, setBig] = useState(false);
+  const [shade, setShade] = useState(false);
+  // 0 mounted, 1 hidden (display none), 2 removed, then back.
+  const [visibility, setVisibility] = useState(0);
   useScreenReady('inline', true);
+
   const dot = {width: 16, height: 16, borderRadius: 8, backgroundColor: colors.accent};
   const block = {width: 40, height: 20, backgroundColor: colors.primary, borderRadius: 4};
+  const smallButton = {
+    alignSelf: 'flex-start' as const,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 6,
+    backgroundColor: colors.card,
+  };
 
   return (
     <Screen>
@@ -54,7 +61,7 @@ export function InlineViews() {
         <View style={styles.row} testID="shape-image">
           <Sub>Inline image</Sub>
           <Text style={[styles.paragraph, {color: colors.text}]}>
-            Image <Image testID="inline-image" source={{uri: PIXEL}} style={styles.image} /> done
+            Image <Image testID="inline-image" source={require('../assets/inline-icon.png')} style={styles.image} /> done
           </Text>
         </View>
 
@@ -69,11 +76,21 @@ export function InlineViews() {
           </Text>
         </View>
 
-        <View style={styles.row} testID="shape-clip">
-          <Sub>numberOfLines clip</Sub>
+        <View style={styles.row} testID="shape-clip-hidden">
+          <Sub>numberOfLines: view on line 3 is clipped</Sub>
           <Text numberOfLines={2} style={[styles.paragraph, {color: colors.text}]}>
-            First line of text, second line of text and then an inline view that would be clipped
-            <View testID="inline-clipped" style={dot} /> along with more words after it that never show.
+            {'line one\nline two\nline three '}
+            <View testID="inline-clipped-away" style={dot} />
+            {' end'}
+          </Text>
+        </View>
+
+        <View style={styles.row} testID="shape-clip-ellipsis">
+          <Sub>numberOfLines: view at the ellipsis</Sub>
+          <Text numberOfLines={2} style={[styles.paragraph, {color: colors.text}]}>
+            {'line one\nline two ends right here and then the inline view follows '}
+            <View testID="inline-at-ellipsis" style={dot} />
+            {' tail'}
           </Text>
         </View>
 
@@ -84,17 +101,55 @@ export function InlineViews() {
           </Text>
         </View>
 
+        <View style={styles.row} testID="shape-resize">
+          <Sub>Resize inline child: {big ? 40 : 16} DIP</Sub>
+          <Text style={[styles.paragraph, {color: colors.text}]}>
+            Size <View testID="inline-resize" style={[styles.resizeTarget, {width: big ? 40 : 16, backgroundColor: colors.accent}]} /> end
+          </Text>
+          <Pressable testID="resize-toggle" onPress={() => setBig(v => !v)} style={smallButton}>
+            <Text style={{color: colors.text}}>Resize</Text>
+          </Pressable>
+        </View>
+
+        <View style={styles.row} testID="shape-visible">
+          <Sub>Hide / remove / back: {['mounted', 'hidden', 'removed', 'back'][visibility]}</Sub>
+          <Text style={[styles.paragraph, {color: colors.text}]}>
+            Before{' '}
+            {visibility !== 2 ? (
+              <View
+                testID="inline-visible"
+                style={[
+                  styles.resizeTarget,
+                  {backgroundColor: colors.primary},
+                  visibility === 1 ? {display: 'none'} : null,
+                ]}
+              />
+            ) : null}
+            {' '}after
+          </Text>
+          <Pressable
+            testID="visibility-toggle"
+            onPress={() => setVisibility(v => (v + 1) % 4)}
+            style={smallButton}>
+            <Text style={{color: colors.text}}>Next state</Text>
+          </Pressable>
+        </View>
+
+        <View style={styles.row} testID="shape-unrelated">
+          <Sub>Unrelated commit (no text change)</Sub>
+          <View
+            testID="unrelated-box"
+            style={[styles.resizeTarget, {backgroundColor: shade ? colors.primary : colors.card}]}
+          />
+          <Pressable testID="unrelated-toggle" onPress={() => setShade(v => !v)} style={smallButton}>
+            <Text style={{color: colors.text}}>Toggle unrelated</Text>
+          </Pressable>
+        </View>
+
         <View style={styles.row} testID="shape-tap">
           <Sub>Tap target</Sub>
           <Text style={[styles.paragraph, {color: colors.text}]}>
-            Tap <Pressable testID="inline-press" onPress={() => setTaps(n => n + 1)} style={[styles.tapTarget, {backgroundColor: colors.primary}]} /> here. Taps: {taps}
-          </Text>
-        </View>
-
-        <View style={styles.row} testID="shape-hidden">
-          <Sub>Hidden and removed</Sub>
-          <Text style={[styles.paragraph, {color: colors.text}]}>
-            Before <View style={{display: 'none'}} /> after, no gap.
+            Tap <Pressable testID="inline-press" onPress={() => setTaps(n => n + 1)} style={[styles.tapTarget, {backgroundColor: colors.primary}, big ? {width: 40} : null]} /> here. Taps: {taps}
           </Text>
         </View>
       </ScrollView>
@@ -109,6 +164,7 @@ const styles = StyleSheet.create({
   rtl: {writingDirection: 'rtl', textAlign: 'right'},
   badge: {paddingHorizontal: 4, borderRadius: 4},
   block: {width: 44, height: 18, borderRadius: 3, alignItems: 'center', justifyContent: 'center'},
-  image: {width: 20, height: 20, backgroundColor: '#888'},
+  image: {width: 20, height: 20},
   tapTarget: {width: 24, height: 16, borderRadius: 8},
+  resizeTarget: {width: 16, height: 16, borderRadius: 4},
 });
