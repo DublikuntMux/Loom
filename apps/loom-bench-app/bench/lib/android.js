@@ -72,6 +72,8 @@ class AndroidDevice {
     // The JS renderer is read at app startup, so the property is set before the cold start.
     if (request.jsRenderer) this.sh(`setprop debug.loom.js_renderer ${request.jsRenderer}`);
     this.sh(`setprop debug.loom.js_fold ${request.fold ? 1 : 0}`);
+    // The feed paginates from the network; a persisted query cache from an earlier run would serve it without requests.
+    if (request.suite === 'feed') this.trySh(`pm clear ${this.pkg(variant)}`);
     this.adb(30_000, 'logcat', '-b', 'all', '-c');
     const url = (request.suite ? `loombench://suite/${request.suite}` : `loombench://screen/${request.screen}`);
     const args = ['shell', 'am', 'start', '-S', '-W', '-a', 'android.intent.action.VIEW', '-d', `'${url}'`, '-n', `${this.pkg(variant)}/com.loombenchapp.MainActivity`, '--es', 'server', `http://localhost:${port}`, '--es', 'network', network];
