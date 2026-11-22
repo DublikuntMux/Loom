@@ -287,6 +287,20 @@ void skip(ApplyResult& result, const Op& op, const char* why) {
   }
 }
 
+/** Adds the time of its scope to `into`; does nothing when `into` is null (profiling off). */
+struct StageTimer {
+  double* into;
+  std::chrono::steady_clock::time_point start;
+  explicit StageTimer(double* target)
+      : into(target),
+        start(target != nullptr ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{}) {}
+  ~StageTimer() {
+    if (into != nullptr) {
+      *into += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+    }
+  }
+};
+
 } // namespace
 
 void applyCommit(
@@ -331,13 +345,19 @@ void applyCommit(
     switch (op.code) {
       case Opcode::Create: {
         LOOM_TRACE("loomCommit.apply.create");
-        auto props = std::make_shared<const folly::dynamic>(
-            createProps(state, commit, op));
-        renderer.createNode(
-            op.tag,
-            *op.typeName,
-            std::move(props),
-            op.handle);
+        std::shared_ptr<const folly::dynamic> props;
+        {
+          StageTimer timer(stats != nullptr ? &stats->createPropsMs : nullptr);
+          props = std::make_shared<const folly::dynamic>(createProps(state, commit, op));
+        }
+        {
+          StageTimer timer(stats != nullptr ? &stats->createNodeMs : nullptr);
+          renderer.createNode(
+              op.tag,
+              *op.typeName,
+              std::move(props),
+              op.handle);
+        }
         if (op.compatProps != nullptr) {
           renderer.setCompatProps(op.tag, op.compatProps);
         }
@@ -356,7 +376,11 @@ void applyCommit(
           skip(result, op, "update of an unknown node");
           break;
         }
-        auto patch = updatePatch(state, commit, op);
+        folly::dynamic patch;
+        {
+          StageTimer timer(stats != nullptr ? &stats->updateMs : nullptr);
+          patch = updatePatch(state, commit, op);
+        }
         if (patch.empty()) {
           if (op.compatProps != nullptr) {
             renderer.setCompatProps(op.tag, op.compatProps);
@@ -392,6 +416,7 @@ void applyCommit(
       case Opcode::Insert: {
         LOOM_TRACE("loomCommit.apply.children");
         const Tag before = op.code == Opcode::Insert ? op.b : 0;
+        StageTimer timer(stats != nullptr ? &stats->childrenMs : nullptr);
         if (!renderer.insertChildTag(op.tag, op.a, before)) {
           skip(result, op, "child insert failed");
         }
@@ -399,6 +424,7 @@ void applyCommit(
       }
       case Opcode::Remove: {
         LOOM_TRACE("loomCommit.apply.children");
+        StageTimer timer(stats != nullptr ? &stats->childrenMs : nullptr);
         if (!renderer.removeChildTag(op.tag, op.a)) {
           skip(result, op, "child remove failed");
         } else if (stats != nullptr) {
@@ -419,6 +445,7 @@ void applyCommit(
 
   {
     LOOM_TRACE("loomCommit.apply.commit");
+    StageTimer timer(stats != nullptr ? &stats->commitMs : nullptr);
     if (onlyUpdates) {
       if (!updates.empty() &&
           (!pendingCompat.empty() || !renderer.tryCommitPaintOnlyProps(updates))) {

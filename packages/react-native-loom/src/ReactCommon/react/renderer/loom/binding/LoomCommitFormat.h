@@ -161,6 +161,12 @@ struct Stats {
   uint32_t opsByCode[OpcodeCount]{};
   double readMs{0};
   double applyMs{0};
+  // Worker side, stages of the apply (profiling only): the props, the node, an update, child edits, the final commit (prepare, layout, mount).
+  double createPropsMs{0};
+  double createNodeMs{0};
+  double updateMs{0};
+  double childrenMs{0};
+  double commitMs{0};
   double submitMs{0}; // JS thread: handing the job to the worker (or running it inline)
   double rendererMs{0}; // JS thread: until the surface's renderer is found or created
   double executorMs{0}; // JS thread: resolving the UI executor

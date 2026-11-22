@@ -12,12 +12,43 @@
 // `completeRoot` is today. Nothing here touches JSI off the JS thread.
 
 #include "LoomBindingInternals.h"
+
+#include <algorithm>
+#include <map>
+#include <mutex>
 #include "LoomCommitApply.h"
 #include "LoomCommitProfile.h"
 #include "LoomCommitReader.h"
 
 #if LOOM_RENDERER
 namespace facebook::react {
+
+namespace {
+const char* const kOpNames[loom_commit::OpcodeCount] = {
+    "", "defineKey", "defineType", "defineString", "defineStyle", "create",
+    "createText", "update", "text", "append", "insert", "remove", "hide", "unhide"};
+// Running totals over every profiled commit (not just the recent ones), reset when read.
+struct StatTotals {
+  struct Field {
+    double sum{0};
+    double max{0};
+    double count{0};
+  };
+  std::mutex mutex;
+  std::map<std::string, Field> fields;
+  void add(const char* name, double value) {
+    std::lock_guard lock(mutex);
+    auto& field = fields[name];
+    field.sum += value;
+    field.max = std::max(field.max, value);
+    field.count += 1;
+  }
+};
+StatTotals& statTotals() {
+  static StatTotals totals;
+  return totals;
+}
+} // namespace
 
 void LoomBinding::loomCommit(
     jsi::Runtime& rt,
@@ -208,6 +239,23 @@ void LoomBinding::loomCommit(
       statsOwner->nodesCreated = applied.nodesCreated;
       statsOwner->nodesUpdated = applied.nodesUpdated;
       statsOwner->nodesRemoved = applied.nodesRemoved;
+      statsOwner->createPropsMs = applied.createPropsMs;
+      statsOwner->createNodeMs = applied.createNodeMs;
+      statsOwner->updateMs = applied.updateMs;
+      statsOwner->childrenMs = applied.childrenMs;
+      statsOwner->commitMs = applied.commitMs;
+    }
+    if (statsOwner != nullptr) {
+      auto& totals = statTotals();
+      totals.add("applyMs", applied.applyMs);
+      totals.add("createPropsMs", applied.createPropsMs);
+      totals.add("createNodeMs", applied.createNodeMs);
+      totals.add("updateMs", applied.updateMs);
+      totals.add("childrenMs", applied.childrenMs);
+      totals.add("commitMs", applied.commitMs);
+      totals.add("nodesCreated", applied.nodesCreated);
+      totals.add("nodesUpdated", applied.nodesUpdated);
+      totals.add("nodesRemoved", applied.nodesRemoved);
     }
     if (documentHandle != nullptr) {
       owner->setInstanceHandle(commit->surface, documentHandle);
@@ -273,6 +321,17 @@ void LoomBinding::loomCommit(
     statsOwner->executorMs = std::chrono::duration<double, std::milli>(afterExecutor - afterRenderer).count();
     statsOwner->entryMs = std::chrono::duration<double, std::milli>(readStart - entryStart).count();
     statsOwner->afterReadMs = std::chrono::duration<double, std::milli>(end - readStart).count() - statsOwner->readMs;
+    auto& totals = statTotals();
+    totals.add("readMs", statsOwner->readMs);
+    totals.add("submitMs", statsOwner->submitMs);
+    totals.add("entryMs", statsOwner->entryMs);
+    totals.add("afterReadMs", statsOwner->afterReadMs);
+    totals.add("defsSlots", statsOwner->defsSlots);
+    totals.add("opsSlots", statsOwner->opsSlots);
+    totals.add("sideEntries", statsOwner->sideEntries);
+    for (int code = loom_commit::Create; code < loom_commit::OpcodeCount; code++) {
+      totals.add(kOpNames[code], statsOwner->opsByCode[code]);
+    }
   }
 }
 
@@ -344,6 +403,11 @@ jsi::Value LoomBinding::loomCommitStats(jsi::Runtime& rt) {
     object.setProperty(rt, "readMs", entry->readMs);
     object.setProperty(rt, "applyMs", entry->applyMs);
     object.setProperty(rt, "submitMs", entry->submitMs);
+    object.setProperty(rt, "createPropsMs", entry->createPropsMs);
+    object.setProperty(rt, "createNodeMs", entry->createNodeMs);
+    object.setProperty(rt, "updateMs", entry->updateMs);
+    object.setProperty(rt, "childrenMs", entry->childrenMs);
+    object.setProperty(rt, "commitMs", entry->commitMs);
     object.setProperty(rt, "rendererMs", entry->rendererMs);
     object.setProperty(rt, "executorMs", entry->executorMs);
     object.setProperty(rt, "entryMs", entry->entryMs);
@@ -352,15 +416,28 @@ jsi::Value LoomBinding::loomCommitStats(jsi::Runtime& rt) {
     object.setProperty(rt, "nodesUpdated", static_cast<double>(entry->nodesUpdated));
     object.setProperty(rt, "nodesRemoved", static_cast<double>(entry->nodesRemoved));
     jsi::Object ops(rt);
-    static const char* const kNames[loom_commit::OpcodeCount] = {
-        "", "defineKey", "defineType", "defineString", "defineStyle", "create",
-        "createText", "update", "text", "append", "insert", "remove", "hide", "unhide"};
     for (int code = loom_commit::Create; code < loom_commit::OpcodeCount; code++) {
-      ops.setProperty(rt, kNames[code], static_cast<double>(entry->opsByCode[code]));
+      ops.setProperty(rt, kOpNames[code], static_cast<double>(entry->opsByCode[code]));
     }
     object.setProperty(rt, "opsByCode", std::move(ops));
     result.setValueAtIndex(rt, index++, std::move(object));
   }
+  // `totals`: {field: [sum, max, count]} over every commit since the last read.
+  std::map<std::string, StatTotals::Field> totals;
+  {
+    auto& running = statTotals();
+    std::lock_guard lock(running.mutex);
+    totals.swap(running.fields);
+  }
+  jsi::Object totalsObject(rt);
+  for (const auto& [name, field] : totals) {
+    jsi::Array triple(rt, 3);
+    triple.setValueAtIndex(rt, 0, field.sum);
+    triple.setValueAtIndex(rt, 1, field.max);
+    triple.setValueAtIndex(rt, 2, field.count);
+    totalsObject.setProperty(rt, name.c_str(), std::move(triple));
+  }
+  result.setProperty(rt, "totals", std::move(totalsObject));
   return result;
 }
 
