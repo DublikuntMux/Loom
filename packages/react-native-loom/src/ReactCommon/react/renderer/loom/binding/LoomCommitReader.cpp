@@ -170,6 +170,11 @@ struct Reader {
     readEntries(propCount, commit.entries);
     need(1);
     op.styleCount = static_cast<int32_t>(nextInteger());
+    if (op.styleCount <= -2) {
+      // A style delta: `-(count + 2)` in the count slot, then `count` entries.
+      op.styleDelta = true;
+      op.styleCount = -op.styleCount - 2;
+    }
     op.styleBegin = static_cast<uint32_t>(commit.entries.size());
     if (op.styleCount > 0) {
       readEntries(static_cast<size_t>(op.styleCount), commit.entries);

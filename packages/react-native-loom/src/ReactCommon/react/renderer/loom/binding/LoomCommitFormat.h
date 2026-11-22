@@ -141,6 +141,8 @@ struct Op {
   uint32_t propsCount{0};
   /** The style section's entries; -1 when the style is unchanged. */
   int32_t styleCount{-1};
+  /** The style section is a delta: only the changed keys, to apply to the node's baseline style. */
+  bool styleDelta{false};
   uint32_t styleBegin{0};
 };
 

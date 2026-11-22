@@ -182,7 +182,36 @@ folly::dynamic updatePatch(
       patch[*entries[i].name] = toDynamic(entries[i]);
     }
   }
-  if (op.styleCount >= 0) {
+  if (op.styleDelta) {
+    // Only the changed keys: they go into the patch, and into the node's baseline style.
+    auto& baseline = state.styleBaseline[op.tag];
+    const auto* styleEntries = commit.entries.data() + op.styleBegin;
+    for (int32_t i = 0; i < op.styleCount; i++) {
+      const auto& entry = styleEntries[i];
+      if (entry.name == nullptr) {
+        continue;
+      }
+      const auto found = std::find_if(baseline.begin(), baseline.end(), [&](const Entry& existing) {
+        return existing.key == entry.key;
+      });
+      if (entry.kind == Kind::Reset) {
+        patch[*entry.name] = nullptr;
+        if (found != baseline.end()) {
+          baseline.erase(found);
+        }
+      } else {
+        patch[*entry.name] = toDynamic(entry);
+        if (found != baseline.end()) {
+          *found = entry;
+        } else {
+          baseline.push_back(entry);
+        }
+      }
+    }
+    if (baseline.empty()) {
+      state.styleBaseline.erase(op.tag);
+    }
+  } else if (op.styleCount >= 0) {
     std::vector<Entry> merged;
     if (op.styleCount > 0) {
       merged = mergeStyle(

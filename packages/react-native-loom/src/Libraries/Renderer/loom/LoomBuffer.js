@@ -284,6 +284,102 @@ function writeChanged(type, key, keyId, oldValue, newValue) {
   return true;
 }
 
+// Core view and text types: their props never reach a component descriptor of their own, so their
+// style can be sent as a delta (see `writeStyleDelta`).
+const DELTA_TYPES = new Set(['RCTView', 'RCTText', 'RCTVirtualText']);
+
+/** True when `key` is set by a style layer that comes after the layer that changed. */
+function laterLayerHasKey(layer, key) {
+  if (!layer) {
+    return false;
+  }
+  if (typeof layer !== 'object' || Array.isArray(layer)) {
+    return true; // a shape this fast path does not follow: treat as a conflict
+  }
+  const id = layer[STYLE_ID_KEY];
+  return id !== undefined ? key in getRegisteredStyle(id) : key in layer;
+}
+
+/**
+ * The style change of an `UPDATE` as a delta (only the changed keys), for the common shapes: the
+ * old and new style are one plain object each, or arrays of the same length that differ in one
+ * layer, which is a plain object in both and sets no changed key in a later layer. The count slot
+ * is `-(count + 2)` (native adds the entries to the node's baseline style). Returns 0 when the style
+ * must be written in full, 1 when a delta was written, 2 when nothing about the style changed.
+ */
+function writeStyleDelta(oldStyle, newStyle) {
+  let from = oldStyle;
+  let to = newStyle;
+  let next = -1; // the index of the first layer after the changed one, in an array
+  if (Array.isArray(newStyle)) {
+    if (!Array.isArray(oldStyle) || oldStyle.length !== newStyle.length) {
+      return 0;
+    }
+    let changed = -1;
+    for (let i = 0; i < newStyle.length; i++) {
+      if (oldStyle[i] !== newStyle[i]) {
+        if (changed !== -1) {
+          return 0;
+        }
+        changed = i;
+      }
+    }
+    if (changed === -1) {
+      return 2;
+    }
+    from = oldStyle[changed];
+    to = newStyle[changed];
+    next = changed + 1;
+  }
+  if (
+    !from ||
+    !to ||
+    typeof from !== 'object' ||
+    typeof to !== 'object' ||
+    Array.isArray(from) ||
+    Array.isArray(to) ||
+    from[STYLE_ID_KEY] !== undefined ||
+    to[STYLE_ID_KEY] !== undefined
+  ) {
+    return 0;
+  }
+  const attrs = styleTable.attrs;
+  for (const key in from) {
+    if (!(key in to) && attrs[key] !== undefined) {
+      return 0; // a removed key may fall back to an earlier layer: send the whole section
+    }
+  }
+  const later = next === -1 ? 0 : newStyle.length - next;
+  let count = 0;
+  for (const key in to) {
+    if (from[key] !== to[key] && attrs[key] !== undefined) {
+      for (let i = 0; i < later; i++) {
+        if (laterLayerHasKey(newStyle[next + i], key)) {
+          return 0;
+        }
+      }
+      count++;
+    }
+  }
+  if (count === 0) {
+    return 2;
+  }
+  const countSlot = len;
+  put(-(count + 2));
+  const processes = styleTable.process;
+  for (const key in to) {
+    const value = to[key];
+    if (from[key] !== value) {
+      const keyId = attrs[key];
+      if (keyId !== undefined) {
+        const process = processes[key];
+        writeEntry(keyId, process !== undefined && value != null ? processValue(process, value) : value);
+      }
+    }
+  }
+  return 1;
+}
+
 /** An `UPDATE` op for `instance`; nothing is written if no prop and no style changed. */
 function writeUpdate(instance, oldProps, newProps) {
   const type = instance.type;
@@ -321,7 +417,16 @@ function writeUpdate(instance, oldProps, newProps) {
   instance.propCount = total;
   buf[countSlot] = written;
   if (newProps.style !== oldProps.style) {
-    writeStyle(newProps.style);
+    const delta = DELTA_TYPES.has(type.name) ? writeStyleDelta(oldProps.style, newProps.style) : 0;
+    if (delta === 0) {
+      writeStyle(newProps.style);
+    } else if (delta === 2) {
+      if (written === 0) {
+        len = start;
+        return false;
+      }
+      put(-1);
+    }
   } else if (written === 0) {
     len = start;
     return false;
