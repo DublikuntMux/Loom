@@ -1079,6 +1079,15 @@ void LoomRenderer::finishCommitAfterLayout() {
         passes.prepareUs.fetch_add(
             static_cast<uint64_t>(profileMs(profileCommitStart_, profileAfterPrepare_) * 1000.0),
             std::memory_order_relaxed);
+        passes.layoutUs.fetch_add(
+            static_cast<uint64_t>(profileMs(profileAfterPrepare_, profileAfterLayout_) * 1000.0),
+            std::memory_order_relaxed);
+        passes.diffUs.fetch_add(
+            static_cast<uint64_t>(profileMs(profileAfterLayout_, profileAfterDiff) * 1000.0),
+            std::memory_order_relaxed);
+        passes.flushUs.fetch_add(
+            static_cast<uint64_t>(profileMs(profileAfterDiff, profileAfterFlush) * 1000.0),
+            std::memory_order_relaxed);
         auto seen = passes.maxUs.load(std::memory_order_relaxed);
         while (totalUs > seen && !passes.maxUs.compare_exchange_weak(seen, totalUs, std::memory_order_relaxed)) {
         }

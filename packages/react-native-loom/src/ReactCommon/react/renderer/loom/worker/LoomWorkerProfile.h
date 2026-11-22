@@ -50,6 +50,9 @@ struct LoomWorkerProfile {
     std::atomic<uint64_t> totalUs{0};
     std::atomic<uint64_t> maxUs{0};
     std::atomic<uint64_t> prepareUs{0};
+    std::atomic<uint64_t> layoutUs{0};
+    std::atomic<uint64_t> diffUs{0};
+    std::atomic<uint64_t> flushUs{0};
   };
   static Passes& passes();
   static Metrics& metrics();

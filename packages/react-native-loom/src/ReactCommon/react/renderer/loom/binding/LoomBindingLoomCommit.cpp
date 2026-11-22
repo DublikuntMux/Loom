@@ -438,6 +438,9 @@ jsi::Value LoomBinding::loomCommitStats(jsi::Runtime& rt) {
     const double maxMs = static_cast<double>(passes.maxUs.exchange(0)) / 1000.0;
     totals["passMs"] = {totalMs, maxMs, count};
     totals["passPrepareMs"] = {prepareMs, 0, count};
+    totals["passLayoutMs"] = {static_cast<double>(passes.layoutUs.exchange(0)) / 1000.0, 0, count};
+    totals["passDiffMs"] = {static_cast<double>(passes.diffUs.exchange(0)) / 1000.0, 0, count};
+    totals["passFlushMs"] = {static_cast<double>(passes.flushUs.exchange(0)) / 1000.0, 0, count};
   }
   jsi::Object totalsObject(rt);
   for (const auto& [name, field] : totals) {
