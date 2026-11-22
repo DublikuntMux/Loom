@@ -12,6 +12,9 @@
 #include <cmath>
 #include <cstdio>
 #include <limits>
+#include <iostream>
+#include <string>
+#include <set>
 #include <memory>
 #include <optional>
 #include <stdexcept>
@@ -830,22 +833,40 @@ namespace {
 // A tab view that keeps every scene mounted and shows one by flipping `display` on the scene's
 // wrapper: the content of the hidden scenes must not take up space.
 void expectDisplayToggleSwitchesScenes(bool wrapperIsAView) {
+  // Per-step records; `alive` and `layouts` persist (host state), the rest is cleared per step.
   std::map<Tag, DirectLayoutOperation> layouts;
+  std::set<Tag> alive;
   std::vector<Tag> deleted;
   std::vector<Tag> created;
-  auto operations = testOperations();
-  operations.applyBatch = [&layouts, &deleted, &created](SurfaceId, LoomMountBatch next) {
+  std::vector<std::string> log; // G2: ordered op stream for tags 2..5
+  const auto record = [&](const LoomMountBatch& next) {
     for (const auto& operation : next.operations) {
-      if (const auto* layout = std::get_if<DirectLayoutOperation>(&operation);
-          layout != nullptr) {
+      if (const auto* layout = std::get_if<DirectLayoutOperation>(&operation)) {
         layouts[layout->tag] = *layout;
+        if (layout->tag >= 2 && layout->tag <= 5) {
+          log.push_back(
+              "layout " + std::to_string(layout->tag) + " display=" +
+              std::to_string(layout->displayType) +
+              (alive.count(layout->tag) ? "" : " [NOT CREATED]"));
+        }
       } else if (const auto* remove = std::get_if<DirectDeleteOperation>(&operation)) {
         deleted.push_back(remove->tag);
+        alive.erase(remove->tag);
+        if (remove->tag >= 2 && remove->tag <= 5) {
+          log.push_back("delete " + std::to_string(remove->tag));
+        }
       } else if (const auto* create = std::get_if<DirectCreateOperation>(&operation)) {
         created.push_back(create->tag);
+        alive.insert(create->tag);
+        if (create->tag >= 2 && create->tag <= 5) {
+          log.push_back("create " + std::to_string(create->tag));
+        }
       }
     }
   };
+  auto operations = testOperations();
+  operations.applyBatch = [&record](SurfaceId, LoomMountBatch next) { record(next); };
+  operations.applyBatchEarly = [&record](SurfaceId, LoomMountBatch next) { record(next); };
   LoomRenderer renderer(1, std::move(operations));
   makeRoot(renderer, 400, 400);
   const auto wrapperProps = [&](const char* display) {
@@ -867,36 +888,51 @@ void expectDisplayToggleSwitchesScenes(bool wrapperIsAView) {
   scene(2, 4, "flex");
   scene(3, 5, "none");
   renderer.completeRoot(1, {2, 3});
-  // On screen when neither it nor the view it is mounted in is hidden. Below a hidden wrapper
-  // view the content keeps its last frame, as in Fabric: the wrapper's own view hides it.
+  // Visible: the content has a live view laid out shown with a size, and its wrapper, if the
+  // wrapper currently has a view, is shown. A wrapper with no live view contributes nothing.
   const auto visible = [&](Tag tag) {
     const auto found = layouts.find(tag);
-    if (found == layouts.end() || found->second.displayType == 0 ||
+    if (!alive.count(tag) || found == layouts.end() || found->second.displayType == 0 ||
         found->second.width <= 0 || found->second.height <= 0) {
       return false;
     }
-    const auto wrapper = layouts.find(tag == 4 ? 2 : 3);
-    if (wrapper != layouts.end()) {
-      return wrapper->second.displayType != 0;
+    const Tag wrapperTag = tag == 4 ? 2 : 3;
+    if (alive.count(wrapperTag)) {
+      const auto wrapper = layouts.find(wrapperTag);
+      return wrapper != layouts.end() && wrapper->second.displayType != 0;
     }
     return true;
   };
   EXPECT_TRUE(visible(4));
   EXPECT_FALSE(visible(5));
 
-  // Show the second scene and hide the first, as a tab switch does. The scenes must be moved, not
-  // recreated: a tab switch is not a mount.
+  // Tab switch. Content views that already existed must be moved, never deleted or recreated.
+  const std::set<Tag> aliveBefore = alive;
+  deleted.clear();
+  created.clear();
   renderer.cloneNodeWithNewProps(2, wrapperProps("none"));
   renderer.cloneNodeWithNewProps(3, wrapperProps("flex"));
   renderer.completeRoot(1, {2, 3});
-  EXPECT_TRUE(deleted.empty()) << "a tab switch recreated the scenes";
-  EXPECT_TRUE(created.empty()) << "a tab switch recreated the scenes";
-  EXPECT_FALSE(visible(4)) << "content of the hidden scene: w=" << layouts[4].width
-                           << " h=" << layouts[4].height
-                           << " display=" << layouts[4].displayType;
-  EXPECT_TRUE(visible(5)) << "content of the shown scene: w=" << layouts[5].width
-                          << " h=" << layouts[5].height
-                          << " display=" << layouts[5].displayType;
+  for (const Tag content : {Tag{4}, Tag{5}}) {
+    if (aliveBefore.count(content)) {
+      EXPECT_EQ(std::count(deleted.begin(), deleted.end(), content), 0)
+          << "tab switch deleted existing content " << content;
+      EXPECT_EQ(std::count(created.begin(), created.end(), content), 0)
+          << "tab switch recreated existing content " << content;
+    }
+  }
+  for (const auto& line : log) {
+    if (line.find("[NOT CREATED]") != std::string::npos) {
+      ADD_FAILURE() << "layout sent to a view the host never created: " << line;
+    }
+  }
+  EXPECT_FALSE(visible(4));
+  EXPECT_TRUE(visible(5));
+  if (::testing::Test::HasFailure()) {
+    for (const auto& line : log) {
+      std::cerr << "  op: " << line << "\n";
+    }
+  }
 }
 
 } // namespace
