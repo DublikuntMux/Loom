@@ -92,10 +92,33 @@ void LoomRenderer::prepare(
   }
   node.inlineAttachment = insideText && !node.hostOwned && !text;
   node.textRoot = !node.hostOwned && (paragraph || textInput) && !insideText;
-  node.virtualNode = !node.hostOwned &&
-      (node.inlineAttachment || insideText || (text && !node.textRoot));
-  node.layoutOnlyNode =
-      !node.hostOwned && !node.virtualNode && node.roleIsLayoutOnlyView;
+  // An inline view is a real view, mounted in the paragraph's view (never flattened: its frame comes from the
+  // text layout). Its own subtree is ordinary, so nothing below it is inside text.
+  node.virtualNode = !node.hostOwned && !node.inlineAttachment &&
+      (insideText || (text && !node.textRoot));
+  node.layoutOnlyNode = !node.hostOwned && !node.virtualNode &&
+      !node.inlineAttachment && node.roleIsLayoutOnlyView;
+  // A prop change anywhere inside an inline view resizes it, which changes the paragraph's placeholders: mark the
+  // paragraph for a text rebuild and a new measurement. Only a dirty node pays the parent lookup.
+  if (node.propsDirty) {
+    const auto* treeParent = node.parent != 0 ? find(node.parent) : nullptr;
+    node.inlineAttachmentAncestor = node.inlineAttachment
+        ? node.tag
+        : (treeParent != nullptr ? treeParent->inlineAttachmentAncestor : 0);
+    if (node.inlineAttachmentAncestor != 0) {
+      const auto* attachmentRoot = find(node.inlineAttachmentAncestor);
+      if (attachmentRoot != nullptr &&
+          attachmentRoot->attachmentParagraph != 0) {
+        if (auto* paragraph = find(attachmentRoot->attachmentParagraph);
+            paragraph != nullptr && !paragraph->textDirty) {
+          paragraph->textDirty = true;
+          if (paragraph->yogaNode != nullptr) {
+            YGNodeMarkDirty(paragraph->yogaNode);
+          }
+        }
+      }
+    }
+  }
   // A role change moves this node in or out of its host parent's mounted
   // list (or flattens its children into it); the parent must re-derive it.
   if (hadPrepared &&
@@ -114,7 +137,7 @@ void LoomRenderer::prepare(
   }
   layoutParents.push_back(parentView);
 
-  const bool childrenInsideText = insideText || node.textRoot;
+  const bool childrenInsideText = node.inlineAttachment ? false : (insideText || node.textRoot);
   syncYogaNode(node);
   if (node.yogaNode != nullptr) {
     const auto config = node.strictLayout ? strictYogaConfig_ : yogaConfig_;
@@ -166,7 +189,9 @@ void LoomRenderer::prepare(
       }
       // Fabric's third mounting class: a view that is not a stacking context
       // is mounted as a leaf and its children join its host's list after it.
-      const bool hoists = hoistsChildrenUnder(node, *child);
+      // An inline view is mounted whole in the paragraph: it must never flatten.
+      const bool hoists =
+          !child->inlineAttachment && hoistsChildrenUnder(node, *child);
       if (hoists != child->hoistsChildren) {
         child->hoistsChildren = hoists;
         // Its own list empties or fills, and the host's loses or gains its
@@ -257,48 +282,6 @@ void LoomRenderer::abortCommit(const std::string& reason) noexcept {
 
 bool LoomRenderer::hasFailed() const {
   return surfaceFailed_;
-}
-
-Tag LoomRenderer::findUnsupportedInlineAttachment(
-    const std::vector<Tag>& rootChildren,
-    const std::function<LoomComponentTable::Roles(Tag)>& rolesFor,
-    const std::function<const std::vector<Tag>* (Tag)>& childrenFor) {
-  TagHashSet visited;
-  std::function<Tag(Tag, bool)> visit;
-  visit = [&](Tag tag, bool insideText) -> Tag {
-    if (!visited.insert(tag).second) {
-      return 0;
-    }
-    // A tag this commit does not know has no roles and no children, so it
-    // cannot be an unsupported attachment.
-    const auto roles = rolesFor(tag);
-    const bool paragraph = roles.isParagraph();
-    if (insideText && !roles.isTextStack()) {
-      return tag;
-    }
-    if (roles.isRawText()) {
-      return 0;
-    }
-    const auto* children = childrenFor(tag);
-    if (children == nullptr) {
-      return 0;
-    }
-    for (const auto childTag : *children) {
-      if (const auto unsupported =
-              visit(childTag, insideText || paragraph || roles.textInput);
-          unsupported != 0) {
-        return unsupported;
-      }
-    }
-    return 0;
-  };
-
-  for (const auto rootTag : rootChildren) {
-    if (const auto unsupported = visit(rootTag, false); unsupported != 0) {
-      return unsupported;
-    }
-  }
-  return 0;
 }
 
 void LoomRenderer::collectUnreachable() {
@@ -570,7 +553,7 @@ bool LoomRenderer::beginCommitLayout() {
     profileTextBoringLayouts_ = 0;
     profileTextStaticLayouts_ = 0;
 #endif
-    unsupportedInlineAttachment_ = false;
+    attachmentParagraphs_.clear();
     // Opening a new commit invalidates every previous mark at once. The counter
     // starts above zero, and zero is what an untouched node still carries, so a
     // node that was reached in commit k is not mistaken for one reached in k+1.
@@ -641,25 +624,6 @@ void LoomRenderer::finishCommitAfterLayout() {
   try {
     using WorkerProfile = LoomWorkerProfile;
     const bool workerProfiling = WorkerProfile::enabled();
-    if (unsupportedInlineAttachment_) {
-      // Do not mount a misleading attachment character or a partial tree. The
-      // Loom renderer has no safe generic inline-child host contract; leave
-      // the previous host tree intact and fail the surface explicitly. Silently
-      // dropping the commit would let React believe it was applied while the
-      // host keeps its previous contents, so every later commit carrying the
-      // attachment would be dropped the same way.
-      pendingOperations_.clear();
-      stateUpdates_.clear();
-      layoutEvents_.clear();
-      insideCommit_ = false;
-      commitPrepared_ = false;
-      failSurface(
-          "Loom renderer commit contains an unsupported inline text attachment");
-      if (operations_.commitFinished) {
-        operations_.commitFinished(surfaceId_);
-      }
-      return;
-    }
     hasCommittedLayout_ = true;
 
     const bool deferHidden = LoomSettings::enabled(LoomSettingId::DeferHiddenViews);
@@ -706,7 +670,14 @@ void LoomRenderer::finishCommitAfterLayout() {
                                    const Node& parent) -> void {
       for (const Tag childTag : parent.children) {
         const auto* child = find(childTag);
-        if (child == nullptr || child->virtualNode || child->hostDeferred) {
+        if (child == nullptr || child->hostDeferred) {
+          continue;
+        }
+        if (child->virtualNode) {
+          // A text span has no view; an inline view inside it is mounted in the paragraph's view.
+          if (child->textLike) {
+            self(self, *child);
+          }
           continue;
         }
         if (child->layoutOnlyNode) {
@@ -729,7 +700,8 @@ void LoomRenderer::finishCommitAfterLayout() {
       for (size_t index = commitNodes_.size(); index-- > 0;) {
         auto* node = commitNodes_[index];
         if (node->childrenDirty &&
-            (node->layoutOnlyNode || node->hoistsChildren)) {
+            (node->layoutOnlyNode || node->hoistsChildren ||
+             (node->virtualNode && node->textLike))) {
           if (auto* parentNode = find(node->parent); parentNode != nullptr) {
             parentNode->childrenDirty = true;
           }

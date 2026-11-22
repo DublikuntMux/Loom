@@ -8,6 +8,7 @@
 
 #include <memory>
 #include <cstdint>
+#include <vector>
 
 #include <react/renderer/attributedstring/AttributedString.h>
 #include <react/renderer/attributedstring/ParagraphAttributes.h>
@@ -27,6 +28,20 @@ struct LoomTextMeasurementProfile {
   bool simplePlainTextFastPath{false};
 };
 
+/**
+ * Where the platform text layout put one attachment (an inline view's placeholder), in the paragraph's content
+ * box, in the order of the attachment fragments. `clipped` is the layout saying the placeholder is not shown
+ * (a line cut off by `numberOfLines`, for instance).
+ */
+struct LoomTextAttachment {
+  float x{0};
+  float y{0};
+  float width{0};
+  float height{0};
+  bool clipped{false};
+};
+using LoomTextAttachments = std::shared_ptr<const std::vector<LoomTextAttachment>>;
+
 /** A Loom renderer text measurement and, when available, its reusable host layout. */
 struct LoomTextMeasurement {
   Size size{};
@@ -35,6 +50,8 @@ struct LoomTextMeasurement {
   float pointScaleFactor{1.0f};
   bool valid{false};
   std::shared_ptr<void> preparedLayout;
+  /** Null for text without attachments. */
+  LoomTextAttachments attachments;
   LoomTextMeasurementProfile profile{};
 };
 

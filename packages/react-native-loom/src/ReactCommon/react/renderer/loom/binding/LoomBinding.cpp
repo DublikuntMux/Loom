@@ -758,12 +758,14 @@ std::shared_ptr<LoomRenderer> LoomBinding::renderer(SurfaceId surfaceId) {
     // manager the shadow-tree path uses, so text is laid out for real
     // instead of estimated.
     LoomWorkerProfile::TextScope textProfile;
-    auto size = t->measureText(
+    LoomTextAttachments attachments;
+    auto size = t->measureTextWithAttachments(
         surface,
         attributedString,
         paragraphAttributes,
         minimumSize,
-        maximumSize);
+        maximumSize,
+        attachments);
     if (!size.has_value()) {
       return measurement;
     }
@@ -771,6 +773,7 @@ std::shared_ptr<LoomRenderer> LoomBinding::renderer(SurfaceId surfaceId) {
     measurement.valid = true;
     measurement.width = size->width;
     measurement.height = size->height;
+    measurement.attachments = std::move(attachments);
     return measurement;
   };
   operations.prepareText = [this](
@@ -878,11 +881,6 @@ std::shared_ptr<LoomRenderer> LoomBinding::renderer(SurfaceId surfaceId) {
         },
         std::nullopt);
   };
-  operations.reportUnsupportedInlineAttachment = [this](
-                                                     SurfaceId surface,
-                                                     Tag tag) {
-    host_->reportUnsupportedInlineAttachment(surface, tag);
-  };
   operations.reportUnsupportedTransform = [](SurfaceId surface, Tag tag) {
     std::fprintf(
         stderr,
@@ -960,8 +958,6 @@ std::shared_ptr<LoomRenderer> LoomBinding::renderer(SurfaceId surfaceId) {
       worker_->defer(std::move(operations.unregisterEventTargets));
   operations.dispatchEvent =
       worker_->defer(std::move(operations.dispatchEvent));
-  operations.reportUnsupportedInlineAttachment =
-      worker_->defer(std::move(operations.reportUnsupportedInlineAttachment));
   operations.reportUnsupportedTransform =
       worker_->defer(std::move(operations.reportUnsupportedTransform));
   operations.reportUnsupportedIntrinsicMeasurement = worker_->defer(

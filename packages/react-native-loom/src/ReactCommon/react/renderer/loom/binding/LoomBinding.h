@@ -964,9 +964,6 @@ class LoomBinding final : public UIManagerBinding {
      * identity changed. Removed-edge capture walks only these.
      */
     std::vector<Tag> removalRoots;
-    /** Nonzero when the selected graph contains an unsupported inline
-     * attachment; the caller decides how to fail. */
-    Tag unsupportedAttachmentTag{0};
   };
 
   /**

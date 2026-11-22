@@ -454,7 +454,8 @@ void LoomRenderer::collectLayoutNodes(
     Node& node,
     LayoutParent parentView,
     bool ancestorOffsetChanged,
-    bool hiddenAbove) {
+    bool hiddenAbove,
+    bool forceDescend) {
   node.layoutVisitStamp = commitStamp_;
   layoutNodes_.push_back(&node);
   layoutNodeParents_.push_back(parentView);
@@ -502,17 +503,31 @@ void LoomRenderer::collectLayoutNodes(
   if (hiddenHere && !passesThrough && !node.virtualNode) {
     return;
   }
+  // A paragraph has no Yoga children (its inline views are laid out on their own), yet they still have to be
+  // reached and emitted; so the whole text subtree is visited whenever the paragraph has attachments. Plain text
+  // paragraphs are not forced, so they take the same path as before.
+  const bool force = forceDescend ||
+      (node.textRoot && node.text && !node.text->attachmentTags.empty());
   for (const Tag childTag : node.children) {
     auto* child = find(childTag);
-    if (child == nullptr || child->yogaNode == nullptr) {
+    if (child == nullptr) {
+      continue;
+    }
+    if (child->yogaNode == nullptr && !(force && child->virtualNode)) {
       continue;
     }
     // Yoga only re-lays out dirty nodes and the children of nodes it laid out,
     // flagging exactly those with a new layout; anything else kept its frame.
-    if (fullPrepare_ || offsetChanged ||
+    if (force || fullPrepare_ || offsetChanged ||
         child->visitedStamp == commitStamp_ ||
-        YGNodeGetHasNewLayout(child->yogaNode)) {
-      collectLayoutNodes(*child, childParentView, offsetChanged, hiddenHere);
+        (child->yogaNode != nullptr &&
+         YGNodeGetHasNewLayout(child->yogaNode))) {
+      collectLayoutNodes(
+          *child,
+          childParentView,
+          offsetChanged,
+          hiddenHere,
+          force && child->virtualNode);
     }
   }
 }

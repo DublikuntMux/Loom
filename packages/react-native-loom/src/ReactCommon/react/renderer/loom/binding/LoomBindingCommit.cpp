@@ -446,10 +446,6 @@ void LoomBinding::reconcileWorkerCommit(
     auto& selected = commitSelection.selected;
     const auto rootTag = commitSelection.rootTag;
     const auto& rootChildren = commitSelection.rootChildren;
-    if (commitSelection.unsupportedAttachmentTag != 0) {
-      throw std::logic_error(
-          "Direct worker commit contains an unsupported inline text attachment");
-    }
 
     // Frozen drafts retain their complete graph and this path never marks them
     // `committedSnapshot` (it does not compact), so paint-only is detected
@@ -531,7 +527,6 @@ LoomBinding::selectCommitDrafts(
     Visit visit{Visit::Unseen};
     bool selected{false};
   };
-  constexpr auto noSelectedIndex = std::numeric_limits<size_t>::max();
 
   CommitSelection selection;
   auto& selected = selection.selected;
@@ -680,9 +675,6 @@ LoomBinding::selectCommitDrafts(
   rootRecord.selected = true;
   rootRecord.visit = SelectionRecord::Visit::Done;
 
-  // Reject inline view attachments while the selected graph is still only a
-  // draft. `prepare()` used to discover these after nodes, Yoga, event
-  // targets, and child lists had already been changed in the live renderer.
   selection.selectedIdentities.reserve(selectionByTag.size());
   for (const auto& [tag, record] : selectionByTag) {
     if (!record.selected) {
@@ -690,21 +682,7 @@ LoomBinding::selectCommitDrafts(
     }
     selection.selectedIdentities.emplace(tag, record.identity);
   }
-  // Removal roots and the inline-attachment check, both limited to the parents
-  // whose child lists changed. Only such a parent can drop a child or gain an
-  // unsupported one: an unchanged parent keeps its (already validated)
-  // children.
-  const auto rolesOf = [&](Tag tag) -> LoomComponentTable::Roles {
-    const auto record = selectionByTag.find(tag);
-    if (record != selectionByTag.end() &&
-        record->second.selectedIndex != noSelectedIndex) {
-      const auto& draft = selected[record->second.selectedIndex].draft;
-      if (draft->componentName != nullptr) {
-        return draft->roles;
-      }
-    }
-    return liveRenderer.componentRoles(tag);
-  };
+  // Removal roots, limited to the parents whose child lists changed: only such a parent can drop a child.
   const auto noteRemovedChildren = [&](Tag parentTag,
                                        const std::vector<Tag>& next) {
     const auto* live = liveRenderer.childrenOfRef(parentTag);
@@ -730,19 +708,6 @@ LoomBinding::selectCommitDrafts(
       selection.removalRoots.push_back(draft.tag);
     } else if (entry.childrenChanged) {
       noteRemovedChildren(draft.tag, entry.childTags);
-    }
-    if (!entry.childrenChanged || selection.unsupportedAttachmentTag != 0) {
-      continue;
-    }
-    const auto parentRoles = rolesOf(draft.tag);
-    if (!parentRoles.isText() && !parentRoles.textInput) {
-      continue;
-    }
-    for (const auto child : entry.childTags) {
-      if (!rolesOf(child).isTextStack()) {
-        selection.unsupportedAttachmentTag = child;
-        break;
-      }
     }
   }
   return selection;
@@ -919,22 +884,6 @@ void LoomBinding::publishRootCommit(
     auto& selected = commitSelection.selected;
     const auto rootTag = commitSelection.rootTag;
     const auto& rootChildren = commitSelection.rootChildren;
-    if (commitSelection.unsupportedAttachmentTag != 0) {
-      // A host view inside Text is not supported. Stop the surface exactly like
-      // the worker path does; returning here alone would report the commit as
-      // applied and freeze the surface on its previous contents, and every later
-      // commit carrying the attachment would be dropped the same way.
-      surfaceToken->active = false;
-      host_->reportUnsupportedInlineAttachment(
-          surfaceId, commitSelection.unsupportedAttachmentTag);
-      host_->failSurface(
-          surfaceId,
-          "Loom renderer commit contains an unsupported inline text attachment");
-      publishingRootCommits_.erase(surfaceId);
-      drainPendingRootCommits(surfaceId);
-      return;
-    }
-
     // A deliberately small direct path handles commits that change only known
     // paint props. Require an unchanged, already-mounted identity/child graph;
     // unknown props, new nodes, changed handles, pending NativeDOM root setup,
