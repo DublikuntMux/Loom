@@ -4923,4 +4923,44 @@ TEST(LoomRendererTest, HoistedAttachmentsMoveWithTheParagraph) {
   EXPECT_EQ(std::count(ops.deleted.begin(), ops.deleted.end(), Tag{4}), 0);
 }
 
+TEST(LoomRendererTest, NestedTextKeepsItsNestingUnderAHoistedAttachment) {
+  ScopedParagraphHoist hoist(true);
+  RecordedOps ops;
+  LoomRenderer renderer(1, recordingOperations(ops));
+  makeRoot(renderer, 400, 400);
+  renderer.createNode(
+      2, "RCTView",
+      folly::dynamic::object("width", 200.0)("height", 200.0)("collapsable", false));
+  renderer.createNode(
+      3, "RCTText",
+      folly::dynamic::object("width", 200.0)("height", 40.0));
+  renderer.createNode(
+      4, "RCTView",
+      folly::dynamic::object("width", 60.0)("height", 24.0)("collapsable", false));
+  // The inner Text has an inline view of its own (tag 8).
+  renderer.createNode(
+      7, "RCTText",
+      folly::dynamic::object("width", 60.0)("height", 24.0));
+  renderer.createNode(
+      8, "RCTView",
+      folly::dynamic::object("width", 12.0)("height", 12.0)("collapsable", false));
+  renderer.createNode(9, "RCTRawText", folly::dynamic::object("text", "in"));
+  renderer.setChildren(7, {9, 8});
+  renderer.setChildren(4, {7});
+  renderer.setChildren(3, {4});
+  renderer.setChildren(2, {3});
+  renderer.completeRoot(1, {2});
+
+  // Only the outer paragraph's direct attachment hoists, into the outer host.
+  EXPECT_TRUE(ops.insertedInto(2, 4));
+  EXPECT_FALSE(ops.insertedInto(3, 4));
+  // The inner paragraph keeps its nesting under the inline view...
+  EXPECT_TRUE(ops.insertedInto(4, 7));
+  // ...and the inner paragraph's own attachment hoists into the inline view, next to it.
+  EXPECT_TRUE(ops.insertedInto(4, 8));
+  EXPECT_FALSE(ops.insertedInto(7, 8));
+  ASSERT_EQ(ops.layouts.count(8), 1u);
+  EXPECT_EQ(ops.layouts[8].parentTag, 4);
+}
+
 } // namespace facebook::react
