@@ -61,7 +61,7 @@ class LoomSettingsHostObject : public jsi::HostObject {
       const jsi::PropNameID& name,
       const jsi::Value& value) override {
     const auto key = name.utf8(runtime);
-    if (key == "renderer" || key == "jsRenderer" || key == "jsElide" || key == "jsFold" || key == "jsInline") {
+    if (key == "renderer" || key == "jsRenderer" || key == "jsElide" || key == "jsFold") {
       throwTypeError(runtime, "Loom: '" + key + "' is read-only");
     }
     const auto id = LoomSettings::find(key.c_str());

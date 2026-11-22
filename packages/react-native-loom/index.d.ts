@@ -51,8 +51,6 @@ export interface LoomBuildInfo {
   readonly jsElide: boolean;
   /** With `jsElide`, host-only `View` / `Text` subtrees are folded into one block fiber. A startup setting (Android `debug.loom.js_fold` or manifest `loom.jsFold`, iOS `LoomJsFold`), read-only. */
   readonly jsFold: boolean;
-  /** With `jsFold`, components that use no hooks are called by the parent's render and folded into its block. A startup setting (Android `debug.loom.js_inline` or manifest `loom.jsInline`, iOS `LoomJsInline`), read-only. */
-  readonly jsInline: boolean;
   /** JavaScript runs on the thread that owns native views (the app's `loom.js` startup setting is `main`). */
   readonly jsOnMainThread: boolean;
   /** Layout runs on a worker thread (LOOM_WORKER). */
