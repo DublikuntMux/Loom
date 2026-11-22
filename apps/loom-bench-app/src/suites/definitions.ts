@@ -254,3 +254,9 @@ for (const base of ['commits-legend', 'commits-flat', 'commits-burst', 'commits-
     steps: [{action: 'js', controller: 'commits', method: 'flags', args: [{w1: true}]}, ...SUITES[base].steps],
   };
 }
+
+SUITES['commits-burst-hold-w1'] = {
+  ...SUITES['commits-burst-hold'],
+  id: 'commits-burst-hold-w1',
+  steps: [{action: 'js', controller: 'commits', method: 'flags', args: [{w1: true}]}, ...SUITES['commits-burst-hold'].steps],
+};

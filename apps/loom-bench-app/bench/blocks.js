@@ -31,7 +31,7 @@ if (!args.report) {
     const install = !args['no-install'] && pass === 1;
     run('fabric-prof,loom-prof', 'commits-legend;commits-flat;commits-burst;commits-heavy', install);
     run('loom-prof', 'commits-legend-blocks;commits-heavy-blocks', false);
-    run('loom-prof', 'commits-legend-w1;commits-flat-w1;commits-burst-w1;commits-heavy-w1', false);
+    run('loom-w1-prof', 'commits-legend;commits-flat;commits-burst;commits-heavy', false);
   }
 }
 
@@ -42,7 +42,7 @@ for (const line of fs.readFileSync(out + '.profile.jsonl', 'utf8').split('\n').f
   for (const l of lines) {
     const m = l.match(/\[bench\] commits (\S+) (\d+) (\[.*\])/);
     if (!m) continue;
-    const arm = variant === 'fabric-prof' ? 'fabric' : suite.endsWith('-blocks') ? 'loom blocks on' : suite.endsWith('-w1') ? 'loom w1' : 'loom blocks off';
+    const arm = variant === 'fabric-prof' ? 'fabric' : variant === 'loom-w1-prof' ? 'loom w1' : suite.endsWith('-blocks') ? 'loom blocks on' : 'loom blocks off';
     ((data[arm] ??= {})[m[1].replace(/-blocks$/, '').replace(/-w1$/, '')] ??= []).push(...JSON.parse(m[3]));
   }
 }
