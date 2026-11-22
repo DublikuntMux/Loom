@@ -140,43 +140,54 @@ const DATA = Array.from({length: ROWS}, (_, i) => ({id: String(i), i}));
 
 
 /** Shapes for the W1 differential check: what the host config creates must not depend on the elisions. */
-function TextDiff() {
-  const style = {color: 'red', fontSize: 14};
+const TEXT_DIFF_STYLE = {color: 'red', fontSize: 14};
+const TEXT_DIFF_CASES: Array<() => React.ReactElement> = [
+  () => <Text>plain</Text>,
+  () => <Text style={TEXT_DIFF_STYLE} numberOfLines={2}>styled</Text>,
+  () => <Text>{'a'}{'b'}</Text>,
+  () => <Text>{1}</Text>,
+  () => <Text allowFontScaling={false} ellipsizeMode="middle">flags</Text>,
+  () => <Text style={{fontWeight: 700}}>weight</Text>,
+  () => <Text style={[{color: 'red'}, null, {fontSize: 12}]}>style array</Text>,
+  () => (
+    <Text>
+      <Text>nested</Text> tail
+    </Text>
+  ),
+  () => <Text onPress={noop}>press</Text>,
+  () => <Text accessibilityLabel="label">a11y</Text>,
+  () => <Text testID="t1">testID</Text>,
+  () => <Text numberOfLines={-1}>lines</Text>,
+  () => <Text selectable>select</Text>,
+  () => <Text style={{userSelect: 'none'}}>userSelect</Text>,
+  () => <Text style={{verticalAlign: 'middle'}}>vertical</Text>,
+  () => <Text>{null}</Text>,
+  () => <Text>{undefined}</Text>,
+  () => (
+    <View style={{flex: 1}}>
+      <Text>in view</Text>
+    </View>
+  ),
+  () => <View aria-label="x" />,
+  () => <View testID="v" onLayout={noop} />,
+  () => <View id="vid" />,
+  () => <View accessibilityState={{disabled: true}} />,
+  () => <View style={[{margin: 1}, {padding: 2}]} />,
+  () => (
+    <Text>
+      <View style={{width: 5}}>
+        <Text>deep</Text>
+      </View>
+    </Text>
+  ),
+  () => <View pointerEvents="none" collapsable={false} nativeID="n" />,
+];
+
+/** Shapes for the W1 differential check: what the host config creates must not depend on the elisions. */
+function TextDiff({only, to}: {only: number; to: number}) {
   return (
     <View testID="td-root">
-      <Text>plain</Text>
-      <Text style={style} numberOfLines={2}>styled</Text>
-      <Text>{'a'}{'b'}</Text>
-      <Text>{1}</Text>
-      <Text allowFontScaling={false} ellipsizeMode="middle">flags</Text>
-      <Text style={{fontWeight: 700}}>weight</Text>
-      <Text style={[{color: 'red'}, null, {fontSize: 12}]}>style array</Text>
-      <Text>
-        <Text>nested</Text> tail
-      </Text>
-      <Text onPress={noop}>press</Text>
-      <Text accessibilityLabel="label">a11y</Text>
-      <Text testID="t1">testID</Text>
-      <Text numberOfLines={-1}>lines</Text>
-      <Text selectable>select</Text>
-      <Text style={{userSelect: 'none'}}>userSelect</Text>
-      <Text style={{verticalAlign: 'middle'}}>vertical</Text>
-      <Text>{null}</Text>
-      <Text>{undefined}</Text>
-      <View style={{flex: 1}}>
-        <Text>in view</Text>
-      </View>
-      <View aria-label="x" />
-      <View testID="v" onLayout={noop} />
-      <View id="vid" />
-      <View accessibilityState={{disabled: true}} />
-      <View style={[{margin: 1}, {padding: 2}]} />
-      <Text>
-        <View style={{width: 5}}>
-          <Text>deep</Text>
-        </View>
-      </Text>
-      <View pointerEvents="none" collapsable={false} nativeID="n" />
+      {TEXT_DIFF_CASES.slice(only, to).map((make, i) => React.cloneElement(make(), {key: only + i}))}
     </View>
   );
 }
@@ -236,6 +247,7 @@ export function CommitsScreen() {
   const [mode, setMode] = useState<Mode>('idle');
   const [tick, setTick] = useState(0);
   const [blocks, setBlocks] = useState(false);
+  const [textDiffTo, setTextDiffTo] = useState(0);
   const legend = useRef<LegendListRef>(null);
   const flat = useRef<FlatList>(null);
   const modeRef = useRef<Mode>('idle');
@@ -289,12 +301,19 @@ export function CommitsScreen() {
           }
         },
         /** Mounts the shapes of the W1 differential check once; the host config dumps what it creates. */
-        textdiff: async () => {
-          (globalThis as {__loomDumpHost?: boolean}).__loomDumpHost = true;
-          await show('textdiff');
-          (globalThis as {__loomDumpHost?: boolean}).__loomDumpHost = false;
+        textdiff: async (from?: number, to?: number) => {
+          // `from`/`to`: mount that range of shapes together once; no arguments: one shape at a time.
+          const ranges = to === undefined ? TEXT_DIFF_CASES.map((_, i) => [i, i + 1]) : [[from ?? 0, to]];
+          for (const [lo, hi] of ranges) {
+            (globalThis as {__loomDumpHost?: boolean}).__loomDumpHost = true;
+            log(`[hostdump] case ${lo}-${hi}`);
+            setTick(lo);
+            setTextDiffTo(hi);
+            await show('textdiff');
+            (globalThis as {__loomDumpHost?: boolean}).__loomDumpHost = false;
+            await show('idle');
+          }
           log('[hostdump] end');
-          await show('idle');
         },
         /** Mounts the heavy screen from nothing, `times` times: the first is cold, the rest are warm. */
         heavy: async (times: number, withBlocks?: boolean) => {
@@ -337,7 +356,7 @@ export function CommitsScreen() {
           renderItem={({item}) => <Row i={item.i} />}
         />
       ) : null}
-      {mode === 'textdiff' ? <TextDiff /> : null}
+      {mode === 'textdiff' ? <TextDiff only={tick} to={textDiffTo} /> : null}
       {mode === 'burst' ? (
         <ScrollView>
           {DATA.slice(0, 100).map(item => (

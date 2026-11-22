@@ -267,3 +267,12 @@ SUITES['commits-textdiff'] = {
   start: 'commits',
   steps: [{action: 'js', controller: 'commits', method: 'textdiff', name: 'textdiff'}],
 };
+
+// A repro of a crash in the shared core that does not depend on the JS renderer (both arms): a View
+// inside a Text that contains a Text, mounted and unmounted three times, aborts the app about half the time.
+SUITES['commits-textdiff-view-in-text'] = {
+  id: 'commits-textdiff-view-in-text',
+  description: 'Repro: Text > View > Text mounted three times (intermittent native crash on both JS renderers).',
+  start: 'commits',
+  steps: [1, 2, 3].map(n => ({action: 'js' as const, controller: 'commits', method: 'textdiff', args: [23, 24], name: `view-in-text-${n}`})),
+};
