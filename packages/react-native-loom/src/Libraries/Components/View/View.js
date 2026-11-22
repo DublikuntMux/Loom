@@ -222,6 +222,189 @@ function View_withRef(
  */
 export function loomHostViewProps(props: {[string]: unknown}): ?{[string]: unknown} {
   const resolvedProps: {[string]: unknown} = {};
+  let accessibilityState;
+  let accessibilityValue;
+  let ariaBusy;
+  let ariaChecked;
+  let ariaDisabled;
+  let ariaExpanded;
+  let ariaHidden;
+  let ariaLabel;
+  let ariaLabelledBy;
+  let ariaLive;
+  let ariaModal;
+  let ariaSelected;
+  let ariaValueMax;
+  let ariaValueMin;
+  let ariaValueNow;
+  let ariaValueText;
+  let id;
+  let tabIndex;
+  // One pass: the rewritten props go to locals, every other prop is copied.
+  for (const key in props) {
+    const value = props[key];
+    switch (key) {
+      case 'accessibilityState':
+        accessibilityState = value;
+        break;
+      case 'accessibilityValue':
+        accessibilityValue = value;
+        break;
+      case 'aria-busy':
+        ariaBusy = value;
+        break;
+      case 'aria-checked':
+        ariaChecked = value;
+        break;
+      case 'aria-disabled':
+        ariaDisabled = value;
+        break;
+      case 'aria-expanded':
+        ariaExpanded = value;
+        break;
+      case 'aria-hidden':
+        ariaHidden = value;
+        break;
+      case 'aria-label':
+        ariaLabel = value;
+        break;
+      case 'aria-labelledby':
+        ariaLabelledBy = value;
+        break;
+      case 'aria-live':
+        ariaLive = value;
+        break;
+      case 'aria-modal':
+        ariaModal = value;
+        break;
+      case 'aria-selected':
+        ariaSelected = value;
+        break;
+      case 'aria-valuemax':
+        ariaValueMax = value;
+        break;
+      case 'aria-valuemin':
+        ariaValueMin = value;
+        break;
+      case 'aria-valuenow':
+        ariaValueNow = value;
+        break;
+      case 'aria-valuetext':
+        ariaValueText = value;
+        break;
+      case 'id':
+        id = value;
+        break;
+      case 'tabIndex':
+        tabIndex = value;
+        break;
+      default:
+        resolvedProps[key] = value;
+    }
+  }
+  if (__DEV__ && resolvedProps.experimental_onSafeAreaInsetsChange != null) {
+    return null;
+  }
+
+  const parsedAriaLabelledBy = ariaLabelledBy?.split(/\s*,\s*/g);
+  if (parsedAriaLabelledBy !== undefined) {
+    resolvedProps.accessibilityLabelledBy = parsedAriaLabelledBy;
+  }
+
+  if (ariaLabel !== undefined) {
+    resolvedProps.accessibilityLabel = ariaLabel;
+  }
+
+  if (ariaLive !== undefined) {
+    resolvedProps.accessibilityLiveRegion =
+      ariaLive === 'off' ? 'none' : ariaLive;
+  }
+
+  if (ariaModal !== undefined) {
+    resolvedProps.accessibilityViewIsModal = ariaModal;
+  }
+
+  if (ariaHidden !== undefined) {
+    resolvedProps.accessibilityElementsHidden = ariaHidden;
+    if (ariaHidden === true) {
+      resolvedProps.importantForAccessibility = 'no-hide-descendants';
+    }
+  }
+
+  if (id !== undefined) {
+    resolvedProps.nativeID = id;
+  }
+
+  if (tabIndex !== undefined) {
+    resolvedProps.focusable = !tabIndex;
+  }
+
+  if (
+    accessibilityState != null ||
+    ariaBusy != null ||
+    ariaChecked != null ||
+    ariaDisabled != null ||
+    ariaExpanded != null ||
+    ariaSelected != null
+  ) {
+    resolvedProps.accessibilityState = {
+      busy: ariaBusy ?? accessibilityState?.busy,
+      checked: ariaChecked ?? accessibilityState?.checked,
+      disabled: ariaDisabled ?? accessibilityState?.disabled,
+      expanded: ariaExpanded ?? accessibilityState?.expanded,
+      selected: ariaSelected ?? accessibilityState?.selected,
+    };
+  }
+
+  if (
+    accessibilityValue != null ||
+    ariaValueMax != null ||
+    ariaValueMin != null ||
+    ariaValueNow != null ||
+    ariaValueText != null
+  ) {
+    resolvedProps.accessibilityValue = {
+      max: ariaValueMax ?? accessibilityValue?.max,
+      min: ariaValueMin ?? accessibilityValue?.min,
+      now: ariaValueNow ?? accessibilityValue?.now,
+      text: ariaValueText ?? accessibilityValue?.text,
+    };
+  }
+
+  if (__DEV__) {
+    const onSafeAreaInsetsChange =
+      resolvedProps.experimental_onSafeAreaInsetsChange;
+    if (onSafeAreaInsetsChange != null) {
+      resolvedProps.experimental_onSafeAreaInsetsChange =
+        warnOnRepeatedSafeAreaInsetsChanges(onSafeAreaInsetsChange);
+    }
+  }
+
+  // Loom: `resolvedProps` is this render's own object (the rest copy above),
+  // so it becomes the element's props as is. JSX spread would copy it again;
+  // `jsx` keeps a config without `key` as the props object. Same props, same
+  // `ref` presence as `<ViewNativeComponent {...resolvedProps} ref={ref} />`.
+  if (ref != null) {
+    // $FlowFixMe[prop-missing] ref travels as a prop (React 19)
+    resolvedProps.ref = ref;
+  }
+  const actualView = jsx(ViewNativeComponent, resolvedProps);
+
+  if (hasTextAncestor) {
+    return (
+      <TextAncestorContext value={false}>{actualView}</TextAncestorContext>
+    );
+  }
+  return actualView;
+}
+
+/**
+ * Loom W1: the native props `View_withRef` hands to the host component, for the Loom JSX runtime to create
+ * the host element without this component's fiber. The same mapping as above, line for line. Returns null
+ * in development when `experimental_onSafeAreaInsetsChange` needs its warning wrapper.
+ */
+export function loomHostViewProps(props: {[string]: unknown}): ?{[string]: unknown} {
+  const resolvedProps: {[string]: unknown} = {};
   for (const key in props) {
     if (VIEW_OWN_PROPS[key] !== true) {
       resolvedProps[key] = props[key];
