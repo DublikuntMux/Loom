@@ -37,6 +37,17 @@ class LoomAndroidTextServices final : public LoomTextLayoutManagerServices {
       const ParagraphAttributes&,
       const Size& minimumSize,
       const Size& maximumSize) override;
+  /**
+   * Android's prepared-layout path (`prepareText`) carries the inline-view frames; this fallback, used only when
+   * preparation fails, measures sizes through the binding and reports no attachments.
+   */
+  std::optional<Size> measureTextWithAttachments(
+      SurfaceId surfaceId,
+      const AttributedString& attributedString,
+      const ParagraphAttributes& paragraphAttributes,
+      const Size& minimumSize,
+      const Size& maximumSize,
+      LoomTextAttachments& outAttachments) override;
   bool canMeasureOnWorker() override;
   LoomTextMeasurement prepareText(
       SurfaceId,
@@ -110,7 +121,6 @@ class LoomAndroidHost final : public LoomHost {
       Tag,
       const std::string& eventType) override;
   void setIsJSResponder(SurfaceId, Tag, bool, bool) override;
-  void reportUnsupportedInlineAttachment(SurfaceId, Tag) override;
   std::pair<float, float> getScrollOffset(SurfaceId, Tag) override;
   LoomLiveReads getLiveReads(
       SurfaceId,

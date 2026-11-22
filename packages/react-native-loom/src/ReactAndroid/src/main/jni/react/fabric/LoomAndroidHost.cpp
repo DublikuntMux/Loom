@@ -258,6 +258,18 @@ std::optional<Size> LoomAndroidTextServices::measureText(
             surfaceId, attributedString, paragraphAttributes, minimumSize, maximumSize);
 }
 
+std::optional<Size> LoomAndroidTextServices::measureTextWithAttachments(
+    SurfaceId surfaceId,
+    const AttributedString& attributedString,
+    const ParagraphAttributes& paragraphAttributes,
+    const Size& minimumSize,
+    const Size& maximumSize,
+    LoomTextAttachments& outAttachments) {
+  outAttachments = nullptr;
+  return measureText(
+      surfaceId, attributedString, paragraphAttributes, minimumSize, maximumSize);
+}
+
 bool LoomAndroidTextServices::canMeasureOnWorker() {
   auto* binding = binding_.load();
   return binding != nullptr && binding->loomCanMeasureTextOnWorker();
@@ -376,10 +388,6 @@ void LoomAndroidHost::setIsJSResponder(
     bool blockNativeResponder) {
   LOOM_ANDROID_FORWARD(
       loomSetIsJSResponder(surfaceId, tag, isJSResponder, blockNativeResponder))
-}
-
-void LoomAndroidHost::reportUnsupportedInlineAttachment(SurfaceId surfaceId, Tag tag) {
-  LOOM_ANDROID_FORWARD(loomReportUnsupportedInlineAttachment(surfaceId, tag))
 }
 
 #undef LOOM_ANDROID_FORWARD

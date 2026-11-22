@@ -61,6 +61,22 @@ class LoomTextServices {
       const Size& maximumSize) = 0;
 
   /**
+   * Like `measureText`, and also returns where the platform put each inline view's placeholder (see
+   * `LoomTextAttachments`). The default has no attachments, so hosts that cannot report them keep working; a host
+   * with inline-view support overrides it. Additive: `measureText` stays exactly as it was for backports.
+   */
+  virtual std::optional<Size> measureTextWithAttachments(
+      SurfaceId surfaceId,
+      const AttributedString& attributedString,
+      const ParagraphAttributes& paragraphAttributes,
+      const Size& minimumSize,
+      const Size& maximumSize,
+      LoomTextAttachments& outAttachments) {
+    return measureText(
+        surfaceId, attributedString, paragraphAttributes, minimumSize, maximumSize);
+  }
+
+  /**
    * Whether `measureText` and `prepareText` may be called off the UI thread.
    * Called on the UI thread, only when the answer can change a decision, and
    * never cached across commits, so it may change at runtime.

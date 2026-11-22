@@ -139,7 +139,6 @@ class FabricUIManagerBinding : public jni::HybridClass<FabricUIManagerBinding>,
       Tag locationTag);
   std::optional<std::pair<float, float>>
   loomGetViewLocationInSurface(SurfaceId, Tag);
-  void loomReportUnsupportedInlineAttachment(SurfaceId, Tag);
   void loomUpdateState(const LoomTextStateUpdate&);
   void loomUpdateComponentState(
       SurfaceId,

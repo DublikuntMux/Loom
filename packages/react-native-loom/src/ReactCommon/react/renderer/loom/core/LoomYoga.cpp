@@ -172,6 +172,14 @@ YGSize LoomRenderer::measureCompat(
 }
 
 void LoomRenderer::syncYogaChildren(Node& node) {
+  if (node.textRoot) {
+    // A paragraph measures its own content (its inline views are laid out on their own, see
+    // `layoutAttachments`): Yoga does not allow children under a measured node.
+    if (YGNodeGetChildCount(node.yogaNode) != 0) {
+      YGNodeRemoveAllChildren(node.yogaNode);
+    }
+    return;
+  }
   // Yoga's own child list is the record of what is attached: compare the
   // live, Yoga-backed children against it in place, and rebuild it only when
   // they differ. A steady-state commit finds it correct and allocates nothing.
@@ -201,6 +209,44 @@ void LoomRenderer::syncYogaChildren(Node& node) {
     }
     YGNodeInsertChild(
         node.yogaNode, child->yogaNode, YGNodeGetChildCount(node.yogaNode));
+  }
+}
+
+void LoomRenderer::layoutAttachments() {
+  if (attachmentParagraphs_.empty()) {
+    return;
+  }
+  const auto direction = isRTL_ ? YGDirectionRTL : YGDirectionLTR;
+  for (const Tag paragraphTag : attachmentParagraphs_) {
+    const auto* paragraph = find(paragraphTag);
+    if (paragraph == nullptr || !paragraph->text) {
+      continue;
+    }
+    const auto& text = *paragraph->text;
+    const auto frames = text.latestAttachments();
+    if (frames == nullptr) {
+      continue;
+    }
+    for (size_t index = 0;
+         index < text.attachmentTags.size() && index < frames->size();
+         ++index) {
+      auto* attachment = find(text.attachmentTags[index]);
+      if (attachment == nullptr || attachment->yogaNode == nullptr) {
+        continue;
+      }
+      const auto& frame = (*frames)[index];
+      attachment->attachmentClipped = frame.clipped;
+      if (frame.clipped) {
+        continue;
+      }
+      // The subtree is laid out at the placeholder's frame from the text layout; its position is applied when the
+      // frame is emitted, not here.
+      YGNodeCalculateLayout(
+          attachment->yogaNode,
+          frame.width > 0 ? frame.width : YGUndefined,
+          frame.height > 0 ? frame.height : YGUndefined,
+          direction);
+    }
   }
 }
 
@@ -234,6 +280,11 @@ void LoomRenderer::layoutTree() {
       maxWidth_ > 0 ? maxWidth_ : YGUndefined,
       maxHeight_ > 0 ? maxHeight_ : YGUndefined,
       isRTL_ ? YGDirectionRTL : YGDirectionLTR);
+  // The inline views' own subtrees now that the text layout answered where their placeholders go. The estimating
+  // pass of `speculateTextMeasurements` has no real frames to apply.
+  if (speculativeTextRequests_ == nullptr) {
+    layoutAttachments();
+  }
 #if LOOM_PROFILE
   if (LoomWorkerProfile::enabled()) {
     // TEMPORARY DIAGNOSTIC: is the root actually bounded to the viewport?

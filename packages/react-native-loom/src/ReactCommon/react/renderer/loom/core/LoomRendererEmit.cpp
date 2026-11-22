@@ -255,6 +255,28 @@ void LoomRenderer::emitLayout(
     width = box.size.width;
     height = box.size.height;
   }
+  if (node.inlineAttachment) {
+    // An inline view is placed by the text layout, not by Yoga: its placeholder's frame comes from the
+    // paragraph's measurement, in the paragraph's content box.
+    const auto* paragraph =
+        node.attachmentParagraph != 0 ? find(node.attachmentParagraph) : nullptr;
+    if (paragraph != nullptr && paragraph->text) {
+      const auto frames = paragraph->text->latestAttachments();
+      if (frames != nullptr && node.attachmentFragmentIndex < frames->size()) {
+        const auto& frame = (*frames)[node.attachmentFragmentIndex];
+        const auto edge = [&](YGEdge yogaEdge) {
+          return paragraph->yogaNode != nullptr
+              ? YGNodeLayoutGetBorder(paragraph->yogaNode, yogaEdge) +
+                  YGNodeLayoutGetPadding(paragraph->yogaNode, yogaEdge)
+              : 0.0f;
+        };
+        left = edge(YGEdgeLeft) + frame.x;
+        top = edge(YGEdgeTop) + frame.y;
+        width = frame.width;
+        height = frame.height;
+      }
+    }
+  }
   const auto direction =
       YGNodeLayoutGetDirection(node.yogaNode) == YGDirectionRTL
       ? kLayoutDirectionRTL
@@ -285,7 +307,9 @@ void LoomRenderer::emitLayout(
     ancestorTag = parentOfAny(ancestorTag);
   }
   const auto displayType =
-      (node.displayNone || hiddenByAncestor) ? kDisplayNone : kDisplayFlex;
+      (node.displayNone || hiddenByAncestor || node.attachmentClipped)
+      ? kDisplayNone
+      : kDisplayFlex;
   // Under a hidden flattened wrapper the view is only hidden: it keeps the frame it had, as
   // everything below a `display: none` node does in Fabric, instead of the zeroed one Yoga now
   // holds.

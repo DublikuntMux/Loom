@@ -976,6 +976,27 @@ void FabricUIManagerBinding::loomDispatchEvent(
         surfaceId, tag, eventName, std::move(payload), category, unique);
 }
 
+namespace {
+/** The platform text layout's inline-view frames in the form the Loom core reads. */
+LoomTextAttachments loomAttachmentsFrom(
+    const TextMeasurement::Attachments& attachments) {
+  if (attachments.empty()) {
+    return nullptr;
+  }
+  auto result = std::make_shared<std::vector<LoomTextAttachment>>();
+  result->reserve(attachments.size());
+  for (const auto& attachment : attachments) {
+    result->push_back(LoomTextAttachment{
+        .x = attachment.frame.origin.x,
+        .y = attachment.frame.origin.y,
+        .width = attachment.frame.size.width,
+        .height = attachment.frame.size.height,
+        .clipped = attachment.isClipped});
+  }
+  return result;
+}
+} // namespace
+
 std::optional<Size> FabricUIManagerBinding::loomMeasureText(
     SurfaceId surfaceId,
     const AttributedString& attributedString,
@@ -1052,6 +1073,7 @@ LoomTextMeasurement FabricUIManagerBinding::loomPrepareText(
     result.maximumSize = maximumSize;
     result.pointScaleFactor = layoutContext.pointScaleFactor;
     result.valid = true;
+    result.attachments = loomAttachmentsFrom(measurement.attachments);
     result.preparedLayout = std::move(prepared);
   #if LOOM_PROFILE
     result.profile = {
@@ -1155,14 +1177,6 @@ FabricUIManagerBinding::loomGetViewLocationInSurface(
     return manager->directGetViewLocationInSurface(surfaceId, tag);
   }
   return std::nullopt;
-}
-
-void FabricUIManagerBinding::loomReportUnsupportedInlineAttachment(
-    SurfaceId surfaceId,
-    Tag tag) {
-  LOG(ERROR) << "LOOM_RENDERER does not support inline native text attachment "
-             << tag << " on surface " << surfaceId
-             << "; use the standard Fabric renderer for this tree";
 }
 
 void FabricUIManagerBinding::loomUpdateState(

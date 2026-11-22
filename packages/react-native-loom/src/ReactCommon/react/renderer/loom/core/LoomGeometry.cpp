@@ -372,6 +372,38 @@ std::pair<float, float> LoomRenderer::scrollContentSize(Tag tag) const {
   return {std::max(ownWidth, maxX - minX), std::max(ownHeight, maxY - minY)};
 }
 
+bool LoomRenderer::inlineAttachmentFrame(
+    const Node& node,
+    float& left,
+    float& top,
+    float& width,
+    float& height) const {
+  if (!node.inlineAttachment || node.attachmentParagraph == 0) {
+    return false;
+  }
+  const auto* paragraph = find(node.attachmentParagraph);
+  if (paragraph == nullptr || !paragraph->text ||
+      paragraph->yogaNode == nullptr) {
+    return false;
+  }
+  const auto frames = paragraph->text->latestAttachments();
+  if (frames == nullptr || node.attachmentFragmentIndex >= frames->size()) {
+    return false;
+  }
+  const auto& frame = (*frames)[node.attachmentFragmentIndex];
+  const auto edge = [&](YGEdge yogaEdge) {
+    return YGNodeLayoutGetBorder(paragraph->yogaNode, yogaEdge) +
+        YGNodeLayoutGetPadding(paragraph->yogaNode, yogaEdge);
+  };
+  // The platform reports the placeholder in the paragraph's content box; this frame is relative to its border box,
+  // matching what Yoga reports for a normal child.
+  left = edge(YGEdgeLeft) + frame.x;
+  top = edge(YGEdgeTop) + frame.y;
+  width = frame.width;
+  height = frame.height;
+  return true;
+}
+
 Tag LoomRenderer::findNodeAtPoint(Tag tag, float x, float y) const {
   const auto* node = find(tag);
   // A view-less node has no frame to be hit in; its text is part of the
@@ -407,8 +439,11 @@ Tag LoomRenderer::findNodeAtPoint(Tag tag, float x, float y) const {
   x = localPoint.first;
   y = localPoint.second;
 
-  const auto width = YGNodeLayoutGetWidth(node->yogaNode);
-  const auto height = YGNodeLayoutGetHeight(node->yogaNode);
+  auto width = YGNodeLayoutGetWidth(node->yogaNode);
+  auto height = YGNodeLayoutGetHeight(node->yogaNode);
+  float attachmentLeft = 0;
+  float attachmentTop = 0;
+  inlineAttachmentFrame(*node, attachmentLeft, attachmentTop, width, height);
   const auto leftSlop = hitSlopValue(node->props, "left");
   const auto rightSlop = hitSlopValue(node->props, "right");
   const auto topSlop = hitSlopValue(node->props, "top");
@@ -444,10 +479,16 @@ Tag LoomRenderer::findNodeAtPoint(Tag tag, float x, float y) const {
     if (child == nullptr || child->yogaNode == nullptr) {
       continue;
     }
+    // An inline view is hit where the text layout put it, not where Yoga would.
+    float childLeft = YGNodeLayoutGetLeft(child->yogaNode);
+    float childTop = YGNodeLayoutGetTop(child->yogaNode);
+    float childWidth = 0;
+    float childHeight = 0;
+    inlineAttachmentFrame(*child, childLeft, childTop, childWidth, childHeight);
     const auto hit = findNodeAtPoint(
         child->tag,
-        x - YGNodeLayoutGetLeft(child->yogaNode) + scroll.x,
-        y - YGNodeLayoutGetTop(child->yogaNode) + scroll.y);
+        x - childLeft + scroll.x,
+        y - childTop + scroll.y);
     if (hit != 0) {
       return hit;
     }
@@ -535,8 +576,13 @@ bool LoomRenderer::metricsRelativeTo(
     return false;
   }
 
-  const auto ownWidth = YGNodeLayoutGetWidth(node->yogaNode);
-  const auto ownHeight = YGNodeLayoutGetHeight(node->yogaNode);
+  auto ownWidth = YGNodeLayoutGetWidth(node->yogaNode);
+  auto ownHeight = YGNodeLayoutGetHeight(node->yogaNode);
+  {
+    float frameLeft = 0;
+    float frameTop = 0;
+    inlineAttachmentFrame(*node, frameLeft, frameTop, ownWidth, ownHeight);
+  }
   DirectTransform accumulated;
 
   // Every ancestor's live scroll offset, read together. Each separate read of
@@ -573,15 +619,18 @@ bool LoomRenderer::metricsRelativeTo(
       break;
     }
     if (current->yogaNode != nullptr) {
-      const auto width = YGNodeLayoutGetWidth(current->yogaNode);
-      const auto height = YGNodeLayoutGetHeight(current->yogaNode);
+      auto width = YGNodeLayoutGetWidth(current->yogaNode);
+      auto height = YGNodeLayoutGetHeight(current->yogaNode);
+      auto left = YGNodeLayoutGetLeft(current->yogaNode);
+      auto top = YGNodeLayoutGetTop(current->yogaNode);
+      inlineAttachmentFrame(*current, left, top, width, height);
       DirectTransform local{
           1,
           0,
           0,
           1,
-          YGNodeLayoutGetLeft(current->yogaNode),
-          YGNodeLayoutGetTop(current->yogaNode)};
+          left,
+          top};
       if (includeTransform && hasUnsupportedTransform(current->props)) {
         if (operations_.reportUnsupportedTransform) {
           operations_.reportUnsupportedTransform(surfaceId_, current->tag);
