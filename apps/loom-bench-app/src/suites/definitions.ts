@@ -33,25 +33,25 @@ export const SUITES: Record<string, Suite> = {
     id: 'commits-legend',
     description: 'Step-scroll a Legend List of realistic rows; every step recycles containers.',
     start: 'commits',
-    steps: [{action: 'js', controller: 'commits', method: 'scroll', args: ['legend', 60, 300], name: 'legend-scroll'}],
+    steps: [{action: 'js', controller: 'commits', method: 'scroll', args: ['legend', 60, 300], name: 'legend-scroll', measure: {frames: true}}],
   },
   'commits-flat': {
     id: 'commits-flat',
     description: 'Step-scroll a FlatList of the same rows; every step mounts rows.',
     start: 'commits',
-    steps: [{action: 'js', controller: 'commits', method: 'scroll', args: ['flat', 60, 300], name: 'flat-scroll'}],
+    steps: [{action: 'js', controller: 'commits', method: 'scroll', args: ['flat', 60, 300], name: 'flat-scroll', measure: {frames: true}}],
   },
   'commits-burst': {
     id: 'commits-burst',
     description: 'Update 100 rows at once, 40 times: a couple of props and a style change per row.',
     start: 'commits',
-    steps: [{action: 'js', controller: 'commits', method: 'burst', args: [40], name: 'update-burst'}],
+    steps: [{action: 'js', controller: 'commits', method: 'burst', args: [40], name: 'update-burst', measure: {frames: true}}],
   },
   'commits-heavy': {
     id: 'commits-heavy',
     description: 'Mount a large dashboard-like screen from nothing: the first mount is cold, the next ones warm.',
     start: 'commits',
-    steps: [{action: 'js', controller: 'commits', method: 'heavy', args: [6], name: 'heavy-mount'}],
+    steps: [{action: 'js', controller: 'commits', method: 'heavy', args: [6], name: 'heavy-mount', measure: {frames: true}}],
   },
 
   feed: {
