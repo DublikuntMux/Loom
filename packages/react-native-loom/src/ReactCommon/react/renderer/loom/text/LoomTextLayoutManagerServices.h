@@ -117,11 +117,12 @@ class LoomTextLayoutManagerServices : public LoomTextServices {
     auto result = std::make_shared<std::vector<LoomTextAttachment>>();
     result->reserve(attachments.size());
     for (const auto& attachment : attachments) {
+      // RN's `Float` is double on iOS; the core's frame is float.
       result->push_back(LoomTextAttachment{
-          .x = attachment.frame.origin.x,
-          .y = attachment.frame.origin.y,
-          .width = attachment.frame.size.width,
-          .height = attachment.frame.size.height,
+          .x = static_cast<float>(attachment.frame.origin.x),
+          .y = static_cast<float>(attachment.frame.origin.y),
+          .width = static_cast<float>(attachment.frame.size.width),
+          .height = static_cast<float>(attachment.frame.size.height),
           .clipped = attachment.isClipped});
     }
     return result;
