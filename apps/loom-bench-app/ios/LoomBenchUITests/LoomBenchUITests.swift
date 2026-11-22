@@ -30,6 +30,9 @@ final class LoomBenchUITests: XCTestCase {
     app.launchArguments = ["-BenchScreen", "inline", "-BenchServer", server]
     app.launch()
 
+    // The tap row is below the fold on the inline screen.
+    app.swipeUp()
+    app.swipeUp()
     let press = app.descendants(matching: .any)
       .matching(NSPredicate(format: "identifier == %@ OR label == %@", "inline-press", "inline-press"))
       .firstMatch
