@@ -81,6 +81,34 @@ function build(desc) {
   desc.slots = slots;
 }
 
+/**
+ * An inner node of a block: its instance handle and its host instance in one object, shaped like a host-component
+ * fiber for the code that reads handles (`tag`, `stateNode`, `return`). Everything derivable from the block is
+ * read through the prototype, so a node costs one allocation with six fields.
+ */
+function BlockNode(block, index, parent, tag) {
+  this.block = block;
+  this.index = index;
+  this.nativeTag = tag;
+  this.return = parent;
+  this.publicInstance = null;
+  this._node = null;
+}
+BlockNode.prototype = Object.create(Instance.prototype);
+Object.defineProperties(BlockNode.prototype, {
+  tag: {value: 5},
+  placed: {value: true},
+  hidden: {value: false},
+  children: {value: null},
+  stateNode: {get() { return this; }},
+  internalInstanceHandle: {get() { return this; }},
+  type: {get() { return this.block.block.nodes[this.index].type; }},
+  container: {get() { return this.block.container; }},
+  propCount: {get() { return this.block.propCounts[this.index]; }},
+  // The committed props: the block's slot values are updated in the commit.
+  currentProps: {get() { return resolveProps(this.block.block.nodes[this.index], this.block.values); }},
+});
+
 let publicInstanceOf = null;
 /** The host config's `getPublicInstance`, set by it (this module cannot import it). */
 function setPublicInstanceGetter(getter) {
@@ -207,12 +235,9 @@ function placeNode(block, index, placeHole, parentTag) {
   let instance = index === 0 ? block : null;
   if (index > 0) {
     const parentInstance = node.parentIndex === 0 ? block : block.instances[node.parentIndex];
-    const pseudo = {tag: 5, stateNode: null, return: parentInstance.internalInstanceHandle};
-    instance = new Instance(tag, node.type, props, pseudo, block.container);
-    pseudo.stateNode = instance;
-    instance.placed = true;
+    instance = new BlockNode(block, index, parentInstance.internalInstanceHandle, tag);
     block.instances[index] = instance;
-    handle = pseudo;
+    handle = instance;
   } else if (index === 0) {
     block.currentProps = props; // the root's handlers are read from here
   }
@@ -225,7 +250,6 @@ function placeNode(block, index, placeHole, parentTag) {
   );
   block.propCounts[index] = writeProps(node.type, props);
   if (instance !== null) {
-    instance.propCount = block.propCounts[index];
     if (node.refSlot >= 0) {
       attachRef(block, index, instance, block.values[node.refSlot]);
     }
@@ -370,8 +394,8 @@ function updateBlock(block, oldProps, newProps) {
       }
       const before = resolveProps(node, oldValues);
       const after = resolveProps(node, newValues);
-      if (owner !== undefined && owner !== null) {
-        owner.currentProps = after; // the handlers listeners read are the committed ones
+      if (index === 0) {
+        block.currentProps = after; // the handlers listeners read are the committed ones
       }
       if (!sameProps(before, after, pseudo.propCount)) {
         writeUpdate(pseudo, before, after);
