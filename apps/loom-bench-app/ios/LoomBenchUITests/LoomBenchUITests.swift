@@ -39,10 +39,11 @@ final class LoomBenchUITests: XCTestCase {
     XCTAssertTrue(press.waitForExistence(timeout: 20), "inline-press not found")
     press.tap()
 
-    let counter = app.staticTexts.containing(
-      NSPredicate(format: "label CONTAINS %@", "Taps: 1")
+    // The control's accessibility label carries the counter: `inline-press <n>`.
+    let updated = app.descendants(matching: .any).matching(
+      NSPredicate(format: "label == %@", "inline-press 1")
     ).firstMatch
-    XCTAssertTrue(counter.waitForExistence(timeout: 8), "inline tap did not update the counter")
+    XCTAssertTrue(updated.waitForExistence(timeout: 8), "inline tap did not update the counter")
   }
 
   func testRunSuite() throws {

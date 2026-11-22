@@ -148,11 +148,11 @@ export function InlineViews() {
 
         <View style={styles.row} testID="shape-tap">
           <Sub>Tap target</Sub>
-          <Text style={[styles.paragraph, {color: colors.text}]}>
+          <Text accessible={false} style={[styles.paragraph, {color: colors.text}]}>
             Tap <Pressable
               testID="inline-press"
               accessible
-              accessibilityLabel="inline-press"
+              accessibilityLabel={`inline-press ${taps}`}
               onPress={() => setTaps(n => n + 1)} style={[styles.tapTarget, {backgroundColor: colors.primary}, big ? {width: 40} : null]} /> here. Taps: {taps}
           </Text>
         </View>
