@@ -1,3 +1,5 @@
+// Side-effect import, evaluated at startup: Metro inlines the other imports of this module (profiling builds only use it).
+import './bench/phase';
 import {useEffect} from 'react';
 import {launchConfig, log, mark} from './bench/probe';
 import {runSuite, runTti} from './suites/runner';

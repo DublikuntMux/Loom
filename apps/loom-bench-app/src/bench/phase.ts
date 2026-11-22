@@ -33,6 +33,7 @@ let before: number[] = [];
 let hostDepth = 0;
 let hostStart = 0;
 let hostTotal = 0;
+const hooks = {renderBegin: 0, commitBegin: 0, commitEnd: 0, hostBegin: 0, skipped: 0};
 
 function clock(): number[] {
   return g.nativeFabricUIManager?.loomProfileClock?.() ?? new Array(10).fill(0);
@@ -40,12 +41,14 @@ function clock(): number[] {
 
 g.__loomPhase = {
   renderBegin() {
+    hooks.renderBegin++;
     renderStart = now();
   },
   renderEnd() {
     renderTotal += now() - renderStart;
   },
   hostBegin() {
+    hooks.hostBegin++;
     if (hostDepth++ === 0) {
       hostStart = now();
     }
@@ -56,10 +59,12 @@ g.__loomPhase = {
     }
   },
   commitBegin() {
+    hooks.commitBegin++;
     commitStart = now();
     before = clock();
   },
   commitEnd() {
+    hooks.commitEnd++;
     const after = clock();
     const d = (i: number) => after[i] - before[i];
     const inline = d(2);
@@ -82,6 +87,9 @@ g.__loomPhase = {
         d(4),
         d(5) - inline,
       ]);
+    }
+    if (!(entry > 0 || inline > 0 || calls > 0)) {
+      hooks.skipped++;
     }
     renderTotal = 0;
     hostTotal = 0;
@@ -123,5 +131,5 @@ export function takePhases() {
   for (const name of ['recon', 'host', 'entry', 'inline', 'total'] as const) {
     summary[name] = {sum: sum(column(name)), median: median(column(name))};
   }
-  return {n: reached.length, phases: summary};
+  return {n: reached.length, phases: summary, hooks: {...hooks}};
 }
