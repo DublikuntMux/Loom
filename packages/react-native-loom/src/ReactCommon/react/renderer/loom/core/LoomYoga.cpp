@@ -2,6 +2,8 @@
 
 #include "LoomRenderer.h"
 
+#include <algorithm>
+#include <cmath>
 #include <limits>
 #include <utility>
 
@@ -212,11 +214,67 @@ void LoomRenderer::syncYogaChildren(Node& node) {
   }
 }
 
+void LoomRenderer::calculateAttachmentLayout(
+    Node& attachment,
+    const Size& minimumSize,
+    const Size& maximumSize) const {
+  if (attachment.yogaNode == nullptr) {
+    return;
+  }
+  const auto bounded = [](float value) { return std::isfinite(value); };
+  const auto minimumWidth =
+      bounded(minimumSize.width) ? std::max(0.0f, minimumSize.width) : 0.0f;
+  const auto minimumHeight =
+      bounded(minimumSize.height) ? std::max(0.0f, minimumSize.height) : 0.0f;
+  const auto maximumWidth = bounded(maximumSize.width)
+      ? std::max(minimumWidth, maximumSize.width)
+      : YGUndefined;
+  const auto maximumHeight = bounded(maximumSize.height)
+      ? std::max(minimumHeight, maximumSize.height)
+      : YGUndefined;
+  // Yoga infers a root's sizing mode from its style, so the constraint has to be written there; the maximum is
+  // also the owner size, which is what makes percent styles resolve. Fabric does exactly this on the attachment's
+  // clone (`YogaLayoutableShadowNode::layoutTree`).
+  YGNodeStyleSetMinWidth(attachment.yogaNode, minimumWidth);
+  YGNodeStyleSetMinHeight(attachment.yogaNode, minimumHeight);
+  YGNodeStyleSetMaxWidth(attachment.yogaNode, maximumWidth);
+  YGNodeStyleSetMaxHeight(attachment.yogaNode, maximumHeight);
+  YGNodeCalculateLayout(
+      attachment.yogaNode,
+      maximumWidth,
+      maximumHeight,
+      isRTL_ ? YGDirectionRTL : YGDirectionLTR);
+}
+
+void LoomRenderer::measureDirtyAttachmentParagraphs() {
+  if (attachmentParagraphs_.empty()) {
+    return;
+  }
+  for (const Tag paragraphTag : attachmentParagraphs_) {
+    auto* paragraph = find(paragraphTag);
+    if (paragraph == nullptr || paragraph->yogaNode == nullptr ||
+        !paragraph->text) {
+      continue;
+    }
+    const auto& text = *paragraph->text;
+    for (const Tag attachmentTag : text.attachmentTags) {
+      const auto* attachment = find(attachmentTag);
+      if (attachment != nullptr && attachment->yogaNode != nullptr &&
+          YGNodeIsDirty(attachment->yogaNode)) {
+        // A child of the inline view changed size: the placeholder, and so the paragraph, is now stale.
+        paragraph->textDirty = true;
+        YGNodeMarkDirty(paragraph->yogaNode);
+        break;
+      }
+    }
+  }
+}
+
 void LoomRenderer::layoutAttachments() {
   if (attachmentParagraphs_.empty()) {
     return;
   }
-  const auto direction = isRTL_ ? YGDirectionRTL : YGDirectionLTR;
+  const float scale = pointScaleFactor_ > 0 ? pointScaleFactor_ : 1.0f;
   for (const Tag paragraphTag : attachmentParagraphs_) {
     const auto* paragraph = find(paragraphTag);
     if (paragraph == nullptr || !paragraph->text) {
@@ -239,13 +297,12 @@ void LoomRenderer::layoutAttachments() {
       if (frame.clipped) {
         continue;
       }
-      // The subtree is laid out at the placeholder's frame from the text layout; its position is applied when the
-      // frame is emitted, not here.
-      YGNodeCalculateLayout(
-          attachment->yogaNode,
-          frame.width > 0 ? frame.width : YGUndefined,
-          frame.height > 0 ? frame.height : YGUndefined,
-          direction);
+      // Fixed constraints: the subtree is laid out at exactly its placeholder's size, as Fabric does at layout
+      // time. Its position is applied when the frame is emitted, not here.
+      const auto size = Size{
+          std::ceil(std::max(0.0f, frame.width) * scale) / scale,
+          std::ceil(std::max(0.0f, frame.height) * scale) / scale};
+      calculateAttachmentLayout(*attachment, size, size);
     }
   }
 }
@@ -275,6 +332,7 @@ void LoomRenderer::layoutTree() {
     laidOutMaxHeight_ = maxHeight_;
   }
 
+  measureDirtyAttachmentParagraphs();
   YGNodeCalculateLayout(
       root->yogaNode,
       maxWidth_ > 0 ? maxWidth_ : YGUndefined,

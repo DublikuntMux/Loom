@@ -4728,4 +4728,119 @@ TEST(LoomRendererTest, ClippedInlineViewIsNotDisplayed) {
   EXPECT_EQ(layouts.back().displayType, 0); // DisplayType::None
 }
 
+TEST(LoomRendererTest, AutoWidthInlineViewMeasuresItsContentNotTheParagraph) {
+  std::map<Tag, DirectLayoutOperation> layouts;
+  auto operations = testOperations();
+  operations.applyBatch = [&layouts](SurfaceId, LoomMountBatch batch) {
+    for (const auto& operation : batch.operations) {
+      if (const auto* layout = std::get_if<DirectLayoutOperation>(&operation)) {
+        layouts[layout->tag] = *layout;
+      }
+    }
+  };
+  operations.measureText = [](
+                               SurfaceId,
+                               const AttributedString& attributedString,
+                               const ParagraphAttributes&,
+                               const Size&,
+                               const Size&) {
+    LoomRenderer::TextMeasurement measurement;
+    auto frames = std::make_shared<std::vector<LoomTextAttachment>>();
+    float width = 0;
+    for (const auto& fragment : attributedString.getFragments()) {
+      if (fragment.isAttachment()) {
+        const auto size = fragment.parentShadowView.layoutMetrics.frame.size;
+        frames->push_back(LoomTextAttachment{
+            .x = 0, .y = 0, .width = size.width, .height = size.height, .clipped = false});
+        width += size.width;
+      } else {
+        width += 7.0f * static_cast<float>(fragment.string.size());
+      }
+    }
+    measurement.valid = true;
+    measurement.width = width;
+    measurement.height = 20;
+    measurement.attachments = std::move(frames);
+    return measurement;
+  };
+
+  LoomRenderer renderer(1, std::move(operations));
+  makeRoot(renderer, 400, 400);
+  renderer.createNode(2, "RCTText", folly::dynamic::object("width", 200.0));
+  renderer.createNode(3, "RCTView", folly::dynamic::object("collapsable", false));
+  renderer.createNode(4, "RCTText", folly::dynamic::object());
+  renderer.createNode(5, "RCTRawText", folly::dynamic::object("text", "hi"));
+  renderer.setChildren(4, {5});
+  renderer.setChildren(3, {4});
+  renderer.setChildren(2, {3});
+  renderer.completeRoot(1, {2});
+
+  ASSERT_EQ(layouts.count(3), 1u);
+  // "hi" measures 14; the placeholder is rounded up to the pixel grid. It is the content width, not the
+  // paragraph's 200.
+  EXPECT_FLOAT_EQ(layouts.at(3).width, 15);
+  // The inner paragraph is stretched to the attachment's width, as a normal Yoga child is.
+  EXPECT_FLOAT_EQ(layouts.at(4).width, 15);
+}
+
+TEST(LoomRendererTest, ChangingAChildOfAnInlineViewRemeasuresTheParagraph) {
+  std::map<Tag, DirectLayoutOperation> layouts;
+  auto operations = testOperations();
+  operations.applyBatch = [&layouts](SurfaceId, LoomMountBatch batch) {
+    for (const auto& operation : batch.operations) {
+      if (const auto* layout = std::get_if<DirectLayoutOperation>(&operation)) {
+        layouts[layout->tag] = *layout;
+      }
+    }
+  };
+  operations.measureText = [](
+                               SurfaceId,
+                               const AttributedString& attributedString,
+                               const ParagraphAttributes&,
+                               const Size&,
+                               const Size&) {
+    LoomRenderer::TextMeasurement measurement;
+    auto frames = std::make_shared<std::vector<LoomTextAttachment>>();
+    float width = 0;
+    for (const auto& fragment : attributedString.getFragments()) {
+      if (fragment.isAttachment()) {
+        const auto size = fragment.parentShadowView.layoutMetrics.frame.size;
+        frames->push_back(LoomTextAttachment{
+            .x = 0, .y = 0, .width = size.width, .height = size.height, .clipped = false});
+        width += size.width;
+      } else {
+        width += 7.0f * static_cast<float>(fragment.string.size());
+      }
+    }
+    measurement.valid = true;
+    measurement.width = width;
+    measurement.height = 20;
+    measurement.attachments = std::move(frames);
+    return measurement;
+  };
+
+  LoomRenderer renderer(1, std::move(operations));
+  makeRoot(renderer, 400, 400);
+  renderer.createNode(2, "RCTText", folly::dynamic::object("width", 200.0));
+  renderer.createNode(3, "RCTView", folly::dynamic::object("collapsable", false));
+  renderer.createNode(
+      4,
+      "RCTView",
+      folly::dynamic::object("width", 10.0)("height", 10.0)("collapsable", false));
+  renderer.setChildren(3, {4});
+  renderer.setChildren(2, {3});
+  renderer.completeRoot(1, {2});
+
+  ASSERT_EQ(layouts.count(3), 1u);
+  EXPECT_FLOAT_EQ(layouts.at(3).width, 11);
+
+  // The child grows; nothing outside the inline view changed. The attachment root is dirty, so the paragraph's
+  // placeholders have to be re-measured.
+  renderer.cloneNodeWithNewProps(
+      4, folly::dynamic::object("width", 30.0)("height", 10.0)("collapsable", false));
+  renderer.completeRoot(1, {2});
+
+  EXPECT_FLOAT_EQ(layouts.at(3).width, 31);
+}
+
 } // namespace facebook::react
