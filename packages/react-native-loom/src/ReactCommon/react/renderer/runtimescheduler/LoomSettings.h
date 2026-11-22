@@ -115,6 +115,12 @@ enum class LoomSettingId : uint8_t {
    * `loom.jsFold` or the `LoomJsFold` user default.
    */
   JsFold,
+  /**
+   * With `jsFold`: call components that use no hooks while the parent renders and fold their output into the
+   * parent's block (see LoomJsxRuntime.js). Ignored unless `jsFold` is on. A startup setting, read-only for
+   * JavaScript: `debug.loom.js_inline`, the manifest `loom.jsInline` or the `LoomJsInline` user default.
+   */
+  JsInline,
   /** Read-only build info. */
   JsOnMainThread,
   Worker,
@@ -186,6 +192,7 @@ class LoomSettings {
       {"jsRenderer", LoomSettingType::Bool, kAll, false, 0, 0, 0, 0, 0, "LoomJsRenderer", "debug.loom.js_renderer"},
       {"jsElide", LoomSettingType::Bool, kAll, false, 0, 0, 0, 0, 0, "LoomJsElide", "debug.loom.js_elide"},
       {"jsFold", LoomSettingType::Bool, kAll, false, 0, 0, 0, 0, 0, "LoomJsFold", "debug.loom.js_fold"},
+      {"jsInline", LoomSettingType::Bool, kAll, false, 0, 0, 0, 0, 0, "LoomJsInline", "debug.loom.js_inline"},
       {"jsOnMainThread", LoomSettingType::Bool, kAll, true, 1, 1, 1, 1, 0, nullptr, nullptr},
       {"worker", LoomSettingType::Bool, kAll, true, 0, 0, 0, 0, 0, nullptr, nullptr},
   };

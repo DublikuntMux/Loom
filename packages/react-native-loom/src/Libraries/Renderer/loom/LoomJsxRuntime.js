@@ -55,6 +55,7 @@ function getStats() {
 // not know must never reach it). Decided once the native binding exists, then cached.
 let enabled = null;
 let folding = false; // `jsFold`: host-only subtrees become one block fiber (LoomFold.js)
+let inlining = false; // `jsInline`: components that use no hooks are called by the parent's render
 function isEnabled() {
   if (enabled === null) {
     const native = global.nativeFabricUIManager;
@@ -63,8 +64,95 @@ function isEnabled() {
     }
     enabled = LoomSelect.isEnabled() && native.loomSettings != null && native.loomSettings.jsElide === true;
     folding = enabled && native.loomSettings.jsFold === true;
+    inlining = folding && native.loomSettings.jsInline === true;
   }
   return enabled;
+}
+
+// Hook-free component inlining. A function component is called while its parent renders, with a dispatcher
+// that throws on any hook; if it returns without one, its element replaces the component element (one fiber
+// less, and the parent's block can fold the result). The first hook refuses the component for good, which
+// costs the one discarded call. React re-renders a component whenever its parent hands it a new element, and
+// the parent just made one, so no bailout is lost. Kept as components: classes, memo and forwardRef (not
+// plain functions), anything that returns something other than an element or null, a keyed child under a
+// key-less element, and any component that is not rendered inside a React render.
+const HOOK_USED = {};
+const INLINE_REFUSED = new WeakSet();
+let ReactInternals = null;
+let hookDetector = null;
+
+function inlineStat(name) {
+  const counters = getStats();
+  if (counters !== null) {
+    counters.reasons['inline: ' + name] = (counters.reasons['inline: ' + name] || 0) + 1;
+  }
+}
+
+function refuseInline(type, reason) {
+  INLINE_REFUSED.add(type);
+  inlineStat(reason);
+  return NOT_INLINED;
+}
+
+const NOT_INLINED = {};
+
+function makeDetector(dispatcher) {
+  const detector = {};
+  for (const name in dispatcher) {
+    detector[name] = () => {
+      throw HOOK_USED;
+    };
+  }
+  return detector;
+}
+
+function inlineComponent(type, props, key) {
+  if (INLINE_REFUSED.has(type)) {
+    return NOT_INLINED;
+  }
+  if (ReactInternals === null) {
+    ReactInternals = require('react').__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE;
+  }
+  const dispatcher = ReactInternals.H;
+  if (dispatcher === null) {
+    return NOT_INLINED; // not inside a render: nothing to inline into
+  }
+  if (type.prototype != null && type.prototype.isReactComponent) {
+    return refuseInline(type, 'class');
+  }
+  if (hookDetector === null) {
+    hookDetector = makeDetector(dispatcher);
+  }
+  let out;
+  ReactInternals.H = hookDetector;
+  try {
+    out = type(props);
+  } catch (error) {
+    if (error === HOOK_USED) {
+      return refuseInline(type, 'hooks');
+    }
+    throw error;
+  } finally {
+    ReactInternals.H = dispatcher;
+  }
+  if (out == null || out === false) {
+    return key == null ? null : refuseInline(type, 'keyed null');
+  }
+  if (typeof out !== 'object' || out.$$typeof === undefined || typeof out.then === 'function') {
+    return refuseInline(type, 'not an element');
+  }
+  if (out.key !== null) {
+    return refuseInline(type, 'keyed child');
+  }
+  const counters = getStats();
+  if (counters !== null) {
+    counters.inlined = (counters.inlined || 0) + 1;
+  }
+  if (key == null) {
+    return out;
+  }
+  // The component's key moves to its output; a folded block keeps its shape in the key.
+  return out.type === 'LoomBlock' ? real.jsx('LoomBlock', out.props, key + '#' + out.props.node.id) : real.jsx(out.type, out.props, key);
 }
 
 function jsx(type, props, key) {
@@ -125,6 +213,12 @@ function jsx(type, props, key) {
       if (counters !== null) {
         counters.textRefused++;
       }
+    }
+  }
+  if (inlining && typeof type === 'function') {
+    const inlined = inlineComponent(type, props, key);
+    if (inlined !== NOT_INLINED) {
+      return inlined;
     }
   }
   return real.jsx(type, props, key);
