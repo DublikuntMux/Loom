@@ -143,7 +143,6 @@ struct Reader {
   /** `count` entries, each `keyId * 8 + kind` and a value. */
   void readEntries(size_t count, std::vector<Entry>& into) {
     need(count * 2);
-    into.reserve(into.size() + count);
     for (size_t i = 0; i < count; i++) {
       const auto slot = static_cast<uint64_t>(next());
       const double value = next();
@@ -382,6 +381,8 @@ Commit readCommit(
   Commit commit;
   commit.surface = surface;
   commit.ops.reserve(opsLength / 4 + 1);
+  // Growth is geometric from here: a reserve per op would reallocate the whole vector every time.
+  commit.entries.reserve(opsLength / 3 + 16);
   Reader reader{runtime, tables, side, side.size(runtime), defs, defs + defsLength, commit, nextIdentity, compat};
 
   {
