@@ -44,7 +44,7 @@ final class LoomBenchUITests: XCTestCase {
       app.swipeUp()
     }
     XCTAssertTrue(row.waitForExistence(timeout: 8), "tap row not found")
-    row.coordinate(withNormalizedOffset: CGVector(dx: 0.16, dy: 0.5)).tap()
+    row.coordinate(withNormalizedOffset: CGVector(dx: 0.11, dy: 0.5)).tap()
 
     // The row's text carries the counter; after tapping the pill it becomes "… Taps: 1".
     let updated = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "Taps: 1")).firstMatch
