@@ -19,6 +19,9 @@
 # project has to match the variant being built. Logs go to $DD_ROOT/build-<variant>.log.
 set -o pipefail
 CONFIG=${1:?usage: build-ios.sh stock|js|on}
+# RN's ccache wrapper otherwise substitutes its own config (no base_dir, 5 GB); point it at the
+# machine-wide one so identical compiles hit across worktrees.
+export CCACHE_CONFIGPATH="${CCACHE_CONFIGPATH:-$HOME/Library/Preferences/ccache/ccache.conf}"
 APP=$(cd "$(dirname "$0")/.." && pwd)
 REPO=$(cd "$APP/../.." && pwd)
 DD_ROOT=${DD_ROOT:-$REPO/.local/bench/real-world/ios-dd}
