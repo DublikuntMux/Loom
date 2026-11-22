@@ -879,19 +879,18 @@ class LoomBinding final : public UIManagerBinding {
    * since such a node only has to carry its identity and kind.
    */
   std::unordered_map<const ComponentDescriptor*, Props::Shared> handleProps_;
+  /** Calls `body` with each live binding until it returns true; false when none did. */
+  static bool withAnyBinding(const std::function<bool(LoomBinding&)>& body);
   /**
    * Runs `body` with the binding and live renderer that own `surfaceId`; the
    * binding cannot be torn down meanwhile. False when no binding owns it.
    */
-  /** Calls `body` with each live binding until it returns true; false when none did. */
-  static bool withAnyBinding(const std::function<bool(LoomBinding&)>& body);
   static bool withSurfaceRenderer(
       SurfaceId surfaceId,
       const std::function<
           void(LoomBinding&, const std::shared_ptr<LoomRenderer>&)>& body);
-  /** The ShadowNode handed out for a JS node handle. */
   /**
-   * The Fabric node of a Loom node handle. With `surfaceLive` false the surface is gone (stopped, or failed):
+   * The ShadowNode handed out for a JS node handle. The Fabric node of a Loom node handle. With `surfaceLive` false the surface is gone (stopped, or failed):
    * the node gets a family of its own that is not remembered, so a library that still holds the handle (an
    * animation frame on the UI thread) gets a node whose updates find nothing mounted, as with Fabric.
    */
@@ -920,7 +919,8 @@ class LoomBinding final : public UIManagerBinding {
   /** Waits for every submitted commit to be applied (any thread). */
   void synchronizeForFabricRead();
 
-  LoomRenderer& renderer(SurfaceId surfaceId);
+  /** The surface's renderer, created on first use. The caller shares ownership (see `rendererOwning`). */
+  std::shared_ptr<LoomRenderer> renderer(SurfaceId surfaceId);
   /** Reuses the source ref's live token instead of taking `stateMutex_` for it. */
   std::shared_ptr<NodeRef> makeNodeRef(
       const NodeRef& source,

@@ -565,12 +565,12 @@ LoomBinding::constraintsFor(SurfaceId surfaceId) const {
 
 #pragma mark - Renderer
 
-LoomRenderer& LoomBinding::renderer(SurfaceId surfaceId) {
+std::shared_ptr<LoomRenderer> LoomBinding::renderer(SurfaceId surfaceId) {
   {
     std::lock_guard state(stateMutex_);
     auto iterator = renderers_.find(surfaceId);
     if (iterator != renderers_.end()) {
-      return *iterator->second;
+      return iterator->second;
     }
   }
 
@@ -996,7 +996,7 @@ LoomRenderer& LoomBinding::renderer(SurfaceId surfaceId) {
 
   std::lock_guard state(stateMutex_);
   auto inserted = renderers_.emplace(surfaceId, std::move(created));
-  return *inserted.first->second;
+  return inserted.first->second;
 }
 
 std::shared_ptr<LoomRenderer> LoomBinding::findRenderer(

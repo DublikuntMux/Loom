@@ -231,12 +231,8 @@ void LoomBinding::publishWorkerCommit(
   const bool synchronousText =
       retainsLiveSnapshot || (hasText && (!textSafe || unsafeTextProps));
   forceSync = forceSync || synchronousText;
-  auto& live = renderer(surfaceId);
-  std::shared_ptr<LoomRenderer> owner;
-  {
-    std::lock_guard state(stateMutex_);
-    owner = renderers_.at(surfaceId);
-  }
+  auto owner = renderer(surfaceId);
+  auto& live = *owner;
   auto token = packet->token;
   // Filled by the compute step: the tags the renderer dropped, or nothing with
   // `fullIdentities` set when that commit walked the whole tree.
@@ -903,8 +899,8 @@ void LoomBinding::publishRootCommit(
         {surfaceToken, children, profileGeneration});
     return;
   }
-  auto& currentRenderer = renderer(surfaceId);
-  if (currentRenderer.isCommitting()) {
+  auto liveRendererOwner = renderer(surfaceId);
+  if (liveRendererOwner->isCommitting()) {
     pendingRootCommits_[surfaceId].push_back(
         {surfaceToken, children, profileGeneration});
     return;
@@ -917,7 +913,6 @@ void LoomBinding::publishRootCommit(
   // releaseSurfaceInternal removes the map entry immediately, but this strong
   // local reference keeps the active commit's renderer alive until callbacks
   // have unwound. A restarted surface gets a new renderer and new token.
-  auto liveRendererOwner = renderers_.at(surfaceId);
   auto& liveRenderer = *liveRendererOwner;
   try {
 #if LOOM_PROFILE
