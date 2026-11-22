@@ -34,6 +34,7 @@ let pending = false; // a render started since the last commit: `before` is its 
 let hostDepth = 0;
 let hostStart = 0;
 let hostTotal = 0;
+let tagHistogram: Record<number, number[]> = {}; // fiber tag -> [new, updated with work, updated and bailed out]
 let fibNew = 0;
 let fibUpd = 0;
 const hooks = {renderBegin: 0, commitBegin: 0, commitEnd: 0, hostBegin: 0, skipped: 0};
@@ -55,7 +56,9 @@ g.__loomPhase = {
   renderEnd() {
     renderTotal += now() - renderStart;
   },
-  fiber(isNew: boolean) {
+  fiber(isNew: boolean, tag: number, bailed: boolean) {
+    const hist = (tagHistogram[tag] ??= [0, 0, 0]);
+    hist[isNew ? 0 : bailed ? 2 : 1]++;
     if (isNew) {
       fibNew++;
     } else {
@@ -128,6 +131,13 @@ g.__loomPhase = {
     hostTotal = 0;
   },
 };
+
+/** The beginWork histogram by fiber tag since the last call: [new, updated, bailed out] per tag. */
+export function takeFiberLine(label: string) {
+  const line = `[bench] fibers ${label} ${JSON.stringify(tagHistogram)}`;
+  tagHistogram = {};
+  return line;
+}
 
 const round = (value: number) => Math.round(value * 1000) / 1000;
 

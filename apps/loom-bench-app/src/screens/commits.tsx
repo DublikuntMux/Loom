@@ -7,7 +7,7 @@ import {LegendList, type LegendListRef} from '@legendapp/list/react-native';
 import {RemoteImage, ReadyMark, Screen, useScreenReady} from '../components/common';
 import {registerController} from '../bench/bridge';
 import {log} from '../bench/probe';
-import {takeCommitLines} from '../bench/phase';
+import {takeCommitLines, takeFiberLine} from '../bench/phase';
 
 // The block runtime of the Loom JS renderer (a no-op arm elsewhere: blocks are only used when asked for).
 // eslint-disable-next-line @typescript-eslint/no-var-requires
@@ -234,6 +234,7 @@ export function CommitsScreen() {
             setMode('heavy');
             await settle(900);
             takeCommitLines(`${t === 0 ? 'heavy-cold' : 'heavy-warm'}${withBlocks ? '-blocks' : ''}`).forEach(line => log(line));
+            log(takeFiberLine(`${t === 0 ? 'heavy-cold' : 'heavy-warm'}${withBlocks ? '-blocks' : ''}`));
           }
           await show('idle');
         },
