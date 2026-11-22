@@ -78,7 +78,7 @@ function isEnabled() {
 // plain functions), anything that returns something other than an element or null, a keyed child under a
 // key-less element, and any component that is not rendered inside a React render.
 const HOOK_USED = {};
-const INLINE_REFUSED = new WeakSet();
+const INLINE_REFUSED = new WeakMap(); // component type -> why it is not inlined
 let ReactInternals = null;
 let hookDetector = null;
 
@@ -90,7 +90,7 @@ function inlineStat(name) {
 }
 
 function refuseInline(type, reason) {
-  INLINE_REFUSED.add(type);
+  INLINE_REFUSED.set(type, reason);
   inlineStat(reason);
   return NOT_INLINED;
 }
@@ -108,7 +108,9 @@ function makeDetector(dispatcher) {
 }
 
 function inlineComponent(type, props, key) {
-  if (INLINE_REFUSED.has(type)) {
+  const known = INLINE_REFUSED.get(type);
+  if (known !== undefined) {
+    inlineStat('every use: ' + known);
     return NOT_INLINED;
   }
   if (ReactInternals === null) {
