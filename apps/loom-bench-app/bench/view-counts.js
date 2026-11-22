@@ -26,6 +26,8 @@ const loom = arg('loom', 'com.loombenchapp.js');
 const screens = arg('screens', 'inline,home,chats,notes,shop').split(',');
 const server = arg('server', 'http://localhost:8099');
 const waitMs = Number(arg('wait', '6000'));
+const pkg = arg('pkg');
+const screen = arg('screen');
 if (!device) {
   console.error('usage: view-counts.js --device <adb serial> [--stock pkg] [--loom pkg] [--screens a,b]');
   process.exit(2);
@@ -68,6 +70,16 @@ function measure(pkg, screen) {
   execFileSync('sleep', [String(waitMs / 1000)]);
   const lines = focusedHierarchy(pkg);
   return lines ? countClasses(lines) : null;
+}
+
+if (pkg && screen) {
+  const result = measure(pkg, screen);
+  if (!result) {
+    console.error(`${screen}: no resumed hierarchy for ${pkg}`);
+    process.exit(2);
+  }
+  console.log(JSON.stringify({screen, pkg, total: result.total, counts: Object.fromEntries(result.counts)}));
+  process.exit(0);
 }
 
 let failures = 0;
