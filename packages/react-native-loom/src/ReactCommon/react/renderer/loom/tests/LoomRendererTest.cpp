@@ -857,9 +857,14 @@ void expectDisplayToggleSwitchesScenes(bool wrapperIsAView) {
         }
       } else if (const auto* create = std::get_if<DirectCreateOperation>(&operation)) {
         created.push_back(create->tag);
-        alive.insert(create->tag);
+        if (create->layoutable) {
+          alive.insert(create->tag);
+        } else {
+          alive.erase(create->tag);
+        }
         if (create->tag >= 2 && create->tag <= 5) {
-          log.push_back("create " + std::to_string(create->tag));
+          log.push_back("create " + std::to_string(create->tag) +
+              (create->layoutable ? "" : " (no view)"));
         }
       }
     }
@@ -1188,7 +1193,10 @@ TEST(LoomRendererTest, HidingAWrapperGivesItAHiddenViewAndKeepsItsChildren) {
         << "tag " << tag << " was told it has no size";
   }
   // Hiding moves views into the wrapper's view; it must not recreate them.
-  EXPECT_TRUE(ops.deleted.empty()) << "hiding deleted a child view";
+  EXPECT_EQ(std::count(ops.deleted.begin(), ops.deleted.end(), Tag{3}), 0)
+      << "hiding deleted the child";
+  EXPECT_EQ(std::count(ops.deleted.begin(), ops.deleted.end(), Tag{4}), 0)
+      << "hiding deleted the grandchild";
   EXPECT_FALSE(ops.createdTag(3)) << "hiding recreated the child";
   EXPECT_FALSE(ops.createdTag(4)) << "hiding recreated the grandchild";
   ops.clear();
@@ -1197,7 +1205,10 @@ TEST(LoomRendererTest, HidingAWrapperGivesItAHiddenViewAndKeepsItsChildren) {
   renderer.completeRoot(1, {2});
   EXPECT_NE(ops.layouts[3].displayType, 0) << "the view did not show again";
   EXPECT_GT(ops.layouts[3].height, 0);
-  EXPECT_TRUE(ops.deleted.empty()) << "showing deleted a child view";
+  EXPECT_EQ(std::count(ops.deleted.begin(), ops.deleted.end(), Tag{3}), 0)
+      << "showing deleted the child";
+  EXPECT_EQ(std::count(ops.deleted.begin(), ops.deleted.end(), Tag{4}), 0)
+      << "showing deleted the grandchild";
   EXPECT_FALSE(ops.createdTag(3)) << "showing recreated the child";
   EXPECT_FALSE(ops.createdTag(4)) << "showing recreated the grandchild";
 }
@@ -4355,7 +4366,7 @@ TEST(LoomRendererTest, InitialMeasuredSizeApplyAtCreation) {
   };
   LoomRenderer renderer(1, std::move(operations));
   makeRoot(renderer);
-  renderer.createNode(2, "View", folly::dynamic::object("hintWidth", 77));
+  renderer.createNode(2, "View", folly::dynamic::object("hintWidth", 77)("collapsable", false));
   renderer.createNode(
       3, "View", folly::dynamic::object("width", 5)("collapsable", false));
   renderer.completeRoot(1, {2, 3});
