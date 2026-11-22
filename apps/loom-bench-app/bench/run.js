@@ -98,6 +98,7 @@ function expandCases(suites) {
 const JS_RENDERER_ARMS = {
   'fabric-js': {build: 'js', jsRenderer: 'fabric'},
   'loom-js': {build: 'js', jsRenderer: 'loom'},
+  'loom-w1': {build: 'js', jsRenderer: 'loom', w1: true},
   'fabric-prof': {build: 'jsprof', jsRenderer: 'fabric'},
   'loom-prof': {build: 'jsprof', jsRenderer: 'loom'},
   // W1 (View wrapper elision) is on from the first render: it changes element types, so it cannot be switched mid-run.
