@@ -106,10 +106,11 @@ function createInstance(type, props, container, hostContext, fiber) {
   }
   if (type === 'LoomBlock') {
     const desc = props.desc !== undefined ? props.desc : descFor(props.node, hostContext.isInAParentText);
+    const block = createBlockInstance(desc, props.v, props, container, fiber);
     if (PROFILING) {
       countProfile(type, props, desc.nodes.length);
     }
-    return createBlockInstance(desc, props.v, props, container, fiber);
+    return block;
   }
   if (__DEV__) {
     deepFreezeAndThrowOnMutationInDev(props);
