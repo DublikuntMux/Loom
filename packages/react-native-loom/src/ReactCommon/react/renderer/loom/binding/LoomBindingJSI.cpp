@@ -26,6 +26,35 @@ jsi::Value LoomBinding::get(
 #endif
   const auto method = name.utf8(runtime);
 
+#if LOOM_PROFILE
+  // Profiling: time the Fabric arm's JSI calls, so the two renderers' binding entries compare.
+  static thread_local bool inBoundaryWrap = false;
+  if (!inBoundaryWrap && LoomWorkerProfile::enabled() &&
+      (method == "createNode" || method == "cloneNode" || method == "cloneNodeHidden" ||
+       method == "cloneNodeWithNewProps" || method == "cloneNodeWithNewChildren" ||
+       method == "cloneNodeWithNewChildrenAndProps" || method == "cloneNodeReplacingChildren" ||
+       method == "appendChild" || method == "appendChildToSet" || method == "createChildSet" ||
+       method == "completeRoot")) {
+    inBoundaryWrap = true;
+    auto real = std::make_shared<jsi::Function>(get(runtime, name).asObject(runtime).asFunction(runtime));
+    inBoundaryWrap = false;
+    return jsi::Function::createFromHostFunction(
+        runtime,
+        name,
+        0,
+        [real](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* arguments, size_t count) -> jsi::Value {
+          const auto start = LoomWorkerProfile::Clock::now();
+          auto result = real->call(rt, arguments, count);
+          auto& passes = LoomWorkerProfile::passes();
+          passes.boundaryUs.fetch_add(
+              static_cast<uint64_t>(LoomWorkerProfile::ms(start, LoomWorkerProfile::Clock::now()) * 1000.0),
+              std::memory_order_relaxed);
+          passes.boundaryCount.fetch_add(1, std::memory_order_relaxed);
+          return result;
+        });
+  }
+#endif
+
   // Read once at module load by the Lists override: JavaScript shares the main
   // thread with the UI, so long synchronous render passes block frames.
   if (method == "loomJsOnMain") {

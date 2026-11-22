@@ -60,6 +60,10 @@ struct LoomWorkerProfile {
     std::atomic<uint64_t> deliveryUs{0};
     std::atomic<uint64_t> deliveryMaxUs{0};
     std::atomic<uint64_t> jobs{0};
+    std::atomic<uint64_t> inlineUs{0}; // jobs computed on the calling (JS) thread: runIfIdle / tryRunInline
+    std::atomic<uint64_t> inlineCount{0};
+    std::atomic<uint64_t> boundaryUs{0}; // the Fabric arm's JSI calls (createNode, cloneNode*, appendChild*, completeRoot)
+    std::atomic<uint64_t> boundaryCount{0};
     std::atomic<uint64_t> textUs{0};
     std::atomic<uint64_t> textCalls{0};
     std::atomic<uint64_t> textCacheHits{0};

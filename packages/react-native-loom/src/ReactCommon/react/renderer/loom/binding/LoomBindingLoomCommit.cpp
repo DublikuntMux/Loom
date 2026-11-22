@@ -446,6 +446,8 @@ jsi::Value LoomBinding::loomCommitStats(jsi::Runtime& rt) {
     totals["workerDeliveryMs"] = {static_cast<double>(passes.deliveryUs.exchange(0)) / 1000.0, static_cast<double>(passes.deliveryMaxUs.exchange(0)) / 1000.0, jobs};
     totals["textMeasureMs"] = {static_cast<double>(passes.textUs.exchange(0)) / 1000.0, 0, static_cast<double>(passes.textCalls.exchange(0))};
     totals["textCacheHits"] = {static_cast<double>(passes.textCacheHits.exchange(0)), 0, count};
+    totals["inlineApplyMs"] = {static_cast<double>(passes.inlineUs.exchange(0)) / 1000.0, 0, static_cast<double>(passes.inlineCount.exchange(0))};
+    totals["boundaryMs"] = {static_cast<double>(passes.boundaryUs.exchange(0)) / 1000.0, 0, static_cast<double>(passes.boundaryCount.exchange(0))};
     totals["passFlushMs"] = {static_cast<double>(passes.flushUs.exchange(0)) / 1000.0, 0, count};
   }
   jsi::Object totalsObject(rt);
