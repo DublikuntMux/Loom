@@ -69,9 +69,10 @@ function isEnabled() {
   return enabled;
 }
 
-// Hook-free component inlining. A function component is called while its parent renders, with a dispatcher
-// that throws on any hook; if it returns without one, its element replaces the component element (one fiber
-// less, and the parent's block can fold the result). The first hook refuses the component for good, which
+// Hook-free component inlining, asked for by LoomFold when a host element that folds has a component child (the
+// element is consumed there, by a host parent, never by code that inspects its children). The component is
+// called while its parent renders, with a dispatcher that throws on any hook; if it returns without one, its
+// element replaces the component element (one fiber less, and the parent's block can fold the result). The first hook refuses the component for good, which
 // costs the one discarded call. React re-renders a component whenever its parent hands it a new element, and
 // the parent just made one, so no bailout is lost. Kept as components: classes, memo and forwardRef (not
 // plain functions), anything that returns something other than an element or null, a keyed child under a
@@ -170,7 +171,7 @@ function jsx(type, props, key) {
       Text = TextModule.default;
       hostTextProps = TextModule.loomHostTextProps;
       Fold = require('./LoomFold');
-      Fold.init(NativeView, getStats(), real.jsx === undefined ? real : real);
+      Fold.init(NativeView, getStats(), real, inlining ? inlineComponent : null, NOT_INLINED);
     }
     if (type === View) {
       const counters = getStats();
@@ -213,12 +214,6 @@ function jsx(type, props, key) {
       if (counters !== null) {
         counters.textRefused++;
       }
-    }
-  }
-  if (inlining && typeof type === 'function') {
-    const inlined = inlineComponent(type, props, key);
-    if (inlined !== NOT_INLINED) {
-      return inlined;
     }
   }
   return real.jsx(type, props, key);

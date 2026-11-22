@@ -25,11 +25,15 @@ let nextId = 1;
 let NativeView = null;
 let stats = null;
 let real = null;
+let inline = null; // hook-free component inlining (LoomJsxRuntime.js), or null
+let NOT_INLINED = null;
 
-function init(nativeView, counters, jsx) {
+function init(nativeView, counters, jsx, inlineComponent, notInlined) {
   NativeView = nativeView;
   real = jsx;
   stats = counters;
+  inline = inlineComponent;
+  NOT_INLINED = notInlined;
 }
 
 // Profiling builds: why an elided element was created as a plain host element, by its props object.
@@ -102,7 +106,15 @@ function analyze(hostType, props) {
   let folded = 0;
   const items = Array.isArray(children) ? children : [children];
   for (let i = 0; i < items.length; i++) {
-    const child = items[i];
+    let child = items[i];
+    // A component child that uses no hooks is replaced by what it renders (which may be another component).
+    while (inline !== null && isElement(child) && typeof child.type === 'function') {
+      const out = inline(child.type, child.props, child.key);
+      if (out === NOT_INLINED) {
+        break;
+      }
+      child = out;
+    }
     if (child == null || typeof child === 'boolean') {
       continue;
     }
