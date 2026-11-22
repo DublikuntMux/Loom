@@ -168,8 +168,9 @@ struct LoomReadTimer {
         start(into != nullptr ? LoomWorkerProfile::Clock::now() : LoomWorkerProfile::Clock::time_point{}) {}
   ~LoomReadTimer() {
     if (into != nullptr) {
+      // Nanoseconds: the timed calls are often under a microsecond.
       into->fetch_add(
-          static_cast<uint64_t>(LoomWorkerProfile::ms(start, LoomWorkerProfile::Clock::now()) * 1000.0),
+          static_cast<uint64_t>(std::chrono::duration<double, std::nano>(LoomWorkerProfile::Clock::now() - start).count()),
           std::memory_order_relaxed);
     }
   }
