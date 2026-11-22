@@ -7,8 +7,9 @@
  * A node is `{sig, id, type, keys, kids}`; a shape (the whole tree) is identified by its signature string, so
  * a shape is analysed once and its descriptor built once. EVERY prop value is a slot, compared with `!==` on
  * update; the block element's `v` holds them in preorder (a node's props, then its kids, a text kid's string
- * in place). Refused, so that the element stays an ordinary fiber: a `ref`, a function-valued prop (events
- * need an instance handle for the node), array or fragment children, a string child of a View. Holes are the
+ * in place). A node with a handler or a ref (and each of its ancestors in the block) gets an instance handle, a
+ * pseudo-fiber, when it is created (LoomBlock.js). Refused, so that the element stays an ordinary fiber: array or
+ * fragment children, a string child of a View. Holes are the
  * children that are not folded; they stay React children of the block, in preorder, as normal fibers.
  */
 'use strict';
@@ -50,19 +51,19 @@ function analyze(hostType, props) {
   const isText = hostType === 'LoomText';
   const keys = [];
   const vals = [];
+  let handled = false; // a function prop (an event handler) or a ref: the node needs an instance handle
   for (const key in props) {
     if (key === 'children') {
       continue;
     }
     const value = props[key];
     if (key === 'ref') {
-      if (value !== undefined) {
-        return refuse('ref');
+      if (value === undefined) {
+        continue;
       }
-      continue;
-    }
-    if (typeof value === 'function') {
-      return refuse('function prop');
+      handled = true;
+    } else if (typeof value === 'function') {
+      handled = true;
     }
     keys.push(key);
     vals.push(value);
@@ -130,10 +131,14 @@ function analyze(hostType, props) {
       (holes || (holes = [])).push(real.jsx('LoomSlot', {children: child}));
     }
   }
-  const sig = (isText ? 'T(' : 'V(') + keys.join(',') + ')[' + kidSigs.join(',') + ']';
+  const sig = (isText ? 'T' : 'V') + (handled ? '!(' : '(') + keys.join(',') + ')[' + kidSigs.join(',') + ']';
   let node = nodes.get(sig);
   if (node === undefined) {
-    node = {sig, id: nextId++, type: hostType, isText, keys, kids, descs: [null, null]};
+    let needsHandle = handled;
+    for (let i = 0; i < kids.length; i++) {
+      needsHandle = needsHandle || kids[i].needsHandle === true;
+    }
+    node = {sig, id: nextId++, type: hostType, isText, keys, kids, handled, needsHandle, descs: [null, null]};
     nodes.set(sig, node);
   }
   return {node, vals, holes, folded};
@@ -189,7 +194,7 @@ function descFor(node, rootInText) {
           children.push(specOf(kid, n.isText));
         }
       }
-      return [name, props, children];
+      return [name, props, children, n.needsHandle];
     };
     desc = node.descs[index] = defineBlock(specOf(node, rootInText));
   }

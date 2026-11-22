@@ -56,13 +56,16 @@ function build(desc) {
       return node;
     }
     const props = child[2] === undefined ? child[1] : child[1];
-    const node = {kind: ELEMENT, index, type: getType(child[0]), staticProps: {}, dynamic: [], children: []};
+    const node = {kind: ELEMENT, index, type: getType(child[0]), staticProps: {}, dynamic: [], children: [], needsHandle: child[3] === true, parentIndex: parent === null ? -1 : parent.index, refSlot: -1};
     nodes.push(node);
     for (const key in props) {
       const value = props[key];
       if (value instanceof Slot) {
         node.dynamic.push(key, value.index);
-        target(value.index, {node: index, text: false});
+        target(value.index, {node: index, text: false, ref: key === 'ref'});
+        if (key === 'ref') {
+          node.refSlot = value.index;
+        }
       } else {
         node.staticProps[key] = value;
       }
@@ -76,6 +79,52 @@ function build(desc) {
   add(desc.spec, null);
   desc.nodes = nodes;
   desc.slots = slots;
+}
+
+let publicInstanceOf = null;
+/** The host config's `getPublicInstance`, set by it (this module cannot import it). */
+function setPublicInstanceGetter(getter) {
+  publicInstanceOf = getter;
+}
+
+/** Calls a ref (callback or object) with the instance's public instance; remembers how to detach it again. */
+function attachRef(block, index, instance, ref) {
+  if (ref == null) {
+    return;
+  }
+  const value = publicInstanceOf(instance);
+  let cleanup = null;
+  if (typeof ref === 'function') {
+    const result = ref(value);
+    cleanup = typeof result === 'function' ? result : null;
+  } else {
+    ref.current = value;
+  }
+  (block.refs || (block.refs = {}))[index] = {ref, cleanup};
+}
+
+function detachRef(block, index) {
+  const entry = block.refs !== undefined && block.refs !== null ? block.refs[index] : undefined;
+  if (entry === undefined) {
+    return;
+  }
+  block.refs[index] = undefined;
+  if (entry.cleanup !== null) {
+    entry.cleanup();
+  } else if (typeof entry.ref === 'function') {
+    entry.ref(null);
+  } else {
+    entry.ref.current = null;
+  }
+}
+
+/** The block is deleted: its inner refs are detached, as React detaches the refs of deleted host components. */
+function detachBlock(block) {
+  if (block.refs) {
+    for (const index in block.refs) {
+      detachRef(block, Number(index));
+    }
+  }
 }
 
 function resolveProps(node, values) {
@@ -101,6 +150,8 @@ function createBlockInstance(desc, values, props, container, fiber) {
   instance.holes = [];
   instance.propCounts = [];
   instance.pseudo = null;
+  instance.instances = []; // inner nodes that have an instance handle (events, refs): the Instance of each
+  instance.refs = null;
   return instance;
 }
 
@@ -147,14 +198,37 @@ function placeNode(block, index, placeHole, parentTag) {
   // A text node whose only child is its text carries it in its own CREATE (the text node, the next one in
   // preorder, has the tag + 2 that native gives an inline raw text).
   const inline = children.length === 1 && children[0].kind === TEXT && node.type.name !== 'RCTView';
+  const props = resolveProps(node, block.values);
+  // A node with a handler or a ref (and each ancestor of one) gets an instance handle shaped like the parts of
+  // a fiber the event and public-instance code reads: the Instance as `stateNode`, the nearest handled
+  // ancestor (or the block's own fiber) as `return`.
+  let handle = index === 0 ? block.internalInstanceHandle : null;
+  let instance = index === 0 ? block : null;
+  if (index > 0 && node.needsHandle) {
+    const parentInstance = node.parentIndex === 0 ? block : block.instances[node.parentIndex];
+    const pseudo = {tag: 5, stateNode: null, return: parentInstance.internalInstanceHandle};
+    instance = new Instance(tag, node.type, props, pseudo, block.container);
+    pseudo.stateNode = instance;
+    instance.placed = true;
+    block.instances[index] = instance;
+    handle = pseudo;
+  } else if (index === 0) {
+    block.currentProps = props; // the root's handlers are read from here
+  }
   writeCreate(
     tag,
     node.type.id,
-    sideIndex(index === 0 ? block.internalInstanceHandle : null),
+    sideIndex(handle),
     parentTag,
     inline ? sideIndex(children[0].textSlot >= 0 ? block.values[children[0].textSlot] : children[0].text) : -1,
   );
-  block.propCounts[index] = writeProps(node.type, resolveProps(node, block.values));
+  block.propCounts[index] = writeProps(node.type, props);
+  if (instance !== null) {
+    instance.propCount = block.propCounts[index];
+    if (node.refSlot >= 0) {
+      attachRef(block, index, instance, block.values[node.refSlot]);
+    }
+  }
   for (let i = inline ? 1 : 0; i < children.length; i++) {
     const child = children[i];
     if (child.kind === HOLE) {
@@ -272,6 +346,12 @@ function updateBlock(block, oldProps, newProps) {
       if (target.text) {
         writeOp(OP_TEXT, block.nativeTag + 2 * target.node, sideIndex(newValues[s]));
       } else {
+        if (target.ref) {
+          // A new ref: the old one is detached, the new one attached (as React does on an update).
+          const owner = target.node === 0 ? block : block.instances[target.node];
+          detachRef(block, target.node);
+          attachRef(block, target.node, owner, newValues[s]);
+        }
         (changedNodes || (changedNodes = new Set())).add(target.node);
       }
     }
@@ -282,12 +362,16 @@ function updateBlock(block, oldProps, newProps) {
     }
     for (const index of changedNodes) {
       const node = desc.nodes[index];
-      let pseudo = block.pseudo[index];
+      const owner = index === 0 ? block : block.instances[index];
+      let pseudo = owner !== undefined && owner !== null ? owner : block.pseudo[index];
       if (pseudo === undefined) {
         pseudo = block.pseudo[index] = {nativeTag: block.nativeTag + 2 * index, type: node.type, propCount: block.propCounts[index]};
       }
       const before = resolveProps(node, oldValues);
       const after = resolveProps(node, newValues);
+      if (node.needsHandle || index === 0) {
+        pseudo.currentProps = after; // the handlers listeners read are the committed ones
+      }
       if (!sameProps(before, after, pseudo.propCount)) {
         writeUpdate(pseudo, before, after);
       }
@@ -295,4 +379,4 @@ function updateBlock(block, oldProps, newProps) {
   }
 }
 
-module.exports = {defineBlock, slot, hole, createBlockInstance, placeBlock, updateBlock, dumpHost, createSlotInstance, slotAppend, slotInsert, slotRemove};
+module.exports = {setPublicInstanceGetter, detachBlock, defineBlock, slot, hole, createBlockInstance, placeBlock, updateBlock, dumpHost, createSlotInstance, slotAppend, slotInsert, slotRemove};

@@ -27,7 +27,7 @@ const {
   commit,
 } = require('./LoomBuffer');
 const {allocateTags, getType, Instance, TextInstance, resolveContainer} = require('./LoomTypes');
-const {createBlockInstance, placeBlock, updateBlock, dumpHost: dumpHostInstance, createSlotInstance, slotAppend, slotInsert, slotRemove} = require('./LoomBlock');
+const {setPublicInstanceGetter, detachBlock, createBlockInstance, placeBlock, updateBlock, dumpHost: dumpHostInstance, createSlotInstance, slotAppend, slotInsert, slotRemove} = require('./LoomBlock');
 const {descFor} = require('./LoomFold');
 
 const ROOT_CONTEXT = {isInAParentText: false};
@@ -236,7 +236,6 @@ function commitUpdate(instance, type, oldProps, newProps) {
     return; // a slot has no props of its own; its children are updated by their own fibers
   }
   if (instance.block !== undefined) {
-    instance.currentProps = newProps;
     updateBlock(instance, oldProps, newProps);
     return;
   }
@@ -316,6 +315,8 @@ function getPublicInstance(instance) {
   return instance.publicInstance;
 }
 
+setPublicInstanceGetter(getPublicInstance);
+
 function getPublicTextInstance(instance) {
   if (instance.publicInstance === null) {
     instance.publicInstance = createPublicTextInstance(instance.internalInstanceHandle, instance.container.publicInstance);
@@ -324,6 +325,9 @@ function getPublicTextInstance(instance) {
 }
 
 function detachDeletedInstance(instance) {
+  if (instance.block !== undefined) {
+    detachBlock(instance);
+  }
   instance.publicInstance = null;
   instance._node = null;
 }
