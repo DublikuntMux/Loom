@@ -33,7 +33,9 @@ const {resolveProps, disposeBindings, createSignalText, updateSignalText} = requ
 
 const ROOT_CONTEXT = {isInAParentText: false};
 const TEXT_CONTEXT = {isInAParentText: true};
-const TEXT_TYPES = new Set(['LoomText', 'AndroidTextInput', 'RCTMultilineTextInputView', 'RCTSinglelineTextInputView', 'RCTText', 'RCTVirtualText']);
+// 'LoomSignalText' is here for its host context: a signal text inside a text must get the text context (and so
+// become RCTVirtualText), exactly as an elided Text does.
+const TEXT_TYPES = new Set(['LoomText', 'LoomSignalText', 'AndroidTextInput', 'RCTMultilineTextInputView', 'RCTSinglelineTextInputView', 'RCTText', 'RCTVirtualText']);
 
 let updatePriority = 0;
 
