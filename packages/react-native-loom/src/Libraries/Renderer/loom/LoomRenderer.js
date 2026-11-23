@@ -116,6 +116,7 @@ function render(element, rootTag, callback, concurrentRoot, options) {
         options != null && options.onUncaughtError !== undefined ? options.onUncaughtError : onUncaughtError,
         options != null && options.onCaughtError !== undefined ? options.onCaughtError : onCaughtError,
         onRecoverableError,
+        noop, // onDefaultTransitionIndicator (0.34 has this slot before the two below)
         null,
         null,
       );

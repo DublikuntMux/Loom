@@ -517,11 +517,32 @@ const hostConfig = {
   getFirstHydratableChildWithinContainer,
   getFirstHydratableChild,
   getNextHydratableSibling,
-  // This React calls the three below unconditionally: "false/null" = nothing to validate or describe (they
-  // only feed DOM nesting warnings).
+  // The reconciler the bundle resolves is react-reconciler 0.34 (React 19.3), not the 0.31 copy under
+  // apps/loom-bench-app/node_modules. These signatures were checked against 0.34's source; the two
+  // validators take (type, props, hostContext) / (text, hostContext) and return null when there is
+  // nothing to warn about.
   validateHydratableInstance: returnFalse,
   validateHydratableTextInstance: returnFalse,
   describeHydratableInstanceForDevWarnings: returnNull,
+  // Called once per commit when hydration support is on (no arguments, return ignored).
+  flushHydrationEvents: noop,
+  // 0.34's singleton/Activity hydration: nothing of the sort exists here, and these are only read
+  // on those paths.
+  getFirstHydratableChildWithinSingleton: returnNull,
+  getNextHydratableSiblingAfterSingleton: returnNull,
+  // 0.34's deferred hydration: no Activity boundary is ever hydratable in this renderer.
+  canHydrateActivityInstance: returnNull,
+  hydrateActivityInstance: noop,
+  commitHydratedActivityInstance: noop,
+  commitHydratedInstance: noop,
+  finalizeHydratedChildren: returnFalse,
+  getFirstHydratableChildWithinActivityInstance: returnNull,
+  getNextHydratableInstanceAfterActivityInstance: returnNull,
+  hideDehydratedBoundary: noop,
+  unhideDehydratedBoundary: noop,
+  // View transitions read these; there is no instance measurement to compare.
+  hasInstanceChanged: returnFalse,
+  hasInstanceAffectedParent: returnFalse,
   getFirstHydratableChildWithinSuspenseInstance: returnNull,
   getNextHydratableInstanceAfterSuspenseInstance: returnNull,
   canHydrateInstance,

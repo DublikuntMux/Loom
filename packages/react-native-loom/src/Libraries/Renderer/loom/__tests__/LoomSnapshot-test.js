@@ -125,9 +125,12 @@ describe('LoomSnapshot', () => {
     const container = {containerTag: 1, publicInstance: null};
     container.hydratable = createHydratable(mirrorTree(digestProps(props)), container);
     const view = container.hydratable.first;
-    expect(hostConfig.validateHydratableInstance(view, 'RCTView', props)).toBe(false);
-    expect(hostConfig.validateHydratableTextInstance(view.firstHydratable, '')).toBe(false);
+    // react-reconciler 0.34 calls these as (type, props, hostContext) / (text, hostContext); null is
+    // "nothing to warn about".
+    expect(hostConfig.validateHydratableInstance('RCTView', props, {})).toBe(false);
+    expect(hostConfig.validateHydratableTextInstance('hello', {})).toBe(false);
     expect(hostConfig.describeHydratableInstanceForDevWarnings(view)).toBeNull();
+    expect(hostConfig.flushHydrationEvents()).toBeUndefined();
   });
 
   it('matches a replayed node only on its element type and props digest', () => {
@@ -192,6 +195,8 @@ describe('LoomSnapshot', () => {
     };
     LoomRenderer.render({}, 12, undefined, false, undefined);
     expect(mockReconciler.createHydrationContainer).toHaveBeenCalledTimes(1);
+    // 0.34's argument list: index 11 is onDefaultTransitionIndicator, and it must be a function.
+    expect(mockReconciler.createHydrationContainer.mock.calls[0][11]).toEqual(expect.any(Function));
     delete global.nativeFabricUIManager;
   });
 });
