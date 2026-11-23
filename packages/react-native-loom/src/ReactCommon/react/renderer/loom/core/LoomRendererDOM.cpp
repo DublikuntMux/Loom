@@ -92,8 +92,8 @@ jsi::Value LoomBinding::getDirectDOM(
     if (ref->tag != 0) {
       return ref->tag;
     }
-    auto iterator = renderers_.find(ref->surfaceId);
-    return iterator == renderers_.end() ? 0 : iterator->second->rootTag();
+    const auto renderer = findRenderer(ref->surfaceId);
+    return renderer == nullptr ? 0 : renderer->rootTag();
   };
   auto requireNativeMetrics = [&](LoomRenderer* renderer, Tag tag) {
     if (renderer != nullptr &&
@@ -160,7 +160,7 @@ jsi::Value LoomBinding::getDirectDOM(
         ref->surfaceId,
         [this, tag, relativeTag, hasValidRelativeTarget, method, callbacks, executor, deliver]() mutable {
           Result result;
-          if (auto* owner = rendererOwning(tag);
+          if (auto owner = rendererOwning(tag);
               owner != nullptr && !owner->componentRoles(tag).isRawText()) {
             LoomRenderer::LiveReadScope liveReads(*owner, tag, method != "measureLayout");
             LoomRenderer::Metrics metrics;
@@ -238,14 +238,14 @@ jsi::Value LoomBinding::getDirectDOM(
       surface = ref->surfaceId;
       tag = tagFor(ref);
     }
-    auto owner = renderers_.find(surface);
-    if (owner == renderers_.end() || tag == 0) {
+    auto owner = findRenderer(surface);
+    if (owner == nullptr || tag == 0) {
       return jsi::Array(rt, 0);
     }
-    auto children = owner->second->childrenOf(tag);
+    auto children = owner->childrenOf(tag);
     jsi::Array result(rt, children.size());
     for (size_t i = 0; i < children.size(); ++i) {
-      auto handle = owner->second->instanceHandle(children[i]);
+      auto handle = owner->instanceHandle(children[i]);
       if (handle == nullptr) {
         result.setValueAtIndex(rt, i, jsi::Value::undefined());
         continue;
@@ -262,12 +262,12 @@ jsi::Value LoomBinding::getDirectDOM(
   if (method == "getElementById") {
     requireArguments(rt, method, 2, count);
     const auto surface = documentSurface();
-    auto owner = renderers_.find(surface);
-    if (owner == renderers_.end() || !arguments[1].isString()) {
+    auto owner = findRenderer(surface);
+    if (owner == nullptr || !arguments[1].isString()) {
       return jsi::Value::undefined();
     }
-    const auto tag = owner->second->findByNativeId(arguments[1].asString(rt).utf8(rt));
-    auto handle = owner->second->instanceHandle(tag);
+    const auto tag = owner->findByNativeId(arguments[1].asString(rt).utf8(rt));
+    auto handle = owner->instanceHandle(tag);
     if (handle == nullptr) {
       return jsi::Value::undefined();
     }
@@ -357,7 +357,7 @@ jsi::Value LoomBinding::getDirectDOM(
       return jsi::Value::undefined();
     }
     if (method != "getTagName" && method != "getTextContent") {
-      requireNativeMetrics(owner, tag);
+      requireNativeMetrics(owner.get(), tag);
     }
     LoomRenderer::Metrics metrics;
     const bool includeTransform =
@@ -471,7 +471,7 @@ jsi::Value LoomBinding::getDirectDOM(
         (relativeRef != nullptr && ref != nullptr &&
          relativeRef->surfaceId == ref->surfaceId);
     if (ref != nullptr && owner != nullptr) {
-      requireNativeMetrics(owner, ref->tag);
+      requireNativeMetrics(owner.get(), ref->tag);
     }
     // Pressability measures on every press-in. The metrics below all read the
     // same live view state; read it from the UI thread once, not once each.
@@ -559,8 +559,8 @@ jsi::Value LoomBinding::getDirectDOM(
     requireArguments(rt, method, 2, count);
     auto ref = refAt(0);
     if (ref == nullptr) return jsi::Value{false};
-    auto owner = renderers_.find(ref->surfaceId);
-    if (owner == renderers_.end() || !isLiveNodeRef(*ref)) {
+    auto owner = findRenderer(ref->surfaceId);
+    if (owner == nullptr || !isLiveNodeRef(*ref)) {
       return jsi::Value{false};
     }
     const auto pointerId = static_cast<int32_t>(arguments[1].asNumber());

@@ -841,6 +841,8 @@ class LoomBinding final : public UIManagerBinding {
    * since such a node only has to carry its identity and kind.
    */
   std::unordered_map<const ComponentDescriptor*, Props::Shared> handleProps_;
+  /** Calls `body` with each live binding until it returns true; false when none did. */
+  static bool withAnyBinding(const std::function<bool(LoomBinding&)>& body);
   /**
    * Runs `body` with the binding and live renderer that own `surfaceId`; the
    * binding cannot be torn down meanwhile. False when no binding owns it.
@@ -849,8 +851,12 @@ class LoomBinding final : public UIManagerBinding {
       SurfaceId surfaceId,
       const std::function<
           void(LoomBinding&, const std::shared_ptr<LoomRenderer>&)>& body);
-  /** The ShadowNode handed out for a JS node handle. */
-  std::shared_ptr<const ShadowNode> handleShadowNode(const NodeRef& ref);
+  /**
+   * The ShadowNode handed out for a JS node handle. The Fabric node of a Loom node handle. With `surfaceLive` false the surface is gone (stopped, or failed):
+   * the node gets a family of its own that is not remembered, so a library that still holds the handle (an
+   * animation frame on the UI thread) gets a node whose updates find nothing mounted, as with Fabric.
+   */
+  std::shared_ptr<const ShadowNode> handleShadowNode(const NodeRef& ref, bool surfaceLive = true);
   /** `fabricFamilies_` entry for `tag`, (re)created for `identity`. Locked. */
   ShadowNodeFamily::Shared fabricFamilyLocked(
       const ComponentDescriptor& descriptor,
@@ -875,7 +881,8 @@ class LoomBinding final : public UIManagerBinding {
   /** Waits for every submitted commit to be applied (any thread). */
   void synchronizeForFabricRead();
 
-  LoomRenderer& renderer(SurfaceId surfaceId);
+  /** The surface's renderer, created on first use. The caller shares ownership (see `rendererOwning`). */
+  std::shared_ptr<LoomRenderer> renderer(SurfaceId surfaceId);
   /** Reuses the source ref's live token instead of taking `stateMutex_` for it. */
   std::shared_ptr<NodeRef> makeNodeRef(
       const NodeRef& source,
@@ -955,8 +962,12 @@ class LoomBinding final : public UIManagerBinding {
   bool isRawTextRef(const NodeRef& ref) const;
   std::shared_ptr<SurfaceToken> tokenFor(SurfaceId surfaceId);
   SurfaceConstraints constraintsFor(SurfaceId surfaceId) const;
-  /** The renderer that owns `tag`; tags are unique across surfaces. */
-  LoomRenderer* rendererOwning(Tag tag);
+  /**
+   * The renderer that owns `tag`; tags are unique across surfaces. The caller shares ownership: a surface
+   * teardown on the UI thread erases the binding's reference, and a reader on the JavaScript thread must not
+   * be left holding a destroyed renderer.
+   */
+  std::shared_ptr<LoomRenderer> rendererOwning(Tag tag);
   RuntimeExecutor runtimeExecutor_;
 
   void applyConstraints(
