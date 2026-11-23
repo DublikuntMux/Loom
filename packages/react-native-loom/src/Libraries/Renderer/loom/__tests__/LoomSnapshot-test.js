@@ -26,6 +26,7 @@ jest.mock('../LoomBuffer', () => ({
   sameProps: () => true,
   hasOps: () => false,
   commit: jest.fn(),
+  takeProfile: () => null,
   defineKey: name => name,
   defineType: name => name,
   styleTable: {attrs: {}, process: {}},
@@ -65,7 +66,9 @@ const mockReconciler = {
 jest.mock('react-reconciler', () => jest.fn(() => mockReconciler));
 
 const LoomBuffer = require('../LoomBuffer');
-const {digestProps} = require('../LoomSnapshot');
+const SnapshotModule = require('../LoomSnapshot');
+const {digestProps} = SnapshotModule;
+const {signal} = require('../LoomSignals');
 const {hostConfig, createHydratable} = require('../LoomHostConfig');
 
 function mirrorTree(propsHash) {
@@ -88,6 +91,45 @@ describe('LoomSnapshot', () => {
     expect(digestProps({a: 'x'})).not.toBe(digestProps({a: 'y'}));
   });
 
+  it('digests a signal as the value it holds', () => {
+    expect(digestProps({opacity: signal(0.5)})).toBe(digestProps({opacity: 0.5}));
+  });
+
+  it('places a node with capture off and on without throwing', () => {
+    const container = {containerTag: 1, publicInstance: null};
+    const props = {opacity: 1};
+    // Off: no records, no native call.
+    global.nativeFabricUIManager = {};
+    const off = hostConfig.createInstance('RCTView', props, container, {isInAParentText: false}, null);
+    hostConfig.appendChildToContainer(container, off);
+    hostConfig.resetAfterCommit(container);
+    // On: arming records the placed node and capture hands the records to native.
+    const capture = jest.fn();
+    global.nativeFabricUIManager = {loomSettings: {snapshot: true}, loomSnapshotCapture: capture};
+    SnapshotModule.arm(1);
+    const on = hostConfig.createInstance('RCTView', props, container, {isInAParentText: false}, null);
+    hostConfig.appendChildToContainer(container, on);
+    hostConfig.resetAfterCommit(container);
+    SnapshotModule.capture('home');
+    expect(capture).toHaveBeenCalledTimes(1);
+    const [rootTag, routeKey, records] = capture.mock.calls[0];
+    expect(rootTag).toBe(1);
+    expect(routeKey).toBe('home');
+    expect(records.length).toBeGreaterThan(0);
+    expect(records[0][1]).toBe('RCTView');
+    delete global.nativeFabricUIManager;
+  });
+
+  it('answers the dev-only hydration validators without throwing', () => {
+    const props = {opacity: 1};
+    const container = {containerTag: 1, publicInstance: null};
+    container.hydratable = createHydratable(mirrorTree(digestProps(props)), container);
+    const view = container.hydratable.first;
+    expect(hostConfig.validateHydratableInstance(view, 'RCTView', props)).toBe(false);
+    expect(hostConfig.validateHydratableTextInstance(view.firstHydratable, '')).toBe(false);
+    expect(hostConfig.describeHydratableInstanceForDevWarnings(view)).toBeNull();
+  });
+
   it('matches a replayed node only on its element type and props digest', () => {
     const props = {opacity: 1};
     const container = {containerTag: 1, publicInstance: null};
@@ -101,7 +143,7 @@ describe('LoomSnapshot', () => {
     expect(hostConfig.getFirstHydratableChildWithinContainer(container)).toBe(view);
     expect(hostConfig.getFirstHydratableChild(view)).toBe(view.firstHydratable);
     expect(hostConfig.getNextHydratableSibling(view)).toBeNull();
-    expect(view.firstHydratable.isText).toBe(true);
+    expect(view.firstHydratable.hostType).toBe('RCTText');
   });
 
   it('adopts the instance with exactly one Adopt op on hydrate', () => {
