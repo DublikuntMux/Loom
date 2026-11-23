@@ -39,12 +39,14 @@ function reportGlobalError(error) {
 }
 
 function onUncaughtError(error, info) {
+  Snapshot.trace('uncaught error: ' + String(error && error.message ? error.message : error).slice(0, 200));
   if (ErrorDialog.showErrorDialog({errorBoundary: null, error, componentStack: info.componentStack != null ? info.componentStack : ''}) !== false) {
     reportGlobalError(error);
   }
 }
 
 function onCaughtError(error, info) {
+  Snapshot.trace('caught error: ' + String(error && error.message ? error.message : error).slice(0, 200));
   if (ErrorDialog.showErrorDialog({errorBoundary: info.errorBoundary, error, componentStack: info.componentStack != null ? info.componentStack : ''}) !== false) {
     console.error(error);
   }

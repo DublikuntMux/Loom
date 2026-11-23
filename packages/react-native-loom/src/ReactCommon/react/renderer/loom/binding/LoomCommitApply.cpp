@@ -527,10 +527,7 @@ void applyCommit(
     }
   }
   if (adopted) {
-    // react-reconciler 0.34 does not call `commitHydratedContainer` for a client hydration root, so
-    // the commit that adopts the replayed nodes is where hydration ends.
-    LoomMarks::trace("adopt ops", "written=" + std::to_string(adoptedCount));
-    LoomMarks::mark(LoomMarks::kHydrateEnd);
+    LoomMarks::trace("adopt ops", "applied=" + std::to_string(adoptedCount));
   }
   if (result.skippedOps != 0) {
     LOG(ERROR) << "loomCommit skipped " << result.skippedOps

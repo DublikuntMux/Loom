@@ -229,6 +229,9 @@ function insertInContainerBefore(container, child, before) {
 }
 
 function removeChild(parent, child) {
+  if (child != null && child.hydrated === false) {
+    snapshotTrace('remove mirror tag=' + child.nativeTag + ' hydrated=false');
+  }
   disposeBindings(child);
   if (parent.isSlot === true) {
     slotRemove(parent, child);
@@ -238,6 +241,9 @@ function removeChild(parent, child) {
 }
 
 function removeChildFromContainer(container, child) {
+  if (child != null && child.hydrated === false) {
+    snapshotTrace('remove mirror tag=' + child.nativeTag + ' hydrated=false');
+  }
   disposeBindings(child);
   writeOp(OP_REMOVE, containerTag(container), child.nativeTag);
 }
@@ -420,16 +426,25 @@ function canHydrateInstance(node, type, props) {
 }
 
 function canHydrateTextInstance(node, text) {
+  hydrateStats.canCalls++;
   if (node == null || node.isText !== true) {
+    hydrateMiss('text tag=' + (node != null ? node.nativeTag : 'none') + ' why=not-text');
     return null;
   }
-  return node.text === text ? node : null;
+  if (node.text !== text) {
+    hydrateMiss('text tag=' + node.nativeTag + ' why=text expected=' + JSON.stringify(String(node.text)) + ' actual=' + JSON.stringify(String(text)));
+    return null;
+  }
+  hydrateStats.canHits++;
+  return node;
 }
 
 function hydrateInstance(node, type, props, hostContext, handle) {
-  hydrateTraceCount++;
-  if (hydrateTraceCount === 1 || hydrateTraceCount % 100 === 0) {
-    snapshotTrace('hydrateInstance count=' + hydrateTraceCount);
+  hydrateStats.instances++;
+  if (hydrateStats.instances <= 40) {
+    snapshotTrace('hydrateInstance tag=' + node.nativeTag + ' type=' + type);
+  } else if (hydrateStats.instances % 100 === 0) {
+    snapshotTrace('hydrateInstance count=' + hydrateStats.instances);
   }
   // The same rule as createInstance/createText/createSignalText, now that the element has rendered.
   const nativeName =
@@ -455,6 +470,7 @@ function hydrateInstance(node, type, props, hostContext, handle) {
 }
 
 function hydrateTextInstance(node, text, handle) {
+  hydrateStats.texts++;
   node.internalInstanceHandle = handle;
   node.hydrated = true;
   return node.text === text;
@@ -465,6 +481,9 @@ function clearContainer(container) {
   if (container.hydratable == null) {
     return;
   }
+  snapshotTrace(
+    'clearContainer called, first=' + (container.hydratable.first != null ? container.hydratable.first.nativeTag : 'none'),
+  );
   let node = container.hydratable.first;
   while (node != null) {
     writeOp(OP_REMOVE, containerTag(container), node.nativeTag);
@@ -475,6 +494,9 @@ function clearContainer(container) {
 }
 
 function commitHydratedContainer(container) {
+  snapshotTrace(
+    'commitHydratedContainer totals instances=' + hydrateStats.instances + ' texts=' + hydrateStats.texts + ' canCalls=' + hydrateStats.canCalls + ' hits=' + hydrateStats.canHits + ' misses=' + hydrateStats.misses,
+  );
   container.hydratable = null;
   const ui = global.nativeFabricUIManager;
   if (ui != null && typeof ui.loomSnapshotHydrated === 'function') {
