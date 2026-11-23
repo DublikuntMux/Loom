@@ -138,8 +138,12 @@ class LoomSnapshotStore {
     std::string file;
     int mismatches{0};
     bool disabled{false};
+    /** The app version the route was disabled under: a different version enables it again. */
+    std::string disabledAtVersion;
     int64_t lastUsedMs{0};
   };
+  /** A disabled route comes back on a new app version: one bad release must not disable it forever. */
+  static void reEnableOnNewVersion(RouteInfo& route, const std::string& appVersion);
 
   /** The file name for (route, env): a stable 32-bit FNV-1a of the environment. */
   static std::string fileNameFor(const std::string& routeKey, const LoomSnapshotEnv& env);

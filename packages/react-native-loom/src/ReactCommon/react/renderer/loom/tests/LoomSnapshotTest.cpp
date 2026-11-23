@@ -194,6 +194,37 @@ TEST(LoomSnapshotTest, TwoMismatchesDisableTheRouteAndHydrationResetsTheStreak) 
   EXPECT_FALSE(store.load("shop", sampleEnv()).has_value());
 }
 
+TEST(LoomSnapshotTest, ANewAppVersionReEnablesADisabledRoute) {
+  freshDirectory("version");
+  auto& store = LoomSnapshotStore::shared();
+  auto env = sampleEnv(); // app version 1.0
+  store.setEnv(env);
+  store.save(sampleSnapshot("home"), "home");
+  store.recordMismatch("home");
+  store.recordMismatch("home");
+  EXPECT_TRUE(store.disabled("home"));
+
+  auto next = env;
+  next.appVersion = "2.0";
+  // The route is enabled again, but its file was deleted when it was disabled: a normal launch.
+  EXPECT_FALSE(store.load("home", next).has_value());
+  EXPECT_FALSE(store.disabled("home"));
+
+  // A capture under the new version stores a snapshot that loads.
+  auto snapshot = sampleSnapshot("home");
+  snapshot.appVersion = "2.0";
+  store.save(snapshot, "home");
+  const auto loaded = store.load("home", next);
+  ASSERT_TRUE(loaded.has_value());
+  EXPECT_EQ(loaded->appVersion, "2.0");
+  // And a manual disable follows the same rule.
+  store.disable("home");
+  EXPECT_TRUE(store.disabled("home"));
+  auto third = env;
+  third.appVersion = "3.0";
+  EXPECT_FALSE(store.disabled("home"));
+}
+
 TEST(LoomSnapshotTest, ReplayRebuildsTheCapturedTree) {
   LoomRenderer source(1, testOperations());
   makeRoot(source);

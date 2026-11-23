@@ -296,6 +296,7 @@ void LoomSnapshotStore::readIndexLocked() {
         stringField(entry.second, "file", info.file);
         intField(entry.second, "mismatches", mismatches);
         intField(entry.second, "disabled", disabled);
+        stringField(entry.second, "disabledAtVersion", info.disabledAtVersion);
         intField(entry.second, "lastUsedMs", info.lastUsedMs);
         info.mismatches = static_cast<int>(mismatches);
         info.disabled = disabled != 0;
@@ -321,7 +322,8 @@ void LoomSnapshotStore::writeIndexLocked() {
   for (const auto& entry : routes_) {
     routes[entry.first] = folly::dynamic::object(
         "file", entry.second.file)("mismatches", entry.second.mismatches)(
-        "disabled", entry.second.disabled)("lastUsedMs", entry.second.lastUsedMs);
+        "disabled", entry.second.disabled)("disabledAtVersion", entry.second.disabledAtVersion)(
+        "lastUsedMs", entry.second.lastUsedMs);
   }
   const auto text = folly::toJson(
       folly::dynamic::object("launchKeys", std::move(launchKeys))("routes", std::move(routes)));
@@ -401,7 +403,11 @@ std::optional<Snapshot> LoomSnapshotStore::load(
   }
   const auto routeKey = mapping->second;
   const auto route = routes_.find(routeKey);
-  if (route == routes_.end() || route->second.disabled) {
+  if (route == routes_.end()) {
+    return std::nullopt;
+  }
+  reEnableOnNewVersion(route->second, env.appVersion);
+  if (route->second.disabled) {
     return std::nullopt;
   }
   const auto name = fileNameFor(routeKey, env);
@@ -453,8 +459,9 @@ void LoomSnapshotStore::save(const Snapshot& snapshot, const std::string& launch
   }
   readIndexLocked();
   auto& route = routes_[snapshot.routeKey];
+  reEnableOnNewVersion(route, snapshot.appVersion);
   if (route.disabled) {
-    return; // a disabled route is not revived by a capture
+    return; // a disabled route is not revived by a capture at the same app version
   }
   Snapshot stored = snapshot;
   if (stored.capturedAtMs == 0) {
@@ -481,6 +488,17 @@ void LoomSnapshotStore::save(const Snapshot& snapshot, const std::string& launch
   writeIndexLocked();
 }
 
+void LoomSnapshotStore::reEnableOnNewVersion(RouteInfo& route, const std::string& appVersion) {
+  if (!route.disabled || route.disabledAtVersion.empty() || route.disabledAtVersion == appVersion) {
+    return;
+  }
+  LOG(INFO) << "Loom snapshots: the app version changed to " << appVersion
+            << "; a disabled route is enabled again";
+  route.disabled = false;
+  route.mismatches = 0;
+  route.disabledAtVersion.clear();
+}
+
 void LoomSnapshotStore::recordMismatch(const std::string& routeKey) {
   std::lock_guard lock(mutex_);
   if (directory_.empty()) {
@@ -495,6 +513,7 @@ void LoomSnapshotStore::recordMismatch(const std::string& routeKey) {
     LOG(INFO) << "Loom snapshots: disabling route " << routeKey << " after " << route.mismatches
               << " mismatches";
     route.disabled = true;
+    route.disabledAtVersion = env_.appVersion;
     eraseFileLocked(route.file);
     route.file.clear();
   }
@@ -521,6 +540,7 @@ void LoomSnapshotStore::disable(const std::string& routeKey) {
   readIndexLocked();
   auto& route = routes_[routeKey];
   route.disabled = true;
+  route.disabledAtVersion = env_.appVersion;
   eraseFileLocked(route.file);
   route.file.clear();
   writeIndexLocked();
@@ -533,7 +553,11 @@ bool LoomSnapshotStore::disabled(const std::string& routeKey) {
   }
   readIndexLocked();
   const auto route = routes_.find(routeKey);
-  return route != routes_.end() && route->second.disabled;
+  if (route == routes_.end()) {
+    return false;
+  }
+  reEnableOnNewVersion(route->second, env_.appVersion);
+  return route->second.disabled;
 }
 
 } // namespace facebook::react
