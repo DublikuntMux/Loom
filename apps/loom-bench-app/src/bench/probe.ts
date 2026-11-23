@@ -28,6 +28,8 @@ export type LaunchConfig = {
   network?: string;
   variant?: string;
   nocache?: boolean;
+  /** Render images with React Native's Image (plain props), so snapshots can carry them. */
+  plainImages?: boolean;
   freezePresence?: boolean;
   round?: number;
   jsOnMain?: boolean;

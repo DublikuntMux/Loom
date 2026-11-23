@@ -55,7 +55,32 @@ cd "$APP" || exit 1
 if [ "$CONFIG" != stock ]; then
   node ../../packages/react-native-loom/bin/loom.js materialize --force || exit 1
 fi
-if [ -n "$SKIP_POD" ]; then : > "$LOG"; else (cd ios && "${LOOM_ENV[@]}" pod install) > "$LOG" 2>&1; fi || { echo "pod install failed, see $LOG"; exit 1; }
+# `pod install` only when something that feeds the Pods project changed: the variant, the Loom
+# switches, the Podfile/lock, or a podspec. Otherwise it regenerates the project and header maps and
+# throws away Xcode's incremental build. `SKIP_POD=1` skips it, `FORCE_POD=1` runs it regardless.
+POD_STAMP=ios/Pods/.loom-pod-stamp
+pod_stamp() {
+  {
+    echo "variant=$CONFIG"
+    printf 'env=%s\n' "${LOOM_ENV[@]}"
+    shasum ios/Podfile ios/Podfile.lock 2>/dev/null
+    find node_modules/.loom/react-native packages/react-native-loom -name '*.podspec' -not -path '*/node_modules/*' 2>/dev/null | LC_ALL=C sort | xargs shasum
+    find node_modules/.loom/react-native -maxdepth 2 -name '*.properties' 2>/dev/null | LC_ALL=C sort | xargs shasum
+  } | shasum | cut -d' ' -f1
+}
+WANT_STAMP=$(pod_stamp)
+PODS_INSTALLED=0
+if [ -n "$SKIP_POD" ]; then : > "$LOG"; PODS_INSTALLED=1; fi
+if [ -z "$SKIP_POD" ] && [ -z "$FORCE_POD" ] && [ -d ios/Pods/Pods.xcodeproj ] &&
+   [ -f "$POD_STAMP" ] && [ "$(cat "$POD_STAMP")" = "$WANT_STAMP" ]; then
+  echo "pod install skipped (inputs unchanged)"
+  : > "$LOG"
+  PODS_INSTALLED=1
+fi
+if [ $PODS_INSTALLED -eq 0 ]; then
+  (cd ios && "${LOOM_ENV[@]}" pod install) > "$LOG" 2>&1 || { echo "pod install failed, see $LOG"; exit 1; }
+  echo "$WANT_STAMP" > "$POD_STAMP"
+fi
 cd ios || exit 1
 xcodebuild -workspace LoomBenchApp.xcworkspace -scheme LoomBenchApp -configuration Release \
   -destination "$DEST" -derivedDataPath "$DD_ROOT/dd-$CONFIG" \

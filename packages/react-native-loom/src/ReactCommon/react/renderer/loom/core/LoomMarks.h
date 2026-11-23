@@ -31,6 +31,13 @@ class LoomMarks {
    */
   static void trace(const std::string& event, const std::string& detail);
 
+  /**
+   * One startup line naming the build that produced this binary: `LOOM_TRACE build <sha> <date>
+   * <time>`. Unconditional (not gated by a setting), so a run can prove which build it is before
+   * any behaviour is read. The sha comes from `LOOM_BUILD_SHA`, set by the build script.
+   */
+  static void buildMarker();
+
   /** First-screen snapshots (see the snapshot blueprint). */
   static constexpr const char* kReplayBegin = "snapshot_replay_begin";
   static constexpr const char* kReplayEnd = "snapshot_replay_end";

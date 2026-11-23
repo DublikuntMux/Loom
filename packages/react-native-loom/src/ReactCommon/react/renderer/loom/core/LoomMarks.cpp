@@ -62,6 +62,27 @@ void LoomMarks::trace(const std::string& event, const std::string& detail) {
 #endif
 }
 
+void LoomMarks::buildMarker() {
+#ifndef LOOM_BUILD_SHA
+#define LOOM_BUILD_SHA "unknown"
+#endif
+#if defined(__ANDROID__)
+  __android_log_print(
+      ANDROID_LOG_WARN, "Loom", "LOOM_TRACE build %s %s %s", LOOM_BUILD_SHA, __DATE__, __TIME__);
+#elif defined(__APPLE__)
+  os_log_with_type(
+      OS_LOG_DEFAULT,
+      OS_LOG_TYPE_DEFAULT,
+      "LOOM_TRACE build %{public}s %{public}s %{public}s",
+      LOOM_BUILD_SHA,
+      __DATE__,
+      __TIME__);
+#else
+  std::fprintf(stderr, "LOOM_TRACE build %s %s %s\n", LOOM_BUILD_SHA, __DATE__, __TIME__);
+  std::fflush(stderr);
+#endif
+}
+
 void LoomMarks::mark(const char* name) {
   const auto sink = markSink.load(std::memory_order_relaxed);
   if (sink != nullptr) {

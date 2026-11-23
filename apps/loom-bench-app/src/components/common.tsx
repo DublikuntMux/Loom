@@ -1,11 +1,11 @@
 import React, {memo, useEffect, useRef} from 'react';
-import {Pressable, StyleSheet, Text, View, type StyleProp, type ViewStyle} from 'react-native';
+import {Image, Pressable, StyleSheet, Text, View, type StyleProp, type ViewStyle} from 'react-native';
 import {NativeNitroImage, useImage} from 'react-native-nitro-image';
 import Animated, {useAnimatedStyle, useSharedValue, withTiming} from 'react-native-reanimated';
 import {img} from '../config';
 import {useApp} from '../store';
 import {useTheme} from '../theme';
-import {log, mark} from '../bench/probe';
+import {launchConfig, log, mark} from '../bench/probe';
 import {captureSnapshot} from '../bench/snapshot';
 import {emit} from '../bench/events';
 
@@ -94,7 +94,11 @@ export const RemoteImage = memo(function RemoteImage({
   }, [image, onLoaded]);
   return (
     <View style={[{backgroundColor: colors.border}, style]}>
-      {image ? <NativeNitroImage image={image} style={StyleSheet.absoluteFill} /> : null}
+      {launchConfig.plainImages ? (
+        <Image source={{uri: source.url}} style={StyleSheet.absoluteFill} onLoad={onLoaded} />
+      ) : image ? (
+        <NativeNitroImage image={image} style={StyleSheet.absoluteFill} />
+      ) : null}
     </View>
   );
 });

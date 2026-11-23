@@ -124,6 +124,84 @@ function digestProps(props) {
   return feedValue(2166136261, props, true, 0) >>> 0;
 }
 
+/**
+ * The name of a prop whose value a JSON snapshot cannot carry, or null. A host object (Nitro hybrid
+ * objects, shared values, class instances) or any object holding functions would be stored as a
+ * plain object with nulls, and replaying it makes the native view's props parse throw (which kills
+ * the surface). Top-level functions are event handlers and never reach native, so they are fine.
+ */
+function unsafePropName(props, validAttributes) {
+  if (props == null) {
+    return null;
+  }
+  const unsafeValue = (value, depth) => {
+    if (value === null || value === undefined) {
+      return false;
+    }
+    if (isSignal(value)) {
+      value = value.peek();
+      if (value === null || value === undefined) {
+        return false;
+      }
+    }
+    const kind = typeof value;
+    if (kind === 'function') {
+      return depth > 0;
+    }
+    if (kind !== 'object') {
+      return false;
+    }
+    if (depth > 6) {
+      return true;
+    }
+    if (Array.isArray(value)) {
+      for (let i = 0; i < value.length; i++) {
+        if (unsafeValue(value[i], depth + 1)) {
+          return true;
+        }
+      }
+      return false;
+    }
+    const proto = Object.getPrototypeOf(value);
+    if (proto !== Object.prototype && proto !== null) {
+      return true;
+    }
+    for (const key in value) {
+      if (unsafeValue(value[key], depth + 1)) {
+        return true;
+      }
+    }
+    return false;
+  };
+  for (const key in props) {
+    if (key === 'children' || key === 'ref') {
+      continue;
+    }
+    // Only what reaches native matters: a prop the view config does not declare (a ScrollView's
+    // `refreshControl` element, a JS-only option) is never sent, so it is not in the snapshot.
+    if (validAttributes != null && !validAttributes[key]) {
+      continue;
+    }
+    if (unsafeValue(props[key], 0)) {
+      return key;
+    }
+  }
+  return null;
+}
+
+let unsafeReason = null;
+
+function noteUnsafe(node) {
+  if (unsafeReason !== null || node.currentProps == null) {
+    return;
+  }
+  const config = node.type.viewConfig;
+  const name = unsafePropName(node.currentProps, config != null ? config.validAttributes : null);
+  if (name !== null) {
+    unsafeReason = (node.hostType !== undefined ? node.hostType : node.type.name) + '.' + name;
+  }
+}
+
 /** Arms capture for a root: the first render of a root with no hydration tree (see LoomRenderer). */
 function arm(rootTag) {
   activeRootTag = rootTag;
@@ -132,6 +210,7 @@ function arm(rootTag) {
   }
   capturing = true;
   armedAt = Date.now();
+  unsafeReason = null;
   records.clear();
 }
 
@@ -154,6 +233,7 @@ function record(node) {
     records.set(node.nativeTag, {tag: node.nativeTag, type: null, nativeType: null, hash: 0, text: node.text});
     return;
   }
+  noteUnsafe(node);
   records.set(node.nativeTag, {
     tag: node.nativeTag,
     // What React passes as the host type (`LoomText` for an elided Text) and what the node really is.
@@ -180,6 +260,7 @@ function refresh(node) {
   }
   const existing = records.get(node.nativeTag);
   if (existing !== undefined) {
+    noteUnsafe(node);
     existing.hash = digestProps(node.currentProps);
   }
 }
@@ -200,6 +281,18 @@ function capture(routeKey, options) {
   ) {
     capturing = false;
     records.clear();
+    return;
+  }
+  if (unsafeReason !== null) {
+    // A node this screen holds cannot be replayed faithfully: no snapshot for the route (and an older
+    // one is dropped), so a launch never replays something that cannot be rebuilt.
+    trace('capture skipped: unsupported prop ' + unsafeReason + ' route=' + routeKey);
+    unsafeReason = null;
+    records.clear();
+    capturing = false;
+    if (typeof ui.loomSnapshotDisable === 'function') {
+      ui.loomSnapshotDisable(routeKey);
+    }
     return;
   }
   const list = [];
@@ -246,4 +339,5 @@ module.exports = {
   isSnapshotEnabled,
   digestProps,
   flattenStyle,
+  unsafePropName,
 };

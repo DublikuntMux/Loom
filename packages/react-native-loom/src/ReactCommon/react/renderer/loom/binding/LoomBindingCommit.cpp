@@ -9,6 +9,8 @@
 // LoomBinding: worker jobs, and publishing and reconciling React commits.
 
 #include "LoomBindingInternals.h"
+#include "../core/LoomMarks.h"
+#include "../core/LoomSnapshot.h"
 
 #if LOOM_RENDERER
 namespace facebook::react {
@@ -48,6 +50,12 @@ void LoomBinding::submitWorkerJob(
       reason += ": ";
       reason += exception.what();
     } catch (...) {
+    }
+    // A surface that failed after a snapshot replay must never replay it again: the next launch is
+    // a normal one (and its capture writes a fresh snapshot).
+    if (const auto route = snapshotRouteFor(token->surfaceId); !route.empty()) {
+      LoomSnapshotStore::shared().disable(route);
+      LoomMarks::trace("replay surface failed", "route disabled route=" + route + " reason=" + reason);
     }
     host_->failSurface(token->surfaceId, reason);
   };

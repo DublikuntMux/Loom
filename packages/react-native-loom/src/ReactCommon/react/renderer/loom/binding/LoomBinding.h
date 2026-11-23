@@ -152,6 +152,8 @@ class LoomBinding final : public UIManagerBinding {
   static std::vector<PendingSnapshotReplay> pendingReplays_;
   /** Drains the pending list for this binding's UIManager (constructor time, before JS runs). */
   void drainPendingSnapshotReplays();
+  /** Diagnostic: how many surface starts are waiting for a binding (normally 0 after the first ask). */
+  static size_t pendingReplayCount();
   /** Drops a pending entry (surface released before its binding came up). */
   static void forgetPendingSnapshotReplay(SurfaceId surfaceId);
   /**

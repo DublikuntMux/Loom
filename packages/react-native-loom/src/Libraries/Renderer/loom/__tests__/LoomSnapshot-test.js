@@ -42,7 +42,7 @@ jest.mock('../LoomRNContract', () => ({
       if (name === 'UnregisteredThing') {
         throw new Error('no view config for ' + name);
       }
-      return {validAttributes: {}};
+      return {validAttributes: {opacity: true}};
     },
   },
   insetsDiffer: () => false,
@@ -137,6 +137,43 @@ describe('LoomSnapshot', () => {
     SnapshotModule.capture('home', {sensitive: true});
     expect(capture).not.toHaveBeenCalled();
     delete global.nativeFabricUIManager;
+  });
+
+  it('takes no snapshot of a screen holding a prop a JSON snapshot cannot carry', () => {
+    const container = {containerTag: 1, publicInstance: null};
+    const place = props => {
+      const capture = jest.fn();
+      const disable = jest.fn();
+      global.nativeFabricUIManager = {
+        loomSettings: {snapshot: true},
+        loomSnapshotCapture: capture,
+        loomSnapshotDisable: disable,
+      };
+      SnapshotModule.arm(1);
+      const node = hostConfig.createInstance('RCTView', props, container, {isInAParentText: false}, null);
+      hostConfig.appendChildToContainer(container, node);
+      SnapshotModule.capture('home');
+      delete global.nativeFabricUIManager;
+      return {capture, disable};
+    };
+    // A host-object-like prop (an object holding functions), as a Nitro image is.
+    const hybrid = {width: 128, toEncodedImageData: () => {}};
+    const bad = place({opacity: hybrid});
+    expect(bad.capture).not.toHaveBeenCalled();
+    expect(bad.disable).toHaveBeenCalledWith('home');
+    // A JS-only prop the view config does not declare is never sent to native: not a reason to skip.
+    const config = {validAttributes: {opacity: true}};
+    expect(
+      SnapshotModule.unsafePropName({refreshControl: {type: () => {}}, opacity: 1}, config.validAttributes),
+    ).toBe(null);
+    expect(SnapshotModule.unsafePropName({image: {f: () => {}}}, {image: true})).toBe('image');
+    // A class instance.
+    class Handle {}
+    expect(place({opacity: new Handle()}).capture).not.toHaveBeenCalled();
+    // An event handler (top level function), plain objects, arrays: fine.
+    const good = place({onPress: () => {}, source: {uri: 'x', width: 3}, list: [1, {a: 2}], opacity: 1});
+    expect(good.capture).toHaveBeenCalledTimes(1);
+    expect(good.disable).not.toHaveBeenCalled();
   });
 
   it('answers the dev-only hydration validators without throwing', () => {

@@ -14,6 +14,7 @@
 #include "../core/LoomSnapshot.h"
 #include <react/renderer/runtimescheduler/LoomSettings.h>
 
+#include <cstdio>
 #include <future>
 
 #if LOOM_RENDERER
@@ -114,6 +115,14 @@ void LoomBinding::startSnapshotReplay(UIManager& manager, SurfaceId surfaceId) {
       pendingReplays_.erase(pendingReplays_.begin());
     }
     pendingReplays_.push_back({&manager, surfaceId});
+    char buffer[128];
+    std::snprintf(
+        buffer,
+        sizeof(buffer),
+        "queued surface=%zu manager=%p",
+        pendingReplays_.size(),
+        static_cast<void*>(&manager));
+    LoomMarks::trace("startSurface hook", buffer);
   }
   LoomMarks::trace(
       "startSurface hook",
@@ -134,22 +143,53 @@ void LoomBinding::forgetPendingSnapshotReplay(SurfaceId surfaceId) {
 
 void LoomBinding::drainPendingSnapshotReplays() {
   std::vector<PendingSnapshotReplay> mine;
+  std::string trace;
   {
     std::lock_guard lock(pendingReplaysMutex_);
+    size_t mismatchedManagers = 0;
+    auto* const manager = &getUIManager();
     for (auto it = pendingReplays_.begin(); it != pendingReplays_.end();) {
-      if (it->manager == &getUIManager()) {
-        mine.push_back(*it);
-        it = pendingReplays_.erase(it);
-      } else {
-        ++it;
+      // The surface id is what identifies the replay; a different manager pointer is recorded
+      // (one process can hand the binding a scheduler whose UIManager is not the one the surface
+      // started on) but must not drop the request.
+      if (it->manager != manager) {
+        mismatchedManagers++;
       }
+      char buffer[96];
+      std::snprintf(
+          buffer,
+          sizeof(buffer),
+          "%s surface=%u entryManager=%p manager=%p",
+          it->manager == manager ? "match" : "manager-mismatch",
+          static_cast<unsigned>(it->surfaceId),
+          static_cast<void*>(it->manager),
+          static_cast<void*>(manager));
+      trace += std::string(trace.empty() ? "" : " | ") + buffer;
+      mine.push_back(*it);
+      it = pendingReplays_.erase(it);
     }
+    if (mine.empty()) {
+      return;
+    }
+    char head[96];
+    std::snprintf(
+        head,
+        sizeof(head),
+        "total=%zu matched=%zu managerMismatch=%zu ",
+        mine.size(),
+        mine.size(),
+        mismatchedManagers);
+    trace = std::string(head) + trace;
   }
+  LoomMarks::trace("drain pending", trace);
   for (const auto& entry : mine) {
-    LoomMarks::trace(
-        "pending replay drained", "surface=" + std::to_string(entry.surfaceId));
     startSnapshotReplayInternal(entry.surfaceId);
   }
+}
+
+size_t LoomBinding::pendingReplayCount() {
+  std::lock_guard lock(pendingReplaysMutex_);
+  return pendingReplays_.size();
 }
 
 void LoomBinding::snapshotTrace(std::string message) {
@@ -158,12 +198,16 @@ void LoomBinding::snapshotTrace(std::string message) {
 
 void LoomBinding::startSnapshotReplayInternal(SurfaceId surfaceId) {
   if (LoomSettings::get(LoomSettingId::Snapshot) == 0) {
+    LoomMarks::trace(
+        "replay skipped", "surface=" + std::to_string(surfaceId) + " reason=setting-off");
     return;
   }
   {
     std::lock_guard lock(snapshotMutex_);
     auto& state = snapshotReplays_[surfaceId];
     if (state.phase != SnapshotReplayState::Phase::None) {
+      LoomMarks::trace(
+          "replay skipped", "surface=" + std::to_string(surfaceId) + " reason=already-started");
       return; // one replay per surface start; a stop clears the state
     }
     state.phase = SnapshotReplayState::Phase::InFlight;
@@ -193,6 +237,10 @@ void LoomBinding::startSnapshotReplayInternal(SurfaceId surfaceId) {
     std::lock_guard state(stateMutex_);
     const auto surface = surfaceTokens_.find(surfaceId);
     if (owner == nullptr || surface == surfaceTokens_.end() || !surface->second->active) {
+      LoomMarks::trace(
+          "replay skipped",
+          "surface=" + std::to_string(surfaceId) + " reason=" +
+              (owner == nullptr ? "no-renderer" : "no-surface"));
       std::lock_guard lock(snapshotMutex_);
       snapshotReplays_[surfaceId].phase = SnapshotReplayState::Phase::Failed;
       return;
@@ -303,6 +351,10 @@ void LoomBinding::startSnapshotReplayInternal(SurfaceId surfaceId) {
 }
 
 bool LoomBinding::snapshotReplayed(SurfaceId surfaceId) {
+  // The surface can start before this binding exists (iOS bridgeless). This is the first call JS
+  // makes on a replayed surface, so the queue is drained here — before React's first commit — and
+  // the replay starts with a fully constructed binding (worker_, renderer, lifetime).
+  drainPendingSnapshotReplays();
   std::shared_future<void> pending;
   {
     std::lock_guard lock(snapshotMutex_);

@@ -12,6 +12,7 @@
 // `completeRoot` is today. Nothing here touches JSI off the JS thread.
 
 #include "LoomBindingInternals.h"
+#include "../core/LoomMarks.h"
 
 #include <algorithm>
 #include <map>

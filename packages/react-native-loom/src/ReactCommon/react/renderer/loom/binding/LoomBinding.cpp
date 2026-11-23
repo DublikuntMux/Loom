@@ -16,6 +16,8 @@
 
 #include "LoomBindingInternals.h"
 
+#include "../core/LoomMarks.h"
+
 #include <cmath>
 
 #if LOOM_RENDERER
@@ -52,9 +54,9 @@ LoomBinding::LoomBinding(
   }
   text_ = host_->textServices();
   installLoomFabricBridge();
-  // A surface may have started before this binding existed (iOS bridgeless): replay it now, still
-  // before JavaScript renders.
-  drainPendingSnapshotReplays();
+  LoomMarks::buildMarker();
+  // A surface that started before this binding existed (iOS bridgeless) is replayed lazily, from
+  // `snapshotReplayed`: the worker_/renderer this call needs do not exist yet in the constructor.
   // Power-of-two bucket counts keep these on mask indexing (see LoomTagHash).
   mounted_.reserve(1024);
   const std::weak_ptr<Lifetime> weakLifetime = lifetime_;

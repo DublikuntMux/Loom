@@ -70,6 +70,7 @@
 #import <react/renderer/loom/binding/LoomEventManager.h>
 #import <react/renderer/loom/core/LoomRenderer.h>
 #import <react/renderer/loom/core/LoomSnapshot.h>
+#import <react/renderer/loom/core/LoomMarks.h>
 #import <react/renderer/loom/host/LoomHost.h>
 #import <react/renderer/loom/text/LoomTextLayoutManagerServices.h>
 #import <react/renderer/loom/host/LoomViewManagerNames.h>
@@ -655,6 +656,7 @@ extern "C" void LoomTextSetApplyingAnimationFrame(bool animationFrame);
   };
   std::unordered_map<Tag, DirectTextState> _directTextStates;
   std::unordered_map<Tag, folly::dynamic> _directImageProps;
+  std::unordered_set<Tag> _directImageStateDeferred;
   std::unordered_map<Tag, ImageShadowNode::ConcreteState::Shared> _directImageStates;
   std::unordered_map<Tag, ScrollViewShadowNode::ConcreteState::Shared> _directScrollStates;
   // Fabric compatibility layer: the last state object of each compat node's own ShadowNode.
@@ -1016,66 +1018,7 @@ extern "C" void LoomTextSetApplyingAnimationFrame(bool animationFrame);
                                   before:YES
                              transaction:transactionForObservers];
   auto updateImageState = [&](Tag tag, const folly::dynamic &rawProps) {
-    const auto componentName = _directComponentNames.find(tag);
-    const auto layoutMetrics = _directLayoutMetrics.find(tag);
-    auto *view = [registry findComponentViewWithTag:tag];
-    if (view == nullptr || componentName == _directComponentNames.end() ||
-        componentName->second != "Image" ||
-        layoutMetrics == _directLayoutMetrics.end()) {
-      return;
-    }
-
-    const auto &descriptor = descriptors->at("RCTImageView");
-    auto props = descriptor.cloneProps(context, nullptr, RawProps(rawProps));
-    const auto &imageProps = static_cast<const ImageProps &>(*props);
-    const auto contentSize = layoutMetrics->second.getContentFrame().size;
-    const auto scale = layoutMetrics->second.pointScaleFactor;
-
-    ImageSource imageSource{ImageSource::Type::Invalid};
-    if (imageProps.sources.size() == 1) {
-      imageSource = imageProps.sources.front();
-      imageSource.size = contentSize;
-      imageSource.scale = scale;
-    } else if (!imageProps.sources.empty()) {
-      const auto targetArea = contentSize.width * contentSize.height * scale * scale;
-      auto bestFit = std::numeric_limits<Float>::infinity();
-      for (const auto &source : imageProps.sources) {
-        const auto sourceScale = source.scale == 0 ? scale : source.scale;
-        const auto sourceArea = source.size.width * source.size.height *
-            sourceScale * sourceScale;
-        const auto fit = std::abs(1 - sourceArea / targetArea);
-        if (fit < bestFit) {
-          bestFit = fit;
-          imageSource = source;
-        }
-      }
-      imageSource.size = contentSize;
-      imageSource.scale = scale;
-    }
-
-    const ImageRequestParams requestParams{imageProps.blurRadius};
-    const auto oldState = _directImageStates.find(tag);
-    if (oldState != _directImageStates.end() &&
-        oldState->second->getData().getImageSource() == imageSource &&
-        oldState->second->getData().getImageRequestParams() == requestParams) {
-      return;
-    }
-
-    if (!_directImageManager) {
-      _directImageManager = getManagerByName<ImageManager>(
-          _contextContainer, ImageManagerKey);
-    }
-    ImageState imageState{
-        imageSource,
-        _directImageManager->requestImage(
-            imageSource, surfaceId, requestParams, tag),
-        requestParams};
-    auto stateData = std::make_shared<const ImageState>(std::move(imageState));
-    auto state = std::make_shared<const ImageShadowNode::ConcreteState>(
-        std::move(stateData), ShadowNodeFamily::Weak{});
-    [view updateState:state oldState:nullptr];
-    [self directDeferFinalize:view mask:RNComponentViewUpdateMaskState];
-    _directImageStates[tag] = std::move(state);
+    [self directUpdateImageStateForTag:tag surfaceId:surfaceId rawProps:rawProps];
   };
   size_t applyingPhase = 0;
   auto applyOperation = [&](size_t operationIndex) {
@@ -1411,6 +1354,86 @@ extern "C" void LoomTextSetApplyingAnimationFrame(bool animationFrame);
   RCTLogError(@"Direct iOS renderer failed surface %d: %s", surfaceId, reason.c_str());
 }
 
+- (void)directUpdateImageStateForTag:(Tag)tag surfaceId:(SurfaceId)surfaceId rawProps:(const folly::dynamic &)rawProps
+{
+  RCTScheduler *scheduler = [self scheduler];
+  if (!scheduler) {
+    return;
+  }
+  auto descriptors = scheduler.directRendererComponentDescriptorRegistry;
+  if (!descriptors) {
+    return;
+  }
+  auto registry = _mountingManager.componentViewRegistry;
+  auto context = PropsParserContext{surfaceId, *_contextContainer};
+  const auto componentName = _directComponentNames.find(tag);
+  const auto layoutMetrics = _directLayoutMetrics.find(tag);
+  auto *view = [registry findComponentViewWithTag:tag];
+  if (view == nullptr || componentName == _directComponentNames.end() ||
+      componentName->second != "Image" ||
+      layoutMetrics == _directLayoutMetrics.end()) {
+    return;
+  }
+  // A replayed view has no event emitter until its node is adopted, and RCTImageComponentView sends
+  // `onLoadStart` as soon as it has a state: wait for the emitter (see RegisterEventTarget).
+  if (_directEventFamilies.find(tag) == _directEventFamilies.end()) {
+    _directImageStateDeferred.insert(tag);
+    return;
+  }
+
+  const auto &descriptor = descriptors->at("RCTImageView");
+  auto props = descriptor.cloneProps(context, nullptr, RawProps(rawProps));
+  const auto &imageProps = static_cast<const ImageProps &>(*props);
+  const auto contentSize = layoutMetrics->second.getContentFrame().size;
+  const auto scale = layoutMetrics->second.pointScaleFactor;
+
+  ImageSource imageSource{ImageSource::Type::Invalid};
+  if (imageProps.sources.size() == 1) {
+    imageSource = imageProps.sources.front();
+    imageSource.size = contentSize;
+    imageSource.scale = scale;
+  } else if (!imageProps.sources.empty()) {
+    const auto targetArea = contentSize.width * contentSize.height * scale * scale;
+    auto bestFit = std::numeric_limits<Float>::infinity();
+    for (const auto &source : imageProps.sources) {
+      const auto sourceScale = source.scale == 0 ? scale : source.scale;
+      const auto sourceArea = source.size.width * source.size.height *
+          sourceScale * sourceScale;
+      const auto fit = std::abs(1 - sourceArea / targetArea);
+      if (fit < bestFit) {
+        bestFit = fit;
+        imageSource = source;
+      }
+    }
+    imageSource.size = contentSize;
+    imageSource.scale = scale;
+  }
+
+  const ImageRequestParams requestParams{imageProps.blurRadius};
+  const auto oldState = _directImageStates.find(tag);
+  if (oldState != _directImageStates.end() &&
+      oldState->second->getData().getImageSource() == imageSource &&
+      oldState->second->getData().getImageRequestParams() == requestParams) {
+    return;
+  }
+
+  if (!_directImageManager) {
+    _directImageManager = getManagerByName<ImageManager>(
+        _contextContainer, ImageManagerKey);
+  }
+  ImageState imageState{
+      imageSource,
+      _directImageManager->requestImage(
+          imageSource, surfaceId, requestParams, tag),
+      requestParams};
+  auto stateData = std::make_shared<const ImageState>(std::move(imageState));
+  auto state = std::make_shared<const ImageShadowNode::ConcreteState>(
+      std::move(stateData), ShadowNodeFamily::Weak{});
+  [view updateState:state oldState:nullptr];
+  [self directDeferFinalize:view mask:RNComponentViewUpdateMaskState];
+  _directImageStates[tag] = std::move(state);
+}
+
 - (void)schedulerDirectRendererRegisterEventTarget:(SurfaceId)surfaceId
                                                tag:(Tag)tag
                                     instanceHandle:(InstanceHandle::Shared)instanceHandle
@@ -1444,6 +1467,26 @@ extern "C" void LoomTextSetApplyingAnimationFrame(bool animationFrame);
                                             instanceHandle:std::move(instanceHandle)];
     [view updateEventEmitter:eventEmitter];
     [self directDeferFinalize:view mask:RNComponentViewUpdateMaskEventEmitter];
+    // A replayed view that reports once and then dedupes (safe-area-context's provider) sent that report
+    // before it had an emitter, and the view dropped it. Reset its "already sent" flag and lay it out
+    // again, now that the emitter exists, so the report reaches JS. (Android replays the dropped event
+    // itself, in LoomEventManager; here the emitter is the view's own.)
+    if (tag >= LoomRenderer::kReplayTagOffset &&
+        [NSStringFromClass([view class]) isEqualToString:@"RNCSafeAreaProviderComponentView"]) {
+      @try {
+        [(id)view setValue:@NO forKey:@"_initialInsetsSent"];
+      } @catch (NSException *) {
+      }
+      [(UIView *)view setNeedsLayout];
+      [(UIView *)view layoutIfNeeded];
+      LoomMarks::trace("ios adopt", "safe-area provider re-measured tag=" + std::to_string(tag));
+    }
+    // An image state that had to wait for this emitter (a replayed view, adopted just now).
+    if (_directImageStateDeferred.erase(tag) != 0) {
+      if (const auto props = _directImageProps.find(tag); props != _directImageProps.end()) {
+        [self directUpdateImageStateForTag:tag surfaceId:surfaceId rawProps:props->second];
+      }
+    }
   }
 }
 
