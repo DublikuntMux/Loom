@@ -16,7 +16,7 @@ const {STYLE_ID_KEY, getRegisteredStyle} = require('./LoomStyleIds');
 let capturing = false;
 let hydrating = false;
 let activeRootTag = 0;
-const records = new Map(); // tag -> {tag, type, hash, text}
+const records = new Map(); // tag -> {tag, type, nativeType, hash, text}
 
 function host() {
   return global.nativeFabricUIManager;
@@ -119,12 +119,14 @@ function record(node) {
     return;
   }
   if (node.type === undefined) {
-    records.set(node.nativeTag, {tag: node.nativeTag, type: null, hash: 0, text: node.text});
+    records.set(node.nativeTag, {tag: node.nativeTag, type: null, nativeType: null, hash: 0, text: node.text});
     return;
   }
   records.set(node.nativeTag, {
     tag: node.nativeTag,
-    type: node.type.name,
+    // What React passes as the host type (`LoomText` for an elided Text) and what the node really is.
+    type: node.hostType !== undefined ? node.hostType : node.type.name,
+    nativeType: node.type.name,
     hash: digestProps(node.currentProps),
     text: null,
   });
@@ -141,7 +143,7 @@ function refresh(node) {
       existing.text = node.text;
       return;
     }
-    records.set(node.nativeTag, {tag: node.nativeTag, type: null, hash: 0, text: node.text});
+    records.set(node.nativeTag, {tag: node.nativeTag, type: null, nativeType: null, hash: 0, text: node.text});
     return;
   }
   const existing = records.get(node.nativeTag);
@@ -170,7 +172,7 @@ function capture(routeKey, options) {
   }
   const list = [];
   for (const entry of records.values()) {
-    list.push([entry.tag, entry.type, entry.hash, entry.text]);
+    list.push([entry.tag, entry.type, entry.nativeType, entry.hash, entry.text]);
   }
   records.clear();
   capturing = false;

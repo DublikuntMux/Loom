@@ -16,6 +16,7 @@ const {
   OP_REMOVE,
   OP_HIDE,
   OP_UNHIDE,
+  OP_ADOPT,
   sideIndex,
   writeProps,
   writeUpdate,
@@ -30,7 +31,7 @@ const {allocateTags, getType, Instance, TextInstance, resolveContainer} = requir
 const {setPublicInstanceGetter, detachBlock, createBlockInstance, placeBlock, updateBlock, createSlotInstance, slotAppend, slotInsert, slotRemove} = require('./LoomBlock');
 const {descFor} = require('./LoomFold');
 const {resolveProps, disposeBindings, createSignalText, updateSignalText} = require('./LoomBind');
-const Snapshot = require('./LoomSnapshot');
+const {digestProps, setHydrating} = require('./LoomSnapshot');
 
 const ROOT_CONTEXT = {isInAParentText: false};
 const TEXT_CONTEXT = {isInAParentText: true};
@@ -62,6 +63,7 @@ function getChildHostContext(parent, type) {
 function createText(props, container, hostContext, fiber) {
   if (!hostContext.isInAParentText) {
     const instance = new Instance(allocateTags(2), getType('RCTText'), props, fiber, container);
+    instance.hostType = 'LoomText';
     instance.currentProps = resolveProps(instance, props);
     return instance;
   }
@@ -72,6 +74,7 @@ function createText(props, container, hostContext, fiber) {
     }
   }
   const instance = new Instance(allocateTags(2), getType('RCTVirtualText'), virtualProps, fiber, container);
+  instance.hostType = 'LoomText';
   instance.currentProps = resolveProps(instance, virtualProps);
   return instance;
 }
@@ -101,6 +104,7 @@ function createInstance(type, props, container, hostContext, fiber) {
   }
   // A text view reserves a second tag: its single raw-text child can be created by the view's own CREATE.
   const instance = new Instance(allocateTags(TEXT_TYPES.has(type) ? 2 : 1), getType(type), props, fiber, container);
+  instance.hostType = type;
   instance.currentProps = resolveProps(instance, props);
   return instance;
 }
@@ -300,6 +304,133 @@ function unhide(node) {
   }
 }
 
+/**
+ * Builds the hydration mirror from the native replay: linked lists of real instances, tagged with
+ * the replay tags, parents before children, `nextHydratable`/`firstHydratable` for React's walk.
+ */
+function createHydratable(tree, container) {
+  const build = entry => {
+    // [tag, jsType, nativeType, propsHash, text|null, children]
+    const tag = entry[0];
+    const jsType = entry[1];
+    const nativeType = entry[2] != null ? entry[2] : jsType;
+    const propsHash = entry[3];
+    const text = entry[4];
+    const children = entry[5];
+    let node;
+    if (text !== null) {
+      node = new TextInstance(tag, text, null, container);
+      node.isText = true;
+    } else {
+      node = new Instance(tag, getType(nativeType), null, null, container);
+      node.currentProps = null;
+      node.propCount = 0;
+    }
+    node.hostType = jsType;
+    node.propsHash = propsHash;
+    node.placed = true;
+    node.hydrated = false;
+    node.nextHydratable = null;
+    node.firstHydratable = null;
+    let previous = null;
+    for (let i = 0; i < children.length; i++) {
+      const built = build(children[i]);
+      if (previous === null) {
+        node.firstHydratable = built;
+      } else {
+        previous.nextHydratable = built;
+      }
+      previous = built;
+    }
+    return node;
+  };
+  const hydratable = {first: null};
+  let previous = null;
+  for (let i = 0; i < tree.length; i++) {
+    const built = build(tree[i]);
+    if (previous === null) {
+      hydratable.first = built;
+    } else {
+      previous.nextHydratable = built;
+    }
+    previous = built;
+  }
+  return hydratable;
+}
+
+function countProps(props) {
+  let count = 0;
+  for (const key in props) {
+    count++;
+  }
+  return count;
+}
+
+function getFirstHydratableChildWithinContainer(container) {
+  return container.hydratable != null ? container.hydratable.first : null;
+}
+
+function getFirstHydratableChild(parent) {
+  return parent.firstHydratable != null ? parent.firstHydratable : null;
+}
+
+function getNextHydratableSibling(node) {
+  return node.nextHydratable != null ? node.nextHydratable : null;
+}
+
+function canHydrateInstance(node, type, props) {
+  if (node == null || node.isText === true || node.hostType !== type) {
+    return null;
+  }
+  // A prop difference is a hydration mismatch by design: slice 1 never patches props.
+  return node.propsHash === digestProps(props) ? node : null;
+}
+
+function canHydrateTextInstance(node, text) {
+  if (node == null || node.isText !== true) {
+    return null;
+  }
+  return node.text === text ? node : null;
+}
+
+function hydrateInstance(node, type, props, hostContext, handle) {
+  node.currentProps = resolveProps(node, props);
+  node.propCount = countProps(props);
+  node.internalInstanceHandle = handle;
+  node.hydrated = true;
+  // The replayed node gets this instance's handle (and with it its event target).
+  writeOp(OP_ADOPT, node.nativeTag, sideIndex(handle));
+  return node.currentProps != null;
+}
+
+function hydrateTextInstance(node, text, handle) {
+  node.internalInstanceHandle = handle;
+  node.hydrated = true;
+  return node.text === text;
+}
+
+/** The client-render fallback: the root-level replay nodes are not adopted, so they are removed. */
+function clearContainer(container) {
+  if (container.hydratable == null) {
+    return;
+  }
+  let node = container.hydratable.first;
+  while (node != null) {
+    writeOp(OP_REMOVE, containerTag(container), node.nativeTag);
+    node = node.nextHydratable;
+  }
+  container.hydratable = null;
+}
+
+function commitHydratedContainer(container) {
+  container.hydratable = null;
+  const ui = global.nativeFabricUIManager;
+  if (ui != null && typeof ui.loomSnapshotHydrated === 'function') {
+    ui.loomSnapshotHydrated(containerTag(container));
+  }
+  setHydrating(false);
+}
+
 function resetAfterCommit(container) {
   if (hasOps()) {
     commit(container.containerTag);
@@ -344,7 +475,7 @@ const hostConfig = {
   extraDevToolsConfig: null,
   supportsMutation: true,
   supportsPersistence: false,
-  supportsHydration: false,
+  supportsHydration: true,
   supportsMicrotasks: true,
   supportsTestSelectors: false,
   isPrimaryRenderer: false,
@@ -377,8 +508,34 @@ const hostConfig = {
   hideTextInstance: hide,
   unhideInstance: unhide,
   unhideTextInstance: unhide,
-  clearContainer: noop, // a new root has nothing to clear, as in Fabric
+  clearContainer,
   detachDeletedInstance,
+  // Hydration (first-screen snapshots). Suspense/Activity hydration is not used: the methods React
+  // needs for a root without boundaries answer "nothing to hydrate", which makes it fall back.
+  getFirstHydratableChildWithinContainer,
+  getFirstHydratableChild,
+  getNextHydratableSibling,
+  getFirstHydratableChildWithinSuspenseInstance: returnNull,
+  getNextHydratableInstanceAfterSuspenseInstance: returnNull,
+  canHydrateInstance,
+  canHydrateTextInstance,
+  canHydrateSuspenseInstance: returnNull,
+  canHydrateFormStateMarker: returnNull,
+  isFormStateMarkerMatching: returnFalse,
+  hydrateInstance,
+  hydrateTextInstance,
+  hydrateSuspenseInstance: noop,
+  commitHydratedContainer,
+  commitHydratedSuspenseInstance: noop,
+  clearSuspenseBoundary: noop,
+  clearSuspenseBoundaryFromContainer: noop,
+  shouldDeleteUnhydratedTailInstances: returnFalse,
+  diffHydratedPropsForDevWarnings: returnNull,
+  diffHydratedTextForDevWarnings: returnNull,
+  isSuspenseInstancePending: returnFalse,
+  isSuspenseInstanceFallback: returnFalse,
+  getSuspenseInstanceFallbackErrorDetails: returnNull,
+  registerSuspenseInstanceRetry: noop,
   getCurrentUpdatePriority,
   setCurrentUpdatePriority,
   resolveUpdatePriority,
@@ -393,4 +550,4 @@ const hostConfig = {
   ...versionHooks,
 };
 
-module.exports = {hostConfig, getPublicInstance, getPublicTextInstance, getCurrentUpdatePriority, setCurrentUpdatePriority};
+module.exports = {hostConfig, getPublicInstance, getPublicTextInstance, getCurrentUpdatePriority, setCurrentUpdatePriority, createHydratable};

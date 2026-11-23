@@ -13,7 +13,8 @@ const {
   getNativeTagFromPublicInstance,
   getInternalInstanceHandleFromPublicInstance,
 } = require('./LoomRNContract');
-const {hostConfig, getPublicInstance, getPublicTextInstance} = require('./LoomHostConfig');
+const {hostConfig, getPublicInstance, getPublicTextInstance, createHydratable} = require('./LoomHostConfig');
+const Snapshot = require('./LoomSnapshot');
 const {registerRoot, unregisterRoot} = require('./LoomTypes');
 const {createDispatch} = require('./LoomEvents');
 const {takeProfile} = require('./LoomBuffer');
@@ -51,11 +52,79 @@ function onCaughtError(error, info) {
 
 function noop() {}
 
+/** Whether a recoverable error is React's hydration-mismatch report (its own wording, not ours). */
+function isHydrationError(error) {
+  if (error == null) {
+    return false;
+  }
+  if (error.name === 'HydrationMismatchException') {
+    return true;
+  }
+  const message = typeof error.message === 'string' ? error.message : '';
+  return (
+    message.indexOf('Hydration failed') === 0 ||
+    message.indexOf('There was an error while hydrating') === 0 ||
+    message.indexOf('Expected server HTML') === 0
+  );
+}
+
+/**
+ * The recoverable-error handler of a root: the first hydration mismatch is counted against the
+ * route's snapshot (the store disables it at the second in a row) and the host's own handler still
+ * runs. React has already switched this root to client rendering; nothing is rethrown.
+ */
+function recoverableFor(rootTag, options) {
+  const user =
+    options != null && options.onRecoverableError !== undefined ? options.onRecoverableError : reportGlobalError;
+  let reported = false;
+  return error => {
+    if (reported === false && isHydrationError(error)) {
+      reported = true;
+      const ui = global.nativeFabricUIManager;
+      if (ui != null && typeof ui.loomSnapshotMismatch === 'function') {
+        ui.loomSnapshotMismatch(rootTag, 1);
+      }
+    }
+    user(error);
+  };
+}
+
 /** `concurrentRoot` is ignored: roots are always concurrent. */
 function render(element, rootTag, callback, concurrentRoot, options) {
   let entry = roots.get(rootTag);
   if (entry === undefined) {
     const container = {containerTag: rootTag, publicInstance: createPublicRootInstance(rootTag)};
+    const ui = global.nativeFabricUIManager;
+    const onRecoverableError = recoverableFor(rootTag, options);
+    // A replayed surface: the native tree is already there and React hydrates it. A miss (or the
+    // setting off) takes the normal path and arms capture for this launch.
+    const replayed =
+      ui != null && typeof ui.loomSnapshotReplayed === 'function' && ui.loomSnapshotReplayed(rootTag) === true;
+    let tree = replayed && typeof ui.loomHydrationTree === 'function' ? ui.loomHydrationTree(rootTag) : null;
+    if (tree != null) {
+      container.hydratable = createHydratable(tree, container);
+      Snapshot.setHydrating(true);
+      const root = reconciler.createHydrationContainer(
+        element,
+        callback,
+        container,
+        CONCURRENT_ROOT,
+        null,
+        false,
+        null,
+        '',
+        options != null && options.onUncaughtError !== undefined ? options.onUncaughtError : onUncaughtError,
+        options != null && options.onCaughtError !== undefined ? options.onCaughtError : onCaughtError,
+        onRecoverableError,
+        null,
+        null,
+      );
+      entry = {container, root};
+      roots.set(rootTag, entry);
+      registerRoot(rootTag, container);
+      return reconciler.getPublicRootInstance(entry.root);
+    }
+    Snapshot.arm(rootTag);
     const root = reconciler.createContainer(
       container,
       CONCURRENT_ROOT,
@@ -65,7 +134,7 @@ function render(element, rootTag, callback, concurrentRoot, options) {
       '',
       options != null && options.onUncaughtError !== undefined ? options.onUncaughtError : onUncaughtError,
       options != null && options.onCaughtError !== undefined ? options.onCaughtError : onCaughtError,
-      options != null && options.onRecoverableError !== undefined ? options.onRecoverableError : reportGlobalError,
+      onRecoverableError,
       noop,
     );
     entry = {container, root};

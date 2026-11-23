@@ -26,7 +26,12 @@ namespace facebook::react {
 struct SnapshotNode {
   Tag tag{0};
   std::string componentName; // the renderer's component name (View, Paragraph, ...)
-  std::string jsType; // the JS host type name (RCTView, ...)
+  std::string jsType; // the host type React passes (RCTView, LoomText, ...)
+  /**
+   * The renderer type the replay creates when it differs from `jsType` (an elided `Text` passes
+   * `LoomText` but is a `RCTText`/`RCTVirtualText` node). Empty: `jsType` is the renderer type too.
+   */
+  std::string nativeType;
   uint32_t propsHash{0}; // the JS records' digest of the JS-form props (0 for raw text)
   folly::dynamic props; // the renderer node's merged props
   std::string text; // raw text nodes

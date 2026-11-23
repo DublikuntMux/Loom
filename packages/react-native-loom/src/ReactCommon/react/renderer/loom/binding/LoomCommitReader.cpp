@@ -352,6 +352,17 @@ void unhideOp(Reader& r) {
   newOp(r, Opcode::Unhide).tag = static_cast<Tag>(r.nextInteger());
 }
 
+/** `[op, tag, handle side index]`: hydration adopts a replayed node. */
+void adoptOp(Reader& r) {
+  r.need(2);
+  auto& op = newOp(r, Opcode::Adopt);
+  op.tag = static_cast<Tag>(r.nextInteger());
+  auto fiber = r.sideValue(r.next());
+  if (!fiber.isNull() && !fiber.isUndefined()) {
+    op.handle = std::make_shared<InstanceHandle>(r.runtime, fiber, op.tag);
+  }
+}
+
 // One table for every opcode. A definition op in the ops region, a reserved
 // opcode (14 and above, templates) and an unknown one are all rejected.
 constexpr Handler kOpHandlers[OpcodeCount] = {
@@ -369,6 +380,7 @@ constexpr Handler kOpHandlers[OpcodeCount] = {
     removeOp,
     hideOp,
     unhideOp,
+    adoptOp,
 };
 
 constexpr Handler kDefinitionHandlers[OpcodeCount] = {

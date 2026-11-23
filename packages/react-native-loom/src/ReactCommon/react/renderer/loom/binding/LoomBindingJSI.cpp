@@ -52,6 +52,7 @@ folly::dynamic mirrorToDynamic(const SnapshotMirror& mirror) {
     auto entry = folly::dynamic::array();
     entry.push_back(static_cast<int64_t>(node.tag));
     entry.push_back(node.jsType);
+    entry.push_back(node.nativeType);
     entry.push_back(static_cast<int64_t>(node.propsHash));
     entry.push_back(node.isText ? folly::dynamic(node.text) : folly::dynamic(nullptr));
     entry.push_back(std::move(children));
@@ -154,8 +155,11 @@ void LoomBinding::snapshotCapture(
       if (record.size() > 1 && record[1].isString()) {
         node.jsType = record[1].getString();
       }
-      if (record.size() > 2 && record[2].isInt()) {
-        node.propsHash = static_cast<uint32_t>(record[2].asInt());
+      if (record.size() > 2 && record[2].isString()) {
+        node.nativeType = record[2].getString();
+      }
+      if (record.size() > 3 && record[3].isInt()) {
+        node.propsHash = static_cast<uint32_t>(record[3].asInt());
       }
     }
     store.save(snapshot, store.launchKey());

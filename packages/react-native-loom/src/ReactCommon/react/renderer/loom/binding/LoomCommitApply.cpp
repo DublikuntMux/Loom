@@ -481,6 +481,15 @@ void applyCommit(
         }
         break;
       }
+      case Opcode::Adopt: {
+        // Hydration: the replayed node takes the JS instance handle (and with it the event target).
+        if (op.handle == nullptr || !renderer.exists(op.tag)) {
+          skip(result, op, "adopt of an unknown node");
+          break;
+        }
+        renderer.setInstanceHandle(op.tag, op.handle);
+        break;
+      }
       case Opcode::Hide:
       case Opcode::Unhide: {
         LOOM_TRACE("loomCommit.apply.hide");

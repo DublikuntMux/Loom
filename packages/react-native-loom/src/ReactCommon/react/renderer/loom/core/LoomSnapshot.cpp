@@ -116,7 +116,8 @@ folly::dynamic toDynamic(const Snapshot& snapshot) {
     }
     nodes.push_back(folly::dynamic::object(
         "tag", static_cast<int64_t>(node.tag))("component", node.componentName)(
-        "jsType", node.jsType)("propsHash", static_cast<int64_t>(node.propsHash))(
+        "jsType", node.jsType)("nativeType", node.nativeType)(
+        "propsHash", static_cast<int64_t>(node.propsHash))(
         "props", node.props)("text", node.text)("isText", node.isText)(
         "children", std::move(children)));
   }
@@ -176,6 +177,9 @@ bool fromDynamic(const folly::dynamic& value, Snapshot& snapshot) {
       return false;
     }
     node.tag = static_cast<Tag>(tag);
+    if (!stringField(entry, "nativeType", node.nativeType)) {
+      node.nativeType = node.jsType;
+    }
     node.propsHash = static_cast<uint32_t>(propsHash);
     node.isText = isText != 0;
     node.props = *props;

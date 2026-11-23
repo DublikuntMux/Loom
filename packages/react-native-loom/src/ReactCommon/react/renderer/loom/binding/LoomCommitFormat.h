@@ -26,7 +26,7 @@
 #if LOOM_RENDERER
 namespace facebook::react::loom_commit {
 
-// Opcodes. 14 and above are reserved (templates): the reader rejects them.
+// Opcodes. 15 and above are reserved (templates): the reader rejects them.
 enum Opcode : int {
   DefineKey = 1,
   DefineType = 2,
@@ -41,7 +41,9 @@ enum Opcode : int {
   Remove = 11,
   Hide = 12,
   Unhide = 13,
-  OpcodeCount = 14,
+  /** Hydration: the replayed node `tag` takes `handle` as its instance handle (see LoomSnapshot). */
+  Adopt = 14,
+  OpcodeCount = 15,
 };
 
 // Entry kinds, the low 3 bits of an entry's first slot.

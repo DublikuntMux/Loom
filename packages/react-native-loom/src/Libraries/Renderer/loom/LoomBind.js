@@ -384,6 +384,7 @@ function createSignalText(props, container, hostContext, fiber) {
   }
   const type = hostContext.isInAParentText === true ? 'RCTVirtualText' : 'RCTText';
   const instance = new Instance(allocateTags(2), getType(type), hostProps, fiber, container);
+  instance.hostType = 'LoomSignalText';
   instance.signalText = true;
   instance.children = [new TextInstance(instance.nativeTag + 2, text, fiber, container)];
   if (isSignal(signal)) {

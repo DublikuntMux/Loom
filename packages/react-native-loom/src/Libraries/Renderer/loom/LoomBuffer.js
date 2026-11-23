@@ -27,6 +27,8 @@ const OP_INSERT = 10;
 const OP_REMOVE = 11;
 const OP_HIDE = 12;
 const OP_UNHIDE = 13;
+/** Hydration: the replayed node `tag` takes the instance `handle` (see LoomSnapshot / LoomHostConfig). */
+const OP_ADOPT = 14;
 
 // Entry kinds, in the low 3 bits of an entry's first slot.
 const K_NUMBER = 0;
@@ -600,6 +602,7 @@ module.exports = {
   OP_REMOVE,
   OP_HIDE,
   OP_UNHIDE,
+  OP_ADOPT,
   side,
   styleTable,
   defineKey,
