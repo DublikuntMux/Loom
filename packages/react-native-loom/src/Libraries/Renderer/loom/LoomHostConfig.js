@@ -32,7 +32,7 @@ const {setPublicInstanceGetter, detachBlock, createBlockInstance, placeBlock, up
 const {descFor} = require('./LoomFold');
 const {resolveProps, disposeBindings, createSignalText, updateSignalText} = require('./LoomBind');
 const Snapshot = require('./LoomSnapshot');
-const {digestProps, setHydrating} = Snapshot;
+const {digestProps, setHydrating, trace: snapshotTrace} = Snapshot;
 
 const ROOT_CONTEXT = {isInAParentText: false};
 const TEXT_CONTEXT = {isInAParentText: true};
@@ -318,11 +318,15 @@ function createHydratable(tree, container) {
       return true;
     }
     const jsType = entry[1];
-    const nativeType = entry[2] != null ? entry[2] : jsType;
+    const nativeType = entry[2] ? entry[2] : jsType; // an empty nativeType falls back to the JS type
     return jsType !== '' && nativeType !== '';
   };
   for (let i = 0; i < tree.length; i++) {
     if (!valid(tree[i])) {
+      const entry = tree[i];
+      snapshotTrace(
+        'hydratable null root entry tag=' + entry[0] + ' jsType=' + entry[1] + ' nativeType=' + entry[2] + ' text=' + String(entry[4]).slice(0, 12),
+      );
       return null;
     }
   }
@@ -330,7 +334,7 @@ function createHydratable(tree, container) {
     // [tag, jsType, nativeType, propsHash, text|null, children]
     const tag = entry[0];
     const jsType = entry[1];
-    const nativeType = entry[2] != null ? entry[2] : jsType;
+    const nativeType = entry[2] ? entry[2] : jsType;
     const propsHash = entry[3];
     const text = entry[4];
     const children = entry[5];
@@ -395,12 +399,31 @@ function getNextHydratableSibling(node) {
   return node.nextHydratable != null ? node.nextHydratable : null;
 }
 
+let hydrateTraceMiss = false;
+let hydrateTraceCount = 0;
+
 function canHydrateInstance(node, type, props) {
   if (node == null || node.isText === true || node.hostType !== type) {
+    if (hydrateTraceMiss === false) {
+      hydrateTraceMiss = true;
+      snapshotTrace(
+        'miss tag=' + (node != null ? node.nativeTag : 'none') + ' why=type expectedType=' + type + ' actualType=' + (node != null ? node.hostType : 'none'),
+      );
+    }
     return null;
   }
   // A prop difference is a hydration mismatch by design: slice 1 never patches props.
-  return node.propsHash === digestProps(props) ? node : null;
+  const hash = digestProps(props);
+  if (node.propsHash !== hash) {
+    if (hydrateTraceMiss === false) {
+      hydrateTraceMiss = true;
+      snapshotTrace(
+        'miss tag=' + node.nativeTag + ' why=hash expectedHash=' + node.propsHash + ' actualHash=' + hash,
+      );
+    }
+    return null;
+  }
+  return node;
 }
 
 function canHydrateTextInstance(node, text) {
@@ -411,6 +434,10 @@ function canHydrateTextInstance(node, text) {
 }
 
 function hydrateInstance(node, type, props, hostContext, handle) {
+  hydrateTraceCount++;
+  if (hydrateTraceCount === 1 || hydrateTraceCount % 100 === 0) {
+    snapshotTrace('hydrateInstance count=' + hydrateTraceCount);
+  }
   node.currentProps = resolveProps(node, props);
   node.propCount = countProps(props);
   node.internalInstanceHandle = handle;

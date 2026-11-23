@@ -6,6 +6,9 @@
 
 #include <atomic>
 #include <cstdio>
+#include <string>
+
+#include <react/renderer/runtimescheduler/LoomSettings.h>
 
 #if defined(__ANDROID__)
 #include <android/log.h>
@@ -41,6 +44,22 @@ std::atomic<LoomMarks::Sink> markSink{nullptr};
 
 void LoomMarks::setSink(Sink sink) {
   markSink.store(sink, std::memory_order_relaxed);
+}
+
+void LoomMarks::trace(const std::string& event, const std::string& detail) {
+  if (LoomSettings::get(LoomSettingId::Snapshot) == 0 ||
+      LoomSettings::get(LoomSettingId::SnapshotTrace) == 0) {
+    return;
+  }
+#if defined(__ANDROID__)
+  __android_log_print(ANDROID_LOG_WARN, "Loom", "LOOM_TRACE %s %s", event.c_str(), detail.c_str());
+#elif defined(__APPLE__)
+  os_log_with_type(OS_LOG_DEFAULT, OS_LOG_TYPE_DEFAULT, "LOOM_TRACE %{public}s %{public}s",
+                   event.c_str(), detail.c_str());
+#else
+  std::fprintf(stderr, "LOOM_TRACE %s %s\n", event.c_str(), detail.c_str());
+  std::fflush(stderr);
+#endif
 }
 
 void LoomMarks::mark(const char* name) {

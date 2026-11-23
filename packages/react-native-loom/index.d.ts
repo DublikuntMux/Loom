@@ -51,6 +51,8 @@ export interface LoomBuildInfo {
   readonly jsFold: boolean;
   /** First-screen snapshots: capture a screen's native tree once and replay it before JS on the next launch of the same route. Android `debug.loom.snapshot`, iOS `LoomSnapshot`. Off by default. */
   snapshot: boolean;
+  /** Snapshot diagnostics: one trace line per capture/replay/hydration step on the platform log. */
+  snapshotTrace: boolean;
   /** JavaScript runs on the thread that owns native views (the app's `loom.js` startup setting is `main`). */
   readonly jsOnMainThread: boolean;
   /** Layout runs on a worker thread (LOOM_WORKER). */

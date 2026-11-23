@@ -142,6 +142,18 @@ class LoomBinding final : public UIManagerBinding {
    * Android and iOS surface-start hooks; a surface without a usable snapshot is a normal launch.
    */
   static void startSnapshotReplay(UIManager& manager, SurfaceId surfaceId);
+  /** A surface started before its binding existed (iOS bridgeless): replayed when it is installed. */
+  struct PendingSnapshotReplay {
+    UIManager* manager{nullptr};
+    SurfaceId surfaceId{0};
+  };
+  static constexpr size_t kMaxPendingSnapshotReplays = 8;
+  static std::mutex pendingReplaysMutex_;
+  static std::vector<PendingSnapshotReplay> pendingReplays_;
+  /** Drains the pending list for this binding's UIManager (constructor time, before JS runs). */
+  void drainPendingSnapshotReplays();
+  /** Drops a pending entry (surface released before its binding came up). */
+  static void forgetPendingSnapshotReplay(SurfaceId surfaceId);
   /**
    * A size the platform measured for a mounted view (a Modal's dialog reports the screen it covers):
    * it replaces the node's width and height, as a size the node was seeded with would otherwise keep
@@ -611,6 +623,8 @@ class LoomBinding final : public UIManagerBinding {
   // ---- first-screen snapshots (see core/LoomSnapshot.h) ----
   /** The capture job: export the surface's tree, merge the JS records by tag, save the snapshot. */
   void snapshotCapture(SurfaceId, std::string routeKey, folly::dynamic records, int64_t maxAgeMs);
+  /** Trace line from JS (`loomSnapshotTrace`), only with `snapshot` + `snapshotTrace` on. */
+  void snapshotTrace(std::string message);
   /** Temporary diagnostic (H1-H3): one warning-level line, only with the snapshot setting on. */
   void snapshotDebug(std::string message);
   void snapshotDisable(std::string routeKey);

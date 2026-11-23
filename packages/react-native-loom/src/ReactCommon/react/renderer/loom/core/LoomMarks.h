@@ -5,6 +5,8 @@
 // Only the Loom renderer build (LOOM_RENDERER) compiles this header; without it Fabric is untouched.
 #if LOOM_RENDERER
 
+#include <string>
+
 namespace facebook::react {
 
 /**
@@ -23,12 +25,19 @@ class LoomMarks {
   static void setSink(Sink sink);
   /** Records `name`. Cheap: one pointer read and, at worst, one log line. */
   static void mark(const char* name);
+  /**
+   * A snapshot diagnostic line (`event detail`), only with `snapshot` and `snapshotTrace` on, so a
+   * release build with snapshots enabled stays quiet. Platform logger, same as `mark`.
+   */
+  static void trace(const std::string& event, const std::string& detail);
 
   /** First-screen snapshots (see the snapshot blueprint). */
   static constexpr const char* kReplayBegin = "snapshot_replay_begin";
   static constexpr const char* kReplayEnd = "snapshot_replay_end";
   static constexpr const char* kFirstFrame = "snapshot_first_frame";
   static constexpr const char* kHydrateEnd = "snapshot_hydrate_end";
+  /** How long the store's load took (file read + JSON parse). */
+  static constexpr const char* kLoadDone = "snapshot_load_ms";
 };
 
 } // namespace facebook::react

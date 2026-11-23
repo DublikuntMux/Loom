@@ -354,6 +354,7 @@ void applyCommit(
   }
 #endif
   bool adopted = false;
+  size_t adoptedCount = 0;
   const Tag rootTag = commit.surface;
   if (!renderer.exists(rootTag)) {
     renderer.completeRoot(rootTag, {}, /*runCommit*/ false);
@@ -492,6 +493,7 @@ void applyCommit(
         }
         renderer.setInstanceHandle(op.tag, op.handle);
         adopted = true;
+        adoptedCount++;
         break;
       }
       case Opcode::Hide:
@@ -527,6 +529,7 @@ void applyCommit(
   if (adopted) {
     // react-reconciler 0.34 does not call `commitHydratedContainer` for a client hydration root, so
     // the commit that adopts the replayed nodes is where hydration ends.
+    LoomMarks::trace("adopt ops", "written=" + std::to_string(adoptedCount));
     LoomMarks::mark(LoomMarks::kHydrateEnd);
   }
   if (result.skippedOps != 0) {

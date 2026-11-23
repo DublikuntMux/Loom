@@ -24,6 +24,14 @@ const MAX_RECORDS = 20000;
 const MAX_ARMED_MS = 20000;
 let armedAt = 0;
 
+/** A trace line to the platform log (only with `snapshot` and `snapshotTrace` on, native side). */
+function trace(message) {
+  const ui = host();
+  if (ui != null && typeof ui.loomSnapshotTrace === 'function') {
+    ui.loomSnapshotTrace(message);
+  }
+}
+
 function host() {
   return global.nativeFabricUIManager;
 }
@@ -226,6 +234,7 @@ function isCapturing() {
 }
 
 module.exports = {
+  trace,
   arm,
   record,
   refresh,

@@ -52,6 +52,9 @@ LoomBinding::LoomBinding(
   }
   text_ = host_->textServices();
   installLoomFabricBridge();
+  // A surface may have started before this binding existed (iOS bridgeless): replay it now, still
+  // before JavaScript renders.
+  drainPendingSnapshotReplays();
   // Power-of-two bucket counts keep these on mask indexing (see LoomTagHash).
   mounted_.reserve(1024);
   const std::weak_ptr<Lifetime> weakLifetime = lifetime_;
@@ -483,6 +486,7 @@ void LoomBinding::applyConstraints(
 void LoomBinding::releaseSurfaceInternal(SurfaceId surfaceId) {
   // A stopped surface forgets its replay; a later start (reload, fast refresh) replays again.
   clearSnapshotReplay(surfaceId);
+  forgetPendingSnapshotReplay(surfaceId);
   {
     std::lock_guard families(fabricFamiliesMutex_);
     fabricFamilies_.erase(surfaceId);

@@ -78,6 +78,9 @@ function recoverableFor(rootTag, options) {
     options != null && options.onRecoverableError !== undefined ? options.onRecoverableError : reportGlobalError;
   let reported = false;
   return error => {
+    Snapshot.trace(
+      'recoverable error hydration=' + isHydrationError(error) + ': ' + String(error && error.message ? error.message : error).slice(0, 160),
+    );
     if (reported === false && isHydrationError(error)) {
       reported = true;
       const ui = global.nativeFabricUIManager;
@@ -102,8 +105,12 @@ function render(element, rootTag, callback, concurrentRoot, options) {
       ui != null && typeof ui.loomSnapshotReplayed === 'function' && ui.loomSnapshotReplayed(rootTag) === true;
     let tree = replayed && typeof ui.loomHydrationTree === 'function' ? ui.loomHydrationTree(rootTag) : null;
     let hydratable = tree != null ? createHydratable(tree, container) : null;
+    Snapshot.trace(
+      'render path replayed=' + replayed + ' tree=' + (tree == null ? 'null' : tree.length) + ' hydratable=' + (hydratable != null) + ' rootTag=' + rootTag,
+    );
     if (hydratable != null) {
       container.hydratable = hydratable;
+      Snapshot.trace('hydrate container created');
       Snapshot.setHydrating(true);
       const root = reconciler.createHydrationContainer(
         element,

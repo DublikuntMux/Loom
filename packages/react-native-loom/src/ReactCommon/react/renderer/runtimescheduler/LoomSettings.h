@@ -114,6 +114,11 @@ enum class LoomSettingId : uint8_t {
    * nothing in the snapshot path runs and a launch behaves exactly as before.
    */
   Snapshot,
+  /**
+   * Snapshot diagnostics: one trace line per step of capture/replay/hydration, through the platform
+   * logger. Off by default; it only narrows what `snapshot` already enables.
+   */
+  SnapshotTrace,
   /** Read-only build info. */
   JsOnMainThread,
   Worker,
@@ -185,6 +190,7 @@ class LoomSettings {
       {"jsRenderer", LoomSettingType::Bool, kAll, false, 0, 0, 0, 0, 0, "LoomJsRenderer", "debug.loom.js_renderer"},
       {"jsFold", LoomSettingType::Bool, kAll, false, 0, 0, 0, 0, 0, "LoomJsFold", "debug.loom.js_fold"},
       {"snapshot", LoomSettingType::Bool, kAll, false, 0, 0, 0, 0, 0, "LoomSnapshot", "debug.loom.snapshot"},
+      {"snapshotTrace", LoomSettingType::Bool, kAll, false, 0, 0, 0, 0, 0, "LoomSnapshotTrace", "debug.loom.snapshot_trace"},
       {"jsOnMainThread", LoomSettingType::Bool, kAll, true, 1, 1, 1, 1, 0, nullptr, nullptr},
       {"worker", LoomSettingType::Bool, kAll, true, 0, 0, 0, 0, 0, nullptr, nullptr},
   };
