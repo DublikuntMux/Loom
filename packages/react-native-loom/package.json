@@ -30,6 +30,7 @@
     "index.js",
     "index.d.ts",
     "bin",
+    "babel-plugin-loom-signals",
     "adapters",
     "hosts",
     "!hosts/headless/tests",
