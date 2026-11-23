@@ -92,6 +92,7 @@ using namespace facebook::react;
 // What the Loom host (LoomIOSHost, below) forwards to.
 - (BOOL)schedulerDirectRendererCanMeasureTextOnWorker;
 - (void)schedulerDirectRendererApplyBatch:(SurfaceId)surfaceId batch:(LoomMountBatch)batch;
+- (void)loomFlushDirectBatchesAwaitingRootForSurface:(SurfaceId)surfaceId;
 - (void)schedulerDirectRendererFailSurface:(SurfaceId)surfaceId reason:(const std::string &)reason;
 - (void)schedulerDirectRendererRegisterEventTarget:(SurfaceId)surfaceId
                                                tag:(Tag)tag
@@ -643,6 +644,9 @@ extern "C" void LoomTextSetApplyingAnimationFrame(bool animationFrame);
   std::unordered_map<Tag, InstanceHandle::Shared> _directInstanceHandles;
   std::unordered_map<Tag, std::string> _directComponentNames;
   std::unordered_map<Tag, SurfaceId> _directSurfaceByTag;
+  // Direct renderer batches that arrived before the surface's root view existed (an early replay at
+  // registerSurface time). Main thread only; flushed right after the root is attached.
+  std::unordered_map<SurfaceId, std::vector<LoomMountBatch>> _directBatchesAwaitingRoot;
   std::unordered_set<Tag> _directViewlessTags;
   std::unordered_map<Tag, State::Shared> _directPendingStates;
   // The last paragraph state delivered per tag, with what it was built from. A republish whose
@@ -783,6 +787,7 @@ extern "C" void LoomTextSetApplyingAnimationFrame(bool animationFrame);
 {
 #if LOOM_RENDERER
   const auto surfaceId = surface.surfaceHandler.getSurfaceId();
+  _directBatchesAwaitingRoot.erase(surfaceId);
   dispatch_block_t releaseDirectViews = ^{
     RCTAssertMainQueue();
     auto registry = self->_mountingManager.componentViewRegistry;
@@ -990,6 +995,21 @@ extern "C" void LoomTextSetApplyingAnimationFrame(bool animationFrame);
 - (void)schedulerDirectRendererApplyBatch:(SurfaceId)surfaceId batch:(LoomMountBatch)batch
 {
   RCTAssertMainQueue();
+  if ([_mountingManager.componentViewRegistry findComponentViewWithTag:surfaceId] == nil) {
+    // No root component view yet: this surface was started early (a replay from registerSurface).
+    // Applying here would create children with no parent; keep the batch in order and apply it when
+    // the surface view attaches.
+    auto &queued = _directBatchesAwaitingRoot[surfaceId];
+    if (queued.size() >= 8) {
+      queued.erase(queued.begin());
+      LoomMarks::trace("direct batch dropped", "surface=" + std::to_string(surfaceId));
+    }
+    queued.push_back(std::move(batch));
+    LoomMarks::trace(
+        "direct batch awaiting root",
+        "surface=" + std::to_string(surfaceId) + " queued=" + std::to_string(queued.size()));
+    return;
+  }
   // Text resized by an animation frame is drawn in this frame (RCTParagraphComponentView).
   LoomTextSetApplyingAnimationFrame(batch.animationFrame);
   RCTScheduler *scheduler = [self scheduler];
@@ -2064,6 +2084,24 @@ extern "C" void LoomTextSetApplyingAnimationFrame(bool animationFrame);
   if (it != _observers.end()) {
     _observers.erase(it);
   }
+}
+
+- (void)loomFlushDirectBatchesAwaitingRootForSurface:(SurfaceId)surfaceId
+{
+#if LOOM_RENDERER
+  RCTAssertMainQueue();
+  const auto entry = _directBatchesAwaitingRoot.find(surfaceId);
+  if (entry == _directBatchesAwaitingRoot.end()) {
+    return;
+  }
+  auto batches = std::move(entry->second);
+  _directBatchesAwaitingRoot.erase(entry);
+  LoomMarks::trace(
+      "direct batches flushed", "surface=" + std::to_string(surfaceId) + " count=" + std::to_string(batches.size()));
+  for (auto &batch : batches) {
+    [self schedulerDirectRendererApplyBatch:surfaceId batch:std::move(batch)];
+  }
+#endif
 }
 
 #pragma mark - RCTMountingManagerDelegate

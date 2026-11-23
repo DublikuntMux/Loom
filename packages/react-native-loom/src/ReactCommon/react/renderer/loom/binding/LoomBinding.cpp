@@ -175,6 +175,45 @@ LoomBinding::HostCallScope::~HostCallScope() {
 }
 #endif
 
+std::mutex LoomBinding::earlyBindingsMutex_;
+std::unordered_map<UIManager*, std::shared_ptr<LoomBinding>> LoomBinding::earlyBindings_;
+
+std::shared_ptr<LoomBinding> LoomBinding::createEarly(std::shared_ptr<UIManager> uiManager) {
+  if (uiManager == nullptr) {
+    return nullptr;
+  }
+  const auto container = uiManager->getContextContainer();
+  if (container == nullptr || LoomHost::findIn(*container) == nullptr) {
+    return nullptr; // no host yet: the runtime installs the binding as before
+  }
+  std::lock_guard lock(earlyBindingsMutex_);
+  const auto existing = earlyBindings_.find(uiManager.get());
+  if (existing != earlyBindings_.end()) {
+    return existing->second;
+  }
+  if (earlyBindings_.size() >= 4) {
+    earlyBindings_.erase(earlyBindings_.begin()); // a manager that never reached JS
+  }
+  auto binding = std::make_shared<LoomBinding>(std::move(uiManager));
+  earlyBindings_[&binding->getUIManager()] = binding;
+  return binding;
+}
+
+std::shared_ptr<LoomBinding> LoomBinding::takeEarly(
+    const std::shared_ptr<UIManager>& uiManager) {
+  if (uiManager == nullptr) {
+    return nullptr;
+  }
+  std::lock_guard lock(earlyBindingsMutex_);
+  const auto entry = earlyBindings_.find(uiManager.get());
+  if (entry == earlyBindings_.end()) {
+    return nullptr;
+  }
+  auto binding = std::move(entry->second);
+  earlyBindings_.erase(entry);
+  return binding;
+}
+
 LoomBinding::~LoomBinding() {
   // Unreachable first: no static callback (registry) or library handle (API instance) can enter
   // once these return, and the gate waits for the ones already inside. Only then stop the worker,
@@ -183,6 +222,16 @@ LoomBinding::~LoomBinding() {
   {
     std::lock_guard lock(registryMutex());
     liveBindings().erase(this);
+  }
+  {
+    std::lock_guard lock(earlyBindingsMutex_);
+    for (auto it = earlyBindings_.begin(); it != earlyBindings_.end();) {
+      if (it->second.get() == this) {
+        it = earlyBindings_.erase(it);
+      } else {
+        ++it;
+      }
+    }
   }
   {
     std::unique_lock lock(lifetime_->gate);

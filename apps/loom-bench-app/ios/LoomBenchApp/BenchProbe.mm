@@ -22,6 +22,7 @@
 
 #include <algorithm>
 #include <mach/mach.h>
+#include <os/log.h>
 #include <malloc/malloc.h>
 #include <pthread.h>
 #include <sys/sysctl.h>
@@ -78,6 +79,9 @@ static void BenchLine(NSString *line)
   }
   fprintf(stderr, "LoomBench %s\n", line.UTF8String);
   fflush(stderr);
+  // Also through the platform logger: glog redirects stderr once it starts, which cut these lines
+  // out of `simctl launch --console` a second into the launch.
+  os_log_with_type(OS_LOG_DEFAULT, OS_LOG_TYPE_DEFAULT, "LoomBench %{public}s", line.UTF8String);
 }
 
 static UIView *FindViewWithNativeID(UIView *root, NSString *nativeID)

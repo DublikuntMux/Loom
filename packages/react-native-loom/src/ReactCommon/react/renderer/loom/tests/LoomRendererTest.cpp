@@ -3816,6 +3816,24 @@ class LoomRendererPublishTest : public ::testing::Test {
   TestUIManagerDelegate delegate_;
 };
 
+TEST_F(LoomRendererPublishTest, TheSchedulerCanCreateTheBindingEarlyAndInstallTakesIt) {
+  // A manager of its own, so the fixture's live binding is not the one found.
+  RuntimeExecutor runtimeExecutor = [](std::function<void(jsi::Runtime&)>&&) {};
+  auto manager = std::make_shared<UIManager>(runtimeExecutor, contextContainer_);
+  auto early = LoomBinding::createEarly(manager);
+  ASSERT_NE(early, nullptr);
+  // Idempotent for the same manager, and keyed by it: another manager gets its own.
+  EXPECT_EQ(LoomBinding::createEarly(manager), early);
+  auto other = std::make_shared<UIManager>(runtimeExecutor, contextContainer_);
+  const auto other2 = LoomBinding::createEarly(other);
+  EXPECT_NE(other2, early);
+  // The JS install takes the early binding exactly once.
+  EXPECT_EQ(LoomBinding::takeEarly(manager), early);
+  EXPECT_EQ(LoomBinding::takeEarly(manager), nullptr);
+  EXPECT_EQ(LoomBinding::takeEarly(other), other2);
+  EXPECT_EQ(LoomBinding::takeEarly(other), nullptr);
+}
+
 TEST_F(LoomRendererPublishTest, PublicationRecordsIdentitiesForEveryDraft) {
   const auto token = LoomBindingTestAccess::tokenFor(*binding_, 1);
   auto root = LoomBindingTestAccess::draft(

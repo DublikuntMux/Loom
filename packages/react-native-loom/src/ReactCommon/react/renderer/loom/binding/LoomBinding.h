@@ -96,6 +96,17 @@ class LoomBinding final : public UIManagerBinding {
   ~LoomBinding() override;
 
   /**
+   * Creates the binding as soon as a `UIManager` exists (the `Scheduler` constructor), before the
+   * JavaScript runtime installs it: the platform surface hooks then always find a binding, so a
+   * snapshot replay starts at surface registration instead of after bundle evaluation. Returns the
+   * binding already made for this UI manager, or null when no Loom host is registered yet (the
+   * binding is then created at install, as before).
+   */
+  static std::shared_ptr<LoomBinding> createEarly(std::shared_ptr<UIManager> uiManager);
+  /** Takes the early binding for this UI manager (null when none), removing it from the map. */
+  static std::shared_ptr<LoomBinding> takeEarly(const std::shared_ptr<UIManager>& uiManager);
+
+  /**
    * Publishes a surface's viewport. Static because the Fabric binding that
    * receives it has no handle on any particular JS binding; constraints are
    * keyed by surface, and the binding that owns the surface picks them up -
@@ -150,6 +161,9 @@ class LoomBinding final : public UIManagerBinding {
   static constexpr size_t kMaxPendingSnapshotReplays = 8;
   static std::mutex pendingReplaysMutex_;
   static std::vector<PendingSnapshotReplay> pendingReplays_;
+  /** Bindings made before the JS runtime: keyed by UI manager until `createAndInstallIfNeeded`. */
+  static std::mutex earlyBindingsMutex_;
+  static std::unordered_map<UIManager*, std::shared_ptr<LoomBinding>> earlyBindings_;
   /** Drains the pending list for this binding's UIManager (constructor time, before JS runs). */
   void drainPendingSnapshotReplays();
   /** Diagnostic: how many surface starts are waiting for a binding (normally 0 after the first ask). */
