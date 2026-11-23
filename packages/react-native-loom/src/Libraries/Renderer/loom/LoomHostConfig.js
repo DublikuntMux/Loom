@@ -310,6 +310,22 @@ function unhide(node) {
  * the replay tags, parents before children, `nextHydratable`/`firstHydratable` for React's walk.
  */
 function createHydratable(tree, container) {
+  // A node the capture has no record for has no type to hydrate with; React would call
+  // `getType('')`. Answer "no tree" so the launch renders normally instead.
+  const valid = entry => {
+    const text = entry[4];
+    if (text !== null) {
+      return true;
+    }
+    const jsType = entry[1];
+    const nativeType = entry[2] != null ? entry[2] : jsType;
+    return jsType !== '' && nativeType !== '';
+  };
+  for (let i = 0; i < tree.length; i++) {
+    if (!valid(tree[i])) {
+      return null;
+    }
+  }
   const build = entry => {
     // [tag, jsType, nativeType, propsHash, text|null, children]
     const tag = entry[0];

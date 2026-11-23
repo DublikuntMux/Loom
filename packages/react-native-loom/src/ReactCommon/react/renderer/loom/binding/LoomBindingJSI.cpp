@@ -296,7 +296,10 @@ void LoomBinding::snapshotCapture(
     std::unordered_map<Tag, const folly::dynamic*> byTag;
     if (records.isArray()) {
       for (const auto& record : records) {
-        if (record.isArray() && record.size() >= 3 && record[0].isInt()) {
+        // JS numbers arrive as doubles (jsi::dynamicFromValue): `isInt()` is false for every tag and
+        // digest, which silently skipped the whole record list.
+        if (record.isArray() && record.size() >= 3 &&
+            (record[0].isInt() || record[0].isNumber())) {
           byTag[static_cast<Tag>(record[0].asInt())] = &record;
         }
       }
@@ -313,7 +316,7 @@ void LoomBinding::snapshotCapture(
       if (record.size() > 2 && record[2].isString()) {
         node.nativeType = record[2].getString();
       }
-      if (record.size() > 3 && record[3].isInt()) {
+      if (record.size() > 3 && (record[3].isInt() || record[3].isNumber())) {
         node.propsHash = static_cast<uint32_t>(record[3].asInt());
       }
     }

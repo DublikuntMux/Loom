@@ -101,8 +101,9 @@ function render(element, rootTag, callback, concurrentRoot, options) {
     const replayed =
       ui != null && typeof ui.loomSnapshotReplayed === 'function' && ui.loomSnapshotReplayed(rootTag) === true;
     let tree = replayed && typeof ui.loomHydrationTree === 'function' ? ui.loomHydrationTree(rootTag) : null;
-    if (tree != null) {
-      container.hydratable = createHydratable(tree, container);
+    let hydratable = tree != null ? createHydratable(tree, container) : null;
+    if (hydratable != null) {
+      container.hydratable = hydratable;
       Snapshot.setHydrating(true);
       const root = reconciler.createHydrationContainer(
         element,
