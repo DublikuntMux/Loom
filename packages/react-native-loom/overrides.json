@@ -55,6 +55,12 @@
       "baseHash": "94d0e1f682f3422648451be3070a68a6e69eeddce7bed4c43cc3124e89565b5e"
     },
     {
+      "type": "platform",
+      "file": "Libraries/Loom/index.js",
+      "area": "js-renderer",
+      "layer": "core"
+    },
+    {
       "type": "patch",
       "file": "Libraries/Performance/Systrace.js",
       "area": "profiling",
@@ -102,6 +108,12 @@
     {
       "type": "platform",
       "file": "Libraries/Renderer/loom/LoomFold.js",
+      "area": "js-renderer",
+      "layer": "core"
+    },
+    {
+      "type": "platform",
+      "file": "Libraries/Renderer/loom/LoomHooks.js",
       "area": "js-renderer",
       "layer": "core"
     },
