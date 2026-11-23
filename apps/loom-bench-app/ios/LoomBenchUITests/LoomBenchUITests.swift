@@ -104,10 +104,10 @@ final class LoomBenchUITests: XCTestCase {
     print("SIGNALS plain-count=\(text("plain-count")) plain-renders=\(text("plain-renders"))")
 
     // Bound style: the toggle runs, the swatch's opacity changes (screenshots compared by the harness).
-    XCUIScreen.main.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: NSTemporaryDirectory() + "signals-before.png"))
+    try XCUIScreen.main.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: NSTemporaryDirectory() + "signals-before.png"))
     element("fade-native-toggle").tap()
     element("fade-js-toggle").tap()
-    XCUIScreen.main.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: NSTemporaryDirectory() + "signals-after.png"))
+    try XCUIScreen.main.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: NSTemporaryDirectory() + "signals-after.png"))
 
     // loomComponent: the row title updates, its body did not run again.
     element("row-toggle").tap()
