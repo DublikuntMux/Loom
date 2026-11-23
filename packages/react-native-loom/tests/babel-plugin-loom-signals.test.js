@@ -103,6 +103,36 @@ export function Effect() {
   assert.match(code, /const count\$ = useLoomValue\(count\)/);
 });
 
+test('an explicit .value/.peek() read is left as written', () => {
+  const code = transform(`
+"use loom";
+import {useState} from 'react';
+import {useLoomComputed} from 'react-native/Libraries/Loom';
+export function Doubled() {
+  const [count, setCount] = useState(0);
+  const doubled = useLoomComputed(() => count.value * 2);
+  return null;
+}`);
+  assert.match(code, /count\.value \* 2/);
+  assert.doesNotMatch(code, /count\.peek\(\)\.value/);
+  assert.doesNotMatch(code, /count\$\.value/);
+  assert.doesNotMatch(code, /useLoomValue/);
+});
+
+test('the argument of useLoomValue is left alone', () => {
+  const code = transform(`
+"use loom";
+import {useState} from 'react';
+import {useLoomValue} from 'react-native/Libraries/Loom';
+export function Shown() {
+  const [count, setCount] = useState(0);
+  const shown = useLoomValue(count);
+  return null;
+}`);
+  assert.match(code, /useLoomValue\(count\)/);
+  assert.doesNotMatch(code, /useLoomValue\(count\$\)/);
+});
+
 test('a shorthand object property expands and reads the value', () => {
   const code = transform(`
 "use loom";

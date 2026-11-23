@@ -136,6 +136,16 @@ module.exports = function loomSignals({types: t}) {
     if (isUnsafe(read)) {
       return null;
     }
+    // `x.value` / `x.peek()` / `x.subscribe`: the explicit signal API, already the intended form.
+    const member = read.parentPath;
+    if (member.isMemberExpression() && member.node.object === read.node) {
+      return 'leave';
+    }
+    // `useLoomValue(x)` is the explicit subscribing form; rewriting its argument would subscribe twice.
+    if (member.isCallExpression() && member.node.callee.type === 'Identifier' &&
+        member.node.callee.name === 'useLoomValue' && member.node.arguments[0] === read.node) {
+      return 'leave';
+    }
     // A render position stays a binding even inside a render callback (a list's renderItem, a map).
     if (isRenderValuePosition(read)) {
       return 'leave';
