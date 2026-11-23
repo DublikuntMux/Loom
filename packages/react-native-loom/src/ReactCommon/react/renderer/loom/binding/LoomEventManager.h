@@ -4,6 +4,7 @@
 #include <mutex>
 #include <string>
 #include <unordered_map>
+#include <vector>
 
 #include <folly/dynamic.h>
 #include <react/renderer/core/EventDispatcher.h>
@@ -34,6 +35,22 @@ class LoomEventManager final {
       HighResTimeStamp eventTimestamp = HighResTimeStamp::now(),
       bool synchronous = false);
 
+  /**
+   * An event aimed at a replayed node before JS adopted it (the safe-area insets event fires as
+   * soon as the replayed view attaches, seconds before JS). Kept per tag until `registerTarget`
+   * replays it; only non-pointer events, latest per type, at most 8 types per tag.
+   */
+  struct DeferredEvent {
+    std::string type;
+    folly::dynamic payload;
+    RawEvent::Category category{RawEvent::Category::Unspecified};
+    bool unique{false};
+    HighResTimeStamp timestamp{HighResTimeStamp::now()};
+    bool synchronous{false};
+  };
+  /** Test/diagnostic: how many events are waiting for (surface, tag). */
+  static size_t deferredEventCount(SurfaceId, Tag);
+
  private:
   static uint64_t key(SurfaceId, Tag);
   EventDispatcher::Shared eventDispatcher_;
@@ -41,6 +58,8 @@ class LoomEventManager final {
   std::unordered_map<uint64_t, SharedEventTarget> targets_;
   static std::unordered_map<uint64_t, uint64_t> pointerCaptureTargets_;
   static std::mutex pointerCaptureMutex_;
+  static std::unordered_map<uint64_t, std::vector<DeferredEvent>> deferred_;
+  static std::mutex deferredMutex_;
 };
 
 } // namespace facebook::react

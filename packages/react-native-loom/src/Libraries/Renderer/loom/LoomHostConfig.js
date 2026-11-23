@@ -187,6 +187,31 @@ function containerTag(container) {
   return typeof container === 'number' ? container : container.containerTag;
 }
 
+/**
+ * Drops the replayed children of a hydrated node that React did not adopt (they were rendered by
+ * components that returned no children yet, e.g. SafeAreaProvider before its insets event). Without
+ * this they would stay on screen next to the real children; the replay is pixel-identical, so the
+ * swap is invisible.
+ */
+function dropStaleMirror(parent) {
+  if (parent.firstHydratable == null) {
+    return;
+  }
+  let node = parent.firstHydratable;
+  let removed = 0;
+  while (node != null) {
+    if (node.hydrated === false) {
+      writeOp(OP_REMOVE, parent.nativeTag, node.nativeTag);
+      removed++;
+    }
+    node = node.nextHydratable;
+  }
+  parent.firstHydratable = null;
+  if (removed > 0) {
+    snapshotTrace('stale mirror removed parent=' + parent.nativeTag + ' count=' + removed);
+  }
+}
+
 function appendChild(parent, child) {
   if (parent.isSlot === true) {
     slotAppend(parent, child, place);
@@ -195,6 +220,9 @@ function appendChild(parent, child) {
   if (parent.block !== undefined) {
     throw new Error('LoomBlock: mounting a hole after the block was created is not supported yet.');
   }
+  if (parent.hydrated === true) {
+    dropStaleMirror(parent);
+  }
   if (!child.placed) {
     place(child, parent.nativeTag);
     return;
@@ -202,7 +230,22 @@ function appendChild(parent, child) {
   writeOp(OP_APPEND, parent.nativeTag, child.nativeTag);
 }
 
+function dropStaleRoots(container) {
+  const stale = container.staleRoots;
+  if (stale == null || stale.length === 0) {
+    return;
+  }
+  for (let i = 0; i < stale.length; i++) {
+    if (stale[i].hydrated === false) {
+      writeOp(OP_REMOVE, containerTag(container), stale[i].nativeTag);
+    }
+  }
+  snapshotTrace('stale mirror removed root count=' + stale.length);
+  container.staleRoots = null;
+}
+
 function appendChildToContainer(container, child) {
+  dropStaleRoots(container);
   if (!child.placed) {
     place(child, containerTag(container));
     return;
@@ -218,6 +261,9 @@ function insertBefore(parent, child, before) {
   if (parent.block !== undefined) {
     throw new Error('LoomBlock: inserting a hole is not supported yet.');
   }
+  if (parent.hydrated === true) {
+    dropStaleMirror(parent);
+  }
   if (!child.placed) {
     place(child, 0);
   }
@@ -225,6 +271,7 @@ function insertBefore(parent, child, before) {
 }
 
 function insertInContainerBefore(container, child, before) {
+  dropStaleRoots(container);
   if (!child.placed) {
     place(child, 0);
   }
@@ -529,8 +576,22 @@ function clearContainer(container) {
 }
 
 function commitHydratedContainer(container) {
+  const hydratable = container.hydratable;
+  let mirrorNodes = 0;
+  const staleRoots = [];
+  if (hydratable != null) {
+    let node = hydratable.first;
+    while (node != null) {
+      mirrorNodes++;
+      if (node.hydrated === false) {
+        staleRoots.push(node);
+      }
+      node = node.nextHydratable;
+    }
+  }
+  container.staleRoots = staleRoots.length === 0 ? null : staleRoots;
   snapshotTrace(
-    'commitHydratedContainer totals instances=' + hydrateStats.instances + ' texts=' + hydrateStats.texts + ' canCalls=' + hydrateStats.canCalls + ' hits=' + hydrateStats.canHits + ' misses=' + hydrateStats.misses,
+    'commitHydratedContainer totals instances=' + hydrateStats.instances + ' texts=' + hydrateStats.texts + ' canCalls=' + hydrateStats.canCalls + ' hits=' + hydrateStats.canHits + ' misses=' + hydrateStats.misses + ' mirrorNodes=' + mirrorNodes + ' staleRoots=' + staleRoots.length,
   );
   container.hydratable = null;
   const ui = global.nativeFabricUIManager;

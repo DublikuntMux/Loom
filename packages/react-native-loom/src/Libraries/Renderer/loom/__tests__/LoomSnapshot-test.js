@@ -211,6 +211,40 @@ describe('LoomSnapshot', () => {
     expect(node.type.name).toBe('RCTVirtualText');
   });
 
+  it('drops unadopted mirror children before the first real child is appended', () => {
+    const props = {opacity: 1};
+    const hash = digestProps(props);
+    const container = {containerTag: 1, publicInstance: null};
+    const tree = [[2, 'RCTView', '', hash, null, [
+      [4, 'RCTView', '', hash, null, []],
+      [6, 'RCTView', '', hash, null, []],
+      [8, 'RCTView', '', hash, null, []],
+    ]]];
+    container.hydratable = createHydratable(tree, container);
+    const parent = container.hydratable.first;
+    hostConfig.hydrateInstance(parent, 'RCTView', props, {}, {});
+    LoomBuffer.writeOp.mockClear();
+    const child = hostConfig.createInstance('RCTView', props, container, {isInAParentText: false}, null);
+    hostConfig.appendChild(parent, child);
+    const removes = LoomBuffer.writeOp.mock.calls.filter(call => call[0] === 11);
+    expect(removes.map(call => call[2])).toEqual([4, 6, 8]);
+    expect(parent.firstHydratable).toBeNull();
+    // The append/place follows the removes.
+    expect(LoomBuffer.writeCreate).toHaveBeenCalled();
+  });
+
+  it('removes unadopted root-level mirror nodes before a container child is appended', () => {
+    const container = {containerTag: 1, publicInstance: null};
+    container.hydratable = createHydratable([[2, 'RCTView', '', 0, null, []]], container);
+    hostConfig.commitHydratedContainer(container);
+    expect(container.staleRoots.length).toBe(1);
+    LoomBuffer.writeOp.mockClear();
+    const child = hostConfig.createInstance('RCTView', {}, container, {isInAParentText: false}, null);
+    hostConfig.appendChildToContainer(container, child);
+    expect(LoomBuffer.writeOp.mock.calls[0]).toEqual([11, 1, 2]);
+    expect(container.staleRoots).toBeNull();
+  });
+
   it('removes the root-level replay nodes when the client-render fallback runs', () => {
     const container = {containerTag: 1, publicInstance: null};
     container.hydratable = createHydratable(mirrorTree(1), container);

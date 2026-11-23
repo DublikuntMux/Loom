@@ -2,6 +2,11 @@
 
 #include "LoomEventManager.h"
 
+#include <algorithm>
+
+#include "../core/LoomMarks.h"
+#include "../core/LoomRenderer.h"
+
 #include <react/renderer/core/DynamicEventPayload.h>
 #include <react/renderer/loom/host/LoomPlatformTraits.h>
 #include "../worker/LoomWorkerProfile.h"
@@ -39,6 +44,9 @@ LoomEventManager::~LoomEventManager() {
 std::unordered_map<uint64_t, uint64_t>
     LoomEventManager::pointerCaptureTargets_;
 std::mutex LoomEventManager::pointerCaptureMutex_;
+std::unordered_map<uint64_t, std::vector<LoomEventManager::DeferredEvent>>
+    LoomEventManager::deferred_;
+std::mutex LoomEventManager::deferredMutex_;
 
 uint64_t LoomEventManager::key(SurfaceId surfaceId, Tag tag) {
   return (static_cast<uint64_t>(static_cast<uint32_t>(surfaceId)) << 32) |
@@ -54,15 +62,63 @@ void LoomEventManager::registerTarget(
   }
   auto target = std::make_shared<EventTarget>(instanceHandle, surfaceId);
   target->setEnabled(true);
-  std::lock_guard lock(targetsMutex_);
-  targets_[key(surfaceId, tag)] = std::move(target);
+  const auto targetKey = key(surfaceId, tag);
+  {
+    std::lock_guard lock(targetsMutex_);
+    targets_[targetKey] = std::move(target);
+  }
+  // A replayed node may have emitted an event before JS adopted it: replay what was kept once the
+  // target exists (outside the targets lock; `dispatch` takes it).
+  std::vector<DeferredEvent> pending;
+  {
+    std::lock_guard lock(deferredMutex_);
+    const auto entry = deferred_.find(targetKey);
+    if (entry != deferred_.end()) {
+      pending = std::move(entry->second);
+      deferred_.erase(entry);
+    }
+  }
+  for (auto& event : pending) {
+    LoomMarks::trace("deferred event replayed", "tag=" + std::to_string(tag) + " type=" + event.type);
+    dispatch(
+        surfaceId,
+        tag,
+        event.type,
+        std::move(event.payload),
+        event.category,
+        event.unique,
+        event.timestamp,
+        event.synchronous);
+  }
 }
+
+size_t LoomEventManager::deferredEventCount(SurfaceId surfaceId, Tag tag) {
+  std::lock_guard lock(deferredMutex_);
+  const auto entry = deferred_.find(key(surfaceId, tag));
+  return entry == deferred_.end() ? 0 : entry->second.size();
+}
+
+namespace {
+/** A pointer/touch event is meaningless for a node the user cannot touch yet. */
+bool isPointerEvent(const std::string& type) {
+  return type.rfind("topTouch", 0) == 0 || type.rfind("topPointer", 0) == 0 ||
+      type.rfind("topMouse", 0) == 0;
+}
+
+bool isReplayTag(Tag tag) {
+  return tag >= LoomRenderer::kReplayTagOffset;
+}
+} // namespace
 
 void LoomEventManager::unregisterTarget(SurfaceId surfaceId, Tag tag) {
   const auto targetKey = key(surfaceId, tag);
   {
     std::lock_guard lock(targetsMutex_);
     targets_.erase(targetKey);
+  }
+  {
+    std::lock_guard lock(deferredMutex_);
+    deferred_.erase(targetKey);
   }
   std::lock_guard captureLock(pointerCaptureMutex_);
   for (auto iterator = pointerCaptureTargets_.begin();
@@ -76,6 +132,17 @@ void LoomEventManager::unregisterTarget(SurfaceId surfaceId, Tag tag) {
 }
 
 void LoomEventManager::clearSurface(SurfaceId surfaceId) {
+  {
+    std::lock_guard lock(deferredMutex_);
+    const auto prefix = static_cast<uint64_t>(static_cast<uint32_t>(surfaceId)) << 32;
+    for (auto it = deferred_.begin(); it != deferred_.end();) {
+      if ((it->first & 0xffffffff00000000ULL) == prefix) {
+        it = deferred_.erase(it);
+      } else {
+        ++it;
+      }
+    }
+  }
   std::lock_guard lock(pointerCaptureMutex_);
   const auto surfacePrefix =
       static_cast<uint64_t>(static_cast<uint32_t>(surfaceId)) << 32;
@@ -162,6 +229,24 @@ void LoomEventManager::dispatch(
             targets_.size());
       }
 #endif
+      if (isReplayTag(tag) && !isPointerEvent(type)) {
+        std::lock_guard lock(deferredMutex_);
+        auto& list = deferred_[key(surfaceId, tag)];
+        if (list.size() < 8) {
+          const auto existing = std::find_if(
+              list.begin(), list.end(), [&type](const DeferredEvent& event) {
+                return event.type == type;
+              });
+          DeferredEvent deferred{
+              type, std::move(payload), category, unique, eventTimestamp, synchronous};
+          if (existing != list.end()) {
+            *existing = std::move(deferred); // latest per type wins
+          } else {
+            list.push_back(std::move(deferred));
+          }
+        }
+        LoomMarks::trace("deferred event", "tag=" + std::to_string(tag) + " type=" + type);
+      }
       return;
     }
     target = iterator->second;
