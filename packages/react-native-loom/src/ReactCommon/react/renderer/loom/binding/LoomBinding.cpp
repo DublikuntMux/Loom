@@ -481,6 +481,8 @@ void LoomBinding::applyConstraints(
 }
 
 void LoomBinding::releaseSurfaceInternal(SurfaceId surfaceId) {
+  // A stopped surface forgets its replay; a later start (reload, fast refresh) replays again.
+  clearSnapshotReplay(surfaceId);
   {
     std::lock_guard families(fabricFamiliesMutex_);
     fabricFamilies_.erase(surfaceId);

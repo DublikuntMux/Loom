@@ -767,6 +767,13 @@ extern "C" void LoomTextSetApplyingAnimationFrame(bool animationFrame);
   RCTScheduler *scheduler = [self scheduler];
   if (scheduler) {
     [scheduler registerSurface:surface.surfaceHandler];
+#if LOOM_RENDERER
+    // First-screen snapshots: a surface registered after startup begins with its tree replayed,
+    // before it starts and before JS runs.
+    if (scheduler.uiManager != nullptr) {
+      LoomBinding::startSnapshotReplay(*scheduler.uiManager, surface.surfaceHandler.getSurfaceId());
+    }
+#endif
   }
 }
 
@@ -1877,6 +1884,13 @@ extern "C" void LoomTextSetApplyingAnimationFrame(bool animationFrame);
   [_surfaceRegistry enumerateWithBlock:^(NSEnumerator<RCTFabricSurface *> *enumerator) {
     for (RCTFabricSurface *surface in enumerator) {
       [scheduler registerSurface:surface.surfaceHandler];
+#if LOOM_RENDERER
+      // First-screen snapshots: replay before the surface starts, so the captured tree is on
+      // screen while the bundle loads. A miss is a normal launch.
+      if (scheduler.uiManager != nullptr) {
+        LoomBinding::startSnapshotReplay(*scheduler.uiManager, surface.surfaceHandler.getSurfaceId());
+      }
+#endif
       [surface start];
     }
   }];

@@ -12,11 +12,17 @@
 'use strict';
 
 const {STYLE_ID_KEY, getRegisteredStyle} = require('./LoomStyleIds');
+const {isSignal} = require('./LoomSignals');
 
 let capturing = false;
 let hydrating = false;
 let activeRootTag = 0;
 const records = new Map(); // tag -> {tag, type, nativeType, hash, text}
+// An app that never calls `capture` must not keep recording (memory, and a digest per update): capture
+// stops itself after this many records or this long after being armed.
+const MAX_RECORDS = 20000;
+const MAX_ARMED_MS = 20000;
+let armedAt = 0;
 
 function host() {
   return global.nativeFabricUIManager;
@@ -63,7 +69,11 @@ function feed(hash, text) {
  * order, `style` flattened, functions as `f`, `children`/`ref` ignored, nested values recursed.
  */
 function digestProps(props) {
-  const feedValue = (hash, value, styleSlot) => {
+  const feedValue = (hash, value, styleSlot, depth) => {
+    // A signal prop is what the record saw once resolved: its current value.
+    if (isSignal(value)) {
+      value = value.peek();
+    }
     if (value === null || value === undefined) {
       return feed(hash, 'null');
     }
@@ -79,10 +89,13 @@ function digestProps(props) {
       default:
         break;
     }
+    if (depth > 8) {
+      return feed(hash, '#'); // a cycle or an object graph no host prop should carry
+    }
     if (Array.isArray(value)) {
       let next = feed(hash, '[');
       for (let i = 0; i < value.length; i++) {
-        next = feedValue(next, value[i], false);
+        next = feedValue(next, value[i], false, depth + 1);
       }
       return feed(next, ']');
     }
@@ -92,15 +105,15 @@ function digestProps(props) {
         continue;
       }
       if (key === 'style' && styleSlot) {
-        next = feedValue(next, flattenStyle(value[key], {}), false);
+        next = feedValue(next, flattenStyle(value[key], {}), false, depth + 1);
         continue;
       }
       next = feed(next, key + '=');
-      next = feedValue(next, value[key], false);
+      next = feedValue(next, value[key], false, depth + 1);
     }
     return feed(next, '}');
   };
-  return feedValue(2166136261, props, true) >>> 0;
+  return feedValue(2166136261, props, true, 0) >>> 0;
 }
 
 /** Arms capture for a root: the first render of a root with no hydration tree (see LoomRenderer). */
@@ -110,12 +123,23 @@ function arm(rootTag) {
     return;
   }
   capturing = true;
+  armedAt = Date.now();
   records.clear();
+}
+
+/** True while recording is allowed; stops (and frees) an armed capture that was never collected. */
+function stillCapturing() {
+  if (records.size > MAX_RECORDS || Date.now() - armedAt > MAX_ARMED_MS) {
+    capturing = false;
+    records.clear();
+    return false;
+  }
+  return true;
 }
 
 /** One host node was placed (or a raw text node). */
 function record(node) {
-  if (capturing === false) {
+  if (capturing === false || stillCapturing() === false) {
     return;
   }
   if (node.type === undefined) {
@@ -134,7 +158,7 @@ function record(node) {
 
 /** A placed node changed: its record must match what hydration will compare. */
 function refresh(node) {
-  if (capturing === false) {
+  if (capturing === false || stillCapturing() === false) {
     return;
   }
   if (node.type === undefined) {

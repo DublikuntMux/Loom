@@ -612,18 +612,34 @@ class LoomBinding final : public UIManagerBinding {
   std::optional<SnapshotMirror> takeHydrationMirror(SurfaceId);
   bool hasHydrationMirror(SurfaceId) const;
   /**
-   * Replays the snapshot this launch key led to for `surfaceId`, if the setting is on and a fresh
-   * snapshot exists. Called from JS at render (before React touches the surface); the replay itself
-   * runs as the surface's first (synchronous) worker job, and the caller waits for it — it is
-   * startup, before any frame. True when a hydration mirror is now waiting for JS.
+   * First-screen snapshots, started at native surface start (before JS runs, so the replay is on
+   * screen while the bundle loads). One async worker job per surface start; the caller only starts
+   * it. `manager` selects the binding that owns the surface. A surface with no snapshot, the
+   * setting off, or an error is a plain launch.
    */
-  bool replaySnapshotIfAny(SurfaceId);
+  static void startSnapshotReplay(UIManager& manager, SurfaceId surfaceId);
+  void startSnapshotReplayInternal(SurfaceId surfaceId);
+  /**
+   * The query JS makes at render: done -> true; nothing/failed -> false; in flight -> waits for the
+   * replay job (it only ever runs for the length of one commit).
+   */
+  bool snapshotReplayed(SurfaceId);
+  /** Drops a surface's replay state and mirror (surface stop/reload). */
+  void clearSnapshotReplay(SurfaceId);
   /** The route a replayed surface corresponds to, for the mismatch/hydrated counters. */
   void rememberSnapshotRoute(SurfaceId, std::string routeKey);
   std::string snapshotRouteFor(SurfaceId) const;
   mutable std::mutex snapshotMutex_;
   std::unordered_map<SurfaceId, SnapshotMirror> hydrationMirrors_;
   std::unordered_map<SurfaceId, std::string> snapshotRoutes_;
+  /** Native start kicked the replay off; JS's query either sees the outcome or waits for it. */
+  struct SnapshotReplayState {
+    enum class Phase : uint8_t { None, InFlight, Done, Failed };
+    Phase phase{Phase::None};
+    bool replayed{false};
+    std::shared_future<void> done;
+  };
+  std::unordered_map<SurfaceId, SnapshotReplayState> snapshotReplays_;
   /**
    * Published-but-not-yet-mounted identities, nested per surface. Every access
    * already knows the surface (the identity check itself is against

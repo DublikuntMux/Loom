@@ -31,7 +31,8 @@ const {allocateTags, getType, Instance, TextInstance, resolveContainer} = requir
 const {setPublicInstanceGetter, detachBlock, createBlockInstance, placeBlock, updateBlock, createSlotInstance, slotAppend, slotInsert, slotRemove} = require('./LoomBlock');
 const {descFor} = require('./LoomFold');
 const {resolveProps, disposeBindings, createSignalText, updateSignalText} = require('./LoomBind');
-const {digestProps, setHydrating} = require('./LoomSnapshot');
+const Snapshot = require('./LoomSnapshot');
+const {digestProps, setHydrating} = Snapshot;
 
 const ROOT_CONTEXT = {isInAParentText: false};
 const TEXT_CONTEXT = {isInAParentText: true};
@@ -420,6 +421,7 @@ function clearContainer(container) {
     node = node.nextHydratable;
   }
   container.hydratable = null;
+  setHydrating(false); // React client-renders this root: it will never reach commitHydratedContainer
 }
 
 function commitHydratedContainer(container) {
@@ -515,6 +517,11 @@ const hostConfig = {
   getFirstHydratableChildWithinContainer,
   getFirstHydratableChild,
   getNextHydratableSibling,
+  // This React calls the three below unconditionally: "false/null" = nothing to validate or describe (they
+  // only feed DOM nesting warnings).
+  validateHydratableInstance: returnFalse,
+  validateHydratableTextInstance: returnFalse,
+  describeHydratableInstanceForDevWarnings: returnNull,
   getFirstHydratableChildWithinSuspenseInstance: returnNull,
   getNextHydratableInstanceAfterSuspenseInstance: returnNull,
   canHydrateInstance,

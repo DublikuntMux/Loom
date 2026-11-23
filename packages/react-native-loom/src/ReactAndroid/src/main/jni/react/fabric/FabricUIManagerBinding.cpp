@@ -295,6 +295,13 @@ void FabricUIManagerBinding::startSurfaceWithSurfaceHandler(
     mountingManager->onSurfaceStart(surfaceId);
   }
 
+#if LOOM_RENDERER
+  // First-screen snapshots: replay before the surface starts, so the captured tree is on screen
+  // while the bundle loads. A miss is a normal launch.
+  if (scheduler && scheduler->getUIManager() != nullptr) {
+    LoomBinding::startSnapshotReplay(*scheduler->getUIManager(), static_cast<SurfaceId>(surfaceId));
+  }
+#endif
   surfaceHandler.start();
 
 #if !LOOM_RENDERER // Loom animates layout itself (LoomLayoutAnimations)
@@ -357,6 +364,12 @@ void FabricUIManagerBinding::startSurface(
     mountingManager->onSurfaceStart(surfaceId);
   }
 
+#if LOOM_RENDERER
+  // First-screen snapshots: replay before the surface starts (see startSurfaceWithSurfaceHandler).
+  if (scheduler->getUIManager() != nullptr) {
+    LoomBinding::startSnapshotReplay(*scheduler->getUIManager(), static_cast<SurfaceId>(surfaceId));
+  }
+#endif
   surfaceHandler->start();
 
 #if !LOOM_RENDERER

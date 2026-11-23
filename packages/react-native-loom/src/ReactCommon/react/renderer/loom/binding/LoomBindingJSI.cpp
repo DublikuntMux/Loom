@@ -86,53 +86,124 @@ std::optional<SnapshotMirror> LoomBinding::takeHydrationMirror(SurfaceId surface
   return taken;
 }
 
-bool LoomBinding::replaySnapshotIfAny(SurfaceId surfaceId) {
-  if (LoomSettings::get(LoomSettingId::Snapshot) == 0) {
-    return false;
+void LoomBinding::startSnapshotReplay(UIManager& manager, SurfaceId surfaceId) {
+  if (surfaceId == 0) {
+    return;
   }
-  if (hasHydrationMirror(surfaceId)) {
-    return true;
+  for (const auto& lifetime : bindingSnapshot()) {
+    std::shared_lock lock(lifetime->gate);
+    if (auto* binding = lifetime->binding;
+        binding != nullptr && &binding->getUIManager() == &manager) {
+      binding->startSnapshotReplayInternal(surfaceId);
+      return;
+    }
+  }
+}
+
+void LoomBinding::startSnapshotReplayInternal(SurfaceId surfaceId) {
+  if (LoomSettings::get(LoomSettingId::Snapshot) == 0) {
+    return;
+  }
+  {
+    std::lock_guard lock(snapshotMutex_);
+    auto& state = snapshotReplays_[surfaceId];
+    if (state.phase != SnapshotReplayState::Phase::None) {
+      return; // one replay per surface start; a stop clears the state
+    }
+    state.phase = SnapshotReplayState::Phase::InFlight;
   }
   auto& store = LoomSnapshotStore::shared();
   auto snapshot = store.load(store.launchKey(), store.env());
   if (!snapshot.has_value()) {
-    return false;
+    std::lock_guard lock(snapshotMutex_);
+    snapshotReplays_[surfaceId].phase = SnapshotReplayState::Phase::Failed;
+    return;
   }
-  // The renderer of a surface is created by its first commit; the replay is that first work.
-  (void)renderer(surfaceId);
-  std::shared_ptr<LoomRenderer> owner;
+  // The replay is the surface's first work: create its renderer now, as the first commit would.
+  auto owner = renderer(surfaceId);
   std::shared_ptr<SurfaceToken> token;
   {
     std::lock_guard state(stateMutex_);
-    const auto found = renderers_.find(surfaceId);
     const auto surface = surfaceTokens_.find(surfaceId);
-    if (found == renderers_.end() || surface == surfaceTokens_.end() ||
-        !surface->second->active) {
-      return false;
+    if (owner == nullptr || surface == surfaceTokens_.end() || !surface->second->active) {
+      std::lock_guard lock(snapshotMutex_);
+      snapshotReplays_[surfaceId].phase = SnapshotReplayState::Phase::Failed;
+      return;
     }
-    owner = found->second;
     token = surface->second;
   }
-  auto result = std::make_shared<std::promise<bool>>();
-  auto future = result->get_future();
+  auto result = std::make_shared<std::promise<void>>();
+  {
+    std::lock_guard lock(snapshotMutex_);
+    snapshotReplays_[surfaceId].done = result->get_future().share();
+  }
   auto job = std::make_unique<LoomWorker::Job>();
   job->compute = [this, owner, surfaceId, snapshot = std::move(*snapshot), result] {
     LoomMarks::mark(LoomMarks::kReplayBegin);
-    owner->replaySnapshot(snapshot, LoomRenderer::kReplayTagOffset, owner->rootTag());
-    auto mirror = owner->takeHydrationMirror();
-    if (mirror.has_value()) {
-      storeHydrationMirror(surfaceId, std::move(*mirror));
+    bool replayed = false;
+    try {
+      owner->replaySnapshot(snapshot, LoomRenderer::kReplayTagOffset, owner->rootTag());
+      auto mirror = owner->takeHydrationMirror();
+      if (mirror.has_value()) {
+        storeHydrationMirror(surfaceId, std::move(*mirror));
+        replayed = true;
+      }
+      rememberSnapshotRoute(surfaceId, snapshot.routeKey);
+    } catch (const std::exception& error) {
+      LOG(WARNING) << "Loom snapshots: replay failed (" << error.what() << "); a normal launch";
+    } catch (...) {
+      LOG(WARNING) << "Loom snapshots: replay failed; a normal launch";
     }
-    rememberSnapshotRoute(surfaceId, snapshot.routeKey);
+    {
+      std::lock_guard lock(snapshotMutex_);
+      const auto state = snapshotReplays_.find(surfaceId);
+      if (state != snapshotReplays_.end()) {
+        state->second.replayed = replayed;
+        state->second.phase = replayed ? SnapshotReplayState::Phase::Done
+                                       : SnapshotReplayState::Phase::Failed;
+      }
+    }
     LoomMarks::mark(LoomMarks::kReplayEnd);
     // No present hook reaches this renderer: the replay end stands in for the first frame.
     LoomMarks::mark(LoomMarks::kFirstFrame);
-    result->set_value(true);
+    result->set_value();
   };
   job->applied = [] {};
   submitWorkerJob(std::move(token), std::move(job));
-  // JS is at render, before the first commit of this surface: waiting here waits for one job.
-  return future.get();
+}
+
+bool LoomBinding::snapshotReplayed(SurfaceId surfaceId) {
+  std::shared_future<void> pending;
+  {
+    std::lock_guard lock(snapshotMutex_);
+    const auto state = snapshotReplays_.find(surfaceId);
+    if (state == snapshotReplays_.end()) {
+      return false; // the setting is off, or this surface was started without a replay
+    }
+    if (state->second.phase == SnapshotReplayState::Phase::InFlight) {
+      pending = state->second.done;
+    } else {
+      return state->second.phase == SnapshotReplayState::Phase::Done && state->second.replayed;
+    }
+  }
+  if (!pending.valid()) {
+    return false;
+  }
+  // The job only runs one replay; waiting here is bounded by it, never by JS or layout work.
+  if (pending.wait_for(std::chrono::seconds(4)) != std::future_status::ready) {
+    LOG(WARNING) << "Loom snapshots: the replay did not finish in time; starting without it";
+    return false;
+  }
+  std::lock_guard lock(snapshotMutex_);
+  const auto state = snapshotReplays_.find(surfaceId);
+  return state != snapshotReplays_.end() && state->second.replayed;
+}
+
+void LoomBinding::clearSnapshotReplay(SurfaceId surfaceId) {
+  std::lock_guard lock(snapshotMutex_);
+  snapshotReplays_.erase(surfaceId);
+  hydrationMirrors_.erase(surfaceId);
+  snapshotRoutes_.erase(surfaceId);
 }
 
 bool LoomBinding::hasHydrationMirror(SurfaceId surfaceId) const {
@@ -408,8 +479,7 @@ jsi::Value LoomBinding::get(
             const jsi::Value* arguments,
             size_t count) -> jsi::Value {
           requireArguments(rt, "loomSnapshotReplayed", 1, count);
-          return jsi::Value(
-              replaySnapshotIfAny(surfaceIdFromValue(rt, arguments[0])));
+          return jsi::Value(snapshotReplayed(surfaceIdFromValue(rt, arguments[0])));
         });
   }
   if (method == "loomSignalBind") {
