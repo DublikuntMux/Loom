@@ -98,6 +98,10 @@ class LoomSnapshotStore {
   void setDirectory(std::string directory);
   /** The launching deep link (or "default"), set at surface start; the capture learns its route. */
   void setLaunchKey(std::string launchKey);
+  std::string launchKey() const;
+  /** The launch's environment (version, scheme, locale, font scale, size), set once by the host. */
+  void setEnv(LoomSnapshotEnv env);
+  LoomSnapshotEnv env() const;
 
   /** The snapshot this launch key led to, when it is fresh and the environment matches. */
   std::optional<Snapshot> load(const std::string& launchKey, const LoomSnapshotEnv& env);
@@ -134,9 +138,10 @@ class LoomSnapshotStore {
   void trimLocked();
   bool writeFileAtomically(const std::filesystem::path& path, const std::string& contents);
 
-  std::mutex mutex_;
+  mutable std::mutex mutex_;
   std::filesystem::path directory_;
   std::string launchKey_{"default"};
+  LoomSnapshotEnv env_;
   bool indexLoaded_{false};
   std::unordered_map<std::string, std::string> launchKeys_; // launch key -> route key
   std::unordered_map<std::string, RouteInfo> routes_; // route key -> file + counters

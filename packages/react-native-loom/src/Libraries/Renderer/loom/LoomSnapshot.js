@@ -1,0 +1,214 @@
+/**
+ * First-screen snapshots: the JS side. While armed, every host node the renderer places leaves a
+ * record here (its tag, JS host type and a digest of the JS-form props); `capture(routeKey)` hands
+ * those records to native, which merges them into the tree it exported and saves the snapshot.
+ *
+ * A signal of the JS renderer's own structures is not enough for hydration: `canHydrateInstance`
+ * compares the *JS* props digest, which is what this file computes.
+ *
+ * Off unless the `snapshot` setting is on, and inert while off: `record`/`refresh` are one boolean
+ * test each.
+ */
+'use strict';
+
+const {STYLE_ID_KEY, getRegisteredStyle} = require('./LoomStyleIds');
+
+let capturing = false;
+let hydrating = false;
+let activeRootTag = 0;
+const records = new Map(); // tag -> {tag, type, hash, text}
+
+function host() {
+  return global.nativeFabricUIManager;
+}
+
+function isSnapshotEnabled() {
+  const ui = host();
+  const settings = ui != null ? ui.loomSettings : null;
+  return settings != null && settings.snapshot === true;
+}
+
+/** `style` the way the writer sees it: layers flattened in order, registered styles resolved. */
+function flattenStyle(style, out) {
+  if (style == null) {
+    return out;
+  }
+  if (Array.isArray(style)) {
+    for (let i = 0; i < style.length; i++) {
+      flattenStyle(style[i], out);
+    }
+    return out;
+  }
+  if (typeof style !== 'object') {
+    return out;
+  }
+  const id = style[STYLE_ID_KEY];
+  const source = id !== undefined ? getRegisteredStyle(id) : style;
+  for (const key in source) {
+    out[key] = source[key];
+  }
+  return out;
+}
+
+function feed(hash, text) {
+  for (let i = 0; i < text.length; i++) {
+    hash ^= text.charCodeAt(i) & 0xff;
+    hash = Math.imul(hash, 16777619);
+  }
+  return hash;
+}
+
+/**
+ * A 32-bit FNV-1a of a stable serialization of `props` as the JS host holds them: keys in object
+ * order, `style` flattened, functions as `f`, `children`/`ref` ignored, nested values recursed.
+ */
+function digestProps(props) {
+  const feedValue = (hash, value, styleSlot) => {
+    if (value === null || value === undefined) {
+      return feed(hash, 'null');
+    }
+    switch (typeof value) {
+      case 'function':
+        return feed(hash, 'f');
+      case 'number':
+        return feed(hash, 'n' + value);
+      case 'string':
+        return feed(hash, 's' + value.length + ':' + value);
+      case 'boolean':
+        return feed(hash, value ? 'true' : 'false');
+      default:
+        break;
+    }
+    if (Array.isArray(value)) {
+      let next = feed(hash, '[');
+      for (let i = 0; i < value.length; i++) {
+        next = feedValue(next, value[i], false);
+      }
+      return feed(next, ']');
+    }
+    let next = feed(hash, '{');
+    for (const key in value) {
+      if (key === 'children' || key === 'ref') {
+        continue;
+      }
+      if (key === 'style' && styleSlot) {
+        next = feedValue(next, flattenStyle(value[key], {}), false);
+        continue;
+      }
+      next = feed(next, key + '=');
+      next = feedValue(next, value[key], false);
+    }
+    return feed(next, '}');
+  };
+  return feedValue(2166136261, props, true) >>> 0;
+}
+
+/** Arms capture for a root: the first render of a root with no hydration tree (see LoomRenderer). */
+function arm(rootTag) {
+  activeRootTag = rootTag;
+  if (capturing || !isSnapshotEnabled()) {
+    return;
+  }
+  capturing = true;
+  records.clear();
+}
+
+/** One host node was placed (or a raw text node). */
+function record(node) {
+  if (capturing === false) {
+    return;
+  }
+  if (node.type === undefined) {
+    records.set(node.nativeTag, {tag: node.nativeTag, type: null, hash: 0, text: node.text});
+    return;
+  }
+  records.set(node.nativeTag, {
+    tag: node.nativeTag,
+    type: node.type.name,
+    hash: digestProps(node.currentProps),
+    text: null,
+  });
+}
+
+/** A placed node changed: its record must match what hydration will compare. */
+function refresh(node) {
+  if (capturing === false) {
+    return;
+  }
+  if (node.type === undefined) {
+    const existing = records.get(node.nativeTag);
+    if (existing !== undefined) {
+      existing.text = node.text;
+      return;
+    }
+    records.set(node.nativeTag, {tag: node.nativeTag, type: null, hash: 0, text: node.text});
+    return;
+  }
+  const existing = records.get(node.nativeTag);
+  if (existing !== undefined) {
+    existing.hash = digestProps(node.currentProps);
+  }
+}
+
+/**
+ * Captures the current screen under `routeKey`. A no-op (and it clears the records) when the
+ * setting is off, nothing was armed, or the caller marks the screen `sensitive`.
+ */
+function capture(routeKey, options) {
+  const ui = host();
+  const sensitive = options != null && options.sensitive === true;
+  if (
+    capturing === false ||
+    sensitive === true ||
+    !isSnapshotEnabled() ||
+    ui == null ||
+    typeof ui.loomSnapshotCapture !== 'function'
+  ) {
+    capturing = false;
+    records.clear();
+    return;
+  }
+  const list = [];
+  for (const entry of records.values()) {
+    list.push([entry.tag, entry.type, entry.hash, entry.text]);
+  }
+  records.clear();
+  capturing = false;
+  const maxAgeMs = options != null && typeof options.maxAgeMs === 'number' ? options.maxAgeMs : 0;
+  ui.loomSnapshotCapture(activeRootTag, routeKey, list, maxAgeMs);
+}
+
+/** Forgets the route's snapshot now (a screen the app knows is not worth replaying). */
+function disable(routeKey) {
+  const ui = host();
+  if (ui != null && typeof ui.loomSnapshotDisable === 'function') {
+    ui.loomSnapshotDisable(routeKey);
+  }
+}
+
+/** True from the moment a hydration tree is consumed until React commits the hydrated container. */
+function isHydrating() {
+  return hydrating;
+}
+
+function setHydrating(value) {
+  hydrating = value === true;
+}
+
+function isCapturing() {
+  return capturing;
+}
+
+module.exports = {
+  arm,
+  record,
+  refresh,
+  capture,
+  disable,
+  isHydrating,
+  setHydrating,
+  isCapturing,
+  isSnapshotEnabled,
+  digestProps,
+  flattenStyle,
+};

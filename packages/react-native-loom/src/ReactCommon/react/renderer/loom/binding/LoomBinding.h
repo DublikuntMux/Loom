@@ -600,6 +600,23 @@ class LoomBinding final : public UIManagerBinding {
    * signal table is renderer state like the node tree.
    */
   void submitSignalJob(SurfaceId, std::function<void(LoomRenderer&)>);
+
+  // ---- first-screen snapshots (see core/LoomSnapshot.h) ----
+  /** The capture job: export the surface's tree, merge the JS records by tag, save the snapshot. */
+  void snapshotCapture(SurfaceId, std::string routeKey, folly::dynamic records, int64_t maxAgeMs);
+  void snapshotDisable(std::string routeKey);
+  void snapshotMismatch(SurfaceId);
+  void snapshotHydrated(SurfaceId);
+  /** The platform's replay hook hands the mirror here; JS takes it once (S5). */
+  void storeHydrationMirror(SurfaceId, SnapshotMirror mirror);
+  std::optional<SnapshotMirror> takeHydrationMirror(SurfaceId);
+  bool hasHydrationMirror(SurfaceId) const;
+  /** The route a replayed surface corresponds to, for the mismatch/hydrated counters. */
+  void rememberSnapshotRoute(SurfaceId, std::string routeKey);
+  std::string snapshotRouteFor(SurfaceId) const;
+  mutable std::mutex snapshotMutex_;
+  std::unordered_map<SurfaceId, SnapshotMirror> hydrationMirrors_;
+  std::unordered_map<SurfaceId, std::string> snapshotRoutes_;
   /**
    * Published-but-not-yet-mounted identities, nested per surface. Every access
    * already knows the surface (the identity check itself is against

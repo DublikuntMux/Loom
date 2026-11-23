@@ -10,6 +10,9 @@
 
 #include "LoomBindingInternals.h"
 
+#include "../core/LoomMarks.h"
+#include "../core/LoomSnapshot.h"
+
 #if LOOM_RENDERER
 namespace facebook::react {
 
@@ -26,7 +29,161 @@ folly::dynamic signalValueFromJs(jsi::Runtime& rt, const jsi::Value& value) {
   return nullptr;
 }
 
+/**
+ * The hydration mirror as JS reads it: an array of `[tag, jsType, propsHash, text|null, children]`,
+ * children nested the same way. Only the fields `canHydrate*` and `Adopt` need.
+ */
+folly::dynamic mirrorToDynamic(const SnapshotMirror& mirror) {
+  std::unordered_map<Tag, const SnapshotNode*> byTag;
+  byTag.reserve(mirror.nodes.size());
+  for (const auto& node : mirror.nodes) {
+    byTag[node.tag] = &node;
+  }
+  std::function<folly::dynamic(Tag)> build = [&](Tag tag) -> folly::dynamic {
+    const auto found = byTag.find(tag);
+    if (found == byTag.end()) {
+      return nullptr;
+    }
+    const auto& node = *found->second;
+    auto children = folly::dynamic::array();
+    for (const auto child : node.children) {
+      children.push_back(build(child));
+    }
+    auto entry = folly::dynamic::array();
+    entry.push_back(static_cast<int64_t>(node.tag));
+    entry.push_back(node.jsType);
+    entry.push_back(static_cast<int64_t>(node.propsHash));
+    entry.push_back(node.isText ? folly::dynamic(node.text) : folly::dynamic(nullptr));
+    entry.push_back(std::move(children));
+    return entry;
+  };
+  auto root = folly::dynamic::array();
+  for (const auto child : mirror.rootChildren) {
+    root.push_back(build(child));
+  }
+  return root;
+}
+
 } // namespace
+
+void LoomBinding::storeHydrationMirror(SurfaceId surfaceId, SnapshotMirror mirror) {
+  std::lock_guard lock(snapshotMutex_);
+  hydrationMirrors_[surfaceId] = std::move(mirror);
+}
+
+std::optional<SnapshotMirror> LoomBinding::takeHydrationMirror(SurfaceId surfaceId) {
+  std::lock_guard lock(snapshotMutex_);
+  const auto mirror = hydrationMirrors_.find(surfaceId);
+  if (mirror == hydrationMirrors_.end()) {
+    return std::nullopt;
+  }
+  auto taken = std::move(mirror->second);
+  hydrationMirrors_.erase(mirror);
+  return taken;
+}
+
+bool LoomBinding::hasHydrationMirror(SurfaceId surfaceId) const {
+  std::lock_guard lock(snapshotMutex_);
+  return hydrationMirrors_.find(surfaceId) != hydrationMirrors_.end();
+}
+
+void LoomBinding::rememberSnapshotRoute(SurfaceId surfaceId, std::string routeKey) {
+  std::lock_guard lock(snapshotMutex_);
+  snapshotRoutes_[surfaceId] = std::move(routeKey);
+}
+
+std::string LoomBinding::snapshotRouteFor(SurfaceId surfaceId) const {
+  std::lock_guard lock(snapshotMutex_);
+  const auto route = snapshotRoutes_.find(surfaceId);
+  return route == snapshotRoutes_.end() ? std::string{} : route->second;
+}
+
+void LoomBinding::snapshotCapture(
+    SurfaceId surfaceId,
+    std::string routeKey,
+    folly::dynamic records,
+    int64_t maxAgeMs) {
+  std::shared_ptr<LoomRenderer> owner;
+  std::shared_ptr<SurfaceToken> token;
+  {
+    std::lock_guard state(stateMutex_);
+    const auto renderer = renderers_.find(surfaceId);
+    const auto surface = surfaceTokens_.find(surfaceId);
+    if (renderer == renderers_.end() || surface == surfaceTokens_.end() ||
+        !surface->second->active) {
+      return;
+    }
+    owner = renderer->second;
+    token = surface->second;
+  }
+  auto job = std::make_unique<LoomWorker::Job>();
+  job->compute = [owner,
+                  routeKey = std::move(routeKey),
+                  records = std::move(records),
+                  maxAgeMs] {
+    auto& store = LoomSnapshotStore::shared();
+    auto snapshot = owner->exportSnapshot(owner->rootTag());
+    snapshot.routeKey = routeKey;
+    const auto env = store.env();
+    snapshot.appVersion = env.appVersion;
+    snapshot.scheme = env.scheme;
+    snapshot.locale = env.locale;
+    snapshot.width = env.width;
+    snapshot.height = env.height;
+    snapshot.fontScale = env.fontScale;
+    snapshot.maxAgeMs = maxAgeMs > 0 ? maxAgeMs : Snapshot{}.maxAgeMs;
+    if (snapshot.capturedAtMs == 0) {
+      snapshot.capturedAtMs = snapshotNowMs();
+    }
+    // The JS records carry what the native tree never sees: the JS host type and the JS-form props
+    // digest hydration compares.
+    std::unordered_map<Tag, const folly::dynamic*> byTag;
+    if (records.isArray()) {
+      for (const auto& record : records) {
+        if (record.isArray() && record.size() >= 3 && record[0].isInt()) {
+          byTag[static_cast<Tag>(record[0].asInt())] = &record;
+        }
+      }
+    }
+    for (auto& node : snapshot.nodes) {
+      const auto found = byTag.find(node.tag);
+      if (found == byTag.end()) {
+        continue;
+      }
+      const auto& record = *found->second;
+      if (record.size() > 1 && record[1].isString()) {
+        node.jsType = record[1].getString();
+      }
+      if (record.size() > 2 && record[2].isInt()) {
+        node.propsHash = static_cast<uint32_t>(record[2].asInt());
+      }
+    }
+    store.save(snapshot, store.launchKey());
+  };
+  job->applied = [] {};
+  submitWorkerJob(std::move(token), std::move(job));
+}
+
+void LoomBinding::snapshotDisable(std::string routeKey) {
+  LoomSnapshotStore::shared().disable(routeKey);
+}
+
+void LoomBinding::snapshotMismatch(SurfaceId surfaceId) {
+  const auto routeKey = snapshotRouteFor(surfaceId);
+  if (routeKey.empty()) {
+    return;
+  }
+  LoomSnapshotStore::shared().recordMismatch(routeKey);
+}
+
+void LoomBinding::snapshotHydrated(SurfaceId surfaceId) {
+  const auto routeKey = snapshotRouteFor(surfaceId);
+  if (routeKey.empty()) {
+    return;
+  }
+  LoomSnapshotStore::shared().recordHydrated(routeKey);
+  LoomMarks::mark(LoomMarks::kHydrateEnd);
+}
 
 void LoomBinding::submitSignalJob(
     SurfaceId surfaceId,
@@ -97,6 +254,104 @@ jsi::Value LoomBinding::get(
           runtime, index++, jsi::String::createFromUtf8(runtime, key));
     }
     return std::move(all);
+  }
+  if (method == "loomSnapshotCapture") {
+    return jsi::Function::createFromHostFunction(
+        runtime,
+        name,
+        4,
+        [this](
+            jsi::Runtime& rt,
+            const jsi::Value&,
+            const jsi::Value* arguments,
+            size_t count) -> jsi::Value {
+          requireArguments(rt, "loomSnapshotCapture", 4, count);
+          auto surface = surfaceIdFromValue(rt, arguments[0]);
+          auto routeKey = stringFromValue(rt, arguments[1]);
+          auto records = jsi::dynamicFromValue(rt, arguments[2]);
+          auto maxAgeMs = static_cast<int64_t>(arguments[3].asNumber());
+          snapshotCapture(surface, std::move(routeKey), std::move(records), maxAgeMs);
+          return jsi::Value::undefined();
+        });
+  }
+  if (method == "loomSnapshotDisable") {
+    return jsi::Function::createFromHostFunction(
+        runtime,
+        name,
+        1,
+        [this](
+            jsi::Runtime& rt,
+            const jsi::Value&,
+            const jsi::Value* arguments,
+            size_t count) -> jsi::Value {
+          requireArguments(rt, "loomSnapshotDisable", 1, count);
+          snapshotDisable(stringFromValue(rt, arguments[0]));
+          return jsi::Value::undefined();
+        });
+  }
+  if (method == "loomHydrationTree") {
+    return jsi::Function::createFromHostFunction(
+        runtime,
+        name,
+        1,
+        [this](
+            jsi::Runtime& rt,
+            const jsi::Value&,
+            const jsi::Value* arguments,
+            size_t count) -> jsi::Value {
+          requireArguments(rt, "loomHydrationTree", 1, count);
+          const auto surface = surfaceIdFromValue(rt, arguments[0]);
+          const auto mirror = takeHydrationMirror(surface);
+          if (!mirror.has_value()) {
+            return jsi::Value::null();
+          }
+          return jsi::valueFromDynamic(rt, mirrorToDynamic(*mirror));
+        });
+  }
+  if (method == "loomSnapshotMismatch") {
+    return jsi::Function::createFromHostFunction(
+        runtime,
+        name,
+        2,
+        [this](
+            jsi::Runtime& rt,
+            const jsi::Value&,
+            const jsi::Value* arguments,
+            size_t count) -> jsi::Value {
+          requireArguments(rt, "loomSnapshotMismatch", 2, count);
+          snapshotMismatch(surfaceIdFromValue(rt, arguments[0]));
+          return jsi::Value::undefined();
+        });
+  }
+  if (method == "loomSnapshotHydrated") {
+    return jsi::Function::createFromHostFunction(
+        runtime,
+        name,
+        1,
+        [this](
+            jsi::Runtime& rt,
+            const jsi::Value&,
+            const jsi::Value* arguments,
+            size_t count) -> jsi::Value {
+          requireArguments(rt, "loomSnapshotHydrated", 1, count);
+          snapshotHydrated(surfaceIdFromValue(rt, arguments[0]));
+          return jsi::Value::undefined();
+        });
+  }
+  if (method == "loomSnapshotReplayed") {
+    return jsi::Function::createFromHostFunction(
+        runtime,
+        name,
+        1,
+        [this](
+            jsi::Runtime& rt,
+            const jsi::Value&,
+            const jsi::Value* arguments,
+            size_t count) -> jsi::Value {
+          requireArguments(rt, "loomSnapshotReplayed", 1, count);
+          return jsi::Value(
+              hasHydrationMirror(surfaceIdFromValue(rt, arguments[0])));
+        });
   }
   if (method == "loomSignalBind") {
     return jsi::Function::createFromHostFunction(

@@ -205,6 +205,21 @@ void LoomSnapshotStore::setLaunchKey(std::string launchKey) {
   launchKey_ = launchKey.empty() ? "default" : std::move(launchKey);
 }
 
+std::string LoomSnapshotStore::launchKey() const {
+  std::lock_guard lock(mutex_);
+  return launchKey_;
+}
+
+void LoomSnapshotStore::setEnv(LoomSnapshotEnv env) {
+  std::lock_guard lock(mutex_);
+  env_ = std::move(env);
+}
+
+LoomSnapshotEnv LoomSnapshotStore::env() const {
+  std::lock_guard lock(mutex_);
+  return env_;
+}
+
 uint32_t LoomSnapshotStore::envHash(const std::string& routeKey, const LoomSnapshotEnv& env) {
   uint32_t hash = 2166136261u;
   hash = hashAppend(hash, routeKey);

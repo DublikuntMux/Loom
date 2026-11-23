@@ -30,6 +30,7 @@ const {allocateTags, getType, Instance, TextInstance, resolveContainer} = requir
 const {setPublicInstanceGetter, detachBlock, createBlockInstance, placeBlock, updateBlock, createSlotInstance, slotAppend, slotInsert, slotRemove} = require('./LoomBlock');
 const {descFor} = require('./LoomFold');
 const {resolveProps, disposeBindings, createSignalText, updateSignalText} = require('./LoomBind');
+const Snapshot = require('./LoomSnapshot');
 
 const ROOT_CONTEXT = {isInAParentText: false};
 const TEXT_CONTEXT = {isInAParentText: true};
@@ -144,6 +145,7 @@ function place(node, parentTag) {
       writeOp(OP_HIDE, tag);
     }
     node.placed = true;
+    Snapshot.record(node);
     return;
   }
   const children = node.children;
@@ -155,9 +157,11 @@ function place(node, parentTag) {
     text.nativeTag = tag + 2;
     text.placed = true;
     node.children = null;
+    Snapshot.record(text);
   }
   writeCreate(tag, node.type.id, sideIndex(node.internalInstanceHandle), parentTag, inlineText);
   node.propCount = writeProps(node.type, node.currentProps);
+  Snapshot.record(node);
   if (node.hidden) {
     writeOp(OP_HIDE, tag);
   }
@@ -262,11 +266,13 @@ function commitUpdate(instance, type, oldProps, newProps) {
   }
   instance.currentProps = resolved;
   writeUpdate(instance, previous, resolved);
+  Snapshot.refresh(instance);
 }
 
 function commitTextUpdate(text, oldText, newText) {
   text.text = newText;
   writeOp(OP_TEXT, text.nativeTag, sideIndex(newText));
+  Snapshot.refresh(text);
 }
 
 /** Hidden state is separate from props. An unplaced node is hidden when it is written. */
