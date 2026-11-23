@@ -367,6 +367,8 @@ class LoomRenderer final {
     float height{0};
     bool valid{false};
     LoomTextMeasurement prepared{};
+    /** Frames of the inline views, from the platform layout; null without attachments. */
+    LoomTextAttachments attachments;
   };
 
   /**
@@ -463,7 +465,6 @@ class LoomRenderer final {
     /** Reads a mounted view's live origin relative to its surface root. */
     std::function<std::optional<std::pair<float, float>>(SurfaceId, Tag)>
         getViewLocationInSurface;
-    std::function<void(SurfaceId, Tag)> reportUnsupportedInlineAttachment;
     std::function<void(SurfaceId, Tag)> reportUnsupportedTransform;
     std::function<void(SurfaceId, Tag, const std::string&)>
         reportUnsupportedIntrinsicMeasurement;
@@ -815,12 +816,6 @@ class LoomRenderer final {
   /** Stops this surface after host publication or reconciliation fails. */
   void abortCommit(const std::string& reason) noexcept;
   bool hasFailed() const;
-  /** Returns the first ordinary view nested below a text root, or tag 0. */
-  static Tag findUnsupportedInlineAttachment(
-      const std::vector<Tag>& rootChildren,
-      const std::function<LoomComponentTable::Roles(Tag)>& rolesFor,
-      const std::function<const std::vector<Tag>* (Tag)>& childrenFor);
-
  private:
   /**
    * The native suite drives `measureTextNode` through this named accessor. The
@@ -989,6 +984,17 @@ class LoomRenderer final {
       /** Text content of this subtree. */
       SharedString attributedString;
       /**
+       * The inline views of this paragraph (nodes that are not text), in fragment order, the index of each one's
+       * fragment in `attributedString`, and the sizes the fragments currently carry. Empty for plain text.
+       */
+      std::vector<Tag> attachmentTags;
+      std::vector<uint32_t> attachmentFragments;
+      std::vector<Size> attachmentSizes;
+      /** Frames the platform text layout reported for those attachments; null for plain text. */
+      LoomTextAttachments latestAttachments() const {
+        return latestMeasurement().attachments;
+      }
+      /**
        * Text content to *measure* with, which is not always `attributedString`.
        *
        * An empty `TextInput` that has a `placeholder` measures the placeholder, so
@@ -1034,11 +1040,13 @@ class LoomRenderer final {
         Size preparedMinimumSize{};
         Size preparedMaximumSize{};
         std::shared_ptr<void> preparedLayout;
+        LoomTextAttachments attachments;
 
         void setMeasurement(const TextMeasurement& measurement) {
           width = measurement.width;
           height = measurement.height;
           valid = measurement.valid;
+          attachments = measurement.attachments;
           setPrepared(measurement.prepared);
         }
         void setPrepared(const LoomTextMeasurement& prepared) {
@@ -1064,6 +1072,7 @@ class LoomRenderer final {
           result.width = width;
           result.height = height;
           result.valid = valid;
+          result.attachments = attachments;
           result.prepared = prepared();
           return result;
         }
@@ -1160,7 +1169,14 @@ class LoomRenderer final {
     bool collectPropsDelta : 1 {false};
     bool textLike : 1 {false};
     bool inlineAttachment : 1 {false};
-    bool inlineAttachmentReported : 1 {false};
+    /**
+     * The paragraph an inline view belongs to (0 otherwise) and its position in the paragraph's attachment list.
+     * Filled when the paragraph builds its text, and by `measureAttachments` for a new attachment.
+     */
+    Tag attachmentParagraph{0};
+    uint32_t attachmentFragmentIndex{0};
+    /** The platform text layout reported the placeholder as not shown (a clipped line). */
+    bool attachmentClipped : 1 {false};
     /**
      * No Yoga node, no host view, no operations. A text node nested in another
      * text node is rendered by the enclosing paragraph and must not create a
@@ -1430,6 +1446,40 @@ class LoomRenderer final {
       const TextAttributes& attributes);
   /** Rebuilds a text root's attributed string from its subtree. */
   void buildTextContent(Node& root);
+  /**
+   * Measures the paragraph's inline views against the paragraph's constraint before the paragraph's own measure
+   * function runs, and rebuilds the sized attributed string when a size changed - the place Fabric's
+   * `getContentWithMeasuredAttachments` holds. Returns true when the content changed. Does nothing, and allocates
+   * nothing, for plain text.
+   */
+  bool measureAttachments(Node& paragraph, const Size& maximumSize);
+  /**
+   * Lays out every inline view's own subtree at the frame the platform text layout reported, after the main Yoga
+   * pass. A clipped attachment is left to `emitLayout`, which hides it.
+   */
+  void layoutAttachments();
+  /**
+   * Lays out an attachment's detached Yoga root with explicit constraints, as Fabric's
+   * `YogaLayoutableShadowNode::layoutTree` does: the constraints become the root's min/max style (Yoga infers its
+   * sizing mode from them) and the maximum is also the owner size for percent styles.
+   */
+  void calculateAttachmentLayout(
+      Node& attachment,
+      const Size& minimumSize,
+      const Size& maximumSize) const;
+  /**
+   * Before the main Yoga pass: if any attachment root is dirty (a child changed, a nested text changed), its
+   * paragraph's text is out of date. Marks those paragraphs for a rebuild. Zero cost when no paragraph has
+   * attachments.
+   */
+  void measureDirtyAttachmentParagraphs();
+  /** An inline view's frame is the platform text layout's, not Yoga's (Yoga only lays out its subtree). */
+  bool inlineAttachmentFrame(
+      const Node& node,
+      float& left,
+      float& top,
+      float& width,
+      float& height) const;
   void appendTextContent(
       Node& node,
       const TextAttributes& inherited,
@@ -1497,7 +1547,8 @@ class LoomRenderer final {
       Node& node,
       LayoutParent parentView,
       bool ancestorOffsetChanged,
-      bool hiddenAbove = false);
+      bool hiddenAbove = false,
+      bool forceDescend = false);
   /** Runs one full commit: prepare, layout, then the emission phases. */
   void commit();
   /**
@@ -1741,7 +1792,10 @@ class LoomRenderer final {
   bool insideCommit_{false};
   bool surfaceFailed_{false};
   bool commitPending_{false};
-  bool unsupportedInlineAttachment_{false};
+  std::vector<Tag> buildingAttachmentTags_;
+  std::vector<uint32_t> buildingAttachmentFragments_;
+  /** Paragraphs whose text contains inline views; filled by `buildTextContent`, never scanned when empty. */
+  TagHashSet attachmentParagraphs_;
   struct SpeculativeTextRequest {
     const Node* node;
     Size minimumSize;

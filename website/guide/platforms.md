@@ -138,7 +138,6 @@ Only `uiExecutor` and `applyBatch` are required; everything else defaults to doi
 | `updateTextState(update)` | UI | The resolved text payload of a paragraph or text input (`LoomTextStateUpdate`). |
 | `updateScrollContentBounds(...)` | UI | A scroll view's content bounds and props, in DIP. |
 | `dispatchCommand`, `sendAccessibilityEvent`, `setIsJSResponder` | UI | `UIManager` operations addressed by tag. |
-| `reportUnsupportedInlineAttachment` | UI | A native view was found inside a Text. The core then fails the surface. |
 | `getScrollOffset(surface, tag)` | UI, or any thread with `liveReadsOnAnyThread` | Live scroll position in DIP. Default `{0, 0}`. |
 | `getViewLocationInSurface(surface, tag)` | UI, or any thread with `liveReadsOnAnyThread` | A mounted view's origin relative to its surface root, or `nullopt`. |
 | `textServices()` | once | The text engine, or null (text then uses an estimate). |

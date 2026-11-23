@@ -291,12 +291,6 @@ class LoomHost {
       bool isJSResponder,
       bool blockNativeResponder) {}
 
-  /**
-   * A native view was found inside a Text. The core calls this and then
-   * `failSurface`, so a host only reports it for diagnostics.
-   */
-  virtual void reportUnsupportedInlineAttachment(SurfaceId, Tag) {}
-
   // ---------------------------------------------------------------------
   // Input: live native state. UI thread, unless the host opts out.
   //

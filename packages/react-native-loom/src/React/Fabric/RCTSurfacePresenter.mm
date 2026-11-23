@@ -99,6 +99,11 @@ using namespace facebook::react;
                                      payload:(folly::dynamic)payload
                                     category:(RawEvent::Category)category
                                       unique:(BOOL)unique;
+- (LoomTextMeasurement)schedulerDirectRendererMeasureTextRun:(SurfaceId)surfaceId
+                                             attributedString:(const AttributedString &)attributedString
+                                          paragraphAttributes:(const ParagraphAttributes &)paragraphAttributes
+                                                  minimumSize:(const facebook::react::Size &)minimumSize
+                                                  maximumSize:(const facebook::react::Size &)maximumSize;
 - (std::optional<facebook::react::Size>)schedulerDirectRendererMeasureText:(SurfaceId)surfaceId
                                                           attributedString:(const AttributedString &)attributedString
                                                        paragraphAttributes:(const ParagraphAttributes &)paragraphAttributes
@@ -283,6 +288,27 @@ class LoomIOSTextServices final : public LoomTextLayoutManagerServices {
                                       paragraphAttributes:paragraphAttributes
                                               minimumSize:minimumSize
                                               maximumSize:maximumSize];
+  }
+
+  std::optional<facebook::react::Size> measureTextWithAttachments(
+      SurfaceId surfaceId,
+      const AttributedString &attributedString,
+      const ParagraphAttributes &paragraphAttributes,
+      const facebook::react::Size &minimumSize,
+      const facebook::react::Size &maximumSize,
+      facebook::react::LoomTextAttachments &outAttachments) override
+  {
+    RCTSurfacePresenter *presenter = presenter_;
+    if (!presenter) {
+      return std::nullopt;
+    }
+    auto measurement = [presenter schedulerDirectRendererMeasureTextRun:surfaceId
+                                                      attributedString:attributedString
+                                                   paragraphAttributes:paragraphAttributes
+                                                           minimumSize:minimumSize
+                                                           maximumSize:maximumSize];
+    outAttachments = measurement.attachments;
+    return measurement.size;
   }
 
   bool canMeasureOnWorker() override
@@ -1419,7 +1445,7 @@ extern "C" void LoomTextSetApplyingAnimationFrame(bool animationFrame);
 #endif
 }
 
-- (std::optional<facebook::react::Size>)schedulerDirectRendererMeasureText:(SurfaceId)surfaceId
+- (LoomTextMeasurement)schedulerDirectRendererMeasureTextRun:(SurfaceId)surfaceId
                                           attributedString:(const AttributedString &)attributedString
                                        paragraphAttributes:(const ParagraphAttributes &)paragraphAttributes
                                               minimumSize:(const facebook::react::Size &)minimumSize
@@ -1439,10 +1465,34 @@ extern "C" void LoomTextSetApplyingAnimationFrame(bool animationFrame);
   LayoutConstraints constraints;
   constraints.minimumSize = minimumSize;
   constraints.maximumSize = maximumSize;
-  return _directTextLayoutManager
-      ->measure(AttributedStringBox{attributedString}, paragraphAttributes, layoutContext, constraints)
-      .size;
+  auto measurement = _directTextLayoutManager
+      ->measure(AttributedStringBox{attributedString}, paragraphAttributes, layoutContext, constraints);
+  LoomTextMeasurement result;
+  result.size = measurement.size;
+  result.minimumSize = minimumSize;
+  result.maximumSize = maximumSize;
+  result.pointScaleFactor = layoutContext.pointScaleFactor;
+  result.valid = true;
+  result.attachments = LoomTextLayoutManagerServices::loomAttachmentsFrom(measurement.attachments);
+  return result;
   }
+}
+
+- (std::optional<facebook::react::Size>)schedulerDirectRendererMeasureText:(SurfaceId)surfaceId
+                                          attributedString:(const AttributedString &)attributedString
+                                       paragraphAttributes:(const ParagraphAttributes &)paragraphAttributes
+                                               minimumSize:(const facebook::react::Size &)minimumSize
+                                               maximumSize:(const facebook::react::Size &)maximumSize
+{
+  LoomTextMeasurement measurement = [self schedulerDirectRendererMeasureTextRun:surfaceId
+                                                               attributedString:attributedString
+                                                            paragraphAttributes:paragraphAttributes
+                                                                    minimumSize:minimumSize
+                                                                    maximumSize:maximumSize];
+  if (!measurement.valid) {
+    return std::nullopt;
+  }
+  return measurement.size;
 }
 
 - (LoomTextMeasurement)schedulerDirectRendererPrepareText:(SurfaceId)surfaceId
@@ -1451,12 +1501,11 @@ extern "C" void LoomTextSetApplyingAnimationFrame(bool animationFrame);
                                                minimumSize:(const facebook::react::Size &)minimumSize
                                                maximumSize:(const facebook::react::Size &)maximumSize
 {
-  LoomTextMeasurement result;
-  result.size = *[self schedulerDirectRendererMeasureText:surfaceId
-                                         attributedString:attributedString
-                                      paragraphAttributes:paragraphAttributes
-                                             minimumSize:minimumSize
-                                             maximumSize:maximumSize];
+  LoomTextMeasurement result = [self schedulerDirectRendererMeasureTextRun:surfaceId
+                                                         attributedString:attributedString
+                                                      paragraphAttributes:paragraphAttributes
+                                                              minimumSize:minimumSize
+                                                              maximumSize:maximumSize];
   result.minimumSize = minimumSize;
   result.maximumSize = maximumSize;
 #if LOOM_RENDERER

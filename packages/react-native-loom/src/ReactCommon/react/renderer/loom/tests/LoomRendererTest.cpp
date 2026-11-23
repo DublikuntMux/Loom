@@ -1636,77 +1636,6 @@ TEST(LoomRendererTest, BatchFailureFailStopsSurface) {
   EXPECT_TRUE(renderer.hasFailed());
 }
 
-TEST(LoomRendererTest, InlineAttachmentValidationDoesNotMutateLiveTree) {
-  LoomRenderer renderer(1, testOperations());
-  makeRoot(renderer);
-  renderer.createNode(2, "RCTText", sizedProps(120));
-  renderer.createNode(3, "RCTRawText", folly::dynamic::object("text", "old"));
-  renderer.setChildren(2, {3});
-  renderer.completeRoot(1, {2});
-
-  const auto selectedNames = std::unordered_map<Tag, std::string>{
-      {2, "RCTText"},
-      {3, "RCTRawText"},
-      {4, "RCTView"},
-  };
-  const auto selectedChildren = std::unordered_map<Tag, std::vector<Tag>>{
-      {2, {3, 4}},
-      {3, {}},
-      {4, {}},
-  };
-
-  const auto nameFor = [&](Tag tag) {
-    const auto found = selectedNames.find(tag);
-    return found == selectedNames.end()
-        ? LoomComponentTable::Roles{}
-        : LoomPlatformTraits::current().components.classify(found->second);
-  };
-  const auto childrenFor = [&](Tag tag) -> const std::vector<Tag>* {
-    const auto found = selectedChildren.find(tag);
-    return found == selectedChildren.end() ? nullptr : &found->second;
-  };
-  EXPECT_EQ(
-      LoomRenderer::findUnsupportedInlineAttachment(
-          {2}, nameFor, childrenFor),
-      4);
-  EXPECT_TRUE(renderer.exists(2));
-  EXPECT_TRUE(renderer.exists(3));
-  EXPECT_FALSE(renderer.exists(4));
-  EXPECT_EQ(renderer.childrenOf(2), (std::vector<Tag>{3}));
-}
-
-TEST(LoomRendererTest, NestedVirtualTextAndRawTextAreValidInlineContent) {
-  const auto names = std::unordered_map<Tag, std::string>{
-      {2, "RCTText"},
-      {3, "RCTVirtualText"},
-      {4, "RCTRawText"},
-      {5, "Text"},
-      {6, "RawText"},
-  };
-  const auto children = std::unordered_map<Tag, std::vector<Tag>>{
-      {2, {3}},
-      {3, {4, 5}},
-      {4, {}},
-      {5, {6}},
-      {6, {}},
-  };
-
-  const auto nameFor = [&](Tag tag) {
-    const auto found = names.find(tag);
-    return found == names.end()
-        ? LoomComponentTable::Roles{}
-        : LoomPlatformTraits::current().components.classify(found->second);
-  };
-  const auto childrenFor = [&](Tag tag) -> const std::vector<Tag>* {
-    const auto found = children.find(tag);
-    return found == children.end() ? nullptr : &found->second;
-  };
-  EXPECT_EQ(
-      LoomRenderer::findUnsupportedInlineAttachment(
-          {2}, nameFor, childrenFor),
-      0);
-}
-
 TEST(
     LoomRendererTest,
     SurfaceStopDuringLayoutEventSuppressesLaterCallbacks) {
@@ -3998,7 +3927,6 @@ TEST(LoomRendererTest, ReconcilerCreatesSelectsAndAppliesDrafts) {
   ASSERT_EQ(selection.selected.size(), 2u);
   EXPECT_EQ(selection.rootChildren, (std::vector<Tag>{2}));
   EXPECT_EQ(selection.rootTag, 1u);
-  EXPECT_EQ(selection.unsupportedAttachmentTag, 0u);
   // The root plus both drafts carry an identity for removed-edge capture.
   EXPECT_EQ(selection.selectedIdentities.size(), 3u);
 
@@ -4685,6 +4613,364 @@ TEST(LoomRendererTest, ReconcilerRejectsAStaleDraft) {
   EXPECT_THROW(
       LoomBindingTestAccess::select(renderer, 1, *token, {stale}),
       std::logic_error);
+}
+
+TEST(LoomRendererTest, InlineViewIsPlacedAtTheTextLayoutsAttachmentFrame) {
+  std::vector<DirectLayoutOperation> layouts;
+  auto operations = testOperations();
+  operations.applyBatch = [&layouts](SurfaceId, LoomMountBatch batch) {
+    for (const auto& operation : batch.operations) {
+      if (const auto* layout = std::get_if<DirectLayoutOperation>(&operation)) {
+        if (layout->tag == 3) {
+          layouts.push_back(*layout);
+        }
+      }
+    }
+  };
+  // A deterministic placeholder layout: every attachment sits at (40, 5), sized from the fragment the core wrote.
+  operations.measureText = [](
+                               SurfaceId,
+                               const AttributedString& attributedString,
+                               const ParagraphAttributes&,
+                               const Size&,
+                               const Size&) {
+    LoomRenderer::TextMeasurement measurement;
+    auto frames = std::make_shared<std::vector<LoomTextAttachment>>();
+    float width = 0;
+    for (const auto& fragment : attributedString.getFragments()) {
+      if (fragment.isAttachment()) {
+        const auto size = fragment.parentShadowView.layoutMetrics.frame.size;
+        frames->push_back(LoomTextAttachment{
+            .x = 40, .y = 5, .width = size.width, .height = size.height, .clipped = false});
+        width += size.width;
+      } else {
+        width += 7.0f * static_cast<float>(fragment.string.size());
+      }
+    }
+    measurement.valid = true;
+    measurement.width = width;
+    measurement.height = 20;
+    measurement.attachments = std::move(frames);
+    return measurement;
+  };
+
+  LoomRenderer renderer(1, std::move(operations));
+  makeRoot(renderer, 400, 400);
+  renderer.createNode(2, "RCTText", folly::dynamic::object("width", 200.0));
+  renderer.createNode(
+      3,
+      "RCTView",
+      folly::dynamic::object("width", 24.0)("height", 24.0)("collapsable", false));
+  renderer.setChildren(2, {3});
+  renderer.completeRoot(1, {2});
+
+  ASSERT_FALSE(layouts.empty()) << "the inline view emitted no layout";
+  const auto& layout = layouts.back();
+  // The frame is the text layout's, in the paragraph's content box, and the view is mounted in the paragraph.
+  EXPECT_EQ(layout.parentTag, 2);
+  EXPECT_FLOAT_EQ(layout.x, 40);
+  EXPECT_FLOAT_EQ(layout.y, 5);
+  // 24 rounds up to the next pixel-grid value (Fabric's "+0.01 then ceil"), which is 25 at scale 1.
+  EXPECT_FLOAT_EQ(layout.width, 25);
+  EXPECT_FLOAT_EQ(layout.height, 25);
+  EXPECT_EQ(layout.displayType, 1); // DisplayType::Flex
+
+  // A tap on the placeholder targets the inline view; a tap on text beside it still targets the paragraph.
+  EXPECT_EQ(renderer.findNodeAtPoint(1, 50, 10), 3);
+  EXPECT_EQ(renderer.findNodeAtPoint(1, 10, 10), 2);
+}
+
+TEST(LoomRendererTest, ClippedInlineViewIsNotDisplayed) {
+  std::vector<DirectLayoutOperation> layouts;
+  auto operations = testOperations();
+  operations.applyBatch = [&layouts](SurfaceId, LoomMountBatch batch) {
+    for (const auto& operation : batch.operations) {
+      if (const auto* layout = std::get_if<DirectLayoutOperation>(&operation)) {
+        if (layout->tag == 3) {
+          layouts.push_back(*layout);
+        }
+      }
+    }
+  };
+  operations.measureText = [](
+                               SurfaceId,
+                               const AttributedString& attributedString,
+                               const ParagraphAttributes&,
+                               const Size&,
+                               const Size&) {
+    LoomRenderer::TextMeasurement measurement;
+    auto frames = std::make_shared<std::vector<LoomTextAttachment>>();
+    for (const auto& fragment : attributedString.getFragments()) {
+      if (fragment.isAttachment()) {
+        const auto size = fragment.parentShadowView.layoutMetrics.frame.size;
+        frames->push_back(LoomTextAttachment{
+            .x = 0, .y = 0, .width = size.width, .height = size.height, .clipped = true});
+      }
+    }
+    measurement.valid = true;
+    measurement.width = 10;
+    measurement.height = 20;
+    measurement.attachments = std::move(frames);
+    return measurement;
+  };
+
+  LoomRenderer renderer(1, std::move(operations));
+  makeRoot(renderer, 400, 400);
+  renderer.createNode(2, "RCTText", folly::dynamic::object("width", 200.0));
+  renderer.createNode(
+      3,
+      "RCTView",
+      folly::dynamic::object("width", 24.0)("height", 24.0)("collapsable", false));
+  renderer.setChildren(2, {3});
+  renderer.completeRoot(1, {2});
+
+  ASSERT_FALSE(layouts.empty());
+  EXPECT_EQ(layouts.back().displayType, 0); // DisplayType::None
+}
+
+TEST(LoomRendererTest, AutoWidthInlineViewMeasuresItsContentNotTheParagraph) {
+  std::map<Tag, DirectLayoutOperation> layouts;
+  auto operations = testOperations();
+  operations.applyBatch = [&layouts](SurfaceId, LoomMountBatch batch) {
+    for (const auto& operation : batch.operations) {
+      if (const auto* layout = std::get_if<DirectLayoutOperation>(&operation)) {
+        layouts[layout->tag] = *layout;
+      }
+    }
+  };
+  operations.measureText = [](
+                               SurfaceId,
+                               const AttributedString& attributedString,
+                               const ParagraphAttributes&,
+                               const Size&,
+                               const Size&) {
+    LoomRenderer::TextMeasurement measurement;
+    auto frames = std::make_shared<std::vector<LoomTextAttachment>>();
+    float width = 0;
+    for (const auto& fragment : attributedString.getFragments()) {
+      if (fragment.isAttachment()) {
+        const auto size = fragment.parentShadowView.layoutMetrics.frame.size;
+        frames->push_back(LoomTextAttachment{
+            .x = 0, .y = 0, .width = size.width, .height = size.height, .clipped = false});
+        width += size.width;
+      } else {
+        width += 7.0f * static_cast<float>(fragment.string.size());
+      }
+    }
+    measurement.valid = true;
+    measurement.width = width;
+    measurement.height = 20;
+    measurement.attachments = std::move(frames);
+    return measurement;
+  };
+
+  LoomRenderer renderer(1, std::move(operations));
+  makeRoot(renderer, 400, 400);
+  renderer.createNode(2, "RCTText", folly::dynamic::object("width", 200.0));
+  renderer.createNode(3, "RCTView", folly::dynamic::object("collapsable", false));
+  renderer.createNode(4, "RCTText", folly::dynamic::object());
+  renderer.createNode(5, "RCTRawText", folly::dynamic::object("text", "hi"));
+  renderer.setChildren(4, {5});
+  renderer.setChildren(3, {4});
+  renderer.setChildren(2, {3});
+  renderer.completeRoot(1, {2});
+
+  ASSERT_EQ(layouts.count(3), 1u);
+  // "hi" measures 14; the placeholder is rounded up to the pixel grid. It is the content width, not the
+  // paragraph's 200.
+  EXPECT_FLOAT_EQ(layouts.at(3).width, 15);
+  // The inner paragraph is stretched to the attachment's width, as a normal Yoga child is.
+  EXPECT_FLOAT_EQ(layouts.at(4).width, 15);
+}
+
+TEST(LoomRendererTest, ChangingAChildOfAnInlineViewRemeasuresTheParagraph) {
+  std::map<Tag, DirectLayoutOperation> layouts;
+  auto operations = testOperations();
+  operations.applyBatch = [&layouts](SurfaceId, LoomMountBatch batch) {
+    for (const auto& operation : batch.operations) {
+      if (const auto* layout = std::get_if<DirectLayoutOperation>(&operation)) {
+        layouts[layout->tag] = *layout;
+      }
+    }
+  };
+  operations.measureText = [](
+                               SurfaceId,
+                               const AttributedString& attributedString,
+                               const ParagraphAttributes&,
+                               const Size&,
+                               const Size&) {
+    LoomRenderer::TextMeasurement measurement;
+    auto frames = std::make_shared<std::vector<LoomTextAttachment>>();
+    float width = 0;
+    for (const auto& fragment : attributedString.getFragments()) {
+      if (fragment.isAttachment()) {
+        const auto size = fragment.parentShadowView.layoutMetrics.frame.size;
+        frames->push_back(LoomTextAttachment{
+            .x = 0, .y = 0, .width = size.width, .height = size.height, .clipped = false});
+        width += size.width;
+      } else {
+        width += 7.0f * static_cast<float>(fragment.string.size());
+      }
+    }
+    measurement.valid = true;
+    measurement.width = width;
+    measurement.height = 20;
+    measurement.attachments = std::move(frames);
+    return measurement;
+  };
+
+  LoomRenderer renderer(1, std::move(operations));
+  makeRoot(renderer, 400, 400);
+  renderer.createNode(2, "RCTText", folly::dynamic::object("width", 200.0));
+  renderer.createNode(3, "RCTView", folly::dynamic::object("collapsable", false));
+  renderer.createNode(
+      4,
+      "RCTView",
+      folly::dynamic::object("width", 10.0)("height", 10.0)("collapsable", false));
+  renderer.setChildren(3, {4});
+  renderer.setChildren(2, {3});
+  renderer.completeRoot(1, {2});
+
+  ASSERT_EQ(layouts.count(3), 1u);
+  EXPECT_FLOAT_EQ(layouts.at(3).width, 11);
+
+  // The child grows; nothing outside the inline view changed. The attachment root is dirty, so the paragraph's
+  // placeholders have to be re-measured.
+  renderer.cloneNodeWithNewProps(
+      4, folly::dynamic::object("width", 30.0)("height", 10.0)("collapsable", false));
+  renderer.completeRoot(1, {2});
+
+  EXPECT_FLOAT_EQ(layouts.at(3).width, 31);
+}
+
+namespace {
+
+struct ScopedParagraphHoist {
+  explicit ScopedParagraphHoist(bool value)
+      : saved_(LoomPlatformTraits::current()) {
+    auto traits = saved_;
+    traits.paragraphHoistsAttachments = value;
+    LoomPlatformTraits::install(std::move(traits));
+  }
+  ~ScopedParagraphHoist() {
+    LoomPlatformTraits::install(saved_);
+  }
+  LoomPlatformTraits saved_;
+};
+
+// root > View(2) > Text(3, marginTop 10) > ["a ", View(4, 16x16), " b"]
+void buildParagraphWithInlineView(LoomRenderer& renderer, Tag textTag = 3) {
+  renderer.createNode(
+      2, "RCTView",
+      folly::dynamic::object("width", 200.0)("height", 200.0)("collapsable", false));
+  renderer.createNode(
+      textTag, "RCTText",
+      folly::dynamic::object("width", 200.0)("height", 40.0)("marginTop", 10.0));
+  renderer.createNode(
+      4, "RCTView",
+      folly::dynamic::object("width", 16.0)("height", 16.0)("collapsable", false));
+  renderer.createNode(5, "RCTRawText", folly::dynamic::object("text", "a "));
+  renderer.createNode(6, "RCTRawText", folly::dynamic::object("text", " b"));
+  renderer.setChildren(textTag, {5, 4, 6});
+  renderer.setChildren(2, {textTag});
+  renderer.completeRoot(1, {2});
+}
+
+} // namespace
+
+TEST(LoomRendererTest, ParagraphAttachmentsMountNextToTheParagraphOnAndroid) {
+  ScopedParagraphHoist hoist(true);
+  RecordedOps ops;
+  LoomRenderer renderer(1, recordingOperations(ops));
+  makeRoot(renderer, 400, 400);
+  buildParagraphWithInlineView(renderer);
+
+  // Fabric on Android: the paragraph forms no stacking context, so its inline view mounts next to
+  // it in the host ancestor, after it, with the frame offset by the paragraph's origin.
+  EXPECT_TRUE(ops.insertedInto(2, 4)) << "inline view not mounted in the paragraph's parent";
+  EXPECT_TRUE(ops.insertedInto(3, 4) == false) << "inline view mounted inside the paragraph";
+  ASSERT_EQ(ops.layouts.count(4), 1u);
+  EXPECT_EQ(ops.layouts[4].parentTag, 2)
+      << "first commit: attachment laid out in the paragraph";
+  EXPECT_GE(ops.layouts[4].y, 10.0f) << "attachment frame not offset by the paragraph origin";
+  // The paragraph must never be the host of the attachment on the first commit either.
+  for (const auto& [parent, child] : ops.inserted) {
+    EXPECT_FALSE(parent == 3 && child == 4) << "first commit: attachment inserted into the paragraph";
+  }
+  for (const auto& [tag, layout] : ops.layouts) {
+    if (tag == 4) {
+      EXPECT_NE(layout.parentTag, 3);
+    }
+  }
+}
+
+TEST(LoomRendererTest, ParagraphAttachmentsStayNestedWithoutTheAndroidTrait) {
+  ScopedParagraphHoist hoist(false);
+  RecordedOps ops;
+  LoomRenderer renderer(1, recordingOperations(ops));
+  makeRoot(renderer, 400, 400);
+  buildParagraphWithInlineView(renderer);
+  EXPECT_TRUE(ops.insertedInto(3, 4)) << "inline view not mounted inside the paragraph (iOS)";
+  EXPECT_FALSE(ops.insertedInto(2, 4));
+}
+
+TEST(LoomRendererTest, HoistedAttachmentsMoveWithTheParagraph) {
+  ScopedParagraphHoist hoist(true);
+  RecordedOps ops;
+  LoomRenderer renderer(1, recordingOperations(ops));
+  makeRoot(renderer, 400, 400);
+  buildParagraphWithInlineView(renderer);
+  ASSERT_EQ(ops.layouts.count(4), 1u);
+  const float before = ops.layouts[4].y;
+
+  ops.clear();
+  renderer.cloneNodeWithNewProps(
+      3, folly::dynamic::object("width", 200.0)("height", 40.0)("marginTop", 30.0));
+  renderer.completeRoot(1, {2});
+  ASSERT_EQ(ops.layouts.count(4), 1u);
+  EXPECT_FLOAT_EQ(ops.layouts[4].y - before, 20.0f) << "attachment did not move with its paragraph";
+  EXPECT_FALSE(ops.createdTag(4)) << "moving the paragraph recreated the attachment";
+  EXPECT_EQ(std::count(ops.deleted.begin(), ops.deleted.end(), Tag{4}), 0);
+}
+
+TEST(LoomRendererTest, NestedTextKeepsItsNestingUnderAHoistedAttachment) {
+  ScopedParagraphHoist hoist(true);
+  RecordedOps ops;
+  LoomRenderer renderer(1, recordingOperations(ops));
+  makeRoot(renderer, 400, 400);
+  renderer.createNode(
+      2, "RCTView",
+      folly::dynamic::object("width", 200.0)("height", 200.0)("collapsable", false));
+  renderer.createNode(
+      3, "RCTText",
+      folly::dynamic::object("width", 200.0)("height", 40.0));
+  renderer.createNode(
+      4, "RCTView",
+      folly::dynamic::object("width", 60.0)("height", 24.0)("collapsable", false));
+  // The inner Text has an inline view of its own (tag 8).
+  renderer.createNode(
+      7, "RCTText",
+      folly::dynamic::object("width", 60.0)("height", 24.0));
+  renderer.createNode(
+      8, "RCTView",
+      folly::dynamic::object("width", 12.0)("height", 12.0)("collapsable", false));
+  renderer.createNode(9, "RCTRawText", folly::dynamic::object("text", "in"));
+  renderer.setChildren(7, {9, 8});
+  renderer.setChildren(4, {7});
+  renderer.setChildren(3, {4});
+  renderer.setChildren(2, {3});
+  renderer.completeRoot(1, {2});
+
+  // Only the outer paragraph's direct attachment hoists, into the outer host.
+  EXPECT_TRUE(ops.insertedInto(2, 4));
+  EXPECT_FALSE(ops.insertedInto(3, 4));
+  // The inner paragraph keeps its nesting under the inline view...
+  EXPECT_TRUE(ops.insertedInto(4, 7));
+  // ...and the inner paragraph's own attachment hoists into the inline view, next to it.
+  EXPECT_TRUE(ops.insertedInto(4, 8));
+  EXPECT_FALSE(ops.insertedInto(7, 8));
+  ASSERT_EQ(ops.layouts.count(8), 1u);
+  EXPECT_EQ(ops.layouts[8].parentTag, 4);
 }
 
 } // namespace facebook::react

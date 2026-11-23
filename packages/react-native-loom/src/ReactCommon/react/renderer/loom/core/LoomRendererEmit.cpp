@@ -5,6 +5,7 @@
 
 #include "LoomRendererShared.h"
 
+#include <cmath>
 #include <limits>
 
 #if LOOM_RENDERER
@@ -255,6 +256,26 @@ void LoomRenderer::emitLayout(
     width = box.size.width;
     height = box.size.height;
   }
+  if (node.inlineAttachment) {
+    // An inline view is placed by the text layout, not by Yoga; the frame is computed in one place.
+    float attachmentLeft = 0;
+    float attachmentTop = 0;
+    float attachmentWidth = 0;
+    float attachmentHeight = 0;
+    if (inlineAttachmentFrame(
+            node,
+            attachmentLeft,
+            attachmentTop,
+            attachmentWidth,
+            attachmentHeight)) {
+      const float scale = pointScaleFactor_ > 0 ? pointScaleFactor_ : 1.0f;
+      // Fabric's rounding for an attachment frame: origin to the nearest pixel, size up to the next.
+      left = std::round(attachmentLeft * scale) / scale;
+      top = std::round(attachmentTop * scale) / scale;
+      width = std::ceil(attachmentWidth * scale) / scale;
+      height = std::ceil(attachmentHeight * scale) / scale;
+    }
+  }
   const auto direction =
       YGNodeLayoutGetDirection(node.yogaNode) == YGDirectionRTL
       ? kLayoutDirectionRTL
@@ -285,7 +306,9 @@ void LoomRenderer::emitLayout(
     ancestorTag = parentOfAny(ancestorTag);
   }
   const auto displayType =
-      (node.displayNone || hiddenByAncestor) ? kDisplayNone : kDisplayFlex;
+      (node.displayNone || hiddenByAncestor || node.attachmentClipped)
+      ? kDisplayNone
+      : kDisplayFlex;
   // Under a hidden flattened wrapper the view is only hidden: it keeps the frame it had, as
   // everything below a `display: none` node does in Fabric, instead of the zeroed one Yoga now
   // holds.

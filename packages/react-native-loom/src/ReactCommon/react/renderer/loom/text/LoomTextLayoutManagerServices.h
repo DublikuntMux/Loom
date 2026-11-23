@@ -82,6 +82,52 @@ class LoomTextLayoutManagerServices : public LoomTextServices {
         .size;
   }
 
+  std::optional<Size> measureTextWithAttachments(
+      SurfaceId surfaceId,
+      const AttributedString& attributedString,
+      const ParagraphAttributes& paragraphAttributes,
+      const Size& minimumSize,
+      const Size& maximumSize,
+      LoomTextAttachments& outAttachments) override {
+    TextLayoutContext layoutContext;
+    layoutContext.surfaceId = surfaceId;
+    layoutContext.pointScaleFactor =
+        pointScaleFactor_.load(std::memory_order_relaxed);
+    LayoutConstraints constraints;
+    constraints.minimumSize = minimumSize;
+    constraints.maximumSize = maximumSize;
+    auto measurement = layoutManager_->measure(
+        AttributedStringBox{attributedString},
+        paragraphAttributes,
+        layoutContext,
+        constraints);
+    outAttachments = loomAttachmentsFrom(measurement.attachments);
+    return measurement.size;
+  }
+
+  /**
+   * The platform layout's attachment frames in the core's form. Shared by the hosts' measurement paths; here
+   * rather than in the core because it needs RN's text layout types.
+   */
+  static LoomTextAttachments loomAttachmentsFrom(
+      const TextMeasurement::Attachments& attachments) {
+    if (attachments.empty()) {
+      return nullptr;
+    }
+    auto result = std::make_shared<std::vector<LoomTextAttachment>>();
+    result->reserve(attachments.size());
+    for (const auto& attachment : attachments) {
+      // RN's `Float` is double on iOS; the core's frame is float.
+      result->push_back(LoomTextAttachment{
+          .x = static_cast<float>(attachment.frame.origin.x),
+          .y = static_cast<float>(attachment.frame.origin.y),
+          .width = static_cast<float>(attachment.frame.size.width),
+          .height = static_cast<float>(attachment.frame.size.height),
+          .clipped = attachment.isClipped});
+    }
+    return result;
+  }
+
   bool canMeasureOnWorker() override {
     return measurableOnWorker_;
   }

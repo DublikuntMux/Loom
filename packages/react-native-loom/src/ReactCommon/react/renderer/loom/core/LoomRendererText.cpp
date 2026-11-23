@@ -242,15 +242,16 @@ void LoomRenderer::appendTextContent(
       continue;
     }
 
-    // Anything else (a view nested in text) has no safe direct host contract:
-    // Android paragraph views do not mount arbitrary child views inline.
-    if (!child->inlineAttachmentReported &&
-        operations_.reportUnsupportedInlineAttachment) {
-      operations_.reportUnsupportedInlineAttachment(surfaceId_, child->tag);
-      child->inlineAttachmentReported = true;
-    }
-    unsupportedInlineAttachment_ = true;
-    return;
+    // Anything else is an inline view: a placeholder fragment (U+FFFC) that the platform text layout reserves
+    // space for, as Fabric's `BaseTextShadowNode::buildAttributedString` does. Its size is filled in when the
+    // paragraph is measured (`measureAttachments`), and the layout answers where it goes.
+    auto fragment = AttributedString::Fragment{};
+    fragment.string = AttributedString::Fragment::AttachmentCharacter();
+    fragment.textAttributes = inherited;
+    fragment.parentShadowView = shadowView(child->tag);
+    out.appendFragment(std::move(fragment));
+    buildingAttachmentTags_.push_back(childTag);
+    buildingAttachmentFragments_.push_back(static_cast<uint32_t>(out.getFragments().size() - 1));
   }
 }
 
@@ -285,6 +286,8 @@ void LoomRenderer::buildTextContent(Node& root) {
       attributedString.appendFragment(std::move(fragment));
     }
   } else {
+    buildingAttachmentTags_.clear();
+    buildingAttachmentFragments_.clear();
     appendTextContent(root, textAttributes, attributedString);
   }
   attributedString.setBaseTextAttributes(textAttributes);
@@ -296,6 +299,27 @@ void LoomRenderer::buildTextContent(Node& root) {
       !sameTextMeasurementContent(text.measuredAttributedString, built) ||
       text.measuredParagraphAttributes != text.paragraphAttributes;
   text.attributedString = built;
+  text.attachmentTags = std::move(buildingAttachmentTags_);
+  text.attachmentFragments = std::move(buildingAttachmentFragments_);
+  buildingAttachmentTags_.clear();
+  buildingAttachmentFragments_.clear();
+  // Unmeasured: the next measurement fills the fragments' sizes in.
+  text.attachmentSizes.assign(text.attachmentTags.size(), Size{-1, -1});
+  if (!text.attachmentTags.empty()) {
+    for (size_t index = 0; index < text.attachmentTags.size(); ++index) {
+      if (auto* attachment = find(text.attachmentTags[index]);
+          attachment != nullptr) {
+        attachment->attachmentParagraph = root.tag;
+        attachment->attachmentFragmentIndex = static_cast<uint32_t>(index);
+        attachment->attachmentClipped = false;
+      }
+    }
+    // Persistent: `layoutTree` and `layoutAttachments` walk this set, never the tree. Never cleared per commit, so
+    // a paragraph whose text did not change is still checked for dirty attachments.
+    attachmentParagraphs_.insert(root.tag);
+  } else {
+    attachmentParagraphs_.erase(root.tag);
+  }
   // What Yoga measures. For an empty input with a hint this is the hint, which
   // is what keeps an auto-height `TextInput` from collapsing to zero height;
   // `attributedString` above stays the real content so the state we publish is
@@ -327,6 +351,69 @@ void LoomRenderer::buildTextContent(Node& root) {
       YGNodeMarkDirty(root.yogaNode);
     }
   }
+}
+
+bool LoomRenderer::measureAttachments(
+    Node& paragraph,
+    const Size& maximumSize) {
+  // Plain text pays one pointer check and one empty-vector check.
+  if (!paragraph.text || paragraph.text->attachmentTags.empty()) {
+    return false;
+  }
+  auto& text = *paragraph.text;
+  const float scale = pointScaleFactor_ > 0 ? pointScaleFactor_ : 1.0f;
+  // Fabric's rounding: bias by 0.01 so a size that landed a hair below the pixel grid still fills its line, then
+  // round up to the nearest pixel.
+  const auto roundUp = [scale](float value) {
+    return std::ceil((std::max(0.0f, value) + 0.01f) * scale) / scale;
+  };
+  if (text.attachmentSizes.size() != text.attachmentTags.size()) {
+    text.attachmentSizes.assign(text.attachmentTags.size(), Size{-1, -1});
+  }
+  bool changed = false;
+  for (size_t index = 0; index < text.attachmentTags.size(); ++index) {
+    auto* attachment = find(text.attachmentTags[index]);
+    if (attachment == nullptr || attachment->yogaNode == nullptr) {
+      continue;
+    }
+    // The paragraph's constraint is the attachment's sizing constraint, exactly as Fabric measures an attachment
+    // (min 0, max = the paragraph's). The estimating pass of `speculateTextMeasurements` runs this too, serially,
+    // which is what gives the parallel measurements already-sized fragments.
+    calculateAttachmentLayout(
+        *attachment, Size{0, 0}, maximumSize);
+    const auto size = Size{
+        roundUp(YGNodeLayoutGetWidth(attachment->yogaNode)),
+        roundUp(YGNodeLayoutGetHeight(attachment->yogaNode))};
+    if (!(text.attachmentSizes[index] == size)) {
+      text.attachmentSizes[index] = size;
+      changed = true;
+    }
+    attachment->attachmentParagraph = paragraph.tag;
+    attachment->attachmentFragmentIndex = static_cast<uint32_t>(index);
+  }
+  if (!changed) {
+    return false;
+  }
+  // The placeholder sizes live in the attributed string, so the platform layout, its caches and the drawable all
+  // see a resized child as new content.
+  auto sized = std::make_shared<AttributedString>(
+      Node::TextData::stringOf(text.measurementAttributedString));
+  auto& fragments = sized->getFragments();
+  for (size_t index = 0; index < text.attachmentTags.size(); ++index) {
+    if (index >= text.attachmentFragments.size()) {
+      break;
+    }
+    const auto fragmentIndex = text.attachmentFragments[index];
+    if (fragmentIndex >= fragments.size()) {
+      continue;
+    }
+    fragments[fragmentIndex].parentShadowView.layoutMetrics.frame.size =
+        text.attachmentSizes[index];
+  }
+  text.attributedString = sized;
+  text.measurementAttributedString = std::move(sized);
+  ++text.measurementContentGeneration;
+  return true;
 }
 
 LoomRenderer::TextMeasurement LoomRenderer::measureTextNode(
@@ -420,6 +507,8 @@ LoomRenderer::TextMeasurement LoomRenderer::measureTextWithPlatform(
       measurement.width = measurement.prepared.size.width;
       measurement.height = measurement.prepared.size.height;
       measurement.valid = true;
+      // The prepared layout measured the run, so it already knows where the inline views go.
+      measurement.attachments = measurement.prepared.attachments;
     }
   }
   if (!measurement.valid && operations_.measureText) {
@@ -501,6 +590,9 @@ YGSize LoomRenderer::measureText(
     maximumSize.height = height;
   }
 
+  // The inline views have to be sized before the paragraph measures: their placeholders' sizes are part of the
+  // text the platform lays out. Fabric orders it the same way (`getContentWithMeasuredAttachments`).
+  owner->measureAttachments(*node, maximumSize);
   auto measurement =
       owner->measureTextNode(*node, minimumSize, maximumSize);
   if (!measurement.valid) {
