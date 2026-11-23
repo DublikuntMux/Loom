@@ -1032,6 +1032,18 @@
     },
     {
       "type": "platform",
+      "file": "ReactCommon/react/renderer/loom/core/LoomSnapshot.cpp",
+      "area": "renderer-core",
+      "layer": "core"
+    },
+    {
+      "type": "platform",
+      "file": "ReactCommon/react/renderer/loom/core/LoomSnapshot.h",
+      "area": "renderer-core",
+      "layer": "core"
+    },
+    {
+      "type": "platform",
       "file": "ReactCommon/react/renderer/loom/core/LoomYoga.cpp",
       "area": "renderer-core",
       "layer": "core"

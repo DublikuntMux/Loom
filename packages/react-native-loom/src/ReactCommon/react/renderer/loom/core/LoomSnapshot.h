@@ -1,0 +1,137 @@
+/* Copyright (c) Meta Platforms, Inc. and affiliates. */
+
+#pragma once
+
+// Only the Loom renderer build (LOOM_RENDERER) compiles this header; without it Fabric is untouched.
+#if LOOM_RENDERER
+
+#include <cstdint>
+#include <filesystem>
+#include <folly/dynamic.h>
+#include <mutex>
+#include <optional>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+#include <react/renderer/core/ReactPrimitives.h>
+
+namespace facebook::react {
+
+/**
+ * One node of a first-screen snapshot: what the native renderer held after the captured screen was
+ * ready. `jsType` and `propsHash` come from the JS capture records (the JS host type and a digest of
+ * the JS-form props); a replay uses everything else.
+ */
+struct SnapshotNode {
+  Tag tag{0};
+  std::string componentName; // the renderer's component name (View, Paragraph, ...)
+  std::string jsType; // the JS host type name (RCTView, ...)
+  uint32_t propsHash{0}; // the JS records' digest of the JS-form props (0 for raw text)
+  folly::dynamic props; // the renderer node's merged props
+  std::string text; // raw text nodes
+  bool isText{false};
+  std::vector<Tag> children;
+};
+
+/** A captured screen: one tree, the environment it was captured in, and when. */
+struct Snapshot {
+  static constexpr uint32_t kVersion = 1;
+
+  uint32_t version{kVersion};
+  std::string routeKey;
+  std::string appVersion;
+  std::string scheme; // light / dark
+  std::string locale;
+  float width{0}; // dp / pt
+  float height{0};
+  float fontScale{1};
+  int64_t capturedAtMs{0};
+  /** How long this snapshot stays fresh; set by the capture call. */
+  int64_t maxAgeMs{24 * 60 * 60 * 1000};
+  std::vector<Tag> rootChildren;
+  /** Parents before children (a preorder walk of `rootChildren`). */
+  std::vector<SnapshotNode> nodes;
+};
+
+/** The JSON form; `fromDynamic` returns false on any shape error (a corrupt file is a miss). */
+folly::dynamic toDynamic(const Snapshot& snapshot);
+bool fromDynamic(const folly::dynamic& value, Snapshot& snapshot);
+
+/** What a snapshot is only valid in: every field must match, sizes within one dp. */
+struct LoomSnapshotEnv {
+  std::string appVersion;
+  std::string scheme;
+  std::string locale;
+  float fontScale{1};
+  float width{0};
+  float height{0};
+};
+
+/** `now` in ms since the epoch. */
+int64_t snapshotNowMs();
+
+/**
+ * The on-disk store: one JSON file per (route, environment), an index that maps a launch key to the
+ * route it led to and keeps each route's mismatch/disabled counters, and an LRU bound of 8 files.
+ *
+ * One directory, set once by the platform. `load` runs at surface start (a few KB of JSON, once);
+ * `save` and the counters run on the worker job that captures. Thread safe: the two may overlap.
+ * A miss is nullopt, never an exception: a corrupt or stale file is deleted and the launch is normal.
+ */
+class LoomSnapshotStore {
+ public:
+  static constexpr size_t kMaxSnapshots = 8;
+  static LoomSnapshotStore& shared();
+
+  /** The platform's storage directory (created on demand). Called once at host init. */
+  void setDirectory(std::string directory);
+  /** The launching deep link (or "default"), set at surface start; the capture learns its route. */
+  void setLaunchKey(std::string launchKey);
+
+  /** The snapshot this launch key led to, when it is fresh and the environment matches. */
+  std::optional<Snapshot> load(const std::string& launchKey, const LoomSnapshotEnv& env);
+  /** Stores `snapshot` for its route and teaches `launchKey` that route. */
+  void save(const Snapshot& snapshot, const std::string& launchKey);
+
+  /** A hydration mismatch: at 2 in a row (no hydration between) the route is disabled. */
+  void recordMismatch(const std::string& routeKey);
+  /** A successful hydration ends the mismatch streak. */
+  void recordHydrated(const std::string& routeKey);
+  /** Forgets the route's snapshot now (`LoomSnapshot.disable`, and the mismatch policy). */
+  void disable(const std::string& routeKey);
+  /** True when the route has no usable snapshot any more. */
+  bool disabled(const std::string& routeKey);
+
+ private:
+  LoomSnapshotStore() = default;
+  struct RouteInfo {
+    std::string file;
+    int mismatches{0};
+    bool disabled{false};
+    int64_t lastUsedMs{0};
+  };
+
+  /** The file name for (route, env): a stable 32-bit FNV-1a of the environment. */
+  static std::string fileNameFor(const std::string& routeKey, const LoomSnapshotEnv& env);
+  static uint32_t envHash(const std::string& routeKey, const LoomSnapshotEnv& env);
+  static bool envMatches(const Snapshot& snapshot, const LoomSnapshotEnv& env);
+
+  std::filesystem::path filePath(const std::string& name) const;
+  void readIndexLocked();
+  void writeIndexLocked();
+  void eraseFileLocked(const std::string& file);
+  void trimLocked();
+  bool writeFileAtomically(const std::filesystem::path& path, const std::string& contents);
+
+  std::mutex mutex_;
+  std::filesystem::path directory_;
+  std::string launchKey_{"default"};
+  bool indexLoaded_{false};
+  std::unordered_map<std::string, std::string> launchKeys_; // launch key -> route key
+  std::unordered_map<std::string, RouteInfo> routes_; // route key -> file + counters
+};
+
+} // namespace facebook::react
+
+#endif // LOOM_RENDERER
