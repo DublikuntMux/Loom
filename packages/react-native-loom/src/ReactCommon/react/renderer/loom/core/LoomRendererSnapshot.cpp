@@ -93,6 +93,11 @@ Snapshot LoomRenderer::exportSnapshot(Tag rootTag) const {
 }
 
 void LoomRenderer::replaySnapshot(const Snapshot& snapshot, Tag tagOffset, Tag rootTag) {
+  if (rootTag == 0) {
+    // A renderer created for the replay has no root tag yet: without it every child edit and the
+    // commit are silent no-ops (beginCommitLayout returns false when find(rootTag_) is null).
+    throw std::runtime_error("snapshot replay needs the surface root tag");
+  }
   validateSnapshot(snapshot);
   for (const auto& node : snapshot.nodes) {
     const Tag tag = node.tag + tagOffset;
@@ -121,9 +126,9 @@ void LoomRenderer::replaySnapshot(const Snapshot& snapshot, Tag tagOffset, Tag r
   for (const auto child : snapshot.rootChildren) {
     roots.push_back(child + tagOffset);
   }
-  setChildren(rootTag, roots);
-
-  commit();
+  // The surface's first commit: creates the root node, sets `rootTag_`, the children, and runs the
+  // full layout + mount batch a React commit runs. A bare `commit()` was a silent no-op here.
+  completeRoot(rootTag, roots, /*runCommit=*/true);
 
   SnapshotMirror mirror;
   mirror.rootChildren = std::move(roots);

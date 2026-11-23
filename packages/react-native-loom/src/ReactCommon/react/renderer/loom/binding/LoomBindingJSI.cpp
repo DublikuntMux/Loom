@@ -210,7 +210,9 @@ void LoomBinding::startSnapshotReplayInternal(SurfaceId surfaceId) {
     const auto replayStart = std::chrono::steady_clock::now();
     bool replayed = false;
     try {
-      owner->replaySnapshot(snapshot, LoomRenderer::kReplayTagOffset, owner->rootTag());
+      // The surface id is the root tag (a renderer created for the replay has rootTag() == 0).
+      owner->replaySnapshot(
+          snapshot, LoomRenderer::kReplayTagOffset, static_cast<Tag>(surfaceId));
       auto mirror = owner->takeHydrationMirror();
       if (mirror.has_value()) {
         // Hydration compares a JS props digest per node: a node the capture has no record for cannot

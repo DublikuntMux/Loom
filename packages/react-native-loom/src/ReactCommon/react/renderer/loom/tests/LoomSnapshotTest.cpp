@@ -267,6 +267,34 @@ TEST(LoomSnapshotTest, ReplayRebuildsTheCapturedTree) {
   EXPECT_FALSE(replayed.takeHydrationMirror().has_value()); // one take only
 }
 
+TEST(LoomSnapshotTest, ReplayOnAFreshRendererCreatesTheRootAndCommits) {
+  std::vector<LoomMountBatch> batches;
+  auto operations = testOperations();
+  operations.applyBatch = [&batches](SurfaceId, LoomMountBatch next) {
+    batches.push_back(std::move(next));
+  };
+  const auto snapshot = sampleSnapshot();
+  LoomRenderer renderer(7, std::move(operations)); // no makeRoot: a fresh renderer, rootTag_ == 0
+  renderer.replaySnapshot(snapshot, LoomRenderer::kReplayTagOffset, 7);
+  const auto offset = LoomRenderer::kReplayTagOffset;
+  EXPECT_EQ(renderer.rootTag(), 7);
+  EXPECT_EQ(renderer.childrenOf(7), (std::vector<Tag>{2 + offset}));
+  EXPECT_EQ(renderer.componentName(2 + offset), "RCTView");
+  ASSERT_FALSE(batches.empty()); // the mount batch reached the host
+  bool sawCreate = false;
+  for (const auto& batch : batches) {
+    for (const auto& operation : batch.operations) {
+      if (const auto* create = std::get_if<DirectCreateOperation>(&operation);
+          create != nullptr && create->tag == 2 + offset) {
+        sawCreate = true;
+      }
+    }
+  }
+  EXPECT_TRUE(sawCreate);
+  EXPECT_THROW(
+      renderer.replaySnapshot(snapshot, offset, 0), std::runtime_error); // never silently again
+}
+
 TEST(LoomSnapshotTest, ABrokenSnapshotIsRejectedBeforeAnythingIsBuilt) {
   LoomRenderer renderer(1, testOperations());
   makeRoot(renderer);
