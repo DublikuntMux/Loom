@@ -19,6 +19,51 @@ final class LoomBenchUITests: XCTestCase {
     continueAfterFailure = true
   }
 
+  /// Opens the inline-views screen and taps the inline `Pressable`; the counter in the surrounding
+  /// text must become `Taps: 1`. Run directly (not through the suite driver):
+  ///   TEST_RUNNER_BENCH_BUNDLE=<bundle> xcodebuild test -only-testing:LoomBenchUITests/LoomBenchUITests/testInlineTap
+  func testInlineTap() throws {
+    let env = ProcessInfo.processInfo.environment
+    server = env["BENCH_SERVER"] ?? "http://localhost:8099"
+    let bundle = env["BENCH_BUNDLE"] ?? "com.loombenchapp.bench.stock"
+    let app = XCUIApplication(bundleIdentifier: bundle)
+    app.launchArguments = ["-BenchScreen", "inline", "-BenchServer", server]
+    app.launch()
+
+    XCTAssertTrue(
+      app.staticTexts["Inline views"].waitForExistence(timeout: 15),
+      "inline screen did not launch")
+
+    // Diagnostic: a normal, accessibility-exposed Pressable on the same screen must react to an
+    // XCUITest tap. If this works, tap injection is fine and an inline child not reacting is a
+    // renderer/touch-delivery difference, not a test-harness problem.
+    let resize = app.buttons["Resize"].firstMatch
+    for _ in 0..<6 where !resize.exists { app.swipeUp() }
+    if resize.waitForExistence(timeout: 5) {
+      resize.tap()
+      XCTAssertTrue(
+        app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "40 DIP")).firstMatch
+          .waitForExistence(timeout: 5),
+        "resize button did not react either: tap injection is broken")
+    }
+
+    // The tap row is below the fold, and iOS does not expose a control inside `Text` to accessibility,
+    // so tap it by coordinate after scrolling to the bottom. The offset is the pill's centre on the
+    // iPhone 17 Pro simulator in this layout.
+    // Scroll to the tap row, then tap the pill between "Tap" and "here" using the row's own frame, so
+    // the position follows the layout instead of a fixed screen coordinate.
+    let row = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "Taps: 0")).firstMatch
+    for _ in 0..<8 where !row.exists {
+      app.swipeUp()
+    }
+    XCTAssertTrue(row.waitForExistence(timeout: 8), "tap row not found")
+    row.coordinate(withNormalizedOffset: CGVector(dx: 0.11, dy: 0.5)).tap()
+
+    // The row's text carries the counter; after tapping the pill it becomes "… Taps: 1".
+    let updated = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "Taps: 1")).firstMatch
+    XCTAssertTrue(updated.waitForExistence(timeout: 8), "inline tap did not update the counter")
+  }
+
   func testRunSuite() throws {
     let env = ProcessInfo.processInfo.environment
     server = env["BENCH_SERVER"] ?? "http://localhost:8099"

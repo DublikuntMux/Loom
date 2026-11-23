@@ -60,7 +60,6 @@ inline LoomComponentTable loomViewManagerComponentTable() {
   // A Yoga-only context node with no view manager: the box needs an ordinary one.
   host["LayoutConformance"] = "RCTView";
   host["RawText"] = "RCTRawText";
-  host["AndroidHorizontalScrollView"] = "RCTScrollView";
   host["ActivityIndicatorView"] = "AndroidProgressBar";
   host["ShimmeringView"] = "RKShimmeringView";
   host["TemplateView"] = "RCTTemplateView";

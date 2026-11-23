@@ -20,6 +20,9 @@ LoomRenderer::LoomRenderer(
       operations_(std::move(operations)),
       scrollViewName_(
           LoomPlatformTraits::current().components.hostName("ScrollView")),
+      horizontalScrollViewName_(
+          LoomPlatformTraits::current().components.hostName(
+              "AndroidHorizontalScrollView")),
       yogaConfig_(YGConfigNew()),
       strictYogaConfig_(YGConfigNew()) {
   // Measure functions find their renderer through the node's config.

@@ -58,7 +58,8 @@ void LoomRenderer::prepare(
     LayoutParent parentView,
     std::vector<Tag>& traversal,
     std::vector<LayoutParent>& layoutParents,
-    std::vector<Node*>& nodes) {
+    std::vector<Node*>& nodes,
+    bool parentKeepsChildViews) {
   traversal.push_back(node.tag);
   nodes.push_back(&node);
   node.visitedStamp = commitStamp_;
@@ -81,6 +82,9 @@ void LoomRenderer::prepare(
   if (!node.roleFlagsValid) {
     refreshRoleFlags(node);
   }
+  // The children's layout-only decision reads this node's ChildrenFormStackingContext trait, so it
+  // has to be current before the walk descends.
+  refreshStackingRoles(node);
   const bool text = node.roleIsText;
   const bool paragraph = node.roleIsParagraph;
   const bool textInput = node.roleIsTextInput;
@@ -109,7 +113,7 @@ void LoomRenderer::prepare(
   node.virtualNode = !node.hostOwned && !node.inlineAttachment &&
       (insideText || (text && !node.textRoot));
   node.layoutOnlyNode = !node.hostOwned && !node.virtualNode &&
-      !node.inlineAttachment && node.roleIsLayoutOnlyView;
+      !node.inlineAttachment && node.roleIsLayoutOnlyView && !parentKeepsChildViews;
   // A role change moves this node in or out of its host parent's mounted
   // list (or flattens its children into it); the parent must re-derive it.
   if (hadPrepared &&
@@ -153,8 +157,8 @@ void LoomRenderer::prepare(
       // this walk would compute for it, so it is not visited at all - unless
       // this node's props moved it between hoisting and keeping its children,
       // which re-derives its mounted list.
-      const bool skip = !fullPrepare_ && !child->prepareSelf &&
-          !child->prepareDescendant && child->preparedOnce &&
+      const bool skip = !fullPrepare_ && !node.roleCollapsableChildrenFlipped &&
+          !child->prepareSelf && !child->prepareDescendant && child->preparedOnce &&
           child->lastInsideText == childrenInsideText &&
           child->inheritedStrictLayout == node.strictLayout &&
           child->lastParentViewTag == childParentView.tag &&
@@ -167,7 +171,8 @@ void LoomRenderer::prepare(
             childParentView,
             traversal,
             layoutParents,
-            nodes);
+            nodes,
+            node.roleCollapsableChildrenFalse);
       }
       if (child->virtualNode) {
         if (child->hoistsChildren) {
@@ -201,6 +206,7 @@ void LoomRenderer::prepare(
     }
   }
   node.orderChain = orderChain;
+  node.roleCollapsableChildrenFlipped = false;
   if (!node.virtualNode) {
     syncYogaChildren(node);
   }
@@ -933,7 +939,7 @@ void LoomRenderer::finishCommitAfterLayout() {
     }
     for (size_t index = 0; index < layoutNodes_.size(); ++index) {
       auto* node = layoutNodes_[index];
-      if (node->componentName != scrollViewName_ ||
+      if (!isScrollViewName(node->componentName) ||
           node->yogaNode == nullptr || node->hostDeferred) {
         continue;
       }

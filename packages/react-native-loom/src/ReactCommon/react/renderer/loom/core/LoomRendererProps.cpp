@@ -4,6 +4,7 @@
 // role flags, and the animated-prop classification.
 
 #include "LoomRendererShared.h"
+#include "LoomViewClassification.h"
 
 #include <react/renderer/components/view/HostPlatformViewTraitsInitializer.h>
 #include <react/renderer/components/view/ViewProps.h>
@@ -11,9 +12,15 @@
 #include <react/renderer/core/RawProps.h>
 #include <react/renderer/core/RawPropsParser.h>
 #include <react/utils/ContextContainer.h>
+#include <yoga/enums/YogaEnums.h>
 
 #if LOOM_RENDERER
 namespace facebook::react {
+
+using loom_detail::formsStackingContext;
+using loom_detail::formsView;
+using loom_detail::isLayoutOnlyView;
+using loom_detail::parseViewProps;
 
 namespace {
 
@@ -252,12 +259,7 @@ bool isStylePropName(const std::string& key) {
   return names.count(key) != 0;
 }
 
-/**
- * Paint props that ViewShadowNode::initialize never counts towards FormsView:
- * on their own they draw nothing (a border color or radius without a border
- * width or a background, a shadow without a shadow color), so Fabric flattens
- * the view. Every other key that is not layout keeps the view, conservatively.
- */
+/** Paint props that never form a view on their own (a border color without a width, a shadow offset). */
 bool isPaintKeyWithoutView(const std::string& key) {
   if (key == "borderStyle" || key == "borderCurve" || key == "shadowOffset" ||
       key == "shadowOpacity" || key == "shadowRadius") {
@@ -270,6 +272,10 @@ bool isPaintKeyWithoutView(const std::string& key) {
   };
   return key.rfind("border", 0) == 0 && (endsWith("Color") || endsWith("Radius"));
 }
+
+} // namespace
+
+namespace loom_detail {
 
 /** The props as ViewShadowNode sees them, parsed from the merged map. */
 ViewProps parseViewProps(const folly::dynamic& props) {
@@ -285,6 +291,8 @@ ViewProps parseViewProps(const folly::dynamic& props) {
       PropsParserContext{-1, contextContainer}, ViewProps{}, rawProps);
 }
 
+bool formsView(const ViewProps& viewProps);
+
 bool isLayoutOnlyView(bool isBox, const folly::dynamic& props) {
   if (!isBox) {
     return false;
@@ -294,46 +302,28 @@ bool isLayoutOnlyView(bool isBox, const folly::dynamic& props) {
       !collapsable->asBool()) {
     return false;
   }
-  const auto* collapsableChildren = findProp(props, "collapsableChildren");
-  if (collapsableChildren != nullptr && collapsableChildren->isBool() &&
-      !collapsableChildren->asBool()) {
-    return false;
-  }
+  // Fast path: a props map with only layout and paint keys that can never form a view needs no parse.
   for (const auto& item : props.items()) {
     if (!item.first.isString()) {
       return false;
     }
-    // A removed prop stays in the merged map as null (the host needs it to
-    // reset the value); null is the prop's default and keeps no view.
     if (item.second.isNull()) {
       continue;
     }
     const auto& key = item.first.getString();
     if (key == "onLayout" || key == "collapsable" ||
         key == "collapsableChildren" || key == "direction" ||
-        key == "boxSizing" || key == "display" || key == "flexDirection" ||
-        key == "flexWrap" || key == "justifyContent" || key == "alignItems" ||
-        key == "alignContent" || key == "alignSelf" || key == "position" ||
-        key == "positionType") {
+        key == "boxSizing" ||
+        (isStylePropName(key) && key.rfind("border", 0) != 0) ||
+        isPaintKeyWithoutView(key)) {
       continue;
     }
-    if (isStylePropName(key) && key.rfind("border", 0) != 0) {
-      continue;
-    }
-    if (isPaintKeyWithoutView(key)) {
-      continue;
-    }
-    // Unknown props are native-visible by default. This intentionally keeps
-    // accessibility, touch, clipping, transforms and test/automation props
-    // represented by a real Android View.
-    return false;
+    // A key that can form a view or a stacking context: Fabric's rule, value by value
+    // (`pointerEvents: "auto"`, `accessible: false`, `importantForAccessibility: "auto"` and the
+    // other defaults keep no view).
+    return !formsView(parseViewProps(props));
   }
-  // The platform's own say, as ViewShadowNode asks it: a platform whose
-  // HostPlatformViewTraitsInitializer makes these props form a view or a
-  // stacking context keeps the view, whatever the props above allow.
-  const auto viewProps = parseViewProps(props);
-  return !HostPlatformViewTraitsInitializer::formsStackingContext(viewProps) &&
-      !HostPlatformViewTraitsInitializer::formsView(viewProps);
+  return true;
 }
 
 /**
@@ -363,7 +353,30 @@ bool formsStackingContext(const ViewProps& viewProps) {
       !viewProps.accessibilityOrder.empty();
 }
 
-} // namespace
+/**
+ * ViewShadowNode::initialize's FormsView, term for term (0.89): a stacking context, a meaningful
+ * background, any border, a testID, a box shadow, a background image, the platform's own answer, or
+ * an outline. `collapsableChildren` is not a term here: in Fabric it only changes whether the
+ * children form a stacking context (`ChildrenFormStackingContext`), not whether this node is a view.
+ */
+bool formsView(const ViewProps& viewProps) {
+  const auto hasBorder = [&] {
+    for (auto edge : yoga::ordinals<yoga::Edge>()) {
+      if (viewProps.yogaStyle.border(edge).isDefined()) {
+        return true;
+      }
+    }
+    return false;
+  };
+  return formsStackingContext(viewProps) ||
+      isColorMeaningful(viewProps.backgroundColor) || hasBorder() ||
+      !viewProps.testId.empty() || !viewProps.boxShadow.empty() ||
+      !viewProps.backgroundImage.empty() ||
+      HostPlatformViewTraitsInitializer::formsView(viewProps) ||
+      viewProps.outlineWidth > 0;
+}
+
+} // namespace loom_detail
 
 /**
  * The animation fast lane's key table (design §3.2). It decides per key, not
@@ -1113,6 +1126,20 @@ void LoomRenderer::refreshRoleFlags(Node& node) {
   node.roleIsLayoutOnlyView = useShape && !node.shape->hasOtherKeys
       ? node.shape->layoutOnly
       : isLayoutOnlyView(roles.has(LoomComponentTable::Box), node.props);
+  // `collapsableChildren={false}` keeps the children's views (Fabric's ChildrenFormStackingContext).
+  // Read with one prop lookup, no ViewProps parse: this runs for every node on every props change.
+  const auto* collapsableChildren =
+      findProp(node.props, "collapsableChildren");
+  const bool collapsableChildrenFalse = collapsableChildren != nullptr &&
+      collapsableChildren->isBool() && !collapsableChildren->asBool();
+  if (collapsableChildrenFalse != node.roleCollapsableChildrenFalse) {
+    node.roleCollapsableChildrenFalse = collapsableChildrenFalse;
+    node.roleCollapsableChildrenFlipped = true;
+    node.childrenDirty = true;
+    if (auto* parent = find(node.parent); parent != nullptr) {
+      parent->childrenDirty = true;
+    }
+  }
   // `display: contents` boxes no view of its own: Fabric force-flattens it
   // (ShadowNodeTraits::ForceFlattenView), and a host view for it would be a 0x0 parent that
   // Android routes no touches through. A component whose ShadowNode clears that trait keeps its
@@ -1190,11 +1217,8 @@ void LoomRenderer::refreshStackingRoles(Node& node) {
   }
   if (node.hostOwned || !node.props->isObject()) {
     node.roleFormsStackingContext = true;
-    node.roleChildrenFormStackingContext = false;
   } else {
-    const auto viewProps = parseViewProps(node.props);
-    node.roleFormsStackingContext = formsStackingContext(viewProps);
-    node.roleChildrenFormStackingContext = !viewProps.collapsableChildren;
+    node.roleFormsStackingContext = formsStackingContext(parseViewProps(node.props));
   }
   node.roleStackingValid = true;
 }
@@ -1215,7 +1239,7 @@ bool LoomRenderer::hoistsChildrenUnder(Node& parent, Node& child) {
   // parent keeps its children; otherwise they are flattened unless the child
   // forms a stacking context itself.
   refreshStackingRoles(parent);
-  if (parent.roleChildrenFormStackingContext) {
+  if (parent.roleCollapsableChildrenFalse) {
     return false;
   }
   refreshStackingRoles(child);

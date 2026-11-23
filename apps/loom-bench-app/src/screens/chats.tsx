@@ -10,6 +10,7 @@ import {api, type Chat, type Message, type Page} from '../api';
 import {Avatar, Body, Button, ErrorScreen, ReadyMark, Screen, Separator, Sub, Title, RemoteImage, timeAgo, useReadyAfter} from '../components/common';
 import {emit} from '../bench/events';
 import {registerController} from '../bench/bridge';
+import {launchConfig} from '../bench/probe';
 import {useApp} from '../store';
 import {useTheme} from '../theme';
 import {wsSend, wsSubscribe} from '../ws';
@@ -62,10 +63,14 @@ export function Chats() {
   const archive = useCallback((c: Chat) => setArchived(a => [...a, c.id]), []);
 
   useEffect(() => {
-    wsSend({type: 'start', stream: 'presence'});
+    if (!launchConfig.freezePresence) {
+      wsSend({type: 'start', stream: 'presence'});
+    }
     return wsSubscribe(msg => {
       if (msg.type === 'presence') {
-        setPresence(p => ({...p, [msg.chatId]: msg.online}));
+        if (!launchConfig.freezePresence) {
+          setPresence(p => ({...p, [msg.chatId]: msg.online}));
+        }
       }
     });
   }, []);
