@@ -73,4 +73,4 @@ rm -rf "$PRODUCTS/$CONFIG/LoomBenchApp.app"
 cp -R "$APP_PATH" "$PRODUCTS/$CONFIG/LoomBenchApp.app"
 echo "built $APP_PATH (copied to $PRODUCTS/$CONFIG)"
 # Each DerivedData is ~11 GB; CLEAN_DD=1 drops it once the app is copied out.
-[ -n "$CLEAN_DD" ] && rm -rf "$DD_ROOT/dd-$CONFIG"
+if [ -n "$CLEAN_DD" ]; then rm -rf "$DD_ROOT/dd-$CONFIG"; fi
