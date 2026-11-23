@@ -151,8 +151,22 @@ void LoomBinding::startSnapshotReplayInternal(SurfaceId surfaceId) {
       rememberSnapshotRoute(surfaceId, snapshot.routeKey);
     } catch (const std::exception& error) {
       LOG(WARNING) << "Loom snapshots: replay failed (" << error.what() << "); a normal launch";
+      // A half-built tree has no owner: drop whatever reached the root and commit the empty tree.
+      try {
+        owner->setChildren(owner->rootTag(), {});
+        owner->reflow();
+      } catch (...) {
+        // The surface is in trouble either way; the JS commit that follows starts from scratch.
+      }
+      replayed = false;
     } catch (...) {
       LOG(WARNING) << "Loom snapshots: replay failed; a normal launch";
+      try {
+        owner->setChildren(owner->rootTag(), {});
+        owner->reflow();
+      } catch (...) {
+      }
+      replayed = false;
     }
     {
       std::lock_guard lock(snapshotMutex_);

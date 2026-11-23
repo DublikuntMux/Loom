@@ -62,10 +62,11 @@ bool stringField(const folly::dynamic& object, const char* name, std::string& ou
 
 bool intField(const folly::dynamic& object, const char* name, int64_t& out) {
   const auto* value = fieldOf(object, name);
-  if (value == nullptr || !value->isInt()) {
+  if (value == nullptr || !(value->isInt() || value->isBool())) {
     return false;
   }
-  out = value->getInt();
+  // Booleans are written as `true`/`false` (isText, disabled); both shapes read the same.
+  out = value->isBool() ? (value->getBool() ? 1 : 0) : value->getInt();
   return true;
 }
 

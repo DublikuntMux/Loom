@@ -71,6 +71,11 @@ Snapshot sampleSnapshot(const std::string& routeKey = "home") {
   return snapshot;
 }
 
+/** A minimal but valid snapshot: one view with one raw-text child, root-level. */
+Snapshot source_snapshot() {
+  return sampleSnapshot();
+}
+
 LoomSnapshotEnv sampleEnv() {
   LoomSnapshotEnv env;
   env.appVersion = "1.0";
@@ -217,11 +222,13 @@ TEST(LoomSnapshotTest, ANewAppVersionReEnablesADisabledRoute) {
   const auto loaded = store.load("home", next);
   ASSERT_TRUE(loaded.has_value());
   EXPECT_EQ(loaded->appVersion, "2.0");
-  // And a manual disable follows the same rule.
+  // And a manual disable follows the same rule: disabled at 2.0, enabled again at 3.0.
+  store.setEnv(next);
   store.disable("home");
   EXPECT_TRUE(store.disabled("home"));
-  auto third = env;
+  auto third = next;
   third.appVersion = "3.0";
+  store.setEnv(third);
   EXPECT_FALSE(store.disabled("home"));
 }
 
@@ -249,6 +256,26 @@ TEST(LoomSnapshotTest, ReplayRebuildsTheCapturedTree) {
   EXPECT_EQ(replayed.componentName(2 + offset), "RCTView");
   EXPECT_TRUE(replayed.takeHydrationMirror().has_value());
   EXPECT_FALSE(replayed.takeHydrationMirror().has_value()); // one take only
+}
+
+TEST(LoomSnapshotTest, ABrokenSnapshotIsRejectedBeforeAnythingIsBuilt) {
+  LoomRenderer renderer(1, testOperations());
+  makeRoot(renderer);
+  renderer.createNode(2, "RCTView", sizedProps(100));
+  renderer.setChildren(1, {2});
+  renderer.completeRoot(1, {2});
+
+  // A child reference that is not part of the snapshot: rejected, and the root stays as it was.
+  auto broken = source_snapshot();
+  broken.nodes[0].children = {404};
+  EXPECT_THROW(renderer.replaySnapshot(broken, LoomRenderer::kReplayTagOffset, 1), std::runtime_error);
+  EXPECT_EQ(renderer.childrenOf(1), (std::vector<Tag>{2}));
+
+  // A duplicate tag is equally rejected.
+  auto duplicate = source_snapshot();
+  duplicate.nodes[1].tag = duplicate.nodes[0].tag;
+  EXPECT_THROW(renderer.replaySnapshot(duplicate, LoomRenderer::kReplayTagOffset, 1), std::runtime_error);
+  EXPECT_EQ(renderer.childrenOf(1), (std::vector<Tag>{2}));
 }
 
 TEST(LoomSnapshotTest, EventOnAReplayedNodeIsDropped) {

@@ -5,10 +5,50 @@
 
 #include "LoomRendererShared.h"
 
+#include <stdexcept>
+#include <unordered_set>
 #include <utility>
 
 #if LOOM_RENDERER
 namespace facebook::react {
+
+namespace {
+
+/**
+ * A snapshot is applied only when it is structurally sound: unique tags, and every child reference
+ * names a node of the snapshot. Throwing here means nothing has been created yet, so a corrupt file
+ * cannot leave a half-built tree on screen.
+ */
+void validateSnapshot(const Snapshot& snapshot) {
+  if (snapshot.version != Snapshot::kVersion) {
+    throw std::runtime_error("unsupported snapshot version");
+  }
+  std::unordered_set<Tag> tags;
+  tags.reserve(snapshot.nodes.size());
+  for (const auto& node : snapshot.nodes) {
+    if (node.tag == 0 || !tags.insert(node.tag).second) {
+      throw std::runtime_error("snapshot has a zero or duplicate tag");
+    }
+  }
+  const auto require = [&tags](Tag tag) {
+    if (tags.find(tag) == tags.end()) {
+      throw std::runtime_error("snapshot references a node it does not contain");
+    }
+  };
+  for (const auto child : snapshot.rootChildren) {
+    require(child);
+  }
+  for (const auto& node : snapshot.nodes) {
+    if (node.isText && !node.children.empty()) {
+      throw std::runtime_error("a raw text node cannot have children");
+    }
+    for (const auto child : node.children) {
+      require(child);
+    }
+  }
+}
+
+} // namespace
 
 Snapshot LoomRenderer::exportSnapshot(Tag rootTag) const {
   Snapshot snapshot;
@@ -53,6 +93,7 @@ Snapshot LoomRenderer::exportSnapshot(Tag rootTag) const {
 }
 
 void LoomRenderer::replaySnapshot(const Snapshot& snapshot, Tag tagOffset, Tag rootTag) {
+  validateSnapshot(snapshot);
   for (const auto& node : snapshot.nodes) {
     const Tag tag = node.tag + tagOffset;
     if (node.isText) {
