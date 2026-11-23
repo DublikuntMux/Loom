@@ -41,7 +41,8 @@ struct SnapshotNode {
 
 /** A captured screen: one tree, the environment it was captured in, and when. */
 struct Snapshot {
-  static constexpr uint32_t kVersion = 1;
+  /** 2: the capture before the JS-number merge fix wrote nodes with no types; those files are misses. */
+  static constexpr uint32_t kVersion = 2;
 
   uint32_t version{kVersion};
   std::string routeKey;

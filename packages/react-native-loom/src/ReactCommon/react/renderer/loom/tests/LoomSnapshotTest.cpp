@@ -156,6 +156,15 @@ TEST(LoomSnapshotTest, StoreLoadsOnlyInTheSameEnvironment) {
   EXPECT_FALSE(store.load("unknown-launch", sampleEnv()).has_value());
 }
 
+TEST(LoomSnapshotTest, AnOlderSnapshotVersionIsAMiss) {
+  freshDirectory("version-miss");
+  auto& store = LoomSnapshotStore::shared();
+  auto snapshot = sampleSnapshot("home");
+  snapshot.version = 1; // written by the capture before the JS-number merge fix
+  store.save(snapshot, "home");
+  EXPECT_FALSE(store.load("home", sampleEnv()).has_value());
+}
+
 TEST(LoomSnapshotTest, StoreMissesAStaleSnapshot) {
   freshDirectory("stale");
   auto& store = LoomSnapshotStore::shared();
