@@ -10,6 +10,7 @@
 
 const real = require('react/jsx-runtime');
 const LoomSelect = require('./LoomSelect');
+const {isSignal, isSignalsUsed} = require('./LoomSignals');
 let Fold = null; // loaded when the elision is on: the renderer's modules stay out of the Fabric arm
 
 // The props `View.js` rewrites (its VIEW_OWN_PROPS): a View with any of them keeps its wrapper.
@@ -55,6 +56,29 @@ function isEnabled() {
   return enabled;
 }
 
+/**
+ * Replaces a signal child with the host element that renders it (`LoomSignalText`, LoomBind.js), so
+ * a value change is one text op and never a render. Inert until an app creates its first signal.
+ */
+function bindChildren(children) {
+  if (Array.isArray(children)) {
+    let copy = null;
+    for (let i = 0; i < children.length; i++) {
+      if (isSignal(children[i])) {
+        if (copy === null) {
+          copy = children.slice();
+        }
+        copy[i] = real.jsx('LoomSignalText', {signal: children[i]}, undefined);
+      }
+    }
+    return copy === null ? children : copy;
+  }
+  if (isSignal(children)) {
+    return real.jsx('LoomSignalText', {signal: children}, undefined);
+  }
+  return children;
+}
+
 function jsx(type, props, key) {
   if (isEnabled()) {
     if (View === null) {
@@ -71,6 +95,12 @@ function jsx(type, props, key) {
       hostTextProps = TextModule.loomHostTextProps;
       Fold = require('./LoomFold');
       Fold.init(NativeView, real);
+    }
+    if (isSignalsUsed() === true && props != null && props.children !== undefined) {
+      const children = bindChildren(props.children);
+      if (children !== props.children) {
+        props = {...props, children};
+      }
     }
     if (type === View) {
       let hostProps = props;

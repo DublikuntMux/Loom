@@ -29,6 +29,7 @@ const {
 const {allocateTags, getType, Instance, TextInstance, resolveContainer} = require('./LoomTypes');
 const {setPublicInstanceGetter, detachBlock, createBlockInstance, placeBlock, updateBlock, createSlotInstance, slotAppend, slotInsert, slotRemove} = require('./LoomBlock');
 const {descFor} = require('./LoomFold');
+const {resolveProps, disposeBindings, createSignalText, updateSignalText} = require('./LoomBind');
 
 const ROOT_CONTEXT = {isInAParentText: false};
 const TEXT_CONTEXT = {isInAParentText: true};
@@ -57,7 +58,9 @@ function getChildHostContext(parent, type) {
 /** The host element of an elided `Text` (see LoomJsxRuntime): a virtual text inside another text, without the top-level defaults. */
 function createText(props, container, hostContext, fiber) {
   if (!hostContext.isInAParentText) {
-    return new Instance(allocateTags(2), getType('RCTText'), props, fiber, container);
+    const instance = new Instance(allocateTags(2), getType('RCTText'), props, fiber, container);
+    instance.currentProps = resolveProps(instance, props);
+    return instance;
   }
   const virtualProps = {};
   for (const key in props) {
@@ -65,7 +68,9 @@ function createText(props, container, hostContext, fiber) {
       virtualProps[key] = props[key];
     }
   }
-  return new Instance(allocateTags(2), getType('RCTVirtualText'), virtualProps, fiber, container);
+  const instance = new Instance(allocateTags(2), getType('RCTVirtualText'), virtualProps, fiber, container);
+  instance.currentProps = resolveProps(instance, virtualProps);
+  return instance;
 }
 
 function createInstance(type, props, container, hostContext, fiber) {
@@ -74,6 +79,9 @@ function createInstance(type, props, container, hostContext, fiber) {
   }
   if (type === 'LoomText') {
     return createText(props, container, hostContext, fiber);
+  }
+  if (type === 'LoomSignalText') {
+    return createSignalText(props, container, hostContext, fiber);
   }
   if (type === 'LoomBlock') {
     const desc = props.desc !== undefined ? props.desc : descFor(props.node, hostContext.isInAParentText);
@@ -90,6 +98,7 @@ function createInstance(type, props, container, hostContext, fiber) {
   }
   // A text view reserves a second tag: its single raw-text child can be created by the view's own CREATE.
   const instance = new Instance(allocateTags(TEXT_TYPES.has(type) ? 2 : 1), getType(type), props, fiber, container);
+  instance.currentProps = resolveProps(instance, props);
   return instance;
 }
 
@@ -209,6 +218,7 @@ function insertInContainerBefore(container, child, before) {
 }
 
 function removeChild(parent, child) {
+  disposeBindings(child);
   if (parent.isSlot === true) {
     slotRemove(parent, child);
     return;
@@ -217,12 +227,17 @@ function removeChild(parent, child) {
 }
 
 function removeChildFromContainer(container, child) {
+  disposeBindings(child);
   writeOp(OP_REMOVE, containerTag(container), child.nativeTag);
 }
 
 function commitUpdate(instance, type, oldProps, newProps) {
   if (instance.isSlot === true) {
     return; // a slot has no props of its own; its children are updated by their own fibers
+  }
+  if (instance.signalText === true) {
+    updateSignalText(instance, oldProps, newProps);
+    return;
   }
   if (instance.block !== undefined) {
     updateBlock(instance, oldProps, newProps);
@@ -235,12 +250,16 @@ function commitUpdate(instance, type, oldProps, newProps) {
   // values are identical, or fresh copies with the same contents (a style array of the same layers, an
   // object with the same members, a new function where there was one). One pass over the keys decides that
   // and nothing is written or touched; anything else goes to the writer, which makes the exact decision.
-  if (sameProps(oldProps, newProps, instance.propCount)) {
-    instance.currentProps = newProps;
+  // Bound paths are compared against the resolved previous props, so a signal's last value is never written
+  // again by React.
+  const previous = instance.currentProps;
+  const resolved = resolveProps(instance, newProps);
+  if (sameProps(previous, resolved, instance.propCount)) {
+    instance.currentProps = resolved;
     return;
   }
-  instance.currentProps = newProps;
-  writeUpdate(instance, oldProps, newProps);
+  instance.currentProps = resolved;
+  writeUpdate(instance, previous, resolved);
 }
 
 function commitTextUpdate(text, oldText, newText) {
@@ -301,6 +320,7 @@ function getPublicTextInstance(instance) {
 }
 
 function detachDeletedInstance(instance) {
+  disposeBindings(instance);
   if (instance.block !== undefined) {
     detachBlock(instance);
   }

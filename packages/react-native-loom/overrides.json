@@ -83,6 +83,12 @@
     },
     {
       "type": "platform",
+      "file": "Libraries/Renderer/loom/LoomBind.js",
+      "area": "js-renderer",
+      "layer": "core"
+    },
+    {
+      "type": "platform",
       "file": "Libraries/Renderer/loom/LoomBlock.js",
       "area": "js-renderer",
       "layer": "core"
