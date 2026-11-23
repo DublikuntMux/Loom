@@ -5,6 +5,7 @@
  * LICENSE file in the root directory of this source tree.
  */
 
+#include "LoomMarks.h"
 #include "LoomRenderer.h"
 #include "LoomRendererInternals.h"
 
@@ -416,6 +417,19 @@ bool LoomRenderer::measureAttachments(
   return true;
 }
 
+namespace {
+/** Constraint equality with unconstrained (NaN) sides equal to each other: Yoga passes YGUndefined. */
+bool sameConstraint(float left, float right) {
+  if (std::isnan(left) && std::isnan(right)) {
+    return true;
+  }
+  return left == right;
+}
+bool sameConstraints(const Size& left, const Size& right) {
+  return sameConstraint(left.width, right.width) && sameConstraint(left.height, right.height);
+}
+} // namespace
+
 LoomRenderer::TextMeasurement LoomRenderer::measureTextNode(
     const Node& node,
     const Size& minimumSize,
@@ -431,8 +445,8 @@ LoomRenderer::TextMeasurement LoomRenderer::measureTextNode(
   if (cacheableContent) {
     for (size_t index = 0; index < text.recentTextMeasurementCount_; ++index) {
       const auto& entry = text.recentTextMeasurements_[index];
-      if (entry.minimumSize == minimumSize &&
-          entry.maximumSize == maximumSize &&
+      if (sameConstraints(entry.minimumSize, minimumSize) &&
+          sameConstraints(entry.maximumSize, maximumSize) &&
           std::abs(entry.pointScaleFactor - pointScaleFactor_) <= 0.0001f) {
 #if LOOM_PROFILE
         ++profileTextMeasureCacheHits_;
@@ -484,6 +498,12 @@ LoomRenderer::TextMeasurement LoomRenderer::measureTextWithPlatform(
 #if LOOM_PROFILE
   const auto measureStart = std::chrono::steady_clock::now();
 #endif
+  const auto measureBegin = std::chrono::steady_clock::now();
+  auto measureNanos = [&measureBegin] {
+    return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                     std::chrono::steady_clock::now() - measureBegin)
+                                     .count());
+  };
   if (operations_.prepareText) {
     measurement.prepared = operations_.prepareText(
         surfaceId_,
@@ -511,13 +531,20 @@ LoomRenderer::TextMeasurement LoomRenderer::measureTextWithPlatform(
       measurement.attachments = measurement.prepared.attachments;
     }
   }
+  loomdiag::addTextMeasure(measureNanos(), measurement.valid);
   if (!measurement.valid && operations_.measureText) {
+    const auto fallbackBegin = std::chrono::steady_clock::now();
     measurement = operations_.measureText(
         surfaceId_,
         Node::TextData::stringOf(text.measurementAttributedString),
         text.paragraphAttributes,
         minimumSize,
         maximumSize);
+    loomdiag::addTextMeasure(
+        static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                  std::chrono::steady_clock::now() - fallbackBegin)
+                                  .count()),
+        measurement.valid);
   }
 #if LOOM_PROFILE
   profileTextMeasureNanoseconds_ += static_cast<uint64_t>(
