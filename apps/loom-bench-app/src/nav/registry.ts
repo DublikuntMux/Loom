@@ -21,6 +21,7 @@ export const SCREEN_TAB: Record<string, TabName> = {
   reader: 'NotesTab',
   sheets: 'NotesTab',
   inline: 'NotesTab',
+  signals: 'NotesTab',
   profile: 'ProfileTab',
   settings: 'ProfileTab',
   calendar: 'ProfileTab',

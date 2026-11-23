@@ -64,6 +64,77 @@ final class LoomBenchUITests: XCTestCase {
     XCTAssertTrue(updated.waitForExistence(timeout: 8), "inline tap did not update the counter")
   }
 
+  /// The signals demo screen: display-only state must not re-render, a render-body read must, and
+  /// the loomComponent row body must run once. Values are printed as `SIGNALS ...` for the report.
+  ///   TEST_RUNNER_BENCH_BUNDLE=com.loombenchapp.bench.js xcodebuild test -only-testing:LoomBenchUITests/LoomBenchUITests/testSignals
+  func testSignals() throws {
+    let env = ProcessInfo.processInfo.environment
+    server = env["BENCH_SERVER"] ?? "http://localhost:8099"
+    let bundle = env["BENCH_BUNDLE"] ?? "com.loombenchapp.bench.js"
+    let app = XCUIApplication(bundleIdentifier: bundle)
+    app.launchArguments = ["-BenchScreen", "signals", "-BenchServer", server, "-LoomJsRenderer", "loom"]
+    app.launch()
+    XCTAssertTrue(app.staticTexts["Signals"].waitForExistence(timeout: 20), "signals screen did not launch")
+
+    func element(_ id: String) -> XCUIElement {
+      app.descendants(matching: .any).matching(identifier: id).firstMatch
+    }
+    func text(_ id: String) -> String {
+      let node = element(id)
+      _ = node.waitForExistence(timeout: 8)
+      return node.label
+    }
+
+    let inc = element("inc")
+    XCTAssertTrue(inc.waitForExistence(timeout: 8), "increment button missing")
+    for _ in 0..<5 {
+      inc.tap()
+    }
+    let count = text("count")
+    let renders = text("renders")
+    let doubled = text("doubled")
+    let big = element("big").exists
+    print("SIGNALS count=\(count) renders=\(renders) doubled=\(doubled) big=\(big)")
+
+    let plainInc = element("plain-inc")
+    XCTAssertTrue(plainInc.waitForExistence(timeout: 8), "plain increment missing")
+    for _ in 0..<5 {
+      plainInc.tap()
+    }
+    print("SIGNALS plain-count=\(text("plain-count")) plain-renders=\(text("plain-renders"))")
+
+    // Bound style: the toggle runs, the swatch's opacity changes (screenshots compared by the harness).
+    XCUIScreen.main.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: NSTemporaryDirectory() + "signals-before.png"))
+    element("fade-native-toggle").tap()
+    element("fade-js-toggle").tap()
+    XCUIScreen.main.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: NSTemporaryDirectory() + "signals-after.png"))
+
+    // loomComponent: the row title updates, its body did not run again.
+    element("row-toggle").tap()
+    print("SIGNALS row-title=\(text("row-title")) row-runs=\(text("row-runs")) parent-renders=\(text("parent-renders"))")
+  }
+
+  /// One perf variant (A/B/C from BENCH_PERF): the screen drives 200 views for 5 s and the probe
+  /// logs `frames`/`cpu` lines; the result is also on screen as `perf-result`.
+  func testSignalsPerf() throws {
+    let env = ProcessInfo.processInfo.environment
+    server = env["BENCH_SERVER"] ?? "http://localhost:8099"
+    let bundle = env["BENCH_BUNDLE"] ?? "com.loombenchapp.bench.js"
+    let variant = env["BENCH_PERF"] ?? "B"
+    let app = XCUIApplication(bundleIdentifier: bundle)
+    app.launchArguments = [
+      "-BenchScreen", "signals", "-BenchServer", server, "-BenchNetwork", variant,
+      "-LoomJsRenderer", "loom",
+    ]
+    app.launch()
+    let result = app.descendants(matching: .any).matching(identifier: "perf-result").firstMatch
+    XCTAssertTrue(result.waitForExistence(timeout: 20), "perf card missing")
+    let ready = NSPredicate(format: "label CONTAINS %@", "cpu label=signals-")
+    expectation(for: ready, evaluatedWith: result)
+    waitForExpectations(timeout: 25)
+    print("PERF \(variant) \(result.label)")
+  }
+
   func testRunSuite() throws {
     let env = ProcessInfo.processInfo.environment
     server = env["BENCH_SERVER"] ?? "http://localhost:8099"

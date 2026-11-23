@@ -1,0 +1,255 @@
+"use loom";
+import React, {useEffect, useRef, useState, useState as reactUseState} from 'react';
+import {Pressable, ScrollView, StyleSheet, Text, View} from 'react-native';
+import {loomComponent, useLoomComputed, useLoomState, useLoomValue} from 'react-native/Libraries/Loom';
+import {Screen, Sub, Title, useScreenReady} from '../components/common';
+import {getLog, launchConfig, windowStart, windowStop} from '../bench/probe';
+import {useTheme} from '../theme';
+
+// A module-level counter: if the row body runs again, this number grows.
+let rowBodyRuns = 0;
+
+/** A loomComponent row: title and opacity arrive as signals, so the parent's renders never reach it. */
+const SignalRow = loomComponent(function SignalRow(props$: {title: any; opacity: any}) {
+  rowBodyRuns++;
+  return (
+    <View testID="row" style={[styles.row, {opacity: props$.opacity}]}>
+      <Text testID="row-title" style={styles.rowTitle}>
+        {props$.title}
+      </Text>
+      <Text testID="row-runs" style={styles.rowSub}>{`row body runs: ${rowBodyRuns}`}</Text>
+    </View>
+  );
+});
+
+/**
+ * The counter shape from the verification list: `count` and `doubled` are display-only bindings;
+ * `count > 3` is a render-body read, so the plugin hoists one `useLoomValue(count)` for it.
+ */
+function CounterCard() {
+  const {colors} = useTheme();
+  const [count, setCount] = useState(0);
+  const doubled = useLoomComputed(() => count.value * 2);
+  const renders = useRef(0);
+  renders.current++;
+  return (
+    <View style={styles.card} testID="counter-card">
+      <Sub>useLoomState + binding</Sub>
+      <View style={styles.line}>
+        <Text style={styles.label}>count</Text>
+        <Text testID="count" style={[styles.value, {color: colors.text}]}>
+          {count}
+        </Text>
+        <Text style={styles.label}>renders</Text>
+        <Text testID="renders" style={[styles.value, {color: colors.text}]}>
+          {`${renders.current}`}
+        </Text>
+        <Text style={styles.label}>doubled</Text>
+        <Text testID="doubled" style={[styles.value, {color: colors.text}]}>
+          {doubled}
+        </Text>
+      </View>
+      <Pressable testID="inc" style={styles.button} onPress={() => setCount(v => v + 1)}>
+        <Text style={styles.buttonText}>+1</Text>
+      </Pressable>
+      <View style={styles.bigRow}>{count > 3 ? <Text testID="big">big</Text> : null}</View>
+    </View>
+  );
+}
+
+/** Display-only state: no render-body read at all, so the component renders once. */
+function DisplayOnlyCard() {
+  const {colors} = useTheme();
+  const [count, setCount] = useState(0);
+  const renders = useRef(0);
+  renders.current++;
+  return (
+    <View style={styles.card} testID="plain-card">
+      <Sub>useLoomState, display only</Sub>
+      <View style={styles.line}>
+        <Text style={styles.label}>count</Text>
+        <Text testID="plain-count" style={[styles.value, {color: colors.text}]}>
+          {count}
+        </Text>
+        <Text style={styles.label}>renders</Text>
+        <Text testID="plain-renders" style={[styles.value, {color: colors.text}]}>
+          {`${renders.current}`}
+        </Text>
+      </View>
+      <Pressable testID="plain-inc" style={styles.button} onPress={() => setCount(v => v + 1)}>
+        <Text style={styles.buttonText}>+1</Text>
+      </Pressable>
+    </View>
+  );
+}
+
+/** Bound styles, native and JS paths: the swatch opacity changes with taps, never with a render. */
+function FadeCard() {
+  const {colors} = useTheme();
+  const [fadeNative, setFadeNative] = useLoomState(1, {native: true});
+  const [fadeJs, setFadeJs] = useLoomState(1);
+  return (
+    <View style={styles.card} testID="fade-card">
+      <Sub>Bound style (opacity)</Sub>
+      <View style={styles.line}>
+        <View testID="fade-native" style={[styles.swatch, {backgroundColor: colors.accent, opacity: fadeNative}]} />
+        <Pressable
+          testID="fade-native-toggle"
+          style={styles.button}
+          onPress={() => setFadeNative(v => (v === 1 ? 0.25 : 1))}>
+          <Text style={styles.buttonText}>fade native</Text>
+        </Pressable>
+        <View testID="fade-js" style={[styles.swatch, {backgroundColor: colors.primary, opacity: fadeJs}]} />
+        <Pressable testID="fade-js-toggle" style={styles.button} onPress={() => setFadeJs(v => (v === 1 ? 0.25 : 1))}>
+          <Text style={styles.buttonText}>fade js</Text>
+        </Pressable>
+      </View>
+    </View>
+  );
+}
+
+/**
+ * The loomComponent row and its parent. The parent passes plain values (`title.peek()`), so the row's
+ * props signals hold values, not signals; `tick` is ordinary React state and is what makes the parent
+ * re-render, and each of those renders only writes the row's signals.
+ */
+function RowCard() {
+  const [title, setTitle] = useState('row A');
+  const [opacity, setOpacity] = useState(1);
+  const [tick, setTick] = reactUseState(0);
+  const parent = useRef(0);
+  parent.current++;
+  return (
+    <View style={styles.card} testID="row-card">
+      <Sub>loomComponent (body runs once)</Sub>
+      <SignalRow title={title.peek()} opacity={opacity.peek()} />
+      <View style={styles.line}>
+        <Text testID="parent-renders" style={styles.label}>{`parent renders: ${parent.current}`}</Text>
+        <Text testID="parent-ticks" style={styles.label}>{`toggles: ${tick}`}</Text>
+        <Pressable
+          testID="row-toggle"
+          style={styles.button}
+          onPress={() => {
+            setTitle(t => (t === 'row A' ? 'row B' : 'row A'));
+            setOpacity(v => (v === 1 ? 0.4 : 1));
+            setTick(v => v + 1);
+          }}>
+          <Text style={styles.buttonText}>row B</Text>
+        </Pressable>
+      </View>
+    </View>
+  );
+}
+
+// ---- the 200-node perf experiment: A = React state, B = JS binding, C = native binding ----------
+
+const PERF_NODES = 200;
+const PERF_MS = 5000;
+const PERF_VARIANTS = new Set(['A', 'B', 'C']);
+// A launch arg picks the variant: `-BenchNetwork A|B|C` on iOS, `--es network A|B|C` on Android.
+const PERF_VARIANT = PERF_VARIANTS.has((launchConfig.network ?? '').toUpperCase())
+  ? (launchConfig.network as string).toUpperCase()
+  : null;
+
+function PerfRun({variant}: {variant: 'A' | 'B' | 'C'}) {
+  const [reactOpacity, setReactOpacity] = reactUseState(1);
+  const [jsOpacity, setJsOpacity] = useLoomState(1);
+  const [nativeOpacity, setNativeOpacity] = useLoomState(1, {native: true});
+  const [result, setResult] = useLoomState('');
+  const shown = useLoomValue(result);
+
+  useEffect(() => {
+    const label = `signals-${variant}`;
+    const setter =
+      variant === 'A'
+        ? (v: number) => setReactOpacity(v)
+        : variant === 'B'
+          ? (v: number) => setJsOpacity(v)
+          : (v: number) => setNativeOpacity(v);
+    let frame = 0;
+    let stopped = false;
+    const start = Date.now();
+    windowStart(label);
+    const tick = () => {
+      if (stopped) {
+        return;
+      }
+      frame++;
+      setter(0.4 + 0.6 * Math.abs(Math.sin(frame / 12)));
+      if (Date.now() - start < PERF_MS) {
+        requestAnimationFrame(tick);
+        return;
+      }
+      stopped = true;
+      windowStop(label);
+      // The probe logs frames/cpu; show them on screen so the harness can read them here.
+      setTimeout(() => {
+        const lines = getLog().filter(line => line.includes(`label=${label}`));
+        setResult(lines.join(' | '));
+      }, 400);
+    };
+    requestAnimationFrame(tick);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const nodes = [];
+  for (let i = 0; i < PERF_NODES; i++) {
+    nodes.push(
+      <View
+        key={i}
+        testID={i === 0 ? 'perf-node-0' : undefined}
+        style={{
+          width: 6,
+          height: 6,
+          margin: 1,
+          backgroundColor: '#3366ff',
+          opacity: variant === 'A' ? reactOpacity : variant === 'B' ? jsOpacity : nativeOpacity,
+        }}
+      />,
+    );
+  }
+  return (
+    <View style={styles.card} testID="perf-card">
+      <Sub>{`Perf ${variant}: ${PERF_NODES} views, one bound opacity, 5s of rAF`}</Sub>
+      <Text testID="perf-variant" style={styles.label}>{`variant ${variant}`}</Text>
+      <View style={styles.nodes}>{nodes}</View>
+      <Text testID="perf-result" style={styles.mono}>
+        {shown || 'running'}
+      </Text>
+    </View>
+  );
+}
+
+export function SignalsScreen() {
+  useScreenReady('signals', true);
+  return (
+    <Screen>
+      <ScrollView contentContainerStyle={styles.content}>
+        <Title>Signals</Title>
+        <Sub>Loom signals: state that updates the host without a render.</Sub>
+        <CounterCard />
+        <DisplayOnlyCard />
+        <FadeCard />
+        <RowCard />
+        {PERF_VARIANT ? <PerfRun variant={PERF_VARIANT as 'A' | 'B' | 'C'} /> : null}
+      </ScrollView>
+    </Screen>
+  );
+}
+
+const styles = StyleSheet.create({
+  content: {padding: 12, gap: 12},
+  card: {borderRadius: 8, padding: 10, backgroundColor: '#f2f2f7', gap: 6},
+  line: {flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 8},
+  bigRow: {minHeight: 18},
+  label: {fontSize: 12, color: '#666666'},
+  value: {fontSize: 15, fontWeight: '600'},
+  mono: {fontSize: 10, color: '#333333'},
+  button: {alignSelf: 'flex-start', paddingHorizontal: 10, paddingVertical: 5, borderRadius: 6, backgroundColor: '#d8d8de'},
+  buttonText: {fontSize: 13, color: '#111111'},
+  swatch: {width: 36, height: 24, borderRadius: 4},
+  nodes: {flexDirection: 'row', flexWrap: 'wrap'},
+  row: {borderRadius: 6, padding: 8, gap: 2, backgroundColor: '#ffffff'},
+  rowTitle: {fontSize: 15, color: '#111111'},
+  rowSub: {fontSize: 12, color: '#555555'},
+});
