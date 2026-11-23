@@ -17,7 +17,16 @@ import {emit} from '../bench/events';
 export function ReadyMark({id}: {id: string}) {
   const ready = useApp(s => s.ready[id]);
   const splashHidden = useApp(s => s.splashHidden);
-  if (!ready || !splashHidden) {
+  const shown = !!ready && splashHidden;
+  // First-screen snapshots: the four TTI screens hand their records to native once, when the splash
+  // is gone and the content is laid out (this view is in the tree), not before: a capture taken in the
+  // effect that hides the splash would hold the splash. A no-op unless the snapshot setting is on.
+  useEffect(() => {
+    if (shown) {
+      captureSnapshot(id);
+    }
+  }, [shown, id]);
+  if (!shown) {
     return null;
   }
   return <View nativeID={`bench-ready:${id}`} collapsable={false} pointerEvents="none" style={styles.ready} />;
@@ -34,9 +43,6 @@ export function useScreenReady(id: string, cond: boolean) {
       markReady(id);
       hideSplash();
       emit(`ready:${id}`);
-      // First-screen snapshots: the four TTI screens hand their records to native once, after the
-      // first meaningful content is laid out. A no-op unless the snapshot setting is on.
-      captureSnapshot(id);
     }
   }, [cond, id, markReady, hideSplash]);
   // Leaving the screen clears the flag so a later visit is measured from scratch.
