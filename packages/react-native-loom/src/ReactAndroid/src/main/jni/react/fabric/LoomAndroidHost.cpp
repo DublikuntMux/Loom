@@ -268,6 +268,8 @@ void LoomAndroidHost::loadSettings(facebook::jni::alias_ref<jobject> javaUIManag
       if (const auto* value = parsed.get_ptr("launchKey"); value != nullptr && value->isString()) {
         store.setLaunchKey(value->getString());
       }
+      // Read+parse off the critical path: the replay takes this instead of loading synchronously.
+      store.preload(store.launchKey());
     }
   } catch (...) {
     // No store: every load is a miss and a launch is normal.

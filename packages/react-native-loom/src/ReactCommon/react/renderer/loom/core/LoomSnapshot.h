@@ -10,6 +10,7 @@
 #include <folly/dynamic.h>
 #include <mutex>
 #include <optional>
+#include <future>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -120,6 +121,15 @@ class LoomSnapshotStore {
   LoomSnapshotEnv env() const;
 
   /** The snapshot this launch key led to, when it is fresh and the environment matches. */
+  /**
+   * Starts the read+parse for `launchKey` on a background thread so the surface's replay does not
+   * pay it. Only the file is read and parsed; the environment is checked when the replay takes the
+   * result, against the values live at surface start.
+   */
+  void preload(const std::string& launchKey);
+  /** Waits (bounded) for that preload; null when it is not ready or its environment changed. */
+  std::optional<Snapshot> takePreloaded(const std::string& launchKey, const LoomSnapshotEnv& env);
+
   std::optional<Snapshot> load(const std::string& launchKey, const LoomSnapshotEnv& env);
   /** Stores `snapshot` for its route and teaches `launchKey` that route. */
   void save(const Snapshot& snapshot, const std::string& launchKey);
@@ -161,6 +171,9 @@ class LoomSnapshotStore {
   mutable std::mutex mutex_;
   std::filesystem::path directory_;
   std::string launchKey_{"default"};
+  std::shared_future<std::optional<Snapshot>> preloaded_;
+  std::string preloadedKey_;
+  LoomSnapshotEnv preloadedEnv_;
   LoomSnapshotEnv env_;
   bool indexLoaded_{false};
   std::unordered_map<std::string, std::string> launchKeys_; // launch key -> route key

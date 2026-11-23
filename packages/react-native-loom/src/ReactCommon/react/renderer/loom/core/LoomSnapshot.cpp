@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <thread>
 #include <cmath>
 #include <cstdio>
 #include <fstream>
@@ -390,6 +391,56 @@ void LoomSnapshotStore::trimLocked() {
     }
     routes_.erase(oldest);
   }
+}
+
+void LoomSnapshotStore::preload(const std::string& launchKey) {
+  // `env()` locks, so read it before taking the lock here.
+  const auto environment = env();
+  std::lock_guard lock(mutex_);
+  if (preloaded_.valid() && preloadedKey_ == launchKey) {
+    return; // already started for this launch
+  }
+  preloadedKey_ = launchKey;
+  preloadedEnv_ = environment;
+  auto promise = std::make_shared<std::promise<std::optional<Snapshot>>>();
+  preloaded_ = promise->get_future().share();
+  std::thread([this, launchKey, environment, promise] {
+    std::optional<Snapshot> result;
+    try {
+      result = load(launchKey, environment);
+    } catch (...) {
+    }
+    promise->set_value(std::move(result));
+  }).detach();
+}
+
+std::optional<Snapshot> LoomSnapshotStore::takePreloaded(
+    const std::string& launchKey,
+    const LoomSnapshotEnv& env) {
+  std::shared_future<std::optional<Snapshot>> pending;
+  LoomSnapshotEnv readEnv;
+  {
+    std::lock_guard lock(mutex_);
+    if (!preloaded_.valid() || preloadedKey_ != launchKey) {
+      return std::nullopt;
+    }
+    pending = preloaded_;
+    readEnv = preloadedEnv_;
+  }
+  if (pending.wait_for(std::chrono::milliseconds(1500)) != std::future_status::ready) {
+    LoomMarks::trace("preload", "miss reason=not-ready");
+    return std::nullopt;
+  }
+  const bool sameEnv = readEnv.appVersion == env.appVersion && readEnv.scheme == env.scheme &&
+      readEnv.locale == env.locale && readEnv.fontScale == env.fontScale &&
+      readEnv.width == env.width && readEnv.height == env.height;
+  if (!sameEnv) {
+    LoomMarks::trace("preload", "miss reason=env-changed");
+    return std::nullopt;
+  }
+  auto snapshot = pending.get();
+  LoomMarks::trace("preload", snapshot.has_value() ? "hit" : "miss reason=no-file");
+  return snapshot;
 }
 
 std::optional<Snapshot> LoomSnapshotStore::load(
