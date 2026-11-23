@@ -120,6 +120,18 @@ describe('LoomSnapshot', () => {
     delete global.nativeFabricUIManager;
   });
 
+  it('never hands records over for a sensitive screen', () => {
+    const capture = jest.fn();
+    global.nativeFabricUIManager = {loomSettings: {snapshot: true}, loomSnapshotCapture: capture};
+    SnapshotModule.arm(1);
+    const container = {containerTag: 1, publicInstance: null};
+    const on = hostConfig.createInstance('RCTView', {opacity: 1}, container, {isInAParentText: false}, null);
+    hostConfig.appendChildToContainer(container, on);
+    SnapshotModule.capture('home', {sensitive: true});
+    expect(capture).not.toHaveBeenCalled();
+    delete global.nativeFabricUIManager;
+  });
+
   it('answers the dev-only hydration validators without throwing', () => {
     const props = {opacity: 1};
     const container = {containerTag: 1, publicInstance: null};

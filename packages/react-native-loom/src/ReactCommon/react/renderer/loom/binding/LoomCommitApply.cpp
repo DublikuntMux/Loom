@@ -2,6 +2,8 @@
 
 #include "LoomCommitApply.h"
 
+#include "../core/LoomMarks.h"
+
 #include <glog/logging.h>
 
 #include <algorithm>
@@ -351,6 +353,7 @@ void applyCommit(
     return;
   }
 #endif
+  bool adopted = false;
   const Tag rootTag = commit.surface;
   if (!renderer.exists(rootTag)) {
     renderer.completeRoot(rootTag, {}, /*runCommit*/ false);
@@ -488,6 +491,7 @@ void applyCommit(
           break;
         }
         renderer.setInstanceHandle(op.tag, op.handle);
+        adopted = true;
         break;
       }
       case Opcode::Hide:
@@ -519,6 +523,11 @@ void applyCommit(
       // The root's children were edited above, so this only runs the commit.
       renderer.completeRoot(rootTag, renderer.childrenOf(rootTag));
     }
+  }
+  if (adopted) {
+    // react-reconciler 0.34 does not call `commitHydratedContainer` for a client hydration root, so
+    // the commit that adopts the replayed nodes is where hydration ends.
+    LoomMarks::mark(LoomMarks::kHydrateEnd);
   }
   if (result.skippedOps != 0) {
     LOG(ERROR) << "loomCommit skipped " << result.skippedOps
