@@ -34,6 +34,7 @@
 #include <react/renderer/loom/compat/LoomCompat.h>
 #include <react/renderer/loom/core/LoomNodeArena.h>
 #include <react/renderer/loom/core/LoomSignalTable.h>
+#include <react/renderer/loom/core/LoomSnapshot.h>
 #include <react/renderer/loom/mounting/LoomMountBatch.h>
 #include <react/renderer/loom/binding/LoomEventManager.h>
 #include <react/renderer/loom/host/LoomLiveReads.h>
@@ -828,6 +829,26 @@ class LoomRenderer final {
    * applied paint-only when the table's paths allow it, and through the normal props path and one
    * commit when they do not. `unbindSignals` drops a deleted node's paths.
    */
+  /**
+   * First-screen snapshots (see LoomSnapshot.h): the tree under `rootTag` as this renderer holds it,
+   * with parents before children and raw text leaves included. `jsType`/`propsHash` stay empty here:
+   * the binding fills them from the JS capture records by tag.
+   */
+  Snapshot exportSnapshot(Tag rootTag) const;
+  /**
+   * Rebuilds a captured tree under `rootTag` with every tag moved by `tagOffset`, then commits once.
+   * Keeps the hydration mirror (same tree, `tag + tagOffset`) until JS takes it. The nodes get no
+   * instance handle, so an event on one is dropped (`LoomEventManager::dispatch`).
+   */
+  void replaySnapshot(const Snapshot& snapshot, Tag tagOffset, Tag rootTag);
+  /** The mirror of the last replayed snapshot, once; empty when nothing was replayed. */
+  std::optional<SnapshotMirror> takeHydrationMirror();
+  bool hasHydrationMirror() const {
+    return hydrationMirror_.has_value();
+  }
+  /** Replayed tags start here: even, far above anything the JS allocator hands out. */
+  static constexpr Tag kReplayTagOffset = 1000000000;
+
   void bindSignal(Tag tag, const std::string& key, uint32_t signalId);
   void unbindSignals(Tag tag);
   void setSignals(uint32_t signalId, folly::dynamic value);
@@ -1681,6 +1702,8 @@ class LoomRenderer final {
   TagMap<std::unique_ptr<Node>> nodes_;
   /** Host prop paths owned by JS signals (see `bindSignal`). */
   LoomSignalTable signalTable_;
+  /** The last replayed tree, waiting for one `takeHydrationMirror` (S5). */
+  std::optional<SnapshotMirror> hydrationMirror_;
   /**
    * Direct-mapped cache in front of `nodes_` for the non-const `find`: a commit
    * resolves the same few tags (a node, its parent, its children) over and

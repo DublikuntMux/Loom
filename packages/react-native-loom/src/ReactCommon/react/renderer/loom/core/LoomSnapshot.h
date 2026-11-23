@@ -54,6 +54,16 @@ struct Snapshot {
   std::vector<SnapshotNode> nodes;
 };
 
+/**
+ * The replayed tree with its replay tags, in the shape JS hydrates from: no props (a prop difference
+ * is a hydration mismatch by design), only what `canHydrate*` compares and `Adopt` needs.
+ */
+struct SnapshotMirror {
+  std::vector<Tag> rootChildren;
+  /** Parents before children. */
+  std::vector<SnapshotNode> nodes;
+};
+
 /** The JSON form; `fromDynamic` returns false on any shape error (a corrupt file is a miss). */
 folly::dynamic toDynamic(const Snapshot& snapshot);
 bool fromDynamic(const folly::dynamic& value, Snapshot& snapshot);
