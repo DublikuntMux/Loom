@@ -1,13 +1,87 @@
 package com.loombenchapp
 
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.os.Build
 import android.os.Bundle
+import android.util.Log
 import android.view.MotionEvent
+import android.view.View
+import android.view.ViewGroup
 import com.facebook.react.ReactActivity
 import com.facebook.react.ReactActivityDelegate
 import com.facebook.react.defaults.DefaultReactActivityDelegate
 
 class MainActivity : ReactActivity() {
+
+  // Debug tooling (B3): dump every mounted view with the props React created it with.
+  private val dumpReceiver = object : BroadcastReceiver() {
+    override fun onReceive(context: Context?, intent: Intent?) {
+      runOnUiThread { dumpViews(window.decorView, 0) }
+    }
+  }
+
+  private fun registerDumpReceiver() {
+    val filter = IntentFilter("com.loombenchapp.DUMP_VIEWS")
+    if (Build.VERSION.SDK_INT >= 33) {
+      registerReceiver(dumpReceiver, filter, Context.RECEIVER_EXPORTED)
+    } else {
+      registerReceiver(dumpReceiver, filter)
+    }
+  }
+
+  override fun onDestroy() {
+    try { unregisterReceiver(dumpReceiver) } catch (_: Exception) {}
+    super.onDestroy()
+  }
+
+  private fun propsForTag(tag: Int): String {
+    return try {
+      val app = application as MainApplication
+      val ctx = app.reactHost?.currentReactContext ?: return "?"
+      val fui = ctx.getFabricUIManager() ?: return "?"
+      val mmField = fui.javaClass.declaredFields.firstOrNull {
+        it.name == "mMountingManager" || it.name == "mountingManager"
+      } ?: return "?"
+      mmField.isAccessible = true
+      val mountingManager = mmField.get(fui) ?: return "?"
+      val surfaceMethod = mountingManager.javaClass.declaredMethods.firstOrNull {
+        it.name == "getSurfaceManagerForView" && it.parameterTypes.size == 1
+      } ?: return "?"
+      surfaceMethod.isAccessible = true
+      val surface = surfaceMethod.invoke(mountingManager, tag) ?: return "?"
+      val field = surface.javaClass.declaredFields.firstOrNull { it.name == "tagToViewState" }
+        ?: return "?"
+      field.isAccessible = true
+      val map = field.get(surface) ?: return "?"
+      val get = map.javaClass.getMethod("get", Int::class.javaPrimitiveType)
+      get.isAccessible = true
+      val state = get.invoke(map, tag) ?: return "?"
+      val propsField = state.javaClass.declaredFields.firstOrNull { it.name == "currentProps" }
+        ?: return "?"
+      propsField.isAccessible = true
+      propsField.get(state)?.toString() ?: "?"
+    } catch (e: Throwable) {
+      "?(${e.javaClass.simpleName}: ${e.message})"
+    }
+  }
+
+  private fun dumpViews(view: View, depth: Int) {
+    val loc = IntArray(2)
+    view.getLocationOnScreen(loc)
+    val childCount = (view as? ViewGroup)?.childCount ?: 0
+    Log.i(
+      "LoomViewDump",
+      "d=$depth ${view.javaClass.simpleName} id=${view.id} " +
+        "b=[${loc[0]},${loc[1]}][${loc[0] + view.width},${loc[1] + view.height}] " +
+        "children=$childCount props=${propsForTag(view.id)}",
+    )
+    if (view is ViewGroup) {
+      for (i in 0 until view.childCount) dumpViews(view.getChildAt(i), depth + 1)
+    }
+  }
 
   override fun getMainComponentName(): String = "LoomBenchApp"
 
@@ -21,6 +95,7 @@ class MainActivity : ReactActivity() {
     BenchProbe.loom = BuildConfig.BENCH_LOOM
     BenchProbe.jsOnMain = BuildConfig.BENCH_JS_ON_MAIN
     super.onCreate(savedInstanceState)
+    registerDumpReceiver()
     BenchProbe.attach(this)
     val hz = if (Build.VERSION.SDK_INT >= 30) display?.refreshRate else null
     BenchProbe.setRefreshRate(hz ?: 60f)

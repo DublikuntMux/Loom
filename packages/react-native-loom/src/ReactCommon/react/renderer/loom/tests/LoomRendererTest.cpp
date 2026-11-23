@@ -12,6 +12,9 @@
 #include <cmath>
 #include <cstdio>
 #include <limits>
+#include <iostream>
+#include <string>
+#include <set>
 #include <memory>
 #include <optional>
 #include <stdexcept>
@@ -830,16 +833,45 @@ namespace {
 // A tab view that keeps every scene mounted and shows one by flipping `display` on the scene's
 // wrapper: the content of the hidden scenes must not take up space.
 void expectDisplayToggleSwitchesScenes(bool wrapperIsAView) {
+  // Per-step records; `alive` and `layouts` persist (host state), the rest is cleared per step.
   std::map<Tag, DirectLayoutOperation> layouts;
-  auto operations = testOperations();
-  operations.applyBatch = [&layouts](SurfaceId, LoomMountBatch next) {
+  std::set<Tag> alive;
+  std::vector<Tag> deleted;
+  std::vector<Tag> created;
+  std::vector<std::string> log; // G2: ordered op stream for tags 2..5
+  const auto record = [&](const LoomMountBatch& next) {
     for (const auto& operation : next.operations) {
-      if (const auto* layout = std::get_if<DirectLayoutOperation>(&operation);
-          layout != nullptr) {
+      if (const auto* layout = std::get_if<DirectLayoutOperation>(&operation)) {
         layouts[layout->tag] = *layout;
+        if (layout->tag >= 2 && layout->tag <= 5) {
+          log.push_back(
+              "layout " + std::to_string(layout->tag) + " display=" +
+              std::to_string(layout->displayType) +
+              (alive.count(layout->tag) ? "" : " [NOT CREATED]"));
+        }
+      } else if (const auto* remove = std::get_if<DirectDeleteOperation>(&operation)) {
+        deleted.push_back(remove->tag);
+        alive.erase(remove->tag);
+        if (remove->tag >= 2 && remove->tag <= 5) {
+          log.push_back("delete " + std::to_string(remove->tag));
+        }
+      } else if (const auto* create = std::get_if<DirectCreateOperation>(&operation)) {
+        created.push_back(create->tag);
+        if (create->layoutable) {
+          alive.insert(create->tag);
+        } else {
+          alive.erase(create->tag);
+        }
+        if (create->tag >= 2 && create->tag <= 5) {
+          log.push_back("create " + std::to_string(create->tag) +
+              (create->layoutable ? "" : " (no view)"));
+        }
       }
     }
   };
+  auto operations = testOperations();
+  operations.applyBatch = [&record](SurfaceId, LoomMountBatch next) { record(next); };
+  operations.applyBatchEarly = [&record](SurfaceId, LoomMountBatch next) { record(next); };
   LoomRenderer renderer(1, std::move(operations));
   makeRoot(renderer, 400, 400);
   const auto wrapperProps = [&](const char* display) {
@@ -861,16 +893,17 @@ void expectDisplayToggleSwitchesScenes(bool wrapperIsAView) {
   scene(2, 4, "flex");
   scene(3, 5, "none");
   renderer.completeRoot(1, {2, 3});
-  // On screen when neither it nor the view it is mounted in is hidden. Below a hidden wrapper
-  // view the content keeps its last frame, as in Fabric: the wrapper's own view hides it.
+  // Visible: the content has a live view laid out shown with a size, and its wrapper, if the
+  // wrapper currently has a view, is shown. A wrapper with no live view contributes nothing.
   const auto visible = [&](Tag tag) {
     const auto found = layouts.find(tag);
-    if (found == layouts.end() || found->second.displayType == 0 ||
+    if (!alive.count(tag) || found == layouts.end() || found->second.displayType == 0 ||
         found->second.width <= 0 || found->second.height <= 0) {
       return false;
     }
-    if (wrapperIsAView) {
-      const auto wrapper = layouts.find(tag == 4 ? 2 : 3);
+    const Tag wrapperTag = tag == 4 ? 2 : 3;
+    if (alive.count(wrapperTag)) {
+      const auto wrapper = layouts.find(wrapperTag);
       return wrapper != layouts.end() && wrapper->second.displayType != 0;
     }
     return true;
@@ -878,16 +911,33 @@ void expectDisplayToggleSwitchesScenes(bool wrapperIsAView) {
   EXPECT_TRUE(visible(4));
   EXPECT_FALSE(visible(5));
 
-  // Show the second scene and hide the first, as a tab switch does.
+  // Tab switch. Content views that already existed must be moved, never deleted or recreated.
+  const std::set<Tag> aliveBefore = alive;
+  deleted.clear();
+  created.clear();
   renderer.cloneNodeWithNewProps(2, wrapperProps("none"));
   renderer.cloneNodeWithNewProps(3, wrapperProps("flex"));
   renderer.completeRoot(1, {2, 3});
-  EXPECT_FALSE(visible(4)) << "content of the hidden scene: w=" << layouts[4].width
-                           << " h=" << layouts[4].height
-                           << " display=" << layouts[4].displayType;
-  EXPECT_TRUE(visible(5)) << "content of the shown scene: w=" << layouts[5].width
-                          << " h=" << layouts[5].height
-                          << " display=" << layouts[5].displayType;
+  for (const Tag content : {Tag{4}, Tag{5}}) {
+    if (aliveBefore.count(content)) {
+      EXPECT_EQ(std::count(deleted.begin(), deleted.end(), content), 0)
+          << "tab switch deleted existing content " << content;
+      EXPECT_EQ(std::count(created.begin(), created.end(), content), 0)
+          << "tab switch recreated existing content " << content;
+    }
+  }
+  for (const auto& line : log) {
+    if (line.find("[NOT CREATED]") != std::string::npos) {
+      ADD_FAILURE() << "layout sent to a view the host never created: " << line;
+    }
+  }
+  EXPECT_FALSE(visible(4));
+  EXPECT_TRUE(visible(5));
+  if (::testing::Test::HasFailure()) {
+    for (const auto& line : log) {
+      std::cerr << "  op: " << line << "\n";
+    }
+  }
 }
 
 } // namespace
@@ -1102,10 +1152,9 @@ TEST(LoomRendererTest, DeferHiddenViewsKeepsAViewHiddenAfterItWasCreated) {
   EXPECT_TRUE(ops.insertedInto(2, 5));
 }
 
-TEST(LoomRendererTest, HidingAFlattenedWrapperHidesTheViewsUnderIt) {
-  // A tab view's scene wrapper is a plain View (flattened, no view of its own). When it is hidden
-  // the views under it must hide themselves: Yoga zeroes their frames, and a deeper view would
-  // otherwise keep its old frame and be drawn at the wrapper's new origin.
+TEST(LoomRendererTest, HidingAWrapperGivesItAHiddenViewAndKeepsItsChildren) {
+  // Fabric: `display:none` forms a stacking context, so the wrapper keeps a view of its own and
+  // that view is hidden. The children stay mounted under it with their last frames.
   RecordedOps ops;
   LoomRenderer renderer(1, recordingOperations(ops));
   makeRoot(renderer, 400, 400);
@@ -1130,7 +1179,10 @@ TEST(LoomRendererTest, HidingAFlattenedWrapperHidesTheViewsUnderIt) {
 
   renderer.cloneNodeWithNewProps(2, wrapperProps("none"));
   renderer.completeRoot(1, {2});
-  EXPECT_EQ(ops.layouts[3].displayType, 0) << "the view under a hidden flattened wrapper is not hidden";
+  ASSERT_EQ(ops.layouts.count(2), 1u) << "the hidden wrapper has no view";
+  EXPECT_EQ(ops.layouts[2].displayType, 0) << "the wrapper's view was not hidden";
+  EXPECT_NE(ops.layouts[3].displayType, 0)
+      << "the child was hidden itself instead of by its wrapper's view";
   // Hidden, not collapsed: Fabric never reads layout below a display:none node, so the view keeps
   // its last frame and nothing under it is told it has no size.
   EXPECT_GT(ops.layouts[3].height, 0) << "the hidden view was collapsed";
@@ -1140,12 +1192,25 @@ TEST(LoomRendererTest, HidingAFlattenedWrapperHidesTheViewsUnderIt) {
     EXPECT_FALSE(eventWidth == 0 && eventHeight == 0)
         << "tag " << tag << " was told it has no size";
   }
+  // Hiding moves views into the wrapper's view; it must not recreate them.
+  EXPECT_EQ(std::count(ops.deleted.begin(), ops.deleted.end(), Tag{3}), 0)
+      << "hiding deleted the child";
+  EXPECT_EQ(std::count(ops.deleted.begin(), ops.deleted.end(), Tag{4}), 0)
+      << "hiding deleted the grandchild";
+  EXPECT_FALSE(ops.createdTag(3)) << "hiding recreated the child";
+  EXPECT_FALSE(ops.createdTag(4)) << "hiding recreated the grandchild";
   ops.clear();
 
   renderer.cloneNodeWithNewProps(2, wrapperProps("flex"));
   renderer.completeRoot(1, {2});
   EXPECT_NE(ops.layouts[3].displayType, 0) << "the view did not show again";
   EXPECT_GT(ops.layouts[3].height, 0);
+  EXPECT_EQ(std::count(ops.deleted.begin(), ops.deleted.end(), Tag{3}), 0)
+      << "showing deleted the child";
+  EXPECT_EQ(std::count(ops.deleted.begin(), ops.deleted.end(), Tag{4}), 0)
+      << "showing deleted the grandchild";
+  EXPECT_FALSE(ops.createdTag(3)) << "showing recreated the child";
+  EXPECT_FALSE(ops.createdTag(4)) << "showing recreated the grandchild";
 }
 
 TEST(LoomRendererTest, ScrollContainersOnlyAsksTheUIThreadAboutScrollViewsNotAboutPositions) {
@@ -3163,6 +3228,89 @@ TEST(LoomRendererTest, ScrollContentBoundsUseLaidOutContentChild) {
   EXPECT_FLOAT_EQ(reportedBounds.size.height, 600);
 }
 
+TEST(LoomRendererTest, HorizontalScrollViewKeepsItsHostName) {
+  std::string createdName;
+  Rect reportedBounds{};
+  int scrollBoundsUpdates = 0;
+  auto operations = testOperations();
+  operations.applyBatch = [&createdName](SurfaceId, LoomMountBatch batch) {
+    for (const auto& operation : batch.operations) {
+      if (const auto* create = std::get_if<DirectCreateOperation>(&operation)) {
+        if (create->tag == 2) {
+          createdName = create->componentName;
+        }
+      }
+    }
+  };
+  operations.updateScrollContentBounds =
+      [&reportedBounds, &scrollBoundsUpdates](
+          SurfaceId, Tag tag, const folly::dynamic&, const Rect& bounds) {
+        ASSERT_EQ(tag, 2);
+        reportedBounds = bounds;
+        ++scrollBoundsUpdates;
+      };
+
+  LoomRenderer renderer(1, std::move(operations));
+  makeRoot(renderer, 100, 100);
+  renderer.createNode(2, "AndroidHorizontalScrollView", sizedProps(80));
+  renderer.createNode(
+      3,
+      "RCTView",
+      folly::dynamic::object("width", 600.0)("height", 80.0)(
+          "collapsable", false));
+  renderer.setChildren(2, {3});
+  renderer.completeRoot(1, {2});
+
+  // The JS component name is already the Android horizontal manager's name; the core must not
+  // translate it to the vertical one.
+  EXPECT_EQ(createdName, "AndroidHorizontalScrollView");
+  EXPECT_EQ(scrollBoundsUpdates, 1);
+  EXPECT_FLOAT_EQ(reportedBounds.size.width, 600);
+  EXPECT_FLOAT_EQ(reportedBounds.size.height, 80);
+}
+
+TEST(LoomRendererTest, CollapsableChildrenFalseKeepsChildViews) {
+  std::vector<Tag> created;
+  std::vector<Tag> deleted;
+  auto operations = testOperations();
+  operations.applyBatch = [&created, &deleted](SurfaceId, LoomMountBatch batch) {
+    for (const auto& operation : batch.operations) {
+      if (const auto* create = std::get_if<DirectCreateOperation>(&operation)) {
+        created.push_back(create->tag);
+      } else if (const auto* remove = std::get_if<DirectDeleteOperation>(&operation)) {
+        deleted.push_back(remove->tag);
+      }
+    }
+  };
+  const auto parentProps = [](bool collapsableChildren) {
+    return folly::dynamic::object("width", 100.0)("height", 100.0)(
+        "collapsable", false)("collapsableChildren", collapsableChildren);
+  };
+
+  LoomRenderer renderer(1, std::move(operations));
+  makeRoot(renderer);
+  renderer.createNode(2, "RCTView", parentProps(false));
+  renderer.createNode(
+      3, "RCTView", folly::dynamic::object("width", 10.0)("height", 10.0));
+  renderer.setChildren(2, {3});
+  renderer.completeRoot(1, {2});
+
+  // `collapsableChildren={false}`: the layout-only child still needs a view.
+  EXPECT_NE(std::find(created.begin(), created.end(), 3), created.end());
+
+  created.clear();
+  deleted.clear();
+  renderer.cloneNodeWithNewProps(2, parentProps(true));
+  renderer.completeRoot(1, {2});
+  // Flattened now: its view is retired.
+  EXPECT_NE(std::find(deleted.begin(), deleted.end(), 3), deleted.end());
+
+  created.clear();
+  renderer.cloneNodeWithNewProps(2, parentProps(false));
+  renderer.completeRoot(1, {2});
+  EXPECT_NE(std::find(created.begin(), created.end(), 3), created.end());
+}
+
 TEST(LoomRendererTest, GapStylesReachYogaLayout) {
   LoomRenderer renderer(1, testOperations());
   makeRoot(renderer, 100, 40);
@@ -4146,7 +4294,7 @@ TEST(LoomRendererTest, InitialMeasuredSizeApplyAtCreation) {
   };
   LoomRenderer renderer(1, std::move(operations));
   makeRoot(renderer);
-  renderer.createNode(2, "View", folly::dynamic::object("hintWidth", 77));
+  renderer.createNode(2, "View", folly::dynamic::object("hintWidth", 77)("collapsable", false));
   renderer.createNode(
       3, "View", folly::dynamic::object("width", 5)("collapsable", false));
   renderer.completeRoot(1, {2, 3});

@@ -83,6 +83,7 @@ set(LOOM_RN_SUBDIRS
     react/renderer/components/view
     react/renderer/consistency
     react/renderer/core
+    react/renderer/element
     react/renderer/css
     react/renderer/debug
     react/renderer/dom
@@ -175,7 +176,8 @@ add_executable(loom-core-headless-tests
     tests/LoomHeadlessBindingTest.cpp
     tests/LoomAllocationCounter.cpp
     tests/LoomSettingsTest.cpp
-    tests/LoomModeTest.cpp)
+    tests/LoomModeTest.cpp
+    tests/LoomFlatteningParityTest.cpp)
 target_compile_reactnative_options(loom-core-headless-tests PRIVATE)
 target_link_libraries(loom-core-headless-tests PRIVATE loom-core GTest::gtest_main)
 foreach(mode main background)
