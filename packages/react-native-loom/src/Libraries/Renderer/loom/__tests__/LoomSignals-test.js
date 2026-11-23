@@ -202,6 +202,20 @@ describe('Loom signals', () => {
     disposeGood();
   });
 
+  it('runs many independent subscribers in one pass without calling it a loop', () => {
+    const shared = signal(0);
+    const seen = [];
+    const disposers = [];
+    for (let i = 0; i < 200; i++) {
+      disposers.push(shared.subscribe(value => seen.push(value)));
+    }
+    shared.value = 1;
+    expect(seen.length).toBe(200);
+    for (const dispose of disposers) {
+      dispose();
+    }
+  });
+
   it('throws instead of looping forever when an effect writes its own source', () => {
     const a = signal(0);
     expect(() =>

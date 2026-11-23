@@ -22,8 +22,9 @@ const CLEAN = 0;
 const DIRTY = 1;
 
 // A write inside an effect queues the effect again. A well-formed graph settles in a few passes;
-// more than this many runs is a cycle, and looping forever would freeze the app.
-const MAX_EFFECT_RUNS = 100;
+// more passes than this is a cycle, and looping forever would freeze the app. This counts passes,
+// not effects: one pass may run any number of independent effects (200 bound views are not a loop).
+const MAX_EFFECT_PASSES = 100;
 
 let activeObserver = null;
 let batchDepth = 0;
@@ -89,19 +90,19 @@ function flush() {
   let failed = false;
   let firstError;
   try {
-    let runs = 0;
+    let passes = 0;
     while (pendingEffects.size !== 0) {
+      if (++passes > MAX_EFFECT_PASSES) {
+        pendingEffects.clear();
+        throw new Error(
+          'Loom signals: effect loop (more than ' + MAX_EFFECT_PASSES + ' passes); a signal write keeps triggering effects',
+        );
+      }
       const ready = pendingEffects;
       pendingEffects = new Set();
       for (const node of ready) {
         if (node.disposed === true) {
           continue;
-        }
-        if (++runs > MAX_EFFECT_RUNS) {
-          pendingEffects.clear();
-          throw new Error(
-            'Loom signals: effect loop (more than ' + MAX_EFFECT_RUNS + ' runs); a signal write keeps triggering effects',
-          );
         }
         try {
           runEffect(node);
