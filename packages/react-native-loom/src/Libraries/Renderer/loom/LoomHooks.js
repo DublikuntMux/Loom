@@ -19,10 +19,11 @@ const {useEffect, useRef, useSyncExternalStore} = React;
  * `sig` is read-only; `set` accepts a value or an updater. Neither ever re-renders the component:
  * use `useLoomValue(sig)` where the render body needs the changing value.
  */
-function useLoomState(initial) {
+function useLoomState(initial, options) {
   const ref = useRef(null);
   if (ref.current === null) {
-    const source = signal(typeof initial === 'function' ? initial() : initial);
+    // `options.native` lets a paint-only binding skip the commit (LoomSignalTable).
+    const source = signal(typeof initial === 'function' ? initial() : initial, options);
     const entry = {source, view: readonly(source), set: null};
     entry.set = next => {
       source.value = typeof next === 'function' ? next(source.peek()) : next;

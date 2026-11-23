@@ -48,16 +48,41 @@ module.exports = function loomSignals({types: t}) {
     return false;
   }
 
-  /** A JSX child or attribute value, or a value in a flat object literal that is one. */
+  /**
+   * True for `View` and `Text` imported from react-native: the only elements whose props and children
+   * the renderer binds. Any other component (a TextInput, a library Text, your own) would receive the
+   * signal object where it expects a value, so a read passed to it is a body read (`x$`).
+   */
+  function isBindableElement(elementPath) {
+    if (!elementPath.isJSXElement()) {
+      return false;
+    }
+    const name = elementPath.node.openingElement.name;
+    if (name.type !== 'JSXIdentifier' || (name.name !== 'View' && name.name !== 'Text')) {
+      return false;
+    }
+    const binding = elementPath.scope.getBinding(name.name);
+    if (binding == null || !binding.path.isImportSpecifier()) {
+      return false;
+    }
+    const declaration = binding.path.parentPath;
+    return declaration.isImportDeclaration() && declaration.node.source.value === 'react-native';
+  }
+
+  /** A child or attribute value of a bindable element, or a value in a flat object literal that is one. */
   function isRenderValuePosition(read) {
     let path = read;
     let parent = read.parentPath;
     if (parent.isJSXExpressionContainer()) {
       const container = parent.parentPath;
-      return container.isJSXElement() || container.isJSXFragment();
+      if (container.isJSXAttribute()) {
+        // An attribute value: JSXAttribute -> JSXOpeningElement -> JSXElement.
+        return isBindableElement(container.parentPath.parentPath);
+      }
+      return isBindableElement(container); // a child: <Text>{x}</Text>
     }
     if (parent.isJSXAttribute()) {
-      return true;
+      return false; // a bare identifier attribute value, not an expression
     }
     // style={{opacity: x}}: only value positions inside ONE object literal.
     let steps = 0;
@@ -75,7 +100,8 @@ module.exports = function loomSignals({types: t}) {
         continue;
       }
       if (parent.isJSXExpressionContainer()) {
-        return parent.parentPath.isJSXAttribute();
+        const attribute = parent.parentPath;
+        return attribute.isJSXAttribute() && isBindableElement(attribute.parentPath.parentPath);
       }
       return false;
     }
@@ -110,11 +136,12 @@ module.exports = function loomSignals({types: t}) {
     if (isUnsafe(read)) {
       return null;
     }
-    if (read.getFunctionParent() !== component) {
-      return 'peek';
-    }
+    // A render position stays a binding even inside a render callback (a list's renderItem, a map).
     if (isRenderValuePosition(read)) {
       return 'leave';
+    }
+    if (read.getFunctionParent() !== component) {
+      return 'peek';
     }
     return 'value'; // the body read, a hook dependency array, a derived expression
   }
@@ -274,6 +301,10 @@ module.exports = function loomSignals({types: t}) {
 
           for (const [read, kind] of rewrites) {
             if (kind === 'peek') {
+              const peekParent = read.parentPath;
+              if (peekParent.isObjectProperty() && peekParent.node.shorthand && peekParent.node.value === read.node) {
+                peekParent.node.shorthand = false; // {x} -> {x: x.peek()}
+              }
               read.replaceWith(t.callExpression(memberOf(read.node, 'peek'), []));
               continue;
             }

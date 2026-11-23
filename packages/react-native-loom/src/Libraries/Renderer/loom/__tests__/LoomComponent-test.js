@@ -7,7 +7,8 @@
 const React = require('react');
 const {act, create} = require('react-test-renderer');
 const {loomComponent} = require('../LoomComponent');
-const {useLoomState} = require('../LoomHooks');
+const {signal} = require('../LoomSignals');
+const {useLoomState, useLoomValue} = require('../LoomHooks');
 
 const Text = 'LoomTestText';
 const View = 'LoomTestView';
@@ -24,7 +25,7 @@ describe('loomComponent', () => {
       return React.createElement(
         View,
         {title: props$.title},
-        React.createElement(Text, null, props$.title),
+        React.createElement(Text, null, String(props$.title)),
       );
     });
 
@@ -46,11 +47,47 @@ describe('loomComponent', () => {
     // The same props object, updated by a signal write.
     expect(captured).toBe(props$);
     expect(props$.title.peek()).toBe('second');
-    // The cached element still carries the first render's props: the binding, not a render,
-    // updates the host (this environment has no Loom host config).
-    expect(root.root.findByType(View).props.title).toBe('first');
+    // `Inner` bailed out, so the element was not re-created: the host keeps the same signal prop
+    // and the binding (this environment has no Loom host config) is what updates it.
+    expect(root.root.findByType(View).props.title).toBe(props$.title);
     expect(created.length).toBe(1);
     expect(created[0].peek()).toBe(false); // the hook kept its one signal
+  });
+
+  it('runs the body again, without a hook error, when a hook inside it re-renders', () => {
+    const outer = signal(0);
+    let runs = 0;
+    const Row = loomComponent(function Row() {
+      runs++;
+      const value = useLoomValue(outer);
+      return React.createElement(Text, null, String(value));
+    });
+    act(() => {
+      create(React.createElement(Row));
+    });
+    expect(runs).toBe(1);
+    act(() => {
+      outer.value = 1;
+    });
+    // No cached element: the body re-runs with all of its hooks, as any component does.
+    expect(runs).toBe(2);
+  });
+
+  it('sets a dropped prop signal to undefined', () => {
+    let captured = null;
+    const Row = loomComponent(function Row(props$) {
+      captured = props$;
+      return React.createElement(View, null);
+    });
+    let root;
+    act(() => {
+      root = create(React.createElement(Row, {a: 1, b: 2}));
+    });
+    act(() => {
+      root.update(React.createElement(Row, {a: 3}));
+    });
+    expect(captured.a.peek()).toBe(3);
+    expect(captured.b.peek()).toBeUndefined();
   });
 
   it('creates a signal for a prop key first seen on a later render', () => {
@@ -74,7 +111,7 @@ describe('loomComponent', () => {
     const seen = [];
     const Row = loomComponent(function Row(props$) {
       seen.push(props$.value);
-      return React.createElement(Text, null, props$.value);
+      return React.createElement(Text, null, String(props$.value));
     });
     let root;
     act(() => {

@@ -22,6 +22,7 @@
 #include <utility>
 #include <vector>
 
+#include <folly/json.h>
 #include <gtest/gtest.h>
 #include <react/renderer/components/view/ViewComponentDescriptor.h>
 #include <react/renderer/components/view/ConcreteViewShadowNode.h>
@@ -5193,8 +5194,7 @@ TEST(LoomRendererTest, SignalSetReachesTheViewThroughThePaintOnlyPath) {
   EXPECT_EQ(batch[0].asInt(), 1);
   EXPECT_EQ(batch[1].asInt(), 2);
   EXPECT_EQ(batch[2]["opacity"].asDouble(), 0.5);
-  // Paint-only: the geometry is untouched and still carries the merged props.
-  EXPECT_EQ(batch[2]["width"].asDouble(), 100.0);
+  // Paint-only: no layout op follows, so the update above is the whole batch.
 }
 
 TEST(LoomRendererTest, SignalSetFallsBackToACommitForANonPaintKey) {

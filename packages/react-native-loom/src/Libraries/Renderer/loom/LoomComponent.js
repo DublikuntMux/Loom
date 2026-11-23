@@ -11,25 +11,21 @@
  *     );
  *   });
  *
- * Hooks inside `fn` must be Loom hooks (`useLoomState`, `useLoomEffect`, `useLoomValue`, …): they
- * belong to the inner component, which renders exactly once, so a React state hook would never
- * update.
- *
- * `Inner` is memoized on purpose: `fn`'s hooks are registered on its fiber, and a second render of
- * that fiber must not skip them (React rejects a shorter hook list). With stable `fn` and `props$`
- * props, memo bails out before the body runs, so the cached element (and the whole subtree) stays
- * exactly as first rendered.
+ * `fn` runs in `Inner`, a memoized component with stable props (`fn`, `props$`). When the wrapper
+ * re-renders, `Inner` bails out before its body, so `fn` does not run again and React does not
+ * descend into the cached subtree: an update is a signal write and nothing more. `Inner` renders
+ * again only for its own reasons (a hook inside `fn` such as `useLoomValue`, or a changed context),
+ * and then `fn` simply runs again with all its hooks, as any component body does.
  */
 'use strict';
 
 const React = require('react');
 const {batch, signal} = require('./LoomSignals');
 
-const {memo, useMemo, useRef} = React;
+const {memo, useRef} = React;
 
 const Inner = memo(function LoomComponentInner({fn, props$}) {
-  // The element is created once: the same identity on every render, so React does not descend.
-  return useMemo(() => fn(props$), []);
+  return fn(props$);
 });
 
 /** One signal per prop key, created on the first render the key is seen. */
@@ -56,6 +52,11 @@ function loomComponent(fn) {
           props$[key] = signal(props[key]);
         } else {
           existing.value = props[key];
+        }
+      }
+      for (const key in props$) {
+        if (!(key in props)) {
+          props$[key].value = undefined; // the prop was dropped
         }
       }
     });

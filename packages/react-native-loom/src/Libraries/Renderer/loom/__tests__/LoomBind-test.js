@@ -4,6 +4,11 @@
  */
 'use strict';
 
+jest.mock('../LoomRNContract', () => ({
+  // A deterministic stand-in for the real colour processing.
+  processColor: value => (typeof value === 'string' ? 0x00ff00 : value),
+}));
+
 jest.mock('../LoomBuffer', () => ({
   OP_TEXT: 8,
   sideIndex: value => value,
@@ -49,6 +54,24 @@ jest.mock('../LoomTypes', () => {
   };
 });
 
+const nativeSet = jest.fn();
+const nativeBind = jest.fn();
+const nativeUnbind = jest.fn();
+
+beforeAll(() => {
+  // The binding module reads the capabilities once; one global for the whole file, cleared per test.
+  global.nativeFabricUIManager = {
+    loomSignalSet: nativeSet,
+    loomSignalBind: nativeBind,
+    loomSignalUnbind: nativeUnbind,
+    loomSignalKeys: ['backgroundColor', 'opacity'],
+  };
+});
+
+afterAll(() => {
+  delete global.nativeFabricUIManager;
+});
+
 const LoomBuffer = require('../LoomBuffer');
 const {Instance} = require('../LoomTypes');
 const {signal, readonly} = require('../LoomSignals');
@@ -56,13 +79,18 @@ const {resolveProps, createSignalText, disposeBindings} = require('../LoomBind')
 
 function makeView(tag) {
   const type = {id: 1, name: 'RCTView', attrs: {opacity: 1, backgroundColor: 2}, process: null, diffs: null};
-  return new Instance(tag, type, {opacity: 1}, null, {containerTag: 1});
+  const instance = new Instance(tag, type, {opacity: 1}, null, {containerTag: 1});
+  instance.placed = true; // created natively: a bound write becomes an Update op
+  return instance;
 }
 
 describe('LoomBind', () => {
   beforeEach(() => {
     LoomBuffer.writeUpdate.mockClear();
     LoomBuffer.writeOp.mockClear();
+    nativeSet.mockClear();
+    nativeBind.mockClear();
+    nativeUnbind.mockClear();
   });
 
   it('returns the same props object when nothing is bound', () => {
@@ -92,6 +120,7 @@ describe('LoomBind', () => {
     const fade = signal(0.25);
     const instance = makeView(4);
     const resolved = resolveProps(instance, {style: {opacity: fade, width: 10}});
+    instance.currentProps = resolved; // what the host config does at create
     expect(resolved.style.opacity).toBe(0.25);
     expect(resolved.style.width).toBe(10);
     fade.value = 0.75;
@@ -112,6 +141,7 @@ describe('LoomBind', () => {
   it('writes a signal text child as one OP_TEXT on the reserved child tag', () => {
     const title = signal('a');
     const instance = createSignalText({signal: title}, {containerTag: 1}, {isInAParentText: false}, null);
+    instance.placed = true; // `place` already created the view with its raw text child
     expect(instance.type.name).toBe('RCTText');
     expect(instance.children[0].text).toBe('a');
     expect(instance.children[0].nativeTag).toBe(instance.nativeTag + 2);
@@ -121,6 +151,25 @@ describe('LoomBind', () => {
     disposeBindings(instance);
     title.value = 'c';
     expect(LoomBuffer.writeOp).toHaveBeenCalledTimes(1);
+  });
+
+  it('updates only the pending props of an instance that is not placed yet', () => {
+    const fade = signal(1);
+    const instance = makeView(4);
+    instance.placed = false;
+    resolveProps(instance, {opacity: fade});
+    fade.value = 0.5;
+    expect(LoomBuffer.writeUpdate).not.toHaveBeenCalled();
+    expect(instance.currentProps.opacity).toBe(0.5); // `place` writes these props in the CREATE
+  });
+
+  it('updates the pending raw text of a signal text that is not placed yet', () => {
+    const title = signal('a');
+    const instance = createSignalText({signal: title}, {containerTag: 1}, {isInAParentText: false}, null);
+    expect(instance.placed).toBe(false);
+    title.value = 'b';
+    expect(LoomBuffer.writeOp).not.toHaveBeenCalled();
+    expect(instance.children[0].text).toBe('b'); // folded into the CREATE by `place`
   });
 
   it('disposes every binding on unmount', () => {
@@ -143,30 +192,31 @@ describe('LoomBind', () => {
     expect(LoomBuffer.writeUpdate).not.toHaveBeenCalled();
   });
 
+  it('encodes native values like the commit buffer', () => {
+    const background = signal('red', {native: true});
+    const instance = makeView(4);
+    resolveProps(instance, {backgroundColor: background});
+    background.value = 'blue';
+    // A string colour reaches native as the processed integer, never as a string.
+    expect(nativeSet).toHaveBeenLastCalledWith(1, background.signalId, 0x00ff00);
+    // A non-number opacity cannot be owned natively: it falls back to a JS update.
+    const opacity = signal(1, {native: true});
+    resolveProps(instance, {opacity});
+    opacity.value = 'x';
+    expect(LoomBuffer.writeUpdate).toHaveBeenCalled();
+  });
+
   it('uses the native signal table for an opt-in paint-only value', () => {
-    const nativeSet = jest.fn();
-    const nativeBind = jest.fn();
-    const nativeUnbind = jest.fn();
-    global.nativeFabricUIManager = {
-      loomSignalSet: nativeSet,
-      loomSignalBind: nativeBind,
-      loomSignalUnbind: nativeUnbind,
-      loomSignalKeys: ['opacity'],
-    };
-    try {
-      const fade = signal(1, {native: true});
-      const instance = makeView(4);
-      const resolved = resolveProps(instance, {opacity: fade});
-      expect(resolved.opacity).toBe(1);
-      expect(nativeBind).toHaveBeenCalledWith(1, 4, 'opacity', fade.signalId);
-      fade.value = 0.5;
-      expect(nativeSet).toHaveBeenCalledWith(1, fade.signalId, 0.5);
-      expect(LoomBuffer.writeUpdate).not.toHaveBeenCalled();
-      expect(instance.currentProps.opacity).toBe(1);
-      disposeBindings(instance);
-      expect(nativeUnbind).toHaveBeenCalledWith(1, 4);
-    } finally {
-      delete global.nativeFabricUIManager;
-    }
+    const fade = signal(1, {native: true});
+    const instance = makeView(4);
+    const resolved = resolveProps(instance, {opacity: fade});
+    expect(resolved.opacity).toBe(1);
+    expect(nativeBind).toHaveBeenCalledWith(1, 4, 'opacity', fade.signalId);
+    fade.value = 0.5;
+    expect(nativeSet).toHaveBeenCalledWith(1, fade.signalId, 0.5);
+    expect(LoomBuffer.writeUpdate).not.toHaveBeenCalled();
+    expect(instance.currentProps.opacity).toBe(1);
+    disposeBindings(instance);
+    expect(nativeUnbind).toHaveBeenCalledWith(1, 4);
   });
 });

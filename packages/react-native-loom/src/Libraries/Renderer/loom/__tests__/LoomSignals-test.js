@@ -21,7 +21,7 @@ describe('Loom signals', () => {
     expect(seen).toBe(4);
     a.value = 2;
     expect(runs).toBe(2);
-    expect(seen).toBe(6);
+    expect(seen).toBe(7); // b=4, c=3
     dispose();
   });
 
@@ -167,6 +167,39 @@ describe('Loom signals', () => {
     expect(isSignal(null)).toBe(false);
     const derived = computed(() => a.value + 1);
     expect(`${derived}`).toBe('6');
+  });
+
+  it('runs the other effects of a pass when one throws, and keeps it subscribed', () => {
+    const a = signal(0);
+    let explode = false;
+    let good = 0;
+    const disposeBad = effect(() => {
+      a.value;
+      if (explode) {
+        throw new Error('boom');
+      }
+    });
+    const disposeGood = effect(() => {
+      a.value;
+      good++;
+    });
+    expect(good).toBe(1);
+    explode = true;
+    expect(() => {
+      a.value = 1;
+    }).toThrow('boom');
+    // The sibling in the same pass still ran.
+    expect(good).toBe(2);
+    // And the throwing effect is still subscribed (it was not stranded DIRTY).
+    expect(() => {
+      a.value = 2;
+    }).toThrow('boom');
+    expect(good).toBe(3);
+    explode = false;
+    a.value = 3;
+    expect(good).toBe(4);
+    disposeBad();
+    disposeGood();
   });
 
   it('throws instead of looping forever when an effect writes its own source', () => {

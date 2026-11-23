@@ -41,6 +41,9 @@ function isSignalsUsed() {
 const nodes = new WeakMap();
 
 function link(observer, source) {
+  if (source.observers.has(observer)) {
+    return; // the same signal read again in one run: already linked
+  }
   observer.sources.push({node: source, version: source.version});
   source.observers.add(observer);
 }
@@ -80,6 +83,11 @@ function flush() {
     return; // an effect wrote: the outer loop takes it
   }
   flushing = true;
+  // One effect throwing must not strand the others of its pass: a node left DIRTY outside the queue
+  // would never run again (`markDirty` skips a node that is already DIRTY). Run them all, then
+  // rethrow the first error.
+  let failed = false;
+  let firstError;
   try {
     let runs = 0;
     while (pendingEffects.size !== 0) {
@@ -95,11 +103,21 @@ function flush() {
             'Loom signals: effect loop (more than ' + MAX_EFFECT_RUNS + ' runs); a signal write keeps triggering effects',
           );
         }
-        runEffect(node);
+        try {
+          runEffect(node);
+        } catch (error) {
+          if (!failed) {
+            failed = true;
+            firstError = error;
+          }
+        }
       }
     }
   } finally {
     flushing = false;
+  }
+  if (failed) {
+    throw firstError;
   }
 }
 
@@ -346,7 +364,8 @@ function subscribeTo(node, read, listener) {
   return effect(() => {
     const value = read(node);
     if (primed === true) {
-      listener(value);
+      // The listener is not a dependency of the subscription: what it reads must not re-run it.
+      untracked(() => listener(value));
     }
     primed = true;
   });

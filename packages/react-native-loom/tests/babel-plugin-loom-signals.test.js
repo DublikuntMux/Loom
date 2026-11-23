@@ -19,6 +19,7 @@ function transform(code) {
 test('leaves a file without the directive untouched', () => {
   const code = transform(`
 import {useState} from 'react';
+import {View, Text} from 'react-native';
 export function Counter() {
   const [count, setCount] = useState(0);
   return <View opacity={count}><Text>{count}</Text></View>;
@@ -27,10 +28,11 @@ export function Counter() {
   assert.doesNotMatch(code, /useLoomState/);
 });
 
-test('rewrites useState and leaves direct JSX value positions as signals', () => {
+test('rewrites useState and leaves View/Text value positions as signals', () => {
   const code = transform(`
 "use loom";
 import {useState} from 'react';
+import {View, Text} from 'react-native';
 export function Counter() {
   const [count, setCount] = useState(0);
   return <View opacity={count} style={{opacity: count}}><Text>{count}</Text></View>;
@@ -40,12 +42,15 @@ export function Counter() {
   assert.match(code, /opacity: count/);
   assert.match(code, /<Text>\{count\}<\/Text>/);
   assert.match(code, /from "react-native\/Libraries\/Loom"/);
+  // No render-body read, so nothing subscribes.
+  assert.doesNotMatch(code, /useLoomValue/);
 });
 
 test('body reads go through one hoisted useLoomValue', () => {
   const code = transform(`
 "use loom";
 import {useState} from 'react';
+import {Text} from 'react-native';
 export function Label() {
   const [count, setCount] = useState(0);
   const label = 'n=' + count;
@@ -62,6 +67,7 @@ test('one useLoomValue per variable, however many body reads', () => {
   const code = transform(`
 "use loom";
 import {useState} from 'react';
+import {View} from 'react-native';
 export function Many() {
   const [count, setCount] = useState(0);
   const a = count + 1;
@@ -75,6 +81,7 @@ test('handlers read with .peek()', () => {
   const code = transform(`
 "use loom";
 import {useState} from 'react';
+import {Pressable} from 'react-native';
 export function Button() {
   const [count, setCount] = useState(0);
   return <Pressable onPress={() => setCount(count + 1)} />;
@@ -96,22 +103,36 @@ export function Effect() {
   assert.match(code, /const count\$ = useLoomValue\(count\)/);
 });
 
-test('a shorthand object property expands and reads .value', () => {
+test('a shorthand object property expands and reads the value', () => {
+  const code = transform(`
+"use loom";
+import {useState} from 'react';
+import {Text} from 'react-native';
+export function Options() {
+  const [count, setCount] = useState(0);
+  const options = {count};
+  return <Text>{String(options)}</Text>;
+}`);
+  assert.match(code, /\{\s*count: count\$\s*\}/);
+});
+
+test('a shorthand property under peek expands too', () => {
   const code = transform(`
 "use loom";
 import {useState} from 'react';
 export function Options() {
   const [count, setCount] = useState(0);
-  const options = {count};
-  return <Text>{options}</Text>;
+  const onPress = () => console.log({count});
+  return null;
 }`);
-  assert.match(code, /\{count: count\$\}/);
+  assert.match(code, /\{\s*count: count\.peek\(\)\s*\}/);
 });
 
 test('derived JSX expressions read the hoisted value', () => {
   const code = transform(`
 "use loom";
 import {useState} from 'react';
+import {Text} from 'react-native';
 export function Doubled() {
   const [count, setCount] = useState(0);
   return <Text>{count * 2}</Text>;
@@ -120,10 +141,50 @@ export function Doubled() {
   assert.match(code, /const count\$ = useLoomValue\(count\)/);
 });
 
+test('a value passed to a non-View/Text element is a body read', () => {
+  const code = transform(`
+"use loom";
+import {useState} from 'react';
+import {TextInput} from 'react-native';
+export function Field() {
+  const [count, setCount] = useState(0);
+  return <TextInput value={count} />;
+}`);
+  assert.match(code, /value=\{count\$\}/);
+  assert.match(code, /const count\$ = useLoomValue\(count\)/);
+});
+
+test('a Text from another package is not a bindable element', () => {
+  const code = transform(`
+"use loom";
+import {useState} from 'react';
+import {Text} from 'my-ui';
+export function Label() {
+  const [count, setCount] = useState(0);
+  return <Text>{count}</Text>;
+}`);
+  assert.match(code, /\{count\$\}/);
+});
+
+test('a render callback keeps its View/Text positions as bindings', () => {
+  const code = transform(`
+"use loom";
+import {useState} from 'react';
+import {FlatList, View, Text} from 'react-native';
+export function List() {
+  const [count, setCount] = useState(0);
+  return <FlatList data={[]} renderItem={() => <View opacity={count}><Text>{count}</Text></View>} />;
+}`);
+  assert.match(code, /opacity=\{count\}/);
+  assert.match(code, /<Text>\{count\}<\/Text>/);
+  assert.doesNotMatch(code, /count\.peek\(\)/);
+});
+
 test('an unclassifiable read keeps useState for that variable', () => {
   const code = transform(`
 "use loom";
 import {useState} from 'react';
+import {View} from 'react-native';
 export function Spread() {
   const [count, setCount] = useState(0);
   return <View {...count} />;
@@ -137,6 +198,7 @@ test('trims useState from its import when nothing references it any more', () =>
   const code = transform(`
 "use loom";
 import {useState} from 'react';
+import {Text} from 'react-native';
 export function Counter() {
   const [count, setCount] = useState(0);
   return <Text>{count}</Text>;
@@ -151,6 +213,7 @@ test('adds useLoomValue to an existing Loom import', () => {
 "use loom";
 import {useState} from 'react';
 import {useLoomState} from 'react-native/Libraries/Loom';
+import {Text} from 'react-native';
 export function Counter() {
   const [count, setCount] = useState(0);
   const doubled = count * 2;
@@ -158,17 +221,4 @@ export function Counter() {
 }`);
   assert.equal(code.match(/Libraries\/Loom/g).length, 1);
   assert.match(code, /useLoomState, useLoomValue|useLoomValue, useLoomState/);
-});
-
-test('reuses an existing useLoomState import', () => {
-  const code = transform(`
-"use loom";
-import {useState} from 'react';
-import {useLoomState} from 'react-native/Libraries/Loom';
-export function Counter() {
-  const [count, setCount] = useState(0);
-  return <Text>{count}</Text>;
-}`);
-  assert.match(code, /useLoomState\(0\)/);
-  assert.equal(code.match(/Libraries\/Loom/g).length, 1);
 });

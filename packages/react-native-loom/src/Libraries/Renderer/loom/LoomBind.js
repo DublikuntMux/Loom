@@ -22,6 +22,7 @@
 
 const {OP_TEXT, sideIndex, writeUpdate, writeOp, hasOps, commit} = require('./LoomBuffer');
 const {allocateTags, getType, Instance, TextInstance} = require('./LoomTypes');
+const {processColor} = require('./LoomRNContract');
 const {isSignal, isSignalsUsed} = require('./LoomSignals');
 
 const scheduleMicrotask =
@@ -56,7 +57,23 @@ function nativeCapabilities() {
   return nativePaintKeys;
 }
 
-/** True when this path can skip the commit: an opt-in signal, a paint-only key, a scalar value. */
+/**
+ * The value the native table takes for `key`, or undefined when it cannot take this one. It is the
+ * form the commit buffer writes: a colour is the processed integer (never the string `'red'`), an
+ * opacity a number.
+ */
+function nativeValue(key, value) {
+  if (key === 'backgroundColor') {
+    if (typeof value === 'number') {
+      return value;
+    }
+    const color = typeof value === 'string' ? processColor(value) : null;
+    return typeof color === 'number' ? color : undefined;
+  }
+  return typeof value === 'number' ? value : undefined;
+}
+
+/** True when this path can skip the commit: an opt-in signal, a paint-only key, a value native takes. */
 function useNative(signal, key, value) {
   if (signal.native !== true || typeof signal.signalId !== 'number') {
     return false;
@@ -65,7 +82,7 @@ function useNative(signal, key, value) {
   if (keys === null || keys.has(key) !== true) {
     return false;
   }
-  return typeof value === 'number' || typeof value === 'string';
+  return nativeValue(key, value) !== undefined;
 }
 
 // Bound commits are collected per container and flushed once per microtask.
@@ -143,7 +160,7 @@ function bindInstance(instance, state, path, key, signal, value) {
   if (previous !== null) {
     previous.dispose();
   }
-  const binding = {path, signal, dispose: null, native: false, pinned: undefined};
+  const binding = {path, key, signal, dispose: null, native: false, pinned: undefined};
   if (useNative(signal, key, value)) {
     binding.native = true;
     binding.pinned = value;
@@ -204,8 +221,9 @@ function resolveProps(instance, props) {
 /** Applies one changed bound value: a direct native write, or one buffer update and a commit. */
 function applyBound(instance, binding, value) {
   if (binding.native === true) {
-    if ((typeof value === 'number' || typeof value === 'string') && nativeSet !== null) {
-      nativeSet(containerTagOf(instance.container), binding.signal.signalId, value);
+    const encoded = nativeValue(binding.key, value);
+    if (encoded !== undefined && nativeSet !== null) {
+      nativeSet(containerTagOf(instance.container), binding.signal.signalId, encoded);
       return;
     }
     binding.native = false; // a value native cannot take: from here the tree owns the key
@@ -218,6 +236,9 @@ function applyBound(instance, binding, value) {
     next.style = {...oldProps.style, [binding.path.slice(binding.path.indexOf('.') + 1)]: value};
   }
   instance.currentProps = next;
+  if (instance.placed !== true) {
+    return; // not created natively yet: `place` writes its props from `currentProps`
+  }
   writeUpdate(instance, oldProps, next);
   scheduleBoundCommit(instance.container);
 }
@@ -241,6 +262,14 @@ function disposeBindings(instance) {
 }
 
 function writeBoundText(instance, value) {
+  if (instance.placed !== true) {
+    // Not created natively yet: `place` folds the raw-text child into the CREATE.
+    const children = instance.children;
+    if (children != null && children.length === 1) {
+      children[0].text = String(value);
+    }
+    return;
+  }
   writeOp(OP_TEXT, instance.nativeTag + 2, sideIndex(String(value)));
   scheduleBoundCommit(instance.container);
 }

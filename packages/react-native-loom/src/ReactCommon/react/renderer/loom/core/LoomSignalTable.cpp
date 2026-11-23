@@ -44,6 +44,7 @@ void LoomSignalTable::bind(Tag tag, std::string key, uint32_t signalId) {
               }),
           bindings.end());
       if (bindings.empty()) {
+        values_.erase(existing);
         bySignal_.erase(previous);
       }
     }
@@ -76,6 +77,7 @@ void LoomSignalTable::unbindTag(Tag tag) {
             [tag](const Binding& binding) { return binding.tag == tag; }),
         bindings.end());
     if (bindings.empty()) {
+      values_.erase(signalId);
       bySignal_.erase(signal);
     }
   }

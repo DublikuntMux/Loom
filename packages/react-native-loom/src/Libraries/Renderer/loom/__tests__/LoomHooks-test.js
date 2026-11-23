@@ -199,6 +199,20 @@ describe('Loom hooks', () => {
     expect(renders).toBe(1);
   });
 
+  it('forwards the native option to the state signal', () => {
+    let native = null;
+    function Native() {
+      const [value] = useLoomState(1, {native: true});
+      native = value;
+      return React.createElement(Text, null, String(value.peek()));
+    }
+    act(() => {
+      create(React.createElement(Native));
+    });
+    expect(native.native).toBe(true);
+    expect(typeof native.signalId).toBe('number');
+  });
+
   it('keeps one signal for the life of the component', () => {
     let renders = 0;
     const seen = [];
