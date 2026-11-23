@@ -93,6 +93,16 @@ int64_t snapshotNowMs();
  * One directory, set once by the platform. `load` runs at surface start (a few KB of JSON, once);
  * `save` and the counters run on the worker job that captures. Thread safe: the two may overlap.
  * A miss is nullopt, never an exception: a corrupt or stale file is deleted and the launch is normal.
+ *
+ * Policy (blueprint S7), all in this class:
+ * - Mismatch fallback: `recordMismatch` twice without a `recordHydrated` between disables the route
+ *   and deletes its file; a disabled route never loads and is never captured again (a permanent
+ *   "normal launch" for it, which is also what `disable` from the app means).
+ * - Privacy: capture is refused for `sensitive` screens by the JS API before it gets here, and the
+ *   environment has no personal data in it. There is no string setting type, so no native deny list:
+ *   the JS `sensitive` flag is the whole policy.
+ * - Freshness: `Snapshot::maxAgeMs`, set by the capture call; an older file is a miss and deleted.
+ * - Invalidation: every environment field (including the app version) must match, sizes within 1 dp.
  */
 class LoomSnapshotStore {
  public:

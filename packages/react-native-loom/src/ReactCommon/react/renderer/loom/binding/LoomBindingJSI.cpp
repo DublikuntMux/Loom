@@ -156,6 +156,9 @@ void LoomBinding::snapshotCapture(
     std::string routeKey,
     folly::dynamic records,
     int64_t maxAgeMs) {
+  if (LoomSettings::get(LoomSettingId::Snapshot) == 0 || routeKey.empty()) {
+    return; // the setting went off between arming and the capture call (a policy no-op)
+  }
   std::shared_ptr<LoomRenderer> owner;
   std::shared_ptr<SurfaceToken> token;
   {

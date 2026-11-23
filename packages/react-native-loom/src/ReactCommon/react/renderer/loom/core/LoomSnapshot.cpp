@@ -490,6 +490,10 @@ void LoomSnapshotStore::recordMismatch(const std::string& routeKey) {
   auto& route = routes_[routeKey];
   route.mismatches++;
   if (route.mismatches >= 2) {
+    // Two failed hydrations in a row: this route's snapshot is wrong for the current JS, so it is
+    // dropped and the route goes back to a normal launch for good (a capture cannot revive it).
+    LOG(INFO) << "Loom snapshots: disabling route " << routeKey << " after " << route.mismatches
+              << " mismatches";
     route.disabled = true;
     eraseFileLocked(route.file);
     route.file.clear();
