@@ -34,6 +34,9 @@ const {resolveProps, disposeBindings, createSignalText, updateSignalText} = requ
 const Snapshot = require('./LoomSnapshot');
 const {digestProps, setHydrating, trace: snapshotTrace} = Snapshot;
 
+// Hydration counters and trace state (snapshot trace only; no effect on behaviour).
+const hydrateStats = {canCalls: 0, canHits: 0, misses: 0, instances: 0, texts: 0};
+
 const ROOT_CONTEXT = {isInAParentText: false};
 const TEXT_CONTEXT = {isInAParentText: true};
 // 'LoomSignalText' is here for its host context: a signal text inside a text must get the text context (and so
@@ -466,11 +469,6 @@ function canHydrateTextInstance(node, text) {
 
 function hydrateInstance(node, type, props, hostContext, handle) {
   hydrateStats.instances++;
-  if (hydrateStats.instances <= 40) {
-    snapshotTrace('hydrateInstance tag=' + node.nativeTag + ' type=' + type);
-  } else if (hydrateStats.instances % 100 === 0) {
-    snapshotTrace('hydrateInstance count=' + hydrateStats.instances);
-  }
   // The same rule as createInstance/createText/createSignalText, now that the element has rendered.
   const nativeName =
     type === 'LoomText' || type === 'LoomSignalText'
@@ -491,7 +489,19 @@ function hydrateInstance(node, type, props, hostContext, handle) {
   node.hydrated = true;
   // The replayed node gets this instance's handle (and with it its event target).
   writeOp(OP_ADOPT, node.nativeTag, sideIndex(handle));
-  return node.currentProps != null;
+  // React throws on a falsy return, whatever `currentProps` holds: this node was adopted, so true.
+  if (hydrateStats.instances <= 40) {
+    let propKeys = 0;
+    if (node.currentProps != null) {
+      for (const key in node.currentProps) {
+        propKeys++;
+      }
+    }
+    snapshotTrace('hydrateInstance tag=' + node.nativeTag + ' type=' + type + ' ret=true props=' + propKeys);
+  } else if (hydrateStats.instances % 100 === 0) {
+    snapshotTrace('hydrateInstance count=' + hydrateStats.instances);
+  }
+  return true;
 }
 
 function hydrateTextInstance(node, text, handle) {
