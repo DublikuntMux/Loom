@@ -137,6 +137,12 @@ class LoomBinding final : public UIManagerBinding {
   /** Drops a surface's renderer and everything it mounted on the host. */
   static void releaseSurface(SurfaceId surfaceId);
   /**
+   * First-screen snapshots: starts the replay for a surface at native surface start (before JS),
+   * as one async worker job. `manager` selects the binding that owns the surface. Called by the
+   * Android and iOS surface-start hooks; a surface without a usable snapshot is a normal launch.
+   */
+  static void startSnapshotReplay(UIManager& manager, SurfaceId surfaceId);
+  /**
    * A size the platform measured for a mounted view (a Modal's dialog reports the screen it covers):
    * it replaces the node's width and height, as a size the node was seeded with would otherwise keep
    * hiding it. The binding that owns the surface takes it; false when none does.
@@ -605,6 +611,8 @@ class LoomBinding final : public UIManagerBinding {
   // ---- first-screen snapshots (see core/LoomSnapshot.h) ----
   /** The capture job: export the surface's tree, merge the JS records by tag, save the snapshot. */
   void snapshotCapture(SurfaceId, std::string routeKey, folly::dynamic records, int64_t maxAgeMs);
+  /** Temporary diagnostic (H1-H3): one warning-level line, only with the snapshot setting on. */
+  void snapshotDebug(std::string message);
   void snapshotDisable(std::string routeKey);
   void snapshotMismatch(SurfaceId);
   void snapshotHydrated(SurfaceId);
@@ -618,7 +626,6 @@ class LoomBinding final : public UIManagerBinding {
    * it. `manager` selects the binding that owns the surface. A surface with no snapshot, the
    * setting off, or an error is a plain launch.
    */
-  static void startSnapshotReplay(UIManager& manager, SurfaceId surfaceId);
   void startSnapshotReplayInternal(SurfaceId surfaceId);
   /**
    * The query JS makes at render: done -> true; nothing/failed -> false; in flight -> waits for the

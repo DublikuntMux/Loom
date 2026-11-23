@@ -12,7 +12,7 @@
 
 #include "../core/LoomMarks.h"
 #include "../core/LoomSnapshot.h"
-#include "../runtimescheduler/LoomSettings.h"
+#include <react/renderer/runtimescheduler/LoomSettings.h>
 
 #include <future>
 
@@ -113,7 +113,8 @@ void LoomBinding::startSnapshotReplayInternal(SurfaceId surfaceId) {
     state.phase = SnapshotReplayState::Phase::InFlight;
   }
   auto& store = LoomSnapshotStore::shared();
-  auto snapshot = store.load(store.launchKey(), store.env());
+  const auto env = store.env();
+  auto snapshot = store.load(store.launchKey(), env);
   if (!snapshot.has_value()) {
     std::lock_guard lock(snapshotMutex_);
     snapshotReplays_[surfaceId].phase = SnapshotReplayState::Phase::Failed;
@@ -145,8 +146,22 @@ void LoomBinding::startSnapshotReplayInternal(SurfaceId surfaceId) {
       owner->replaySnapshot(snapshot, LoomRenderer::kReplayTagOffset, owner->rootTag());
       auto mirror = owner->takeHydrationMirror();
       if (mirror.has_value()) {
-        storeHydrationMirror(surfaceId, std::move(*mirror));
-        replayed = true;
+        // Hydration compares a JS props digest per node: a node the capture has no record for cannot
+        // be hydrated (its type and digest are unknown). Replaying is still useful, so the tree stays
+        // and only the mirror is dropped: JS renders normally over it.
+        bool complete = true;
+        for (const auto& node : mirror->nodes) {
+          if (!node.isText && node.nativeType.empty() && node.jsType.empty()) {
+            LOG(WARNING) << "Loom snapshots: no JS record for tag " << node.tag << " ("
+                         << node.componentName << "); replay without hydration";
+            complete = false;
+            break;
+          }
+        }
+        if (complete) {
+          storeHydrationMirror(surfaceId, std::move(*mirror));
+          replayed = true;
+        }
       }
       rememberSnapshotRoute(surfaceId, snapshot.routeKey);
     } catch (const std::exception& error) {
