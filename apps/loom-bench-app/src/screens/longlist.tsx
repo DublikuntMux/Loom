@@ -3,6 +3,7 @@ import {ScrollView, StyleSheet, Text, View} from 'react-native';
 import {useRoute} from '@react-navigation/native';
 import {useTheme} from '../theme';
 import {ReadyMark, useScreenReady} from '../components/common';
+import {mark} from '../bench/probe';
 
 // A long, deterministic, NON-virtualized list: the one case where a snapshot has a real off-screen
 // tail to prune. Rows are fixed (no random feed) so before/after replays and pixel compares are
@@ -38,7 +39,10 @@ export function LongList() {
           </View>
         ))}
         {/* A sibling after the list: the prune must never drop a container that this is laid out against. */}
-        <View testID="longlist-footer" style={[styles.footer, {backgroundColor: colors.card}]}>
+        <View
+          testID="longlist-footer"
+          onLayout={() => mark('tail_filled', route.name)}
+          style={[styles.footer, {backgroundColor: colors.card}]}>
           <Text style={[styles.title, {color: colors.text}]}>Footer after the list</Text>
         </View>
       </ScrollView>

@@ -30,6 +30,8 @@ export type LaunchConfig = {
   nocache?: boolean;
   /** Render images with React Native's Image (plain props), so snapshots can carry them. */
   plainImages?: boolean;
+  /** Bench-only: busy-wait this many ms at entry so the replayed native frame can be screenshotted. */
+  holdMs?: number;
   freezePresence?: boolean;
   round?: number;
   jsOnMain?: boolean;

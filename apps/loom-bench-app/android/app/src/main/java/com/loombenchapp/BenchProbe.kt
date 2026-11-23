@@ -86,6 +86,7 @@ object BenchProbe {
     out.put("network", i?.getStringExtra("network") ?: data?.getQueryParameter("network") ?: "fast")
     out.put("nocache", i?.getBooleanExtra("nocache", false) ?: false)
     out.put("plainImages", i?.getBooleanExtra("plainImages", false) ?: false)
+    out.put("holdMs", i?.getIntExtra("holdMs", 0) ?: 0)
     // The checker launches with this so presence is deterministic across arms.
     out.put("freezePresence", i?.getBooleanExtra("freezePresence", false) ?: false)
     out.put("variant", variant)

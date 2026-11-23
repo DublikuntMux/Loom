@@ -253,6 +253,7 @@ static double gDidFinishMs = 0;
     out[@"network"] = arg(@"-BenchNetwork") ?: @"fast";
     out[@"nocache"] = @([args containsObject:@"-BenchNoCache"]);
     out[@"plainImages"] = @([args containsObject:@"-BenchPlainImages"]);
+    if (NSString *hold = arg(@"-BenchHoldMs")) out[@"holdMs"] = @(hold.intValue);
     out[@"variant"] = @LOOM_STR(LOOM_BENCH_VARIANT);
     out[@"jsOnMain"] = @(LOOM_BENCH_JS_ON_MAIN);
     out[@"loom"] = @(LOOM_BENCH_RENDERER);
