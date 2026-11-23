@@ -6,6 +6,8 @@
  */
 
 #import "RCTSurfacePresenter.h"
+#import <UIKit/UIKit.h>
+
 #import <React/RCTFont.h>
 
 #import <mutex>
@@ -67,6 +69,7 @@
 #import <react/renderer/loom/binding/LoomBinding.h>
 #import <react/renderer/loom/binding/LoomEventManager.h>
 #import <react/renderer/loom/core/LoomRenderer.h>
+#import <react/renderer/loom/core/LoomSnapshot.h>
 #import <react/renderer/loom/host/LoomHost.h>
 #import <react/renderer/loom/text/LoomTextLayoutManagerServices.h>
 #import <react/renderer/loom/host/LoomViewManagerNames.h>
@@ -184,6 +187,44 @@ static int LoomSettingNumber(id value, facebook::react::LoomSettingType type, bo
     return 0;
   }
   return isBool ? ([value boolValue] ? 1 : 0) : [value intValue];
+}
+
+/**
+ * First-screen snapshots: the store's directory, the launch environment and the launch key. The
+ * key comes from `LoomSnapshotLaunchKey` (a user default the app or the bench sets, e.g. one per
+ * bench screen), else "default"; with no key every launch shares one route, which is the intended
+ * single-launch-screen behaviour.
+ */
+static void LoomIOSConfigureSnapshots()
+{
+  using namespace facebook::react;
+  NSArray<NSString *> *caches = NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, YES);
+  NSString *root = caches.firstObject;
+  if (root == nil) {
+    return;
+  }
+  auto &store = LoomSnapshotStore::shared();
+  store.setDirectory(std::string(root.UTF8String) + "/loom-snapshots");
+
+  LoomSnapshotEnv env;
+  NSString *version = [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"];
+  env.appVersion = version != nil ? std::string(version.UTF8String) : std::string();
+  if (@available(iOS 12.0, *)) {
+    env.scheme =
+        UITraitCollection.currentTraitCollection.userInterfaceStyle == UIUserInterfaceStyleDark ? "dark" : "light";
+  } else {
+    env.scheme = "light";
+  }
+  env.locale = std::string(NSLocale.currentLocale.localeIdentifier.UTF8String);
+  const UIFont *body = [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
+  env.fontScale = body != nil ? static_cast<float>(body.pointSize / 17.0) : 1.0f;
+  CGSize screen = UIScreen.mainScreen.bounds.size;
+  env.width = static_cast<float>(screen.width);
+  env.height = static_cast<float>(screen.height);
+  store.setEnv(std::move(env));
+
+  NSString *launchKey = [NSUserDefaults.standardUserDefaults stringForKey:@"LoomSnapshotLaunchKey"];
+  store.setLaunchKey(launchKey != nil ? std::string(launchKey.UTF8String) : std::string("default"));
 }
 
 static void LoomIOSLoadSettings()
@@ -655,6 +696,7 @@ extern "C" void LoomTextSetApplyingAnimationFrame(bool animationFrame);
     _directFontSizeMultiplier.store(1.0f);
     _directTextLayoutManager = std::make_shared<TextLayoutManager>(_contextContainer);
     LoomIOSLoadSettings();
+    LoomIOSConfigureSnapshots();
     LoomHost::registerIn(*_contextContainer, std::make_shared<LoomIOSHost>(self, _contextContainer));
 #endif
 

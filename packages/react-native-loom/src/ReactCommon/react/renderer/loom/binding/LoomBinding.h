@@ -611,6 +611,13 @@ class LoomBinding final : public UIManagerBinding {
   void storeHydrationMirror(SurfaceId, SnapshotMirror mirror);
   std::optional<SnapshotMirror> takeHydrationMirror(SurfaceId);
   bool hasHydrationMirror(SurfaceId) const;
+  /**
+   * Replays the snapshot this launch key led to for `surfaceId`, if the setting is on and a fresh
+   * snapshot exists. Called from JS at render (before React touches the surface); the replay itself
+   * runs as the surface's first (synchronous) worker job, and the caller waits for it — it is
+   * startup, before any frame. True when a hydration mirror is now waiting for JS.
+   */
+  bool replaySnapshotIfAny(SurfaceId);
   /** The route a replayed surface corresponds to, for the mismatch/hydrated counters. */
   void rememberSnapshotRoute(SurfaceId, std::string routeKey);
   std::string snapshotRouteFor(SurfaceId) const;

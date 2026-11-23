@@ -7,6 +7,9 @@
 
 #include "LoomAndroidHost.h"
 
+#include <folly/json.h>
+#include <react/renderer/loom/core/LoomSnapshot.h>
+
 #if LOOM_RENDERER
 
 #include "FabricUIManagerBinding.h"
@@ -230,6 +233,45 @@ void LoomAndroidHost::loadSettings(facebook::jni::alias_ref<jobject> javaUIManag
   }
   LoomSettings::setChangeListener(loomPushJankSettings);
   loomPushJankSettings(LoomSettingId::JankReporter, 0);
+
+  // First-screen snapshots: where to store them, the launch environment and the launch key. All
+  // from the Java side in one call; anything unreadable leaves the store unconfigured (a miss).
+  try {
+    static auto snapshotConfig = javaUIManager->getClass()->getMethod<jstring()>("loomSnapshotConfig");
+    auto config = snapshotConfig(javaUIManager);
+    if (config != nullptr) {
+      const auto parsed = folly::parseJson(config->toStdString());
+      auto& store = LoomSnapshotStore::shared();
+      if (const auto* directory = parsed.get_ptr("directory"); directory != nullptr && directory->isString()) {
+        store.setDirectory(directory->getString());
+      }
+      LoomSnapshotEnv env;
+      if (const auto* value = parsed.get_ptr("appVersion"); value != nullptr && value->isString()) {
+        env.appVersion = value->getString();
+      }
+      if (const auto* value = parsed.get_ptr("scheme"); value != nullptr && value->isString()) {
+        env.scheme = value->getString();
+      }
+      if (const auto* value = parsed.get_ptr("locale"); value != nullptr && value->isString()) {
+        env.locale = value->getString();
+      }
+      if (const auto* value = parsed.get_ptr("fontScale"); value != nullptr && value->isNumber()) {
+        env.fontScale = static_cast<float>(value->asDouble());
+      }
+      if (const auto* value = parsed.get_ptr("width"); value != nullptr && value->isNumber()) {
+        env.width = static_cast<float>(value->asDouble());
+      }
+      if (const auto* value = parsed.get_ptr("height"); value != nullptr && value->isNumber()) {
+        env.height = static_cast<float>(value->asDouble());
+      }
+      store.setEnv(std::move(env));
+      if (const auto* value = parsed.get_ptr("launchKey"); value != nullptr && value->isString()) {
+        store.setLaunchKey(value->getString());
+      }
+    }
+  } catch (...) {
+    // No store: every load is a miss and a launch is normal.
+  }
 }
 
 void LoomAndroidHost::warmUpTextPool() {

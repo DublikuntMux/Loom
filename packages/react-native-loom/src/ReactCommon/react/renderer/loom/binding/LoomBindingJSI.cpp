@@ -12,6 +12,9 @@
 
 #include "../core/LoomMarks.h"
 #include "../core/LoomSnapshot.h"
+#include "../runtimescheduler/LoomSettings.h"
+
+#include <future>
 
 #if LOOM_RENDERER
 namespace facebook::react {
@@ -81,6 +84,55 @@ std::optional<SnapshotMirror> LoomBinding::takeHydrationMirror(SurfaceId surface
   auto taken = std::move(mirror->second);
   hydrationMirrors_.erase(mirror);
   return taken;
+}
+
+bool LoomBinding::replaySnapshotIfAny(SurfaceId surfaceId) {
+  if (LoomSettings::get(LoomSettingId::Snapshot) == 0) {
+    return false;
+  }
+  if (hasHydrationMirror(surfaceId)) {
+    return true;
+  }
+  auto& store = LoomSnapshotStore::shared();
+  auto snapshot = store.load(store.launchKey(), store.env());
+  if (!snapshot.has_value()) {
+    return false;
+  }
+  // The renderer of a surface is created by its first commit; the replay is that first work.
+  (void)renderer(surfaceId);
+  std::shared_ptr<LoomRenderer> owner;
+  std::shared_ptr<SurfaceToken> token;
+  {
+    std::lock_guard state(stateMutex_);
+    const auto found = renderers_.find(surfaceId);
+    const auto surface = surfaceTokens_.find(surfaceId);
+    if (found == renderers_.end() || surface == surfaceTokens_.end() ||
+        !surface->second->active) {
+      return false;
+    }
+    owner = found->second;
+    token = surface->second;
+  }
+  auto result = std::make_shared<std::promise<bool>>();
+  auto future = result->get_future();
+  auto job = std::make_unique<LoomWorker::Job>();
+  job->compute = [this, owner, surfaceId, snapshot = std::move(*snapshot), result] {
+    LoomMarks::mark(LoomMarks::kReplayBegin);
+    owner->replaySnapshot(snapshot, LoomRenderer::kReplayTagOffset, owner->rootTag());
+    auto mirror = owner->takeHydrationMirror();
+    if (mirror.has_value()) {
+      storeHydrationMirror(surfaceId, std::move(*mirror));
+    }
+    rememberSnapshotRoute(surfaceId, snapshot.routeKey);
+    LoomMarks::mark(LoomMarks::kReplayEnd);
+    // No present hook reaches this renderer: the replay end stands in for the first frame.
+    LoomMarks::mark(LoomMarks::kFirstFrame);
+    result->set_value(true);
+  };
+  job->applied = [] {};
+  submitWorkerJob(std::move(token), std::move(job));
+  // JS is at render, before the first commit of this surface: waiting here waits for one job.
+  return future.get();
 }
 
 bool LoomBinding::hasHydrationMirror(SurfaceId surfaceId) const {
@@ -354,7 +406,7 @@ jsi::Value LoomBinding::get(
             size_t count) -> jsi::Value {
           requireArguments(rt, "loomSnapshotReplayed", 1, count);
           return jsi::Value(
-              hasHydrationMirror(surfaceIdFromValue(rt, arguments[0])));
+              replaySnapshotIfAny(surfaceIdFromValue(rt, arguments[0])));
         });
   }
   if (method == "loomSignalBind") {

@@ -315,6 +315,60 @@ public class FabricUIManager
     return absent;
   }
 
+  /**
+   * Loom: the first-screen snapshot store's location, the launch environment and the launch key, as
+   * one JSON object. Null when the platform values cannot be read (the snapshot path then stays off
+   * even with the setting on).
+   */
+  @DoNotStrip
+  public String loomSnapshotConfig() {
+    try {
+      android.content.res.Resources res = mReactApplicationContext.getResources();
+      android.content.res.Configuration cfg = res.getConfiguration();
+      android.util.DisplayMetrics metrics = res.getDisplayMetrics();
+      String scheme =
+          (cfg.uiMode & android.content.res.Configuration.UI_MODE_NIGHT_MASK)
+                  == android.content.res.Configuration.UI_MODE_NIGHT_YES
+              ? "dark"
+              : "light";
+      String version;
+      try {
+        version =
+            mReactApplicationContext
+                .getPackageManager()
+                .getPackageInfo(mReactApplicationContext.getPackageName(), 0)
+                .versionName;
+      } catch (Exception e) {
+        version = "";
+      }
+      String launchKey = "default";
+      try {
+        android.app.Activity activity = mReactApplicationContext.getCurrentActivity();
+        if (activity != null
+            && activity.getIntent() != null
+            && activity.getIntent().getData() != null) {
+          launchKey = activity.getIntent().getData().toString();
+        }
+      } catch (Exception e) {
+        // "default" stands.
+      }
+      org.json.JSONObject out = new org.json.JSONObject();
+      out.put(
+          "directory",
+          mReactApplicationContext.getFilesDir().getAbsolutePath() + "/loom-snapshots");
+      out.put("appVersion", version == null ? "" : version);
+      out.put("scheme", scheme);
+      out.put("locale", java.util.Locale.getDefault().toLanguageTag());
+      out.put("fontScale", (double) cfg.fontScale);
+      out.put("width", metrics.widthPixels / (double) metrics.density);
+      out.put("height", metrics.heightPixels / (double) metrics.density);
+      out.put("launchKey", launchKey);
+      return out.toString();
+    } catch (Exception e) {
+      return null;
+    }
+  }
+
   @DoNotStrip
   public static void loomDirectScheduleResult(Runnable result) {
     // Asynchronous messages are not held back by the sync barrier ViewRootImpl posts while a
