@@ -1116,6 +1116,12 @@
     },
     {
       "type": "platform",
+      "file": "ReactCommon/react/renderer/loom/tests/LoomSnapshotTest.cpp",
+      "area": "renderer-core",
+      "layer": "core"
+    },
+    {
+      "type": "platform",
       "file": "ReactCommon/react/renderer/loom/tests/LoomTestMode.h",
       "area": "threading",
       "layer": "core"

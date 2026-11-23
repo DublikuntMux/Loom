@@ -344,10 +344,14 @@ public class FabricUIManager
       String launchKey = "default";
       try {
         android.app.Activity activity = mReactApplicationContext.getCurrentActivity();
-        if (activity != null
-            && activity.getIntent() != null
-            && activity.getIntent().getData() != null) {
-          launchKey = activity.getIntent().getData().toString();
+        if (activity != null && activity.getIntent() != null) {
+          // The bench names the route (`--es snapshotRoute home`); a deep link is the route itself.
+          String route = activity.getIntent().getStringExtra("snapshotRoute");
+          if (route != null && !route.isEmpty()) {
+            launchKey = route;
+          } else if (activity.getIntent().getData() != null) {
+            launchKey = activity.getIntent().getData().toString();
+          }
         }
       } catch (Exception e) {
         // "default" stands.

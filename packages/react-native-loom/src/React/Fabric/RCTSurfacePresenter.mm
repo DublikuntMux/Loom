@@ -223,7 +223,19 @@ static void LoomIOSConfigureSnapshots()
   env.height = static_cast<float>(screen.height);
   store.setEnv(std::move(env));
 
-  NSString *launchKey = [NSUserDefaults.standardUserDefaults stringForKey:@"LoomSnapshotLaunchKey"];
+  // The bench (and an app that knows its route) names the launch: `-LoomSnapshotRoute <route>`;
+  // otherwise a `LoomSnapshotLaunchKey` default; otherwise one shared route.
+  NSString *launchKey = nil;
+  NSArray<NSString *> *arguments = NSProcessInfo.processInfo.arguments;
+  for (NSUInteger i = 0; i + 1 < arguments.count; i++) {
+    if ([arguments[i] isEqualToString:@"-LoomSnapshotRoute"]) {
+      launchKey = arguments[i + 1];
+      break;
+    }
+  }
+  if (launchKey == nil) {
+    launchKey = [NSUserDefaults.standardUserDefaults stringForKey:@"LoomSnapshotLaunchKey"];
+  }
   store.setLaunchKey(launchKey != nil ? std::string(launchKey.UTF8String) : std::string("default"));
 }
 

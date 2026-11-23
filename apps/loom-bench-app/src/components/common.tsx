@@ -6,6 +6,7 @@ import {img} from '../config';
 import {useApp} from '../store';
 import {useTheme} from '../theme';
 import {log, mark} from '../bench/probe';
+import {captureSnapshot} from '../bench/snapshot';
 import {emit} from '../bench/events';
 
 /**
@@ -33,6 +34,9 @@ export function useScreenReady(id: string, cond: boolean) {
       markReady(id);
       hideSplash();
       emit(`ready:${id}`);
+      // First-screen snapshots: the four TTI screens hand their records to native once, after the
+      // first meaningful content is laid out. A no-op unless the snapshot setting is on.
+      captureSnapshot(id);
     }
   }, [cond, id, markReady, hideSplash]);
   // Leaving the screen clears the flag so a later visit is measured from scratch.
