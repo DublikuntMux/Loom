@@ -49,6 +49,17 @@ class LoomMarks {
   static constexpr const char* kParseDone = "snapshot_parse_ms";
 };
 
+/**
+ * Platform text measurement accounting used by the layout path: total time and call count for the
+ * platform measure calls of one layout pass (cheap atomics, no allocation).
+ */
+namespace loomdiag {
+void resetTextMeasure();
+void addTextMeasure(uint64_t nanos, bool call);
+uint64_t textMeasureNanos();
+unsigned textMeasureCalls();
+} // namespace loomdiag
+
 } // namespace facebook::react
 
 #endif // LOOM_RENDERER

@@ -94,6 +94,29 @@ void LoomMarks::mark(const char* name) {
   logMark(name);
 }
 
+namespace loomdiag {
+namespace {
+std::atomic<uint64_t> textNanos{0};
+std::atomic<unsigned> textCalls{0};
+} // namespace
+void resetTextMeasure() {
+  textNanos.store(0, std::memory_order_relaxed);
+  textCalls.store(0, std::memory_order_relaxed);
+}
+void addTextMeasure(uint64_t nanos, bool call) {
+  textNanos.fetch_add(nanos, std::memory_order_relaxed);
+  if (call) {
+    textCalls.fetch_add(1, std::memory_order_relaxed);
+  }
+}
+uint64_t textMeasureNanos() {
+  return textNanos.load(std::memory_order_relaxed);
+}
+unsigned textMeasureCalls() {
+  return textCalls.load(std::memory_order_relaxed);
+}
+} // namespace loomdiag
+
 } // namespace facebook::react
 
 #endif // LOOM_RENDERER
