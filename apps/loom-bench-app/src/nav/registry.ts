@@ -29,6 +29,8 @@ export const SCREEN_TAB: Record<string, TabName> = {
   map: 'ProfileTab',
   'stress-mount': 'ProfileTab',
   commits: 'ProfileTab',
+  longlist: 'ProfileTab',
+  'longlist-center': 'ProfileTab',
 };
 
 export const SCREEN_IDS = Object.keys(SCREEN_TAB);
