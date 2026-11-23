@@ -108,6 +108,12 @@ enum class LoomSettingId : uint8_t {
    * `loom.jsFold` or the `LoomJsFold` user default.
    */
   JsFold,
+  /**
+   * First-screen snapshots (see the snapshot blueprint): capture the native tree after a screen is
+   * ready and replay it before JS on the next launch of the same route. Off by default; with it off
+   * nothing in the snapshot path runs and a launch behaves exactly as before.
+   */
+  Snapshot,
   /** Read-only build info. */
   JsOnMainThread,
   Worker,
@@ -178,6 +184,7 @@ class LoomSettings {
       {"presentFirst", LoomSettingType::Bool, kAll, false, 1, 1, 1, 1, 0, "LoomPresentFirst", "debug.loom.presentfirst"},
       {"jsRenderer", LoomSettingType::Bool, kAll, false, 0, 0, 0, 0, 0, "LoomJsRenderer", "debug.loom.js_renderer"},
       {"jsFold", LoomSettingType::Bool, kAll, false, 0, 0, 0, 0, 0, "LoomJsFold", "debug.loom.js_fold"},
+      {"snapshot", LoomSettingType::Bool, kAll, false, 0, 0, 0, 0, 0, "LoomSnapshot", "debug.loom.snapshot"},
       {"jsOnMainThread", LoomSettingType::Bool, kAll, true, 1, 1, 1, 1, 0, nullptr, nullptr},
       {"worker", LoomSettingType::Bool, kAll, true, 0, 0, 0, 0, 0, nullptr, nullptr},
   };

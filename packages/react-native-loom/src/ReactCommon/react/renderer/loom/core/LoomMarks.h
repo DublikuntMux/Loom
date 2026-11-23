@@ -1,0 +1,36 @@
+/* Copyright (c) Meta Platforms, Inc. and affiliates. */
+
+#pragma once
+
+// Only the Loom renderer build (LOOM_RENDERER) compiles this header; without it Fabric is untouched.
+#if LOOM_RENDERER
+
+namespace facebook::react {
+
+/**
+ * Named points in a launch, for the benchmark harness: `js_ready`, `snapshot_replay_begin` and
+ * friends. A host app installs a sink to fold them into its own probe log (the bench app does that
+ * from its native probe); with no sink they are one log line each, so they still show up next to the
+ * other marks in a device log.
+ *
+ * A mark is a name, not a measurement: the sink stamps its own time.
+ */
+class LoomMarks {
+ public:
+  using Sink = void (*)(const char* name);
+
+  /** Installs (or, with nullptr, clears) the host's sink. Called once at startup. */
+  static void setSink(Sink sink);
+  /** Records `name`. Cheap: one pointer read and, at worst, one log line. */
+  static void mark(const char* name);
+
+  /** First-screen snapshots (see the snapshot blueprint). */
+  static constexpr const char* kReplayBegin = "snapshot_replay_begin";
+  static constexpr const char* kReplayEnd = "snapshot_replay_end";
+  static constexpr const char* kFirstFrame = "snapshot_first_frame";
+  static constexpr const char* kHydrateEnd = "snapshot_hydrate_end";
+};
+
+} // namespace facebook::react
+
+#endif // LOOM_RENDERER

@@ -34,6 +34,7 @@ const WRITABLE = {
   inlineCommits: false,
   presentFirst: false,
   jsFold: false,
+  snapshot: false,
 };
 const READ_ONLY = ['renderer', 'jsRenderer', 'jsFold', 'jsOnMainThread', 'worker', 'version'];
 
