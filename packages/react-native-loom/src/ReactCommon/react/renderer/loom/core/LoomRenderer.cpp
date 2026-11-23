@@ -164,6 +164,7 @@ void LoomRenderer::dropSubtree(Tag tag) {
   if (!deferredByHider_.empty()) {
     deferredByHider_.erase(tag);
   }
+  signalTable_.unbindTag(tag);
   nodes_.erase(tag);
 }
 
@@ -709,6 +710,38 @@ void LoomRenderer::setNativeProps(
     return;
   }
   patchProps(*node, propsPatch);
+  commit();
+}
+
+void LoomRenderer::bindSignal(
+    Tag tag,
+    const std::string& key,
+    uint32_t signalId) {
+  signalTable_.bind(tag, key, signalId);
+}
+
+void LoomRenderer::unbindSignals(Tag tag) {
+  signalTable_.unbindTag(tag);
+}
+
+void LoomRenderer::setSignals(uint32_t signalId, folly::dynamic value) {
+  signalTable_.set(signalId, std::move(value));
+  auto patches = signalTable_.takePending();
+  if (patches.empty()) {
+    return;
+  }
+  // The common case: every bound path is a paint-only key, so the value reaches
+  // its view with no layout, no text work and no batch of its own.
+  if (tryCommitPaintOnlyProps(patches)) {
+    return;
+  }
+  // Not eligible right now (a node gone or layout-only, a non-paint path, a
+  // pending commit): the same path a props patch from React takes.
+  for (const auto& [tag, patch] : patches) {
+    if (auto* node = find(tag); node != nullptr) {
+      patchProps(*node, patch);
+    }
+  }
   commit();
 }
 

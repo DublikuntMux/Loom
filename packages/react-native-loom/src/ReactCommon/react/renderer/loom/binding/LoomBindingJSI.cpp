@@ -13,6 +13,43 @@
 #if LOOM_RENDERER
 namespace facebook::react {
 
+namespace {
+
+/** A signal value from JS: a number (a colour is an int, as in the commit buffer) or a string. */
+folly::dynamic signalValueFromJs(jsi::Runtime& rt, const jsi::Value& value) {
+  if (value.isNumber()) {
+    return folly::dynamic(value.asNumber());
+  }
+  if (value.isString()) {
+    return folly::dynamic(value.asString(rt).utf8(rt));
+  }
+  return nullptr;
+}
+
+} // namespace
+
+void LoomBinding::submitSignalJob(
+    SurfaceId surfaceId,
+    std::function<void(LoomRenderer&)> work) {
+  std::shared_ptr<LoomRenderer> owner;
+  std::shared_ptr<SurfaceToken> token;
+  {
+    std::lock_guard state(stateMutex_);
+    const auto renderer = renderers_.find(surfaceId);
+    const auto surface = surfaceTokens_.find(surfaceId);
+    if (renderer == renderers_.end() || surface == surfaceTokens_.end() ||
+        !surface->second->active) {
+      return;
+    }
+    owner = renderer->second;
+    token = surface->second;
+  }
+  auto job = std::make_unique<LoomWorker::Job>();
+  job->compute = [owner, work = std::move(work)] { work(*owner); };
+  job->applied = [] {};
+  submitWorkerJob(std::move(token), std::move(job));
+}
+
 #pragma mark - JS API
 
 jsi::Value LoomBinding::get(
@@ -47,6 +84,83 @@ jsi::Value LoomBinding::get(
   // place, for one).
   if (method == "loomRenderer") {
     return jsi::Value(true);
+  }
+
+  // Native signals (LoomSignalTable): the keys a signal may own. Read once by
+  // LoomBind.js, which decides from it whether a bound value can skip the commit.
+  if (method == "loomSignalKeys") {
+    const auto& keys = LoomSignalTable::paintKeys();
+    jsi::Array all(runtime, keys.size());
+    size_t index = 0;
+    for (const auto& key : keys) {
+      all.setValueAtIndex(
+          runtime, index++, jsi::String::createFromUtf8(runtime, key));
+    }
+    return std::move(all);
+  }
+  if (method == "loomSignalBind") {
+    return jsi::Function::createFromHostFunction(
+        runtime,
+        name,
+        4,
+        [this](
+            jsi::Runtime& rt,
+            const jsi::Value&,
+            const jsi::Value* arguments,
+            size_t count) -> jsi::Value {
+          requireArguments(rt, "loomSignalBind", 4, count);
+          auto surface = surfaceIdFromValue(rt, arguments[0]);
+          auto tag = tagFromValue(arguments[1]);
+          auto key = stringFromValue(rt, arguments[2]);
+          auto signalId = static_cast<uint32_t>(arguments[3].asNumber());
+          submitSignalJob(
+              surface,
+              [tag, key = std::move(key), signalId](LoomRenderer& renderer) {
+                renderer.bindSignal(tag, key, signalId);
+              });
+          return jsi::Value::undefined();
+        });
+  }
+  if (method == "loomSignalUnbind") {
+    return jsi::Function::createFromHostFunction(
+        runtime,
+        name,
+        2,
+        [this](
+            jsi::Runtime& rt,
+            const jsi::Value&,
+            const jsi::Value* arguments,
+            size_t count) -> jsi::Value {
+          requireArguments(rt, "loomSignalUnbind", 2, count);
+          auto surface = surfaceIdFromValue(rt, arguments[0]);
+          auto tag = tagFromValue(arguments[1]);
+          submitSignalJob(surface, [tag](LoomRenderer& renderer) {
+            renderer.unbindSignals(tag);
+          });
+          return jsi::Value::undefined();
+        });
+  }
+  if (method == "loomSignalSet") {
+    return jsi::Function::createFromHostFunction(
+        runtime,
+        name,
+        3,
+        [this](
+            jsi::Runtime& rt,
+            const jsi::Value&,
+            const jsi::Value* arguments,
+            size_t count) -> jsi::Value {
+          requireArguments(rt, "loomSignalSet", 3, count);
+          auto surface = surfaceIdFromValue(rt, arguments[0]);
+          auto signalId = static_cast<uint32_t>(arguments[1].asNumber());
+          auto value = signalValueFromJs(rt, arguments[2]);
+          submitSignalJob(
+              surface, [signalId, value = std::move(value)](
+                           LoomRenderer& renderer) {
+                renderer.setSignals(signalId, value);
+              });
+          return jsi::Value::undefined();
+        });
   }
 
   // React Native's Pressability and other legacy UIManager call sites still

@@ -33,6 +33,7 @@
 #include <react/renderer/mounting/ShadowView.h>
 #include <react/renderer/loom/compat/LoomCompat.h>
 #include <react/renderer/loom/core/LoomNodeArena.h>
+#include <react/renderer/loom/core/LoomSignalTable.h>
 #include <react/renderer/loom/mounting/LoomMountBatch.h>
 #include <react/renderer/loom/binding/LoomEventManager.h>
 #include <react/renderer/loom/host/LoomLiveReads.h>
@@ -822,6 +823,14 @@ class LoomRenderer final {
 
   /** Applies a props patch outside a commit, for `setNativeProps`. */
   void setNativeProps(Tag tag, const folly::dynamic& propsPatch);
+  /**
+   * Native signals: a host prop path whose value arrives from JS as `loomSignalSet`. The value is
+   * applied paint-only when the table's paths allow it, and through the normal props path and one
+   * commit when they do not. `unbindSignals` drops a deleted node's paths.
+   */
+  void bindSignal(Tag tag, const std::string& key, uint32_t signalId);
+  void unbindSignals(Tag tag);
+  void setSignals(uint32_t signalId, folly::dynamic value);
   /** Stops this surface after host publication or reconciliation fails. */
   void abortCommit(const std::string& reason) noexcept;
   bool hasFailed() const;
@@ -1670,6 +1679,8 @@ class LoomRenderer final {
   YGConfigRef strictYogaConfig_{nullptr};
   float pointScaleFactor_{1.0f};
   TagMap<std::unique_ptr<Node>> nodes_;
+  /** Host prop paths owned by JS signals (see `bindSignal`). */
+  LoomSignalTable signalTable_;
   /**
    * Direct-mapped cache in front of `nodes_` for the non-const `find`: a commit
    * resolves the same few tags (a node, its parent, its children) over and

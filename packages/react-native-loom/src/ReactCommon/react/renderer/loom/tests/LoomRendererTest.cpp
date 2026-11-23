@@ -39,6 +39,7 @@
 #include <react/featureflags/ReactNativeFeatureFlagsDefaults.h>
 #include <react/renderer/animationbackend/AnimatedProps.h>
 #include <react/renderer/loom/core/LoomRenderer.h>
+#include <react/renderer/loom/core/LoomSignalTable.h>
 #include <react/renderer/loom/binding/LoomBinding.h>
 #include <react/renderer/loom/worker/LoomWorker.h>
 
@@ -5119,6 +5120,133 @@ TEST(LoomRendererTest, NestedTextKeepsItsNestingUnderAHoistedAttachment) {
   EXPECT_FALSE(ops.insertedInto(7, 8));
   ASSERT_EQ(ops.layouts.count(8), 1u);
   EXPECT_EQ(ops.layouts[8].parentTag, 4);
+}
+
+TEST(LoomSignalTableTest, BindsSetsAndCoalescesPerTag) {
+  LoomSignalTable table;
+  table.bind(2, "opacity", 7);
+  table.bind(3, "opacity", 7);
+  table.bind(2, "backgroundColor", 8);
+  table.set(7, 0.5);
+  table.set(8, 0xff00ff);
+  table.set(7, 0.25); // last write wins per (tag, key)
+
+  auto patches = table.takePending();
+  std::sort(
+      patches.begin(),
+      patches.end(),
+      [](const auto& a, const auto& b) { return a.first < b.first; });
+  ASSERT_EQ(patches.size(), 2u);
+  EXPECT_EQ(patches[0].first, 2);
+  EXPECT_EQ(patches[0].second["opacity"].asDouble(), 0.25);
+  EXPECT_EQ(patches[0].second["backgroundColor"].asInt(), 0xff00ff);
+  EXPECT_EQ(patches[1].first, 3);
+  EXPECT_EQ(patches[1].second["opacity"].asDouble(), 0.25);
+  // The pending set is drained: a second take is empty.
+  EXPECT_TRUE(table.takePending().empty());
+}
+
+TEST(LoomSignalTableTest, BindIsIdempotentAndRebindingReplacesTheSignal) {
+  LoomSignalTable table;
+  table.bind(2, "opacity", 1);
+  table.bind(2, "opacity", 1);
+  table.set(1, 0.5);
+  EXPECT_EQ(table.takePending().size(), 1u);
+
+  table.bind(2, "opacity", 2); // the same key now belongs to signal 2
+  table.set(1, 0.1); // the old owner writes nothing
+  EXPECT_TRUE(table.takePending().empty());
+  table.set(2, 0.2);
+  const auto patches = table.takePending();
+  ASSERT_EQ(patches.size(), 1u);
+  EXPECT_EQ(patches[0].second["opacity"].asDouble(), 0.2);
+
+  // And an unbind stops the updates for that tag.
+  table.unbindTag(2);
+  table.set(2, 0.3);
+  EXPECT_TRUE(table.takePending().empty());
+}
+
+TEST(LoomSignalTableTest, PaintKeysMatchThePaintOnlyWhitelist) {
+  const auto& keys = LoomSignalTable::paintKeys();
+  EXPECT_EQ(keys.size(), 2u);
+  EXPECT_EQ(keys.count("opacity"), 1u);
+  EXPECT_EQ(keys.count("backgroundColor"), 1u);
+}
+
+TEST(LoomRendererTest, SignalSetReachesTheViewThroughThePaintOnlyPath) {
+  folly::dynamic batch = folly::dynamic::array();
+  auto operations = testOperations();
+  operations.applyBatch = [&batch](SurfaceId, LoomMountBatch next) {
+    batch = encodeForTest(next);
+  };
+  LoomRenderer renderer(1, std::move(operations));
+  makeRoot(renderer);
+  renderer.createNode(2, "RCTView", sizedProps(100));
+  renderer.completeRoot(1, {2});
+
+  batch = folly::dynamic::array();
+  renderer.bindSignal(2, "opacity", 11);
+  renderer.setSignals(11, 0.5);
+
+  ASSERT_EQ(batch.size(), 3); // one Update: op, tag, props
+  EXPECT_EQ(batch[0].asInt(), 1);
+  EXPECT_EQ(batch[1].asInt(), 2);
+  EXPECT_EQ(batch[2]["opacity"].asDouble(), 0.5);
+  // Paint-only: the geometry is untouched and still carries the merged props.
+  EXPECT_EQ(batch[2]["width"].asDouble(), 100.0);
+}
+
+TEST(LoomRendererTest, SignalSetFallsBackToACommitForANonPaintKey) {
+  folly::dynamic batch = folly::dynamic::array();
+  auto operations = testOperations();
+  operations.applyBatch = [&batch](SurfaceId, LoomMountBatch next) {
+    batch = encodeForTest(next);
+  };
+  LoomRenderer renderer(1, std::move(operations));
+  makeRoot(renderer);
+  renderer.createNode(2, "RCTView", sizedProps(100));
+  renderer.completeRoot(1, {2});
+
+  batch = folly::dynamic::array();
+  // A key the paint-only path rejects: the value still reaches the view, through
+  // the normal props path and one commit.
+  renderer.bindSignal(2, "accessibilityLabel", 12);
+  renderer.setSignals(12, "changed");
+  ASSERT_FALSE(batch.empty());
+  bool sawPropsUpdate = false;
+  for (size_t index = 0; index < batch.size();) {
+    const auto operation = static_cast<int>(batch[index++].asInt());
+    if (operation == 1) { // Update props
+      const auto tag = batch[index++].asInt();
+      const auto& props = batch[index++];
+      if (tag == 2 && props.count("accessibilityLabel") != 0) {
+        sawPropsUpdate = true;
+      }
+    } else {
+      index += operation == 0 ? 4 : 2;
+    }
+  }
+  EXPECT_TRUE(sawPropsUpdate);
+}
+
+TEST(LoomRendererTest, UnbindingASignalStopsItsUpdates) {
+  folly::dynamic batch = folly::dynamic::array();
+  auto operations = testOperations();
+  operations.applyBatch = [&batch](SurfaceId, LoomMountBatch next) {
+    batch = encodeForTest(next);
+  };
+  LoomRenderer renderer(1, std::move(operations));
+  makeRoot(renderer);
+  renderer.createNode(2, "RCTView", sizedProps(100));
+  renderer.completeRoot(1, {2});
+
+  renderer.bindSignal(2, "opacity", 13);
+  renderer.setSignals(13, 0.5);
+  batch = folly::dynamic::array();
+  renderer.unbindSignals(2);
+  renderer.setSignals(13, 0.9);
+  EXPECT_TRUE(batch.empty());
 }
 
 } // namespace facebook::react

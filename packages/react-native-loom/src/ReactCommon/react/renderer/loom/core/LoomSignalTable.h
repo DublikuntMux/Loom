@@ -1,0 +1,69 @@
+/* Copyright (c) Meta Platforms, Inc. and affiliates. */
+
+#pragma once
+
+// Only the Loom renderer build (LOOM_RENDERER) compiles this header; without it Fabric is untouched.
+#if LOOM_RENDERER
+
+#include <folly/dynamic.h>
+#include <react/renderer/core/ReactPrimitives.h>
+
+#include <cstdint>
+#include <string>
+#include <unordered_map>
+#include <unordered_set>
+#include <utility>
+#include <vector>
+
+namespace facebook::react {
+
+/**
+ * The native signal table: host prop paths that a JS signal owns. `bind` names the (tag, key)
+ * paths of one signal, `set` stores its current value and marks those paths pending, and
+ * `takePending` turns the pending values into one props patch per tag - the same shape
+ * `tryCommitPaintOnlyProps` takes, so an update needs no JS to native commit.
+ *
+ * Owned by one LoomRenderer and touched only where the renderer is (the worker's job or the UI
+ * thread when JS is there). With no bindings every call is a hash lookup that finds nothing.
+ */
+class LoomSignalTable {
+ public:
+  using Patch = std::pair<Tag, folly::dynamic>;
+
+  /** Binds `key` of `tag` to `signalId`; idempotent. Rebinding a key replaces its signal. */
+  void bind(Tag tag, std::string key, uint32_t signalId);
+  /** Drops every binding of `tag` (its node was deleted). */
+  void unbindTag(Tag tag);
+  /** Stores the value and marks every path bound to `signalId` pending. */
+  void set(uint32_t signalId, folly::dynamic value);
+  /**
+   * One `{key: value}` patch per bound tag, last write wins per (tag, key); empties the pending
+   * set. Empty when nothing changed.
+   */
+  std::vector<Patch> takePending();
+  /**
+   * The keys the paint-only path accepts (`isConservativePaintOnlyPatch`): the only keys a signal
+   * may own, and the list handed to JS as `nativeFabricUIManager.loomSignalKeys`.
+   */
+  static const std::unordered_set<std::string>& paintKeys();
+
+ private:
+  struct Binding {
+    Tag tag{0};
+    std::string key;
+  };
+
+  /** The signal bound to (tag, key), or 0. */
+  uint32_t signalOf(Tag tag, const std::string& key) const;
+
+  std::unordered_map<uint32_t, std::vector<Binding>> bySignal_;
+  std::unordered_map<Tag, std::vector<uint32_t>> byTag_;
+  std::unordered_map<uint32_t, folly::dynamic> values_;
+  /** Signals awaiting `takePending`, in first-write order and without duplicates. */
+  std::vector<uint32_t> pending_;
+  std::unordered_set<uint32_t> pendingSet_;
+};
+
+} // namespace facebook::react
+
+#endif // LOOM_RENDERER

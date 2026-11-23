@@ -596,6 +596,11 @@ class LoomBinding final : public UIManagerBinding {
       folly::dynamic);
   void setWorkerNativeProps(const NodeRef&, folly::dynamic);
   /**
+   * Queues a native-signal operation on the renderer's thread, ordered with the commits: the
+   * signal table is renderer state like the node tree.
+   */
+  void submitSignalJob(SurfaceId, std::function<void(LoomRenderer&)>);
+  /**
    * Published-but-not-yet-mounted identities, nested per surface. Every access
    * already knows the surface (the identity check itself is against
    * `{surfaceId, identity}`), and nothing looks a tag up without one, so the
