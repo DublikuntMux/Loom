@@ -124,7 +124,7 @@ PY
   pixels=$(magick "/tmp/check-$screen-base-crop.png" "/tmp/check-$screen-crop.png" -alpha off -compose difference -composite -threshold 0 -format "%[fx:round(mean*w*h)]" info:)
   bbox=$(magick "/tmp/check-$screen-base-crop.png" "/tmp/check-$screen-crop.png" -alpha off -compose difference -composite -threshold 0 -format "%@" info:)
 
-  allowance=$(python3 - "\$BASELINE\$screen.json" "$BASELINE/allow.json" <<'PY'
+  allowance=$(python3 - "$BASELINE/$screen.json" "$BASELINE/allow.json" <<'PY'
 import json, sys, os
 allow = json.load(open(sys.argv[2])) if os.path.exists(sys.argv[2]) else {}
 print(allow.get('_pixels', {}).get(json.load(open(sys.argv[1]))['screen'], 0))
