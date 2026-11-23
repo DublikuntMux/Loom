@@ -310,22 +310,13 @@ function unhide(node) {
  * the replay tags, parents before children, `nextHydratable`/`firstHydratable` for React's walk.
  */
 function createHydratable(tree, container) {
-  // A node the capture has no record for has no type to hydrate with; React would call
-  // `getType('')`. Answer "no tree" so the launch renders normally instead.
-  const valid = entry => {
-    const text = entry[4];
-    if (text !== null) {
-      return true;
-    }
-    const jsType = entry[1];
-    const nativeType = entry[2] ? entry[2] : jsType; // an empty nativeType falls back to the JS type
-    return jsType !== '' && nativeType !== '';
-  };
+  // A node the capture has no record for has no JS type to hydrate with.
+  const valid = entry => entry[4] !== null || entry[1] !== '';
   for (let i = 0; i < tree.length; i++) {
     if (!valid(tree[i])) {
       const entry = tree[i];
       snapshotTrace(
-        'hydratable null root entry tag=' + entry[0] + ' jsType=' + entry[1] + ' nativeType=' + entry[2] + ' text=' + String(entry[4]).slice(0, 12),
+        'hydratable null root entry tag=' + entry[0] + ' jsType=' + entry[1] + ' text=' + String(entry[4]).slice(0, 12),
       );
       return null;
     }
@@ -334,7 +325,6 @@ function createHydratable(tree, container) {
     // [tag, jsType, nativeType, propsHash, text|null, children]
     const tag = entry[0];
     const jsType = entry[1];
-    const nativeType = entry[2] ? entry[2] : jsType;
     const propsHash = entry[3];
     const text = entry[4];
     const children = entry[5];
@@ -343,7 +333,10 @@ function createHydratable(tree, container) {
       node = new TextInstance(tag, text, null, container);
       node.isText = true;
     } else {
-      node = new Instance(tag, getType(nativeType), null, null, container);
+      // No `getType` here: the element has not rendered yet, so an inline-required component's view
+      // config may not be registered. `hydrateInstance` resolves the type, at the same lifecycle
+      // point `createInstance` does.
+      node = new Instance(tag, null, null, null, container);
       node.currentProps = null;
       node.propCount = 0;
     }
@@ -438,6 +431,20 @@ function hydrateInstance(node, type, props, hostContext, handle) {
   if (hydrateTraceCount === 1 || hydrateTraceCount % 100 === 0) {
     snapshotTrace('hydrateInstance count=' + hydrateTraceCount);
   }
+  // The same rule as createInstance/createText/createSignalText, now that the element has rendered.
+  const nativeName =
+    type === 'LoomText' || type === 'LoomSignalText'
+      ? hostContext.isInAParentText
+        ? 'RCTVirtualText'
+        : 'RCTText'
+      : type;
+  try {
+    node.type = getType(nativeName);
+  } catch (error) {
+    // A component whose view config is still not registered: a clean fallback (React client-renders).
+    snapshotTrace('hydrate type unavailable ' + nativeName + ': ' + String(error && error.message));
+    return false;
+  }
   node.currentProps = resolveProps(node, props);
   node.propCount = countProps(props);
   node.internalInstanceHandle = handle;
@@ -484,6 +491,9 @@ function resetAfterCommit(container) {
 
 function getPublicInstance(instance) {
   if (instance.publicInstance === null) {
+    if (instance.type == null) {
+      return null; // a mirror node that was never hydrated (removed by the fallback)
+    }
     instance.publicInstance = createPublicInstance(
       instance.nativeTag,
       instance.type.viewConfig,

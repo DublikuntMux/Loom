@@ -36,8 +36,10 @@ class LoomMarks {
   static constexpr const char* kReplayEnd = "snapshot_replay_end";
   static constexpr const char* kFirstFrame = "snapshot_first_frame";
   static constexpr const char* kHydrateEnd = "snapshot_hydrate_end";
-  /** How long the store's load took (file read + JSON parse). */
+  /** How long the store's load took: the file read and the JSON parse, separately. */
   static constexpr const char* kLoadDone = "snapshot_load_ms";
+  static constexpr const char* kReadDone = "snapshot_read_ms";
+  static constexpr const char* kParseDone = "snapshot_parse_ms";
 };
 
 } // namespace facebook::react

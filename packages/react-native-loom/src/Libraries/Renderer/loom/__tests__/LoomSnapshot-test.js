@@ -37,7 +37,14 @@ jest.mock('../LoomRNContract', () => ({
   createPublicTextInstance: jest.fn(),
   createPublicRootInstance: jest.fn(() => null),
   deepFreezeAndThrowOnMutationInDev: () => {},
-  ViewConfigRegistry: {get: () => ({validAttributes: {}})},
+  ViewConfigRegistry: {
+    get: name => {
+      if (name === 'UnregisteredThing') {
+        throw new Error('no view config for ' + name);
+      }
+      return {validAttributes: {}};
+    },
+  },
   insetsDiffer: () => false,
   pointsDiffer: () => false,
   sizesDiffer: () => false,
@@ -172,6 +179,36 @@ describe('LoomSnapshot', () => {
     expect(view.internalInstanceHandle).toBe(handle);
     expect(view.propCount).toBe(1);
     expect(LoomBuffer.writeOp.mock.calls).toEqual([[14, 2, handle]]);
+  });
+
+  it('builds the mirror without resolving types and resolves them at hydrate time', () => {
+    const props = {opacity: 1};
+    const hash = digestProps(props);
+    const container = {containerTag: 1, publicInstance: null};
+    // The root record has an empty nativeType (the capture's hint is not needed) and the child's
+    // view config is not registered yet.
+    const tree = [
+      [2, 'RCTView', '', hash, null, [[4, 'UnregisteredThing', '', 0, null, []]]],
+    ];
+    const hydratable = createHydratable(tree, container); // must not call getType
+    expect(hydratable).not.toBeNull();
+    const view = hydratable.first;
+    expect(view.type).toBeNull();
+    expect(hostConfig.hydrateInstance(view, 'RCTView', props, {}, {})).toBe(true);
+    expect(view.type.name).toBe('RCTView');
+    const child = view.firstHydratable;
+    expect(hostConfig.hydrateInstance(child, 'UnregisteredThing', {}, {}, {})).toBe(false);
+  });
+
+  it('resolves an elided Text to its text host at hydrate time', () => {
+    const props = {style: {color: '#000000'}};
+    const container = {containerTag: 1, publicInstance: null};
+    const tree = [[2, 'LoomText', '', digestProps(props), null, []]];
+    const hydratable = createHydratable(tree, container);
+    const node = hydratable.first;
+    expect(hostConfig.canHydrateInstance(node, 'LoomText', props)).toBe(node);
+    expect(hostConfig.hydrateInstance(node, 'LoomText', props, {isInAParentText: true}, {})).toBe(true);
+    expect(node.type.name).toBe('RCTVirtualText');
   });
 
   it('removes the root-level replay nodes when the client-render fallback runs', () => {

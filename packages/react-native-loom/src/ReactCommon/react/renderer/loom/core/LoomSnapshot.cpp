@@ -14,6 +14,8 @@
 #include <folly/json.h>
 #include <glog/logging.h>
 
+#include "LoomMarks.h"
+
 namespace facebook::react {
 
 namespace {
@@ -414,6 +416,7 @@ std::optional<Snapshot> LoomSnapshotStore::load(
   const auto name = fileNameFor(routeKey, env);
   const auto path = filePath(name);
   std::error_code error;
+  const auto readStart = std::chrono::steady_clock::now();
   if (!std::filesystem::exists(path, error)) {
     return std::nullopt;
   }
@@ -423,14 +426,25 @@ std::optional<Snapshot> LoomSnapshotStore::load(
   }
   std::stringstream buffer;
   buffer << in.rdbuf();
+  const auto text = buffer.str();
+  const auto readMs =
+      std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - readStart).count();
+  LoomMarks::mark(LoomMarks::kReadDone);
   Snapshot snapshot;
   bool ok = false;
+  const auto parseStart = std::chrono::steady_clock::now();
   try {
-    ok = fromDynamic(folly::parseJson(buffer.str()), snapshot);
+    ok = fromDynamic(folly::parseJson(text), snapshot);
   } catch (const std::exception& error2) {
     LOG(WARNING) << "Loom snapshots: unreadable snapshot " << name << " (" << error2.what()
                  << ")";
   }
+  const auto parseMs =
+      std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - parseStart).count();
+  LoomMarks::mark(LoomMarks::kParseDone);
+  LoomMarks::trace(
+      "load timings", "read_ms=" + std::to_string(static_cast<int>(readMs)) + " parse_ms=" +
+          std::to_string(static_cast<int>(parseMs)) + " bytes=" + std::to_string(text.size()));
   if (!ok || snapshot.version != Snapshot::kVersion || snapshot.routeKey != routeKey ||
       !envMatches(snapshot, env)) {
     eraseFileLocked(name);
@@ -444,9 +458,9 @@ std::optional<Snapshot> LoomSnapshotStore::load(
     writeIndexLocked();
     return std::nullopt;
   }
+  // The hit path does no write at all: an index write here (atomic rename) was most of the load
+  // time. `recordHydrated` and the next capture keep `lastUsed` current for the LRU.
   route->second.file = name;
-  route->second.lastUsedMs = nowMs();
-  writeIndexLocked();
   return snapshot;
 }
 
