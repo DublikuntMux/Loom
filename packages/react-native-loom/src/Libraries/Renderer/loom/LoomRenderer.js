@@ -79,9 +79,9 @@ function recoverableFor(rootTag, options) {
   const user =
     options != null && options.onRecoverableError !== undefined ? options.onRecoverableError : reportGlobalError;
   let reported = false;
-  return error => {
+  return (error, errorInfo) => {
     Snapshot.trace(
-      'recoverable error hydration=' + isHydrationError(error) + ': ' + String(error && error.message ? error.message : error).slice(0, 160),
+      'recoverable error hydration=' + isHydrationError(error) + ': ' + String(error && error.message ? error.message : error).slice(0, 200) + ' stack=' + String(errorInfo && errorInfo.componentStack ? errorInfo.componentStack : '').slice(0, 600),
     );
     if (reported === false && isHydrationError(error)) {
       reported = true;

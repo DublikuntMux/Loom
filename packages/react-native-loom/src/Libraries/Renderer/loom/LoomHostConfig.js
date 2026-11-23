@@ -365,6 +365,7 @@ function createHydratable(tree, container) {
     return node;
   };
   const hydratable = {first: null};
+  traceMirrorContainer = container;
   let previous = null;
   for (let i = 0; i < tree.length; i++) {
     const built = build(tree[i]);
@@ -386,16 +387,34 @@ function countProps(props) {
   return count;
 }
 
+let traceMirrorContainer = null;
+
 function getFirstHydratableChildWithinContainer(container) {
-  return container.hydratable != null ? container.hydratable.first : null;
+  const first = container.hydratable != null ? container.hydratable.first : null;
+  snapshotTrace(
+    'first hydratable within container: hasMirror=' + (container.hydratable != null) + ' first=' + (first != null ? first.nativeTag : 'null') + ' container=' + (container.containerTag !== undefined ? container.containerTag : 'none') + ' sameContainer=' + (container === traceMirrorContainer),
+  );
+  return first;
 }
 
+let traceNullChildren = 0;
+
 function getFirstHydratableChild(parent) {
-  return parent.firstHydratable != null ? parent.firstHydratable : null;
+  const first = parent.firstHydratable != null ? parent.firstHydratable : null;
+  if (first == null && traceNullChildren < 10) {
+    traceNullChildren++;
+    snapshotTrace('first-hydratable-child null parent=' + (parent != null ? parent.nativeTag : 'none'));
+  }
+  return first;
 }
 
 function getNextHydratableSibling(node) {
-  return node.nextHydratable != null ? node.nextHydratable : null;
+  const next = node.nextHydratable != null ? node.nextHydratable : null;
+  if (next == null && traceNullChildren < 10) {
+    traceNullChildren++;
+    snapshotTrace('next-hydratable-sibling null node=' + (node != null ? node.nativeTag : 'none'));
+  }
+  return next;
 }
 
 let hydrateTraceMiss = false;
@@ -425,8 +444,14 @@ function canHydrateInstance(node, type, props) {
   return node;
 }
 
+let traceTextCalls = 0;
+
 function canHydrateTextInstance(node, text) {
   hydrateStats.canCalls++;
+  if (traceTextCalls < 10) {
+    traceTextCalls++;
+    snapshotTrace('canHydrateText node=' + (node != null ? node.nativeTag : 'null') + ' type=' + (node != null ? node.hostType : 'none') + ' text=' + JSON.stringify(String(text)).slice(0, 20));
+  }
   if (node == null || node.isText !== true) {
     hydrateMiss('text tag=' + (node != null ? node.nativeTag : 'none') + ' why=not-text');
     return null;
@@ -606,7 +631,10 @@ const hostConfig = {
   getFirstHydratableChildWithinSingleton: returnNull,
   getNextHydratableSiblingAfterSingleton: returnNull,
   // 0.34's deferred hydration: no Activity boundary is ever hydratable in this renderer.
-  canHydrateActivityInstance: returnNull,
+  canHydrateActivityInstance: (instance, rootOrSingleton) => {
+    snapshotTrace('canHydrateActivity instance=' + (instance != null ? instance.nativeTag : 'null') + ' rootOrSingleton=' + rootOrSingleton);
+    return null;
+  },
   hydrateActivityInstance: noop,
   commitHydratedActivityInstance: noop,
   commitHydratedInstance: noop,
@@ -622,7 +650,10 @@ const hostConfig = {
   getNextHydratableInstanceAfterSuspenseInstance: returnNull,
   canHydrateInstance,
   canHydrateTextInstance,
-  canHydrateSuspenseInstance: returnNull,
+  canHydrateSuspenseInstance: instance => {
+    snapshotTrace('canHydrateSuspense instance=' + (instance != null ? instance.nativeTag : 'null'));
+    return null;
+  },
   canHydrateFormStateMarker: returnNull,
   isFormStateMarkerMatching: returnFalse,
   hydrateInstance,
