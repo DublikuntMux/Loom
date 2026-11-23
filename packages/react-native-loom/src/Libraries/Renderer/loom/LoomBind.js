@@ -28,6 +28,18 @@ const {isSignal, isSignalsUsed} = require('./LoomSignals');
 const scheduleMicrotask =
   typeof queueMicrotask === 'function' ? queueMicrotask : fn => Promise.resolve().then(fn);
 
+/**
+ * The value a signal holds, with any signal held inside it unwrapped. A signal of a signal (a state
+ * signal passed as a prop to a `loomComponent`) must never reach native as an object.
+ */
+function plainValue(value) {
+  let current = value;
+  while (isSignal(current)) {
+    current = current.peek();
+  }
+  return current;
+}
+
 function containerTagOf(container) {
   return typeof container === 'number' ? container : container.containerTag;
 }
@@ -126,22 +138,54 @@ function findBinding(bindings, path) {
   return null;
 }
 
+/**
+ * A style path: `style.key` (a plain object) or `style[2].key` (a layer of a style array). Null for a
+ * top-level prop.
+ */
+function parseStylePath(path) {
+  if (path.slice(0, 6) === 'style.') {
+    return {layer: -1, key: path.slice(6)};
+  }
+  if (path.slice(0, 6) === 'style[') {
+    const close = path.indexOf('].');
+    if (close === -1) {
+      return null;
+    }
+    return {layer: Number(path.slice(6, close)), key: path.slice(close + 2)};
+  }
+  return null;
+}
+
 /** Writes one resolved path into the props copy `resolveProps` is building. */
 function writeResolved(state, path, value) {
+  const at = parseStylePath(path);
   if (state.resolved === state.props) {
     state.resolved = {...state.props};
   }
-  const dot = path.indexOf('.');
-  if (dot === -1) {
+  if (at === null) {
     state.resolved[path] = value;
     return;
   }
-  const styleKey = path.slice(dot + 1);
+  if (at.layer < 0) {
+    if (state.style === null) {
+      state.style = {...state.props.style};
+    }
+    state.resolved.style = state.style;
+    state.style[at.key] = value;
+    return;
+  }
   if (state.style === null) {
-    state.style = {...state.props.style};
+    state.style = state.props.style.slice();
+    state.layers = new Map();
   }
   state.resolved.style = state.style;
-  state.style[styleKey] = value;
+  let layer = state.layers.get(at.layer);
+  if (layer === undefined) {
+    layer = {...state.style[at.layer]};
+    state.style[at.layer] = layer;
+    state.layers.set(at.layer, layer);
+  }
+  layer[at.key] = value;
 }
 
 function bindInstance(instance, state, path, key, signal, value) {
@@ -181,26 +225,45 @@ function resolveProps(instance, props) {
   if (isSignalsUsed() !== true || props === null || typeof props !== 'object') {
     return props;
   }
-  const state = {props, resolved: props, style: null, next: null};
+  const state = {props, resolved: props, style: null, layers: null, next: null};
   for (const key in props) {
     if (key === 'children') {
       continue;
     }
     const value = props[key];
     if (key === 'style') {
-      if (value !== null && typeof value === 'object' && !Array.isArray(value)) {
+      if (Array.isArray(value)) {
+        // Idiomatic RN styles: an array of layers. Each layer can own a bound key of its own.
+        for (let layer = 0; layer < value.length; layer++) {
+          const styles = value[layer];
+          if (styles === null || typeof styles !== 'object' || Array.isArray(styles)) {
+            continue;
+          }
+          for (const styleKey in styles) {
+            const styleValue = styles[styleKey];
+            if (isSignal(styleValue)) {
+              const path = 'style[' + layer + '].' + styleKey;
+              const value = plainValue(styleValue.peek());
+              writeResolved(state, path, value);
+              bindInstance(instance, state, path, styleKey, styleValue, value);
+            }
+          }
+        }
+      } else if (value !== null && typeof value === 'object') {
         for (const styleKey in value) {
           const styleValue = value[styleKey];
           if (isSignal(styleValue)) {
             const path = 'style.' + styleKey;
-            writeResolved(state, path, styleValue.peek());
-            bindInstance(instance, state, path, styleKey, styleValue, styleValue.peek());
+            const resolvedValue = plainValue(styleValue.peek());
+            writeResolved(state, path, resolvedValue);
+            bindInstance(instance, state, path, styleKey, styleValue, resolvedValue);
           }
         }
       }
     } else if (isSignal(value)) {
-      writeResolved(state, key, value.peek());
-      bindInstance(instance, state, key, key, value, value.peek());
+      const resolvedValue = plainValue(value.peek());
+      writeResolved(state, key, resolvedValue);
+      bindInstance(instance, state, key, key, value, resolvedValue);
     }
   }
   const previous = instance.bindings;
@@ -230,10 +293,15 @@ function applyBound(instance, binding, value) {
   }
   const oldProps = instance.currentProps;
   const next = {...oldProps};
-  if (binding.path.indexOf('.') === -1) {
+  const at = parseStylePath(binding.path);
+  if (at === null) {
     next[binding.path] = value;
+  } else if (at.layer < 0) {
+    next.style = {...oldProps.style, [at.key]: value};
   } else {
-    next.style = {...oldProps.style, [binding.path.slice(binding.path.indexOf('.') + 1)]: value};
+    const style = oldProps.style.slice();
+    style[at.layer] = {...style[at.layer], [at.key]: value};
+    next.style = style;
   }
   instance.currentProps = next;
   if (instance.placed !== true) {
@@ -266,11 +334,11 @@ function writeBoundText(instance, value) {
     // Not created natively yet: `place` folds the raw-text child into the CREATE.
     const children = instance.children;
     if (children != null && children.length === 1) {
-      children[0].text = String(value);
+      children[0].text = String(plainValue(value));
     }
     return;
   }
-  writeOp(OP_TEXT, instance.nativeTag + 2, sideIndex(String(value)));
+  writeOp(OP_TEXT, instance.nativeTag + 2, sideIndex(String(plainValue(value))));
   scheduleBoundCommit(instance.container);
 }
 
@@ -280,7 +348,7 @@ function writeBoundText(instance, value) {
  */
 function createSignalText(props, container, hostContext, fiber) {
   const signal = props.signal;
-  const text = String(signal != null && isSignal(signal) ? signal.peek() : signal);
+  const text = String(plainValue(signal != null && isSignal(signal) ? signal.peek() : signal));
   const hostProps = {};
   for (const key in props) {
     if (key !== 'signal') {

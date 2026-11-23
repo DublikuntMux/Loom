@@ -128,6 +128,20 @@ describe('LoomBind', () => {
     expect(after.style).toEqual({opacity: 0.75, width: 10});
   });
 
+  it('binds a signal in a style array layer', () => {
+    const fade = signal(1);
+    const instance = makeView(4);
+    const style = [{width: 10}, {opacity: fade, margin: 2}];
+    const resolved = resolveProps(instance, {style});
+    instance.currentProps = resolved;
+    expect(resolved.style[1].opacity).toBe(1);
+    expect(style[1].opacity).toBe(fade); // the element's own style object is not mutated
+    fade.value = 0.5;
+    const after = LoomBuffer.writeUpdate.mock.calls[0][2];
+    expect(after.style[0]).toEqual({width: 10});
+    expect(after.style[1]).toEqual({opacity: 0.5, margin: 2});
+  });
+
   it('binds a read-only view exactly like its signal', () => {
     const source = signal(1);
     const view = readonly(source);
