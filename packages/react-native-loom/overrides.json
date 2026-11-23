@@ -101,6 +101,12 @@
     },
     {
       "type": "platform",
+      "file": "Libraries/Renderer/loom/LoomComponent.js",
+      "area": "js-renderer",
+      "layer": "core"
+    },
+    {
+      "type": "platform",
       "file": "Libraries/Renderer/loom/LoomEventUtils.js",
       "area": "js-renderer",
       "layer": "core"

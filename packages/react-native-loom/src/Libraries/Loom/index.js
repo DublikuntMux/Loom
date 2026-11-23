@@ -19,6 +19,7 @@ const {
   isSignal,
   isSignalsUsed,
 } = require('../Renderer/loom/LoomSignals');
+const {loomComponent} = require('../Renderer/loom/LoomComponent');
 const {
   useLoomSignal,
   useLoomState,
@@ -47,4 +48,5 @@ module.exports = {
   useLoomValue,
   useLoomContext,
   useLoomRef,
+  loomComponent,
 };
