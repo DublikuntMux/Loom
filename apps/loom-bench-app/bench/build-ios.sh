@@ -53,7 +53,7 @@ fi
 LOG=$DD_ROOT/build-$CONFIG.log
 cd "$APP" || exit 1
 if [ "$CONFIG" != stock ]; then
-  node ../../packages/react-native-loom/bin/loom.js materialize || exit 1
+  node ../../packages/react-native-loom/bin/loom.js materialize --force || exit 1
 fi
 if [ -n "$SKIP_POD" ]; then : > "$LOG"; else (cd ios && "${LOOM_ENV[@]}" pod install) > "$LOG" 2>&1; fi || { echo "pod install failed, see $LOG"; exit 1; }
 cd ios || exit 1
