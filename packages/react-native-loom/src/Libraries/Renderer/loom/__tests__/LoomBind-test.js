@@ -206,11 +206,34 @@ describe('LoomBind', () => {
     expect(LoomBuffer.writeUpdate).not.toHaveBeenCalled();
   });
 
-  it('encodes native values like the commit buffer', () => {
+  it('coalesces 200 native bindings of one signal into one native set per tick', async () => {
+    const fade = signal(1, {native: true});
+    const instances = [];
+    for (let i = 0; i < 200; i++) {
+      const instance = makeView(4 + i * 2);
+      resolveProps(instance, {opacity: fade});
+      instances.push(instance);
+    }
+    expect(nativeBind).toHaveBeenCalledTimes(200);
+    fade.value = 0.5;
+    // One microtask: 200 subscriptions saw it, but the table fans one value out to every node.
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(nativeSet).toHaveBeenCalledTimes(1);
+    expect(nativeSet).toHaveBeenLastCalledWith(1, fade.signalId, 0.5);
+    // Two writes before the flush: still one call, with the last value.
+    fade.value = 0.75;
+    fade.value = 0.25;
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(nativeSet).toHaveBeenCalledTimes(2);
+    expect(nativeSet).toHaveBeenLastCalledWith(1, fade.signalId, 0.25);
+  });
+
+  it('encodes native values like the commit buffer', async () => {
     const background = signal('red', {native: true});
     const instance = makeView(4);
     resolveProps(instance, {backgroundColor: background});
     background.value = 'blue';
+    await new Promise(resolve => setTimeout(resolve, 0)); // the coalesced set is one microtask later
     // A string colour reaches native as the processed integer, never as a string.
     expect(nativeSet).toHaveBeenLastCalledWith(1, background.signalId, 0x00ff00);
     // A non-number opacity cannot be owned natively: it falls back to a JS update.
@@ -220,13 +243,14 @@ describe('LoomBind', () => {
     expect(LoomBuffer.writeUpdate).toHaveBeenCalled();
   });
 
-  it('uses the native signal table for an opt-in paint-only value', () => {
+  it('uses the native signal table for an opt-in paint-only value', async () => {
     const fade = signal(1, {native: true});
     const instance = makeView(4);
     const resolved = resolveProps(instance, {opacity: fade});
     expect(resolved.opacity).toBe(1);
     expect(nativeBind).toHaveBeenCalledWith(1, 4, 'opacity', fade.signalId);
     fade.value = 0.5;
+    await new Promise(resolve => setTimeout(resolve, 0)); // coalesced into one microtask
     expect(nativeSet).toHaveBeenCalledWith(1, fade.signalId, 0.5);
     expect(LoomBuffer.writeUpdate).not.toHaveBeenCalled();
     expect(instance.currentProps.opacity).toBe(1);

@@ -85,6 +85,33 @@ function nativeValue(key, value) {
   return typeof value === 'number' ? value : undefined;
 }
 
+// Native sets are coalesced per (container, signal) and sent once per microtask: N bindings of one signal
+// each get the new value from their own subscription, but the native table fans one value out to all of
+// them, so one `loomSignalSet` is all it takes (200 bindings used to mean 200 worker jobs per write).
+const pendingNativeSets = new Map();
+let nativeSetScheduled = false;
+
+function queueNativeSet(container, signalId, value) {
+  pendingNativeSets.set(containerTagOf(container) + ':' + signalId, {tag: containerTagOf(container), signalId, value});
+  if (nativeSetScheduled === true) {
+    return;
+  }
+  nativeSetScheduled = true;
+  scheduleMicrotask(flushNativeSets);
+}
+
+function flushNativeSets() {
+  nativeSetScheduled = false;
+  const sets = Array.from(pendingNativeSets.values());
+  pendingNativeSets.clear();
+  if (nativeSet === null) {
+    return;
+  }
+  for (let i = 0; i < sets.length; i++) {
+    nativeSet(sets[i].tag, sets[i].signalId, sets[i].value);
+  }
+}
+
 /** True when this path can skip the commit: an opt-in signal, a paint-only key, a value native takes. */
 function useNative(signal, key, value) {
   if (signal.native !== true || typeof signal.signalId !== 'number') {
@@ -286,7 +313,7 @@ function applyBound(instance, binding, value) {
   if (binding.native === true) {
     const encoded = nativeValue(binding.key, value);
     if (encoded !== undefined && nativeSet !== null) {
-      nativeSet(containerTagOf(instance.container), binding.signal.signalId, encoded);
+      queueNativeSet(instance.container, binding.signal.signalId, encoded);
       return;
     }
     binding.native = false; // a value native cannot take: from here the tree owns the key
