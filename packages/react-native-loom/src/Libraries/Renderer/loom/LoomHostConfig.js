@@ -82,6 +82,12 @@ function createInstance(type, props, container, hostContext, fiber) {
   if (__DEV__) {
     deepFreezeAndThrowOnMutationInDev(props);
   }
+  // Stock `Text` chooses RCTText / RCTVirtualText from React's TextAncestorContext, which an elided `View`
+  // (LoomJsxRuntime) no longer resets. The host context is authoritative: a text whose host parent is not a text
+  // is top-level (what stock's View wrapper would have said).
+  if (type === 'RCTVirtualText' && !hostContext.isInAParentText) {
+    type = 'RCTText';
+  }
   // A text view reserves a second tag: its single raw-text child can be created by the view's own CREATE.
   const instance = new Instance(allocateTags(TEXT_TYPES.has(type) ? 2 : 1), getType(type), props, fiber, container);
   return instance;
