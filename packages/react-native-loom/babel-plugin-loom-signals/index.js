@@ -6,18 +6,20 @@
  *
  *   const [x, setX] = useState(init)   ->   const [x, setX] = useLoomState(init)
  *
- * and every read of `x` in the component body is pointed at the signal:
+ * `x` is a read-only signal. A signal never schedules a render, so every read is pointed at the
+ * cheapest correct form:
  *   - a direct JSX child or attribute value (`<Text>{x}</Text>`, `opacity={x}`, and a flat
  *     `style={{opacity: x}}`) stays `x`: the binding turns it into a host update with no render;
- *   - a dependency array of a React hook gets `x.value` (the effect must re-run);
- *   - a handler or effect callback (a nested function) gets `x.peek()`: no tracking, and it never
- *     marks the component as having read its state;
- *   - every other read gets `x.value`.
+ *   - a nested function (handler, effect callback) gets `x.peek()`: no tracking, and it never
+ *     marks the component as having looked at its state;
+ *   - any other read in the component body, including a hook dependency array, gets `x$`, the
+ *     value of one hoisted `const x$ = useLoomValue(x)` (unconditional, at the top of the
+ *     component). Only components that really read the value in render subscribe to it.
  * `setX` is untouched.
  *
- * Derived JSX expressions (`{x * 2}`, template strings) are phase 5b: they read `x.value`, which is
- * correct (a re-render per change), just not the cheapest form. A read this plugin cannot classify
- * with certainty makes it keep `useState` for that variable: it never emits a wrong rewrite.
+ * Derived JSX expressions (`{x * 2}`, template strings) are covered by the `x$` rule: correct, and
+ * they subscribe because they really need the value. A read this plugin cannot classify with
+ * certainty makes it keep `useState` for that variable: it never emits a wrong rewrite.
  */
 'use strict';
 
@@ -101,27 +103,20 @@ module.exports = function loomSignals({types: t}) {
   }
 
   /**
-   * What one read becomes: 'leave' (a signal object is the value the renderer binds), 'value'
-   * (`x.value`), or 'peek' (`x.peek()`, in a nested function).
+   * What one read becomes: 'leave' (the signal object is what the renderer binds), 'peek'
+   * (`x.peek()`, in a nested function), or 'value' (`x$`, from the hoisted `useLoomValue`).
    */
   function classify(read, component) {
     if (isUnsafe(read)) {
       return null;
     }
-    const nested = read.getFunctionParent() !== component;
-    if (nested) {
-      // A handler or an effect callback: read the value without tracking anything or marking the
-      // component as having looked at its state. A JSX child here is event-time output, not the
-      // render, so it needs the value too.
+    if (read.getFunctionParent() !== component) {
       return 'peek';
     }
     if (isRenderValuePosition(read)) {
       return 'leave';
     }
-    if (isHookDependency(read)) {
-      return 'value';
-    }
-    return 'value';
+    return 'value'; // the body read, a hook dependency array, a derived expression
   }
 
   function isUseStateCall(node) {
@@ -151,23 +146,60 @@ module.exports = function loomSignals({types: t}) {
     return true;
   }
 
-  /** The local name of an existing `useLoomState` import from the Loom entry, or null. */
-  function existingLoomImport(programPath) {
-    for (const statement of programPath.node.body) {
-      if (statement.type !== 'ImportDeclaration' || statement.source.value !== LOOM_ENTRY) {
-        continue;
+  function loomImportPath(programPath) {
+    for (const statement of programPath.get('body')) {
+      if (statement.isImportDeclaration() && statement.node.source.value === LOOM_ENTRY) {
+        return statement;
       }
-      for (const specifier of statement.specifiers) {
+    }
+    return null;
+  }
+
+  /** The local name of `imported` from the Loom entry, adding it to the import when missing. */
+  function ensureLoomImport(programPath, imported) {
+    const declaration = loomImportPath(programPath);
+    if (declaration !== null) {
+      for (const specifier of declaration.node.specifiers) {
         if (
           specifier.type === 'ImportSpecifier' &&
           specifier.imported.type === 'Identifier' &&
-          specifier.imported.name === 'useLoomState'
+          specifier.imported.name === imported
         ) {
           return specifier.local.name;
         }
       }
     }
-    return null;
+    const local = programPath.scope.hasBinding(imported)
+      ? programPath.scope.generateUidIdentifier(imported).name
+      : imported;
+    const specifier = t.importSpecifier(t.identifier(local), t.identifier(imported));
+    if (declaration !== null) {
+      declaration.pushContainer('specifiers', specifier);
+    } else {
+      programPath.unshiftContainer(
+        'body',
+        t.importDeclaration([specifier], t.stringLiteral(LOOM_ENTRY)),
+      );
+    }
+    return local;
+  }
+
+  /** Drops `useState` from its import when the rewrites left no reference to it. */
+  function trimUseState(programPath) {
+    programPath.scope.crawl();
+    const binding = programPath.scope.getBinding('useState');
+    if (binding == null || binding.referencePaths.length !== 0) {
+      return;
+    }
+    const specifier = binding.path;
+    if (!specifier.isImportSpecifier()) {
+      return;
+    }
+    const declaration = specifier.parentPath;
+    specifier.remove();
+    if (declaration.node.specifiers.length === 0) {
+      declaration.remove();
+    }
   }
 
   function memberOf(node, name) {
@@ -205,12 +237,11 @@ module.exports = function loomSignals({types: t}) {
             if (valueBinding == null || setterBinding == null) {
               return;
             }
-            candidates.push({declaration, value, setter, component, valueBinding, setterBinding});
+            candidates.push({declaration, value, component, valueBinding, setterBinding});
           },
         });
 
-        let needsImport = false;
-        let importName = null;
+        let rewrittenAny = false;
         for (const candidate of candidates) {
           if (!setterIsSafe(candidate.setterBinding)) {
             continue;
@@ -223,8 +254,6 @@ module.exports = function loomSignals({types: t}) {
               bailed = true;
               break;
             }
-            // A JSX child that is a raw JSX expression of the signal itself is left for the
-            // renderer; nothing to rewrite.
             if (kind !== 'leave') {
               rewrites.push([read, kind]);
             }
@@ -232,38 +261,49 @@ module.exports = function loomSignals({types: t}) {
           if (bailed) {
             continue;
           }
-          if (importName === null) {
-            const existing = existingLoomImport(programPath);
-            importName =
-              existing !== null
-                ? existing
-                : programPath.scope.hasBinding('useLoomState')
-                  ? programPath.scope.generateUidIdentifier('useLoomState').name
-                  : 'useLoomState';
-            needsImport = existing === null;
+
+          const stateHook = ensureLoomImport(programPath, 'useLoomState');
+          let valueName = null;
+          if (rewrites.some(([, kind]) => kind === 'value')) {
+            const base = candidate.value.name + '$';
+            valueName = candidate.component.scope.hasBinding(base)
+              ? candidate.component.scope.generateUidIdentifier(base).name
+              : base;
+            ensureLoomImport(programPath, 'useLoomValue');
           }
+
           for (const [read, kind] of rewrites) {
-            if (kind === 'value') {
-              const parent = read.parentPath;
-              if (parent.isObjectProperty() && parent.node.shorthand && parent.node.value === read.node) {
-                parent.node.shorthand = false;
-              }
-              read.replaceWith(memberOf(read.node, 'value'));
-            } else {
+            if (kind === 'peek') {
               read.replaceWith(t.callExpression(memberOf(read.node, 'peek'), []));
+              continue;
             }
+            const parent = read.parentPath;
+            if (parent.isObjectProperty() && parent.node.shorthand && parent.node.value === read.node) {
+              parent.node.shorthand = false; // {x} -> {x: x$}
+            }
+            read.replaceWith(t.identifier(valueName));
           }
-          candidate.declaration.node.init.callee = t.identifier(importName);
+
+          candidate.declaration.node.init.callee = t.identifier(stateHook);
+
+          if (valueName !== null) {
+            // Unconditional, once, as early as `x` is in scope: right after the state declaration.
+            candidate.declaration.getStatementParent().insertAfter(
+              t.variableDeclaration('const', [
+                t.variableDeclarator(
+                  t.identifier(valueName),
+                  t.callExpression(t.identifier(ensureLoomImport(programPath, 'useLoomValue')), [
+                    t.identifier(candidate.value.name),
+                  ]),
+                ),
+              ]),
+            );
+          }
+          rewrittenAny = true;
         }
 
-        if (needsImport) {
-          programPath.unshiftContainer(
-            'body',
-            t.importDeclaration(
-              [t.importSpecifier(t.identifier(importName), t.identifier('useLoomState'))],
-              t.stringLiteral(LOOM_ENTRY),
-            ),
-          );
+        if (rewrittenAny) {
+          trimUseState(programPath);
         }
       },
     },

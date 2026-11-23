@@ -2,85 +2,34 @@
  * The Loom hooks: React's binding to the signal core (LoomSignals.js). Every hook keeps its
  * identity stable, so a component may call them unconditionally like any other hook.
  *
- * A component does not re-render for a signal it only displays: `<Text>{sig}</Text>` or
- * `opacity={sig}` reach the host through the bindings (LoomBind.js). It re-renders only when its
- * render body (or an event handler) reads `.value` and the value it read changes — the
- * `useLoomState` owner rule, which is conservative by construction: never a stale screen, at
- * worst one render that was not needed.
+ * A signal never schedules a render by itself. `useLoomState` is the component's writable state and
+ * never re-renders it: display it (`<Text>{sig}</Text>`, `opacity={sig}`) and the binding updates
+ * the host. `useLoomValue(sig)` is the one hook that makes a component re-render for a signal, and
+ * the Babel plugin hoists exactly that call for the values a render body really uses.
  */
 'use strict';
 
 const React = require('react');
-const {signal, computed, effect, setUntrackedRead} = require('./LoomSignals');
+const {signal, computed, effect, readonly} = require('./LoomSignals');
 
-const {useContext, useEffect, useReducer, useRef, useSyncExternalStore} = React;
-
-function scheduleMicrotask(fn) {
-  if (typeof queueMicrotask === 'function') {
-    queueMicrotask(fn);
-  } else {
-    Promise.resolve().then(fn);
-  }
-}
-
-/** A signal owned by the component, created on its first render and kept for its lifetime. */
-function useLoomSignal(initial) {
-  const ref = useRef(null);
-  if (ref.current === null) {
-    ref.current = signal(initial);
-  }
-  return ref.current;
-}
+const {useEffect, useRef, useSyncExternalStore} = React;
 
 /**
- * `[signal, set]`. Display-only use of the signal updates the host without a render; a render-body
- * read makes `set` re-render this component (the owner rule). `set` accepts a value or an updater.
+ * `[sig, set]`: this component's state, created on its first render and kept for its lifetime.
+ * `sig` is read-only; `set` accepts a value or an updater. Neither ever re-renders the component:
+ * use `useLoomValue(sig)` where the render body needs the changing value.
  */
 function useLoomState(initial) {
   const ref = useRef(null);
-  const [, forceUpdate] = useReducer(count => count + 1, 0);
   if (ref.current === null) {
-    const owner = {
-      signal: signal(typeof initial === 'function' ? initial() : initial),
-      forceUpdate: null,
-      set: null,
-      readInRender: false,
-      rendering: false,
-      renderingCheck: false,
+    const source = signal(typeof initial === 'function' ? initial() : initial);
+    const entry = {source, view: readonly(source), set: null};
+    entry.set = next => {
+      source.value = typeof next === 'function' ? next(source.peek()) : next;
     };
-    // A read of `.value` outside any observer is this component looking at its own state.
-    setUntrackedRead(owner.signal, () => {
-      owner.readInRender = true;
-    });
-    owner.set = next => {
-      if (__DEV__ && owner.rendering === true) {
-        console.error(
-          'Loom: the useLoomState setter was called during render. Move the update to an event handler or an effect.',
-        );
-      }
-      owner.signal.value = typeof next === 'function' ? next(owner.signal.peek()) : next;
-      if (owner.readInRender === true) {
-        owner.forceUpdate();
-      }
-    };
-    ref.current = owner;
+    ref.current = entry;
   }
-  const owner = ref.current;
-  owner.forceUpdate = forceUpdate;
-  // Every render starts with "this component has not read its state yet"; `set` only forces a
-  // render when the render body (or a handler) did read it.
-  owner.readInRender = false;
-  if (__DEV__) {
-    owner.rendering = true;
-    if (owner.renderingCheck === false) {
-      owner.renderingCheck = true;
-      scheduleMicrotask(() => {
-        owner.rendering = false;
-        owner.renderingCheck = false;
-      });
-    }
-  }
-  return [owner.signal, owner.set];
+  return [ref.current.view, ref.current.set];
 }
 
 /** A computed value created once; `fn` reads through a ref so it always sees the latest closure. */
@@ -120,23 +69,10 @@ function useLoomValue(sig) {
   return useSyncExternalStore(sig.subscribe, sig.peek);
 }
 
-/** `useContext`, named for the compiler. */
-function useLoomContext(context) {
-  return useContext(context);
-}
-
-/** `useRef`, named for the compiler. */
-function useLoomRef(initial) {
-  return useRef(initial);
-}
-
 module.exports = {
-  useLoomSignal,
   useLoomState,
   useLoomComputed,
   useLoomEffect,
   useLoomMount,
   useLoomValue,
-  useLoomContext,
-  useLoomRef,
 };

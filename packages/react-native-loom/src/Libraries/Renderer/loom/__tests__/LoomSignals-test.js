@@ -3,7 +3,7 @@
  */
 'use strict';
 
-const {signal, computed, effect, batch, untracked, isSignal} = require('../LoomSignals');
+const {signal, computed, effect, batch, untracked, isSignal, readonly} = require('../LoomSignals');
 
 describe('Loom signals', () => {
   it('runs an effect once for a diamond of computed values', () => {
@@ -127,6 +127,35 @@ describe('Loom signals', () => {
     unsubscribe();
     a.value = 3;
     expect(seen).toEqual([1, 2]);
+  });
+
+  it('offers a read-only view over the same node', () => {
+    const source = signal(1);
+    const view = readonly(source);
+    expect(isSignal(view)).toBe(true);
+    expect(view.peek()).toBe(1);
+    expect(`${view}`).toBe('1');
+    expect(view.valueOf()).toBe(1);
+
+    let runs = 0;
+    const dispose = effect(() => {
+      view.value;
+      runs++;
+    });
+    source.value = 2;
+    expect(runs).toBe(2);
+
+    const seen = [];
+    const unsubscribe = view.subscribe(value => seen.push(value));
+    source.value = 4;
+    expect(seen).toEqual([4]);
+    unsubscribe();
+
+    expect(() => {
+      view.value = 3;
+    }).toThrow('Loom: write through the setter returned by useLoomState');
+    expect(source.peek()).toBe(4);
+    dispose();
   });
 
   it('exposes signals to template strings and isSignal', () => {

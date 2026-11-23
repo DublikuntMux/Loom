@@ -1,6 +1,6 @@
 /**
- * The hooks: the owner re-render rule, effect lifetime and subscription, using
- * react-test-renderer (the same renderer the repo's other hook tests use).
+ * The hooks: `useLoomState` never re-renders, only `useLoomValue` subscribes, and effects keep
+ * their lifetime. Uses react-test-renderer, like the repo's other hook tests.
  */
 'use strict';
 
@@ -8,13 +8,13 @@ const React = require('react');
 const {act, create} = require('react-test-renderer');
 const {signal, computed} = require('../LoomSignals');
 const {
-  useLoomSignal,
   useLoomState,
   useLoomComputed,
   useLoomEffect,
   useLoomMount,
   useLoomValue,
 } = require('../LoomHooks');
+
 const Text = 'LoomTestText'; // a host type: no React Native components in the test environment
 
 describe('Loom hooks', () => {
@@ -37,13 +37,15 @@ describe('Loom hooks', () => {
     expect(sig.peek()).toBe('b');
   });
 
-  it('does not re-render a useLoomState owner that only displays its signal', () => {
+  it('never re-renders from useLoomState, and its setter writes the signal', () => {
     let renders = 0;
     let setter = null;
+    let view = null;
     function DisplayOnly() {
       renders++;
       const [value, set] = useLoomState(0);
       setter = set;
+      view = value;
       return React.createElement(Text, null, `${value}`);
     }
     act(() => {
@@ -54,36 +56,58 @@ describe('Loom hooks', () => {
       setter(5);
     });
     expect(renders).toBe(1);
-  });
-
-  it('re-renders a useLoomState owner whose render body reads .value', () => {
-    let renders = 0;
-    let setter = null;
-    let latest = null;
-    function Counter() {
-      renders++;
-      const [value, set] = useLoomState(0);
-      setter = set;
-      latest = value.peek();
-      return React.createElement(Text, null, String(value.value));
-    }
-    let root;
-    act(() => {
-      root = create(React.createElement(Counter));
-    });
-    expect(renders).toBe(1);
-    expect(root.root.findByType(Text).props.children).toBe('0');
-    act(() => {
-      setter(1);
-    });
-    expect(renders).toBe(2);
-    expect(latest).toBe(1);
-    expect(root.root.findByType(Text).props.children).toBe('1');
+    expect(view.peek()).toBe(5);
     act(() => {
       setter(value => value + 1);
     });
-    expect(renders).toBe(3);
-    expect(latest).toBe(2);
+    expect(view.peek()).toBe(6);
+    expect(renders).toBe(1);
+  });
+
+  it('does not re-render a component that reads .value in its body either', () => {
+    let renders = 0;
+    let setter = null;
+    function Reader() {
+      renders++;
+      const [value, set] = useLoomState(0);
+      setter = set;
+      return React.createElement(Text, null, String(value.value));
+    }
+    act(() => {
+      create(React.createElement(Reader));
+    });
+    expect(renders).toBe(1);
+    act(() => {
+      setter(1);
+    });
+    // No owner rule any more: `useLoomValue` is the one subscribing form.
+    expect(renders).toBe(1);
+  });
+
+  it('re-renders a useLoomValue subscriber', () => {
+    let renders = 0;
+    let setter = null;
+    let view = null;
+    function Subscribed() {
+      renders++;
+      const [value, set] = useLoomState('x');
+      const shown = useLoomValue(value);
+      setter = set;
+      view = value;
+      return React.createElement(Text, null, shown);
+    }
+    let root;
+    act(() => {
+      root = create(React.createElement(Subscribed));
+    });
+    expect(renders).toBe(1);
+    expect(root.root.findByType(Text).props.children).toBe('x');
+    act(() => {
+      setter('y');
+    });
+    expect(renders).toBe(2);
+    expect(root.root.findByType(Text).props.children).toBe('y');
+    expect(view.peek()).toBe('y');
   });
 
   it('runs an effect after commit and re-runs it on a signal change', () => {
@@ -150,26 +174,6 @@ describe('Loom hooks', () => {
     expect(runs).toBe(3);
   });
 
-  it('re-renders a useLoomValue subscriber', () => {
-    const sig = signal('x');
-    let renders = 0;
-    function Show() {
-      renders++;
-      return React.createElement(Text, null, useLoomValue(sig));
-    }
-    let root;
-    act(() => {
-      root = create(React.createElement(Show));
-    });
-    expect(renders).toBe(1);
-    expect(root.root.findByType(Text).props.children).toBe('x');
-    act(() => {
-      sig.value = 'y';
-    });
-    expect(renders).toBe(2);
-    expect(root.root.findByType(Text).props.children).toBe('y');
-  });
-
   it('keeps a computed value across renders and sees the latest closure', () => {
     const base = signal(2);
     let factor = 3;
@@ -195,13 +199,13 @@ describe('Loom hooks', () => {
     expect(renders).toBe(1);
   });
 
-  it('creates useLoomSignal once', () => {
+  it('keeps one signal for the life of the component', () => {
     let renders = 0;
     const seen = [];
     function Keep() {
       renders++;
-      const sig = useLoomSignal(1);
-      seen.push(sig);
+      const [value] = useLoomState(1);
+      seen.push(value);
       return null;
     }
     let root;
@@ -213,6 +217,7 @@ describe('Loom hooks', () => {
     });
     expect(renders).toBe(2);
     expect(seen[0]).toBe(seen[1]);
+    expect(seen[0].peek()).toBe(1);
     expect(computed(() => 1).peek()).toBe(1);
   });
 });

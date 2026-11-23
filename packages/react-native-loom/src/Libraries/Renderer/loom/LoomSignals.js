@@ -122,11 +122,7 @@ function runEffect(node) {
   node.cleanup = typeof result === 'function' ? result : null;
 }
 
-/**
- * A writable source. `onUntrackedRead`, when set (by `useLoomState`), runs on every read of
- * `.value` made outside an observer: that is how a hook knows a render body or an event handler
- * looked at the value.
- */
+/** A writable source. `peek()` and the getters read it without tracking; nothing schedules a render. */
 function signal(initial, options) {
   signalsUsed = true;
   const node = {
@@ -134,14 +130,11 @@ function signal(initial, options) {
     version: 0,
     observers: new Set(),
     state: CLEAN,
-    onUntrackedRead: null,
   };
   const source = {
     get value() {
       if (activeObserver !== null) {
         link(activeObserver, node);
-      } else if (node.onUntrackedRead !== null) {
-        node.onUntrackedRead();
       }
       return node.value;
     },
@@ -186,18 +179,52 @@ function signal(initial, options) {
 function readSource(node) {
   if (activeObserver !== null) {
     link(activeObserver, node);
-  } else if (node.onUntrackedRead !== null) {
-    node.onUntrackedRead();
   }
   return node.value;
 }
 
-/** Installs the read hook of a source (`useLoomState`'s owner re-render rule). */
-function setUntrackedRead(source, hook) {
+/**
+ * A read-only view over the same node. `useLoomState` returns one, so a component cannot write
+ * through `.value` and bypass its setter. Bindings treat it exactly like the signal: same node,
+ * same `subscribe`, same marker.
+ */
+function readonly(source) {
   const node = nodes.get(source);
-  if (node !== undefined) {
-    node.onUntrackedRead = hook;
+  if (node === undefined) {
+    return source; // not a Loom signal: nothing to wrap
   }
+  const view = {
+    peek() {
+      return node.value;
+    },
+    subscribe(listener) {
+      return subscribeTo(node, readSource, listener);
+    },
+    valueOf() {
+      return node.value;
+    },
+    toString() {
+      return String(node.value);
+    },
+    [IS_SIGNAL]: true,
+  };
+  Object.defineProperty(view, 'value', {
+    enumerable: true,
+    get() {
+      return readSource(node);
+    },
+    set(_value) {
+      if (__DEV__) {
+        throw new Error('Loom: write through the setter returned by useLoomState');
+      }
+    },
+  });
+  if (source.native === true) {
+    view.native = true;
+    view.signalId = source.signalId;
+  }
+  nodes.set(view, node);
+  return view;
 }
 
 function recompute(node) {
@@ -258,7 +285,6 @@ function computed(fn) {
     state: DIRTY,
     isEffect: false,
     computing: false,
-    onUntrackedRead: null,
   };
   const source = {
     get value() {
@@ -362,5 +388,5 @@ module.exports = {
   untracked,
   isSignal,
   isSignalsUsed,
-  setUntrackedRead,
+  readonly,
 };

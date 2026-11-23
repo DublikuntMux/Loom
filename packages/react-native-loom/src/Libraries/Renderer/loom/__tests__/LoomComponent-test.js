@@ -7,7 +7,7 @@
 const React = require('react');
 const {act, create} = require('react-test-renderer');
 const {loomComponent} = require('../LoomComponent');
-const {useLoomSignal} = require('../LoomHooks');
+const {useLoomState} = require('../LoomHooks');
 
 const Text = 'LoomTestText';
 const View = 'LoomTestView';
@@ -20,7 +20,7 @@ describe('loomComponent', () => {
     const Row = loomComponent(function Row(props$) {
       runs++;
       captured = props$;
-      created.push(useLoomSignal(false));
+      created.push(useLoomState(false)[0]);
       return React.createElement(
         View,
         {title: props$.title},

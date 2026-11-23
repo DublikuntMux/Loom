@@ -21,14 +21,11 @@ const {
 } = require('../Renderer/loom/LoomSignals');
 const {loomComponent} = require('../Renderer/loom/LoomComponent');
 const {
-  useLoomSignal,
   useLoomState,
   useLoomComputed,
   useLoomEffect,
   useLoomMount,
   useLoomValue,
-  useLoomContext,
-  useLoomRef,
 } = require('../Renderer/loom/LoomHooks');
 
 module.exports = {
@@ -40,13 +37,10 @@ module.exports = {
   untracked,
   isSignal,
   isSignalsUsed,
-  useLoomSignal,
   useLoomState,
   useLoomComputed,
   useLoomEffect,
   useLoomMount,
   useLoomValue,
-  useLoomContext,
-  useLoomRef,
   loomComponent,
 };

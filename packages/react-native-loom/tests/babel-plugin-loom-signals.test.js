@@ -42,7 +42,7 @@ export function Counter() {
   assert.match(code, /from "react-native\/Libraries\/Loom"/);
 });
 
-test('reads in the component body go through .value', () => {
+test('body reads go through one hoisted useLoomValue', () => {
   const code = transform(`
 "use loom";
 import {useState} from 'react';
@@ -51,7 +51,24 @@ export function Label() {
   const label = 'n=' + count;
   return <Text>{label}</Text>;
 }`);
-  assert.match(code, /'n=' \+ count\.value/);
+  assert.match(code, /const count\$ = useLoomValue\(count\)/);
+  assert.match(code, /'n=' \+ count\$/);
+  assert.match(code, /useLoomState, useLoomValue|useLoomValue, useLoomState/);
+  // The hoisted read is unconditional and sits at the top of the component.
+  assert.ok(code.indexOf('useLoomValue(count)') < code.indexOf("'n='"));
+});
+
+test('one useLoomValue per variable, however many body reads', () => {
+  const code = transform(`
+"use loom";
+import {useState} from 'react';
+export function Many() {
+  const [count, setCount] = useState(0);
+  const a = count + 1;
+  const b = count * 2;
+  return <View label={a > b ? a : b} />;
+}`);
+  assert.equal(code.match(/useLoomValue\(count\)/g).length, 1);
 });
 
 test('handlers read with .peek()', () => {
@@ -66,7 +83,7 @@ export function Button() {
   assert.match(code, /setCount\(/);
 });
 
-test('hook dependency arrays read .value', () => {
+test('hook dependency arrays read the hoisted value', () => {
   const code = transform(`
 "use loom";
 import {useState, useEffect} from 'react';
@@ -75,7 +92,8 @@ export function Effect() {
   useEffect(() => {}, [count]);
   return null;
 }`);
-  assert.match(code, /\[count\.value\]/);
+  assert.match(code, /\[count\$\]/);
+  assert.match(code, /const count\$ = useLoomValue\(count\)/);
 });
 
 test('a shorthand object property expands and reads .value', () => {
@@ -87,10 +105,10 @@ export function Options() {
   const options = {count};
   return <Text>{options}</Text>;
 }`);
-  assert.match(code, /\{count: count\.value\}/);
+  assert.match(code, /\{count: count\$\}/);
 });
 
-test('derived JSX expressions read .value', () => {
+test('derived JSX expressions read the hoisted value', () => {
   const code = transform(`
 "use loom";
 import {useState} from 'react';
@@ -98,7 +116,8 @@ export function Doubled() {
   const [count, setCount] = useState(0);
   return <Text>{count * 2}</Text>;
 }`);
-  assert.match(code, /count\.value \* 2/);
+  assert.match(code, /count\$ \* 2/);
+  assert.match(code, /const count\$ = useLoomValue\(count\)/);
 });
 
 test('an unclassifiable read keeps useState for that variable', () => {
@@ -112,6 +131,33 @@ export function Spread() {
   assert.match(code, /useState\(0\)/);
   assert.doesNotMatch(code, /useLoomState/);
   assert.doesNotMatch(code, /Libraries\/Loom/);
+});
+
+test('trims useState from its import when nothing references it any more', () => {
+  const code = transform(`
+"use loom";
+import {useState} from 'react';
+export function Counter() {
+  const [count, setCount] = useState(0);
+  return <Text>{count}</Text>;
+}`);
+  assert.match(code, /useLoomState\(0\)/);
+  assert.doesNotMatch(code, /import \{ useState \}/);
+  assert.doesNotMatch(code, /\buseState\(0\)/);
+});
+
+test('adds useLoomValue to an existing Loom import', () => {
+  const code = transform(`
+"use loom";
+import {useState} from 'react';
+import {useLoomState} from 'react-native/Libraries/Loom';
+export function Counter() {
+  const [count, setCount] = useState(0);
+  const doubled = count * 2;
+  return <Text>{doubled}</Text>;
+}`);
+  assert.equal(code.match(/Libraries\/Loom/g).length, 1);
+  assert.match(code, /useLoomState, useLoomValue|useLoomValue, useLoomState/);
 });
 
 test('reuses an existing useLoomState import', () => {

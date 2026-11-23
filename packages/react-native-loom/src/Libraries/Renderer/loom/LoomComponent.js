@@ -3,7 +3,7 @@
  * signal write and reaches the host through the bindings, never a render.
  *
  *   const Row = loomComponent(function Row(props$) {
- *     const open = useLoomSignal(false);       // one per instance, created on the first render
+ *     const [open, setOpen] = useLoomState(false); // one per instance, created on the first render
  *     return (
  *       <View style={{opacity: props$.opacity}}>
  *         <Text>{props$.title}</Text>
@@ -11,8 +11,9 @@
  *     );
  *   });
  *
- * Hooks inside `fn` must be Loom hooks (`useLoomSignal`, `useLoomEffect`, …): they belong to the
- * inner component, which renders exactly once, so a React state hook would never update.
+ * Hooks inside `fn` must be Loom hooks (`useLoomState`, `useLoomEffect`, `useLoomValue`, …): they
+ * belong to the inner component, which renders exactly once, so a React state hook would never
+ * update.
  *
  * `Inner` is memoized on purpose: `fn`'s hooks are registered on its fiber, and a second render of
  * that fiber must not skip them (React rejects a shorter hook list). With stable `fn` and `props$`
