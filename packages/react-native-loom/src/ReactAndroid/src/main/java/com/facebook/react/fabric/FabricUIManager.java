@@ -1784,20 +1784,6 @@ public class FabricUIManager
         directSurfaceId = owningSurface;
       }
     }
-    if (reactTag >= 1000000000) {
-      android.util.Log.w(
-          "LoomEvt",
-          "receiveEvent surface="
-              + directSurfaceId
-              + " tag="
-              + reactTag
-              + " name="
-              + eventName
-              + " directSurface="
-              + mLoomViewApplier.isDirectSurface(directSurfaceId)
-              + " binding="
-              + (mBinding != null));
-    }
     if (mBinding != null
         && mLoomViewApplier.isDirectSurface(directSurfaceId)) {
       if (experimentalIsSynchronous) {

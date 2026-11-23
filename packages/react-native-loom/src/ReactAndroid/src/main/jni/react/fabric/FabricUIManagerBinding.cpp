@@ -983,16 +983,6 @@ void FabricUIManagerBinding::loomDispatchEvent(
     scheduler = scheduler_;
     eventManager = eventManager_;
   }
-  if (tag >= 1000000000) {
-    __android_log_print(
-        ANDROID_LOG_WARN,
-        "LoomEvt",
-        "loomDispatchEvent tag=%d name=%s hasMgr=%d hasScheduler=%d",
-        static_cast<int>(tag),
-        eventName.c_str(),
-        eventManager != nullptr ? 1 : 0,
-        scheduler != nullptr ? 1 : 0);
-  }
   // Dispatch can synchronously induce Android's event beat, which enters Java
   // and may run JS that re-enters or tears down Fabric. Retain the owners, but
   // release installMutex_ before invoking that callback chain.
@@ -1258,15 +1248,6 @@ void FabricUIManagerBinding::dispatchDirectEvent(
     jint eventCategory,
     jlong eventTimestamp,
     jboolean synchronous) {
-  if (reactTag >= 1000000000) {
-    __android_log_print(
-        ANDROID_LOG_WARN,
-        "LoomEvt",
-        "dispatchDirectEvent surface=%d tag=%d name=%s",
-        static_cast<int>(surfaceId),
-        static_cast<int>(reactTag),
-        eventName ? eventName->toStdString().c_str() : "?");
-  }
   std::shared_ptr<Scheduler> scheduler;
   std::shared_ptr<LoomEventManager> eventManager;
   {

@@ -209,9 +209,6 @@ internal class LoomViewApplier(
     }
   }
 
-  private var applyBatchTraceCount = 0
-  private var createTraceCount = 0
-
   fun applyBatch(
       surfaceId: Int,
       instructions: IntArray,
@@ -226,12 +223,6 @@ internal class LoomViewApplier(
       propsTable: LoomPropsTable? = null,
   ) {
     val manager = surface(surfaceId)
-    if (applyBatchTraceCount < 20) {
-      applyBatchTraceCount++
-      android.util.Log.w(
-          "LoomEvt",
-          "applyBatch surface=$surfaceId ops=${instructions.size} direct=${isDirectSurface(surfaceId)} attached=${manager.isRootViewAttached}")
-    }
     var deferred = false
     var shouldScheduleDrain = false
     var applyImmediately = false
@@ -645,12 +636,6 @@ internal class LoomViewApplier(
           // `isLayoutable == false` still registers a view state: the tag keeps
           // its props, event routing, commands and accessibility, it just does
           // not get a view. Such tags are never inserted into a parent.
-          if (createTraceCount < 8) {
-            createTraceCount++
-            android.util.Log.w(
-                "LoomEvt",
-                "create component=$componentName tag=$tag surface=$surfaceId layoutable=$isLayoutable")
-          }
           profileTimed(profile, "other") {
             manager.createView(componentName, tag, props, initialState, null, isLayoutable)
           }

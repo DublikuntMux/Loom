@@ -447,23 +447,15 @@ function getFirstHydratableChildWithinContainer(container) {
   return first;
 }
 
-let traceNullChildren = 0;
-
 function getFirstHydratableChild(parent) {
   const first = parent.firstHydratable != null ? parent.firstHydratable : null;
-  if (first == null && traceNullChildren < 10) {
-    traceNullChildren++;
-    snapshotTrace('first-hydratable-child null parent=' + (parent != null ? parent.nativeTag : 'none'));
-  }
+
   return first;
 }
 
 function getNextHydratableSibling(node) {
   const next = node.nextHydratable != null ? node.nextHydratable : null;
-  if (next == null && traceNullChildren < 10) {
-    traceNullChildren++;
-    snapshotTrace('next-hydratable-sibling null node=' + (node != null ? node.nativeTag : 'none'));
-  }
+
   return next;
 }
 
@@ -494,14 +486,8 @@ function canHydrateInstance(node, type, props) {
   return node;
 }
 
-let traceTextCalls = 0;
-
 function canHydrateTextInstance(node, text) {
   hydrateStats.canCalls++;
-  if (traceTextCalls < 10) {
-    traceTextCalls++;
-    snapshotTrace('canHydrateText node=' + (node != null ? node.nativeTag : 'null') + ' type=' + (node != null ? node.hostType : 'none') + ' text=' + JSON.stringify(String(text)).slice(0, 20));
-  }
   if (node == null || node.isText !== true) {
     hydrateMiss('text tag=' + (node != null ? node.nativeTag : 'none') + ' why=not-text');
     return null;
@@ -537,15 +523,7 @@ function hydrateInstance(node, type, props, hostContext, handle) {
   // The replayed node gets this instance's handle (and with it its event target).
   writeOp(OP_ADOPT, node.nativeTag, sideIndex(handle));
   // React throws on a falsy return, whatever `currentProps` holds: this node was adopted, so true.
-  if (hydrateStats.instances <= 40) {
-    let propKeys = 0;
-    if (node.currentProps != null) {
-      for (const key in node.currentProps) {
-        propKeys++;
-      }
-    }
-    snapshotTrace('hydrateInstance tag=' + node.nativeTag + ' type=' + type + ' ret=true props=' + propKeys);
-  } else if (hydrateStats.instances % 100 === 0) {
+  if (hydrateStats.instances % 100 === 0) {
     snapshotTrace('hydrateInstance count=' + hydrateStats.instances);
   }
   return true;
