@@ -89,6 +89,8 @@ class LoomAndroidHost final : public LoomHost {
   static void loadSettings(facebook::jni::alias_ref<jobject> javaUIManager);
   /** Brings up the text measurement threads before the first surface measures. */
   static void warmUpTextPool();
+  /** Background text-stack warm-up (fonts/ICU for emoji and RTL), off the launch path. */
+  static void warmTextAtInstall(jni::alias_ref<jobject> javaUIManager);
 
   LoomPlatformTraits traits() const override {
     return platformTraits();

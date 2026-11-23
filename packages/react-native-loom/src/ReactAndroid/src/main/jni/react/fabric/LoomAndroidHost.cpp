@@ -274,6 +274,18 @@ void LoomAndroidHost::loadSettings(facebook::jni::alias_ref<jobject> javaUIManag
   }
 }
 
+void LoomAndroidHost::warmTextAtInstall(jni::alias_ref<jobject> javaUIManager) {
+  if (javaUIManager == nullptr) {
+    return;
+  }
+  try {
+    static auto warm = javaUIManager->getClass()->getMethod<void()>("loomWarmText");
+    warm(javaUIManager);
+  } catch (...) {
+    // An older Java side: no warm-up.
+  }
+}
+
 void LoomAndroidHost::warmUpTextPool() {
   LoomTextPool::shared();
 }

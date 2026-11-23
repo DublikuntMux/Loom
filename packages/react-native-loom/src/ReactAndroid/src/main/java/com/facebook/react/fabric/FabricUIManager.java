@@ -320,6 +320,54 @@ public class FabricUIManager
    * one JSON object. Null when the platform values cannot be read (the snapshot path then stays off
    * even with the setting on).
    */
+  /**
+   * Loom: warms the platform text stack off the critical path. The first StaticLayout for a given
+   * script pays Typeface fallback, ICU break-iterator and paint setup (5.5-55 ms per call measured
+   * on the emulator, concentrated in emoji/RTL rows); doing one layout per script on a background
+   * thread at install moves that cost before the snapshot replay.
+   */
+  @DoNotStrip
+  public void loomWarmText() {
+    final android.content.res.Resources res = mReactApplicationContext.getResources();
+    final float density = res.getDisplayMetrics().density;
+    final float fontScale = res.getConfiguration().fontScale;
+    final int width = Math.max(1, res.getDisplayMetrics().widthPixels);
+    Runnable warm = () -> {
+      final String[] samples = {
+        // Long Latin line: line breaking over many words.
+        "The quick brown fox jumps over the lazy dog while the second line keeps going to wrap",
+        // Emoji: the emoji font is a separate Typeface and is loaded on first use.
+        "\uD83D\uDE80\uD83C\uDF89\u2764\uFE0F \uD83C\uDF0D\u2705\uD83D\uDD25\uD83D\uDE00 text between emoji",
+        // RTL Hebrew + Latin: bidi resolution.
+        "\u05E9\u05DC\u05D5\u05DD \u05E2\u05D5\u05DC\u05DD shalom world \u05D8\u05E7\u05E1\u05D8",
+        // Arabic.
+        "\u0645\u0631\u062D\u0628\u0627 \u0628\u0627\u0644\u0639\u0627\u0644\u0645 arabic text",
+        // CJK, when the device has the fallback font.
+        "\u4F60\u597D\u4E16\u754C \u3053\u3093\u306B\u3061\u306F \uC548\uB155\uD558\uC138\uC694",
+      };
+      final float[] sizes = {12f * density * fontScale, 17f * density * fontScale};
+      for (float size : sizes) {
+        final android.text.TextPaint paint = new android.text.TextPaint();
+        paint.setTextSize(size);
+        paint.setTypeface(android.graphics.Typeface.DEFAULT);
+        for (String sample : samples) {
+          try {
+            android.text.StaticLayout.Builder.obtain(
+                    sample, 0, sample.length(), paint, width)
+                .setBreakStrategy(android.text.Layout.BREAK_STRATEGY_HIGH_QUALITY)
+                .setHyphenationFrequency(android.text.Layout.HYPHENATION_FREQUENCY_NONE)
+                .build();
+          } catch (Throwable ignored) {
+            // A device without a script's font: nothing to warm for it.
+          }
+        }
+      }
+    };
+    Thread thread = new Thread(warm, "loom-text-warmup");
+    thread.setDaemon(true);
+    thread.start();
+  }
+
   @DoNotStrip
   public String loomSnapshotConfig() {
     try {

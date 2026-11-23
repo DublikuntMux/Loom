@@ -872,6 +872,9 @@ void FabricUIManagerBinding::installFabricUIManager(
   // than it won; `Loom.parallelText = true` or `setprop debug.loom.paralleltext 1`
   // turns it on.
   LoomAndroidHost::loadSettings(globalJavaUiManager);
+  if (LoomSettings::enabled(LoomSettingId::Snapshot)) {
+    LoomAndroidHost::warmTextAtInstall(globalJavaUiManager);
+  }
   if (LoomSettings::enabled(LoomSettingId::ParallelText)) {
     LoomAndroidHost::warmUpTextPool(); // threads up before the first surface measures
   }
