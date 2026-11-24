@@ -65,7 +65,16 @@ export const useApp = create<Ready>(set => ({
       delete ready[id];
       return {ready};
     }),
-  hideSplash: () => set({splashHidden: true}),
+  hideSplash: () => {
+    set({splashHidden: true});
+    // The native splash (react-native-bootsplash) is kept up from launch; hide it here so both the
+    // replayed path and the normal path dismiss it at the same moment the JS splash goes away.
+    try {
+      // eslint-disable-next-line @typescript-eslint/no-var-requires
+      const BootSplash = require('react-native-bootsplash');
+      BootSplash?.hide?.({fade: true});
+    } catch {}
+  },
   selection: [],
   toggleSelect: id =>
     set(s => ({selection: s.selection.includes(id) ? s.selection.filter(x => x !== id) : [...s.selection, id]})),

@@ -82,6 +82,11 @@ static void LoomRegisterFirstFrame(void)
                    queue:NSOperationQueue.mainQueue
               usingBlock:^(NSNotification *note) {
                 BenchLine(@"first_replayed_frame");
+                // iOS has no public class-level hide in bootsplash 7.x (the module exposes
+                // `hide:fade:resolve:reject:` only through the bridge), so the native splash is
+                // hidden by JS immediately after this event: App.tsx calls hideSplash(), which now
+                // also calls BootSplash.hide({fade: true}). Guarded, nothing breaks if the library
+                // is absent.
               }];
 }
 

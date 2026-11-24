@@ -1,5 +1,6 @@
 import React
 import React_RCTAppDelegate
+import RNBootSplash
 import ReactAppDependencyProvider
 import UIKit
 
@@ -28,6 +29,13 @@ class SceneDelegate: RCTDefaultReactNativeFactoryDelegate, UIWindowSceneDelegate
       initialProperties: nil,
       connectionOptions: connectionOptions
     )
+  }
+
+  // react-native-bootsplash: keep the native splash up until the JS (or the Loom first-frame
+  // notification) hides it.
+  override func customize(_ rootView: RCTRootView) {
+    super.customize(rootView)
+    RNBootSplash.initWithStoryboard("BootSplash", rootView: rootView)
   }
 
   func scene(_ scene: UIScene, openURLContexts URLContexts: Set<UIOpenURLContext>) {

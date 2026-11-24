@@ -16,6 +16,7 @@ import com.facebook.react.defaults.DefaultReactActivityDelegate
 
 class MainActivity : ReactActivity() {
 
+
   // Debug tooling (B3): dump every mounted view with the props React created it with.
   private val dumpReceiver = object : BroadcastReceiver() {
     override fun onReceive(context: Context?, intent: Intent?) {
@@ -29,6 +30,8 @@ class MainActivity : ReactActivity() {
   private fun registerFirstFrame() {
     com.facebook.react.fabric.LoomSnapshotEvents.addFirstFrameListener {
       android.util.Log.i("LoomBench", "first_replayed_frame t=${System.currentTimeMillis()}")
+      // The native splash is hidden by JS at this same instant (App.tsx effect -> hideSplash ->
+      // BootSplash.hide), so no native call is needed here; this listener stays the timing proof.
     }
   }
 
@@ -98,6 +101,9 @@ class MainActivity : ReactActivity() {
       DefaultReactActivityDelegate(this, mainComponentName)
 
   override fun onCreate(savedInstanceState: Bundle?) {
+    // Keep the native splash up until JS hides it (BootSplash.hide in the store's hideSplash, which
+    // runs at the same moment for a replayed screen and for a normal one).
+    com.zoontek.rnbootsplash.RNBootSplash.init(this, R.style.BootTheme)
     // The launch request (deep link or extras) must be known before JS reads its config.
     BenchProbe.intent = intent
     BenchProbe.variant = BuildConfig.BENCH_VARIANT
