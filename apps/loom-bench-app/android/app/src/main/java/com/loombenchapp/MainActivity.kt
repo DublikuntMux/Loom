@@ -24,30 +24,47 @@ class MainActivity : ReactActivity() {
     }
   }
 
-  // Prototype adapter: hide the native splash when the replayed tree's first frame is on screen.
-  // A real adapter calls its splash library's native hide here (runtime-guarded); this prototype
-  // only records the event so the hook can be timed against js_ready.
+  // Hides the native splash when the replayed tree's first frame is on screen (Loom's
+  // LoomSnapshotEvents). Registered through reflection: stock React Native has no such class and the
+  // same bench source must compile for the stock and the Loom builds; stock simply never fires.
   private fun registerFirstFrame() {
-    com.facebook.react.fabric.LoomSnapshotEvents.addFirstFrameListener {
-      android.util.Log.i("LoomBench", "first_replayed_frame t=${System.currentTimeMillis()}")
-      // Hide the native splash HERE, at the replayed frame, without a fade: the replay is already
-      // on screen, so waiting for JS would cover it. Reflection + try/catch: Loom must not depend on
-      // a splash library or version; if the call is unavailable the JS hide still runs.
-      try {
-        val implClass = Class.forName("com.zoontek.rnbootsplash.RNBootSplashModuleImpl")
-        val instance = implClass.getDeclaredField("INSTANCE").get(null)
-        val context = reactHost.currentReactContext ?: return@addFirstFrameListener
-        val hide = implClass.getDeclaredMethod(
-            "hide",
-            com.facebook.react.bridge.ReactApplicationContext::class.java,
-            Boolean::class.javaPrimitiveType,
-            com.facebook.react.bridge.Promise::class.java,
-        )
-        val noop = com.facebook.react.bridge.Callback { _ -> }
-        hide.invoke(instance, context, false, com.facebook.react.bridge.PromiseImpl(noop, noop))
-      } catch (throwable: Throwable) {
-        android.util.Log.i("LoomBench", "native splash hide unavailable: ${throwable.javaClass.simpleName}")
+    try {
+      val events = Class.forName("com.facebook.react.fabric.LoomSnapshotEvents")
+      val listenerType = Class.forName("com.facebook.react.fabric.LoomSnapshotEvents\$FirstFrameListener")
+      val listener = java.lang.reflect.Proxy.newProxyInstance(listenerType.classLoader, arrayOf(listenerType)) { proxy, method, args ->
+        when (method.name) {
+          "onFirstReplayedFrame" -> onFirstReplayedFrame()
+          "hashCode" -> return@newProxyInstance System.identityHashCode(proxy)
+          "equals" -> return@newProxyInstance proxy === args?.firstOrNull()
+          "toString" -> return@newProxyInstance "FirstFrameListener"
+        }
+        null
       }
+      events.getMethod("addFirstFrameListener", listenerType).invoke(null, listener)
+    } catch (_: Throwable) {
+      // Stock React Native: no snapshot events.
+    }
+  }
+
+  private fun onFirstReplayedFrame() {
+    android.util.Log.i("LoomBench", "first_replayed_frame t=${System.currentTimeMillis()}")
+    // Hide the native splash HERE, at the replayed frame, without a fade: the replay is already
+    // on screen, so waiting for JS would cover it. Reflection + try/catch: Loom must not depend on
+    // a splash library or version; if the call is unavailable the JS hide still runs.
+    try {
+      val implClass = Class.forName("com.zoontek.rnbootsplash.RNBootSplashModuleImpl")
+      val instance = implClass.getDeclaredField("INSTANCE").get(null)
+      val context = reactHost.currentReactContext ?: return
+      val hide = implClass.getDeclaredMethod(
+          "hide",
+          com.facebook.react.bridge.ReactApplicationContext::class.java,
+          Boolean::class.javaPrimitiveType,
+          com.facebook.react.bridge.Promise::class.java,
+      )
+      val noop = com.facebook.react.bridge.Callback { _ -> }
+      hide.invoke(instance, context, false, com.facebook.react.bridge.PromiseImpl(noop, noop))
+    } catch (throwable: Throwable) {
+      android.util.Log.i("LoomBench", "native splash hide unavailable: ${throwable.javaClass.simpleName}")
     }
   }
 
