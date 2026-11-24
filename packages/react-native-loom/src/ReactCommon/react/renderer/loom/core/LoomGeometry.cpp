@@ -714,14 +714,30 @@ bool LoomRenderer::metricsRelativeTo(
   return true;
 }
 
-bool LoomRenderer::hasScrollViewAncestor(Tag tag) const {
+namespace {
+/**
+ * Host views that put their children somewhere other than Yoga's layout says: react-native-screens'
+ * header items (positioned by the native toolbar), a Modal's content (its own window), a pager's
+ * pages and a drawer's panes. A measure inside one of them has to read where the view really is.
+ */
+bool positionsChildrenNatively(const std::string& name) {
+  return name.rfind("RNSScreenStackHeader", 0) == 0 || name.find("Modal") != std::string::npos ||
+      name.find("Pager") != std::string::npos || name.find("DrawerLayout") != std::string::npos;
+}
+} // namespace
+
+bool LoomRenderer::hasNativelyPositionedAncestor(Tag tag) const {
   const auto* node = find(tag);
+  // The view itself counts: a header item is the subview, not only what is inside it.
+  if (node != nullptr && positionsChildrenNatively(node->componentName.str())) {
+    return true;
+  }
   while (node != nullptr && node->parent != 0) {
     const auto* parent = find(node->parent);
     if (parent == nullptr) {
       return true; // an unknown ancestor: stay on the live read
     }
-    if (isScrollViewName(parent->componentName)) {
+    if (isScrollViewName(parent->componentName) || positionsChildrenNatively(parent->componentName.str())) {
       return true;
     }
     node = parent;

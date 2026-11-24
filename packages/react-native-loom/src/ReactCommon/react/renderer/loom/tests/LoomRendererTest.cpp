@@ -1257,7 +1257,7 @@ TEST(LoomRendererTest, ScrollContainersOnlyAsksTheUIThreadAboutScrollViewsNotAbo
   EXPECT_EQ(asked[0].second, 0) << "no position was asked for";
 }
 
-TEST(LoomRendererTest, HasScrollViewAncestorSaysWhetherAScrollViewSitsAboveAView) {
+TEST(LoomRendererTest, HasNativelyPositionedAncestorSaysWhetherAScrollViewOrNativeContainerSitsAboveAView) {
   // `measure` uses it to skip the UI thread read of a view's position when the layout alone places
   // the view: only a view inside a scroll container still asks.
   LoomRenderer renderer(1, testOperations());
@@ -1273,12 +1273,25 @@ TEST(LoomRendererTest, HasScrollViewAncestorSaysWhetherAScrollViewSitsAboveAView
   renderer.setChildren(4, {6});
   renderer.completeRoot(1, {2, 3});
 
-  EXPECT_FALSE(renderer.hasScrollViewAncestor(2)) << "a top-level view";
-  EXPECT_FALSE(renderer.hasScrollViewAncestor(5)) << "a view under plain views only";
-  EXPECT_FALSE(renderer.hasScrollViewAncestor(3)) << "the scroll view itself has none above it";
-  EXPECT_TRUE(renderer.hasScrollViewAncestor(4)) << "a child of a scroll view";
-  EXPECT_TRUE(renderer.hasScrollViewAncestor(6)) << "a deeper descendant of a scroll view";
-  EXPECT_FALSE(renderer.hasScrollViewAncestor(99)) << "an unknown tag";
+  EXPECT_FALSE(renderer.hasNativelyPositionedAncestor(2)) << "a top-level view";
+  EXPECT_FALSE(renderer.hasNativelyPositionedAncestor(5)) << "a view under plain views only";
+  EXPECT_FALSE(renderer.hasNativelyPositionedAncestor(3)) << "the scroll view itself has none above it";
+  EXPECT_TRUE(renderer.hasNativelyPositionedAncestor(4)) << "a child of a scroll view";
+  EXPECT_TRUE(renderer.hasNativelyPositionedAncestor(6)) << "a deeper descendant of a scroll view";
+  EXPECT_FALSE(renderer.hasNativelyPositionedAncestor(99)) << "an unknown tag";
+
+  // A native-stack header item is placed by the native toolbar, not by Yoga: the item and what it holds
+  // need the live read, and so does the content of a Modal.
+  renderer.createNode(7, "RNSScreenStackHeaderSubview", folly::dynamic::object("width", 40.0)("height", 40.0));
+  renderer.createNode(8, "RCTView", folly::dynamic::object("width", 10.0)("height", 10.0)("collapsable", false));
+  renderer.createNode(9, "RCTModalHostView", folly::dynamic::object("width", 100.0)("height", 100.0));
+  renderer.createNode(10, "RCTView", folly::dynamic::object("width", 10.0)("height", 10.0)("collapsable", false));
+  renderer.setChildren(7, {8});
+  renderer.setChildren(9, {10});
+  renderer.completeRoot(1, {2, 3, 7, 9});
+  EXPECT_TRUE(renderer.hasNativelyPositionedAncestor(7)) << "a header item";
+  EXPECT_TRUE(renderer.hasNativelyPositionedAncestor(8)) << "inside a header item";
+  EXPECT_TRUE(renderer.hasNativelyPositionedAncestor(10)) << "inside a Modal";
 }
 
 TEST(LoomRendererTest, LiveReadsAskNothingOfAViewThatIsNotMountedYet) {

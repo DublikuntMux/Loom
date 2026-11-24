@@ -787,11 +787,12 @@ class LoomRenderer final {
    * ancestor - the cases `measureLayout` reports as a failure.
    */
   /**
-   * True when a scroll view sits between `tag` and the root. A view with no scroll container above it
-   * is positioned by the layout alone (nothing moves it natively behind Loom's back), so a measure
-   * of it needs no UI thread read of its position.
+   * True when a scroll view, or another host view that places its children itself outside Yoga's
+   * layout (a native-stack header's items, a Modal, a pager, a drawer), sits between `tag` and the
+   * root. A view with no such ancestor is positioned by the layout alone, so a measure of it needs no
+   * UI thread read of its position; one inside them still asks the host where it really is.
    */
-  bool hasScrollViewAncestor(Tag tag) const;
+  bool hasNativelyPositionedAncestor(Tag tag) const;
 
   bool metricsRelativeTo(
       Tag tag,
