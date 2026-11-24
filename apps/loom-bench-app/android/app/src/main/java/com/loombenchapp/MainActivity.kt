@@ -23,6 +23,15 @@ class MainActivity : ReactActivity() {
     }
   }
 
+  // Prototype adapter: hide the native splash when the replayed tree's first frame is on screen.
+  // A real adapter calls its splash library's native hide here (runtime-guarded); this prototype
+  // only records the event so the hook can be timed against js_ready.
+  private fun registerFirstFrame() {
+    com.facebook.react.fabric.LoomSnapshotEvents.addFirstFrameListener {
+      android.util.Log.i("LoomBench", "first_replayed_frame t=${System.currentTimeMillis()}")
+    }
+  }
+
   private fun registerDumpReceiver() {
     val filter = IntentFilter("com.loombenchapp.DUMP_VIEWS")
     if (Build.VERSION.SDK_INT >= 33) {
@@ -96,6 +105,7 @@ class MainActivity : ReactActivity() {
     BenchProbe.jsOnMain = BuildConfig.BENCH_JS_ON_MAIN
     super.onCreate(savedInstanceState)
     registerDumpReceiver()
+    registerFirstFrame()
     BenchProbe.attach(this)
     val hz = if (Build.VERSION.SDK_INT >= 30) display?.refreshRate else null
     BenchProbe.setRefreshRate(hz ?: 60f)

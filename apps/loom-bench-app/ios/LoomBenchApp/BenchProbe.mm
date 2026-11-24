@@ -71,6 +71,20 @@ static double ProcessStartEpochMs()
 static double Since() { return NowEpochMs() - ProcessStartEpochMs(); }
 
 static NSMutableArray<NSString *> *gLines;
+static void BenchLine(NSString *line);
+
+/** Prototype adapter: react to Loom's first replayed frame (a real adapter hides its splash here). */
+static void LoomRegisterFirstFrame(void)
+{
+  [[NSNotificationCenter defaultCenter]
+      addObserverForName:@"LoomSnapshotFirstFrame"
+                  object:nil
+                   queue:NSOperationQueue.mainQueue
+              usingBlock:^(NSNotification *note) {
+                BenchLine(@"first_replayed_frame");
+              }];
+}
+
 static void BenchLine(NSString *line)
 {
   @synchronized([NSProcessInfo processInfo]) {
@@ -280,6 +294,8 @@ static double gDidFinishMs = 0;
   _link = [CADisplayLink displayLinkWithTarget:self selector:@selector(tick:)];
   [_link addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
   NSDictionary *cfg = [self config];
+  LoomRegisterFirstFrame();
+  LoomRegisterFirstFrame();
   // Cold launches into a screen are armed from the very start.
   if (NSString *screen = cfg[@"screen"]) [self arm:screen];
   // ActivePrewarm: iOS started the process ahead of the user's launch; its timings are not a cold start.
