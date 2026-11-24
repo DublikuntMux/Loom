@@ -48,5 +48,7 @@ module.exports = {
     capture: Snapshot.capture,
     disable: Snapshot.disable,
     isHydrating: Snapshot.isHydrating,
+    /** True when this launch's first screen was replayed from a snapshot (read at app start). */
+    isReplayed: Snapshot.isReplayed,
   },
 };

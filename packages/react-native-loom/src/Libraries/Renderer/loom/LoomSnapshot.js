@@ -313,6 +313,21 @@ function disable(routeKey) {
   }
 }
 
+/**
+ * True when this launch's first surface was replayed from a snapshot (the native tree is already on
+ * screen before React runs). Apps with their own JS splash read this to skip showing it over the
+ * replayed screen. Constant after the first render; false when snapshots are off or nothing replayed.
+ */
+let replayedLaunch = false;
+
+function setReplayed(value) {
+  replayedLaunch = value === true;
+}
+
+function isReplayed() {
+  return replayedLaunch;
+}
+
 /** True from the moment a hydration tree is consumed until React commits the hydrated container. */
 function isHydrating() {
   return hydrating;
@@ -334,6 +349,8 @@ module.exports = {
   capture,
   disable,
   isHydrating,
+  isReplayed,
+  setReplayed,
   setHydrating,
   isCapturing,
   isSnapshotEnabled,

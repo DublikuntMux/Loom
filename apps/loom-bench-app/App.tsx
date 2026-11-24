@@ -13,6 +13,8 @@ import {initialStateFor, goToScreen, navigationRef, SCREEN_TAB} from './src/nav/
 import {RootNavigator} from './src/nav';
 import {SheetsProvider} from './src/screens/sheets';
 import {Splash} from './src/Splash';
+import {useApp} from './src/store';
+import {LoomSnapshot} from 'react-native/Libraries/Loom';
 import {SUITES} from './src/suites/definitions';
 import {ThemeProvider, useTheme} from './src/theme';
 import {useSession} from './src/store';
@@ -66,6 +68,14 @@ function StatusBarTheme() {
 }
 
 export default function App() {
+  // A replayed screen is already on display (native snapshot): the JS splash must not cover it.
+  // On a miss or with snapshots off this is false and the splash behaves as before.
+  const hideSplash = useApp(s => s.hideSplash);
+  React.useEffect(() => {
+    if (LoomSnapshot.isReplayed()) {
+      hideSplash();
+    }
+  }, [hideSplash]);
   return (
     <GestureHandlerRootView style={styles.root}>
       <SafeAreaProvider>

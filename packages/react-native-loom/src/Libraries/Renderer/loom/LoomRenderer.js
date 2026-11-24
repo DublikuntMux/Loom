@@ -105,6 +105,10 @@ function render(element, rootTag, callback, concurrentRoot, options) {
     // setting off) takes the normal path and arms capture for this launch.
     const replayed =
       ui != null && typeof ui.loomSnapshotReplayed === 'function' && ui.loomSnapshotReplayed(rootTag) === true;
+    if (replayed) {
+      // Apps with a JS splash read this to keep it off the replayed screen (see LoomSnapshot).
+      Snapshot.setReplayed(true);
+    }
     let tree = replayed && typeof ui.loomHydrationTree === 'function' ? ui.loomHydrationTree(rootTag) : null;
     let hydratable = tree != null ? createHydratable(tree, container) : null;
     Snapshot.trace(
