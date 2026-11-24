@@ -72,6 +72,8 @@ export const useApp = create<Ready>(set => ({
     try {
       // eslint-disable-next-line @typescript-eslint/no-var-requires
       const BootSplash = require('react-native-bootsplash');
+      // Only the miss/OFF path reaches here without the native hide having run: a fade is fine
+      // there. On a replayed launch the native hook already hid the splash without one.
       BootSplash?.hide?.({fade: true});
     } catch {}
   },

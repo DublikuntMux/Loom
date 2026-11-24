@@ -30,8 +30,24 @@ class MainActivity : ReactActivity() {
   private fun registerFirstFrame() {
     com.facebook.react.fabric.LoomSnapshotEvents.addFirstFrameListener {
       android.util.Log.i("LoomBench", "first_replayed_frame t=${System.currentTimeMillis()}")
-      // The native splash is hidden by JS at this same instant (App.tsx effect -> hideSplash ->
-      // BootSplash.hide), so no native call is needed here; this listener stays the timing proof.
+      // Hide the native splash HERE, at the replayed frame, without a fade: the replay is already
+      // on screen, so waiting for JS would cover it. Reflection + try/catch: Loom must not depend on
+      // a splash library or version; if the call is unavailable the JS hide still runs.
+      try {
+        val implClass = Class.forName("com.zoontek.rnbootsplash.RNBootSplashModuleImpl")
+        val instance = implClass.getDeclaredField("INSTANCE").get(null)
+        val context = reactHost.currentReactContext ?: return@addFirstFrameListener
+        val hide = implClass.getDeclaredMethod(
+            "hide",
+            com.facebook.react.bridge.ReactApplicationContext::class.java,
+            Boolean::class.javaPrimitiveType,
+            com.facebook.react.bridge.Promise::class.java,
+        )
+        val noop = com.facebook.react.bridge.Callback { _ -> }
+        hide.invoke(instance, context, false, com.facebook.react.bridge.PromiseImpl(noop, noop))
+      } catch (throwable: Throwable) {
+        android.util.Log.i("LoomBench", "native splash hide unavailable: ${throwable.javaClass.simpleName}")
+      }
     }
   }
 

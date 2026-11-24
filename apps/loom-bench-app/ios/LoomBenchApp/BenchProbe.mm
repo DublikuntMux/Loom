@@ -82,11 +82,17 @@ static void LoomRegisterFirstFrame(void)
                    queue:NSOperationQueue.mainQueue
               usingBlock:^(NSNotification *note) {
                 BenchLine(@"first_replayed_frame");
-                // iOS has no public class-level hide in bootsplash 7.x (the module exposes
-                // `hide:fade:resolve:reject:` only through the bridge), so the native splash is
-                // hidden by JS immediately after this event: App.tsx calls hideSplash(), which now
-                // also calls BootSplash.hide({fade: true}). Guarded, nothing breaks if the library
-                // is absent.
+                // Hide the native splash here, at the replayed frame, with no fade: the replayed
+                // tree is already on screen. `+[RNBootSplash hideAndClearPromiseQueue]` hides
+                // immediately; looked up by name so Loom links nothing from the library.
+                Class bootSplash = NSClassFromString(@"RNBootSplash");
+                SEL hideSelector = NSSelectorFromString(@"hideAndClearPromiseQueue");
+                if (bootSplash != Nil && [bootSplash respondsToSelector:hideSelector]) {
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Warc-performSelector-leaks"
+                  [bootSplash performSelector:hideSelector];
+#pragma clang diagnostic pop
+                }
               }];
 }
 
