@@ -489,6 +489,9 @@ internal class LoomViewApplier(
   private fun requiresMountedTarget(operation: PendingImperative): Boolean =
       operation !is PendingImperative.Responder || operation.isJSResponder
 
+  /** Set while applying a batch that creates replay-range tags (the snapshot replay's own mount). */
+  private var replayBatchApplied = false
+
   private fun applyBatchNow(
       surfaceId: Int,
       manager: SurfaceMountingManager,
@@ -522,6 +525,14 @@ internal class LoomViewApplier(
     if (BuildConfig.DEBUG) {
       com.facebook.react.common.JankReporterSupport.noteApply(
           System.nanoTime() - jankStart, instructions.size)
+    }
+    if (replayBatchApplied) {
+      // The replayed tree has been applied: its first frame is drawn at the next vsync, so a native
+      // splash may hide there instead of waiting for JavaScript (LoomSnapshotEvents).
+      replayBatchApplied = false
+      android.view.Choreographer.getInstance().postFrameCallback {
+        com.facebook.react.fabric.LoomSnapshotEvents.fireFirstReplayedFrame()
+      }
     }
   }
 
@@ -611,6 +622,7 @@ internal class LoomViewApplier(
       when (op) {
         OP_CREATE -> {
           val tag = instructions[index++]
+          if (tag >= 1_000_000_000) replayBatchApplied = true
           val isLayoutable = instructions[index++] != 0
           val componentName = objects[objectIndex++] as String
           val propsSlot = objectIndex++

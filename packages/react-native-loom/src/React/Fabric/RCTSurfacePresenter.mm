@@ -2101,6 +2101,17 @@ extern "C" void LoomTextSetApplyingAnimationFrame(bool animationFrame);
   for (auto &batch : batches) {
     [self schedulerDirectRendererApplyBatch:surfaceId batch:std::move(batch)];
   }
+  // First frame of a replayed tree: the app's native splash may hide now. Fires once per process,
+  // only when a replay actually produced batches; a miss never reaches here.
+  static bool firstFramePosted = false;
+  if (!firstFramePosted) {
+    firstFramePosted = true;
+    [CATransaction begin];
+    [CATransaction setCompletionBlock:^{
+      [[NSNotificationCenter defaultCenter] postNotificationName:@"LoomSnapshotFirstFrame" object:nil];
+    }];
+    [CATransaction commit];
+  }
 #endif
 }
 

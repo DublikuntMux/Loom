@@ -1406,6 +1406,12 @@
       "area": "runtime",
       "layer": "core",
       "baseHash": "1f81b0d06f335bc7a336ea3863300fce4d5b348643d98c9e49c6c6d03b3b948f"
+    },
+    {
+      "type": "platform",
+      "file": "ReactAndroid/src/main/java/com/facebook/react/fabric/LoomSnapshotEvents.java",
+      "area": "snapshots",
+      "layer": "core"
     }
   ]
 }
