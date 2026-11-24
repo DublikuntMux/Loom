@@ -1257,6 +1257,30 @@ TEST(LoomRendererTest, ScrollContainersOnlyAsksTheUIThreadAboutScrollViewsNotAbo
   EXPECT_EQ(asked[0].second, 0) << "no position was asked for";
 }
 
+TEST(LoomRendererTest, HasScrollViewAncestorSaysWhetherAScrollViewSitsAboveAView) {
+  // `measure` uses it to skip the UI thread read of a view's position when the layout alone places
+  // the view: only a view inside a scroll container still asks.
+  LoomRenderer renderer(1, testOperations());
+  makeRoot(renderer, 400, 400);
+  const auto scrollName = LoomPlatformTraits::current().components.hostName("ScrollView");
+  renderer.createNode(2, "RCTView", folly::dynamic::object("width", 200.0)("height", 100.0)("collapsable", false));
+  renderer.createNode(3, scrollName, folly::dynamic::object("width", 200.0)("height", 100.0));
+  renderer.createNode(4, "RCTView", folly::dynamic::object("width", 50.0)("height", 20.0)("collapsable", false));
+  renderer.createNode(5, "RCTView", folly::dynamic::object("width", 50.0)("height", 20.0)("collapsable", false));
+  renderer.createNode(6, "RCTView", folly::dynamic::object("width", 10.0)("height", 10.0)("collapsable", false));
+  renderer.setChildren(2, {5});
+  renderer.setChildren(3, {4});
+  renderer.setChildren(4, {6});
+  renderer.completeRoot(1, {2, 3});
+
+  EXPECT_FALSE(renderer.hasScrollViewAncestor(2)) << "a top-level view";
+  EXPECT_FALSE(renderer.hasScrollViewAncestor(5)) << "a view under plain views only";
+  EXPECT_FALSE(renderer.hasScrollViewAncestor(3)) << "the scroll view itself has none above it";
+  EXPECT_TRUE(renderer.hasScrollViewAncestor(4)) << "a child of a scroll view";
+  EXPECT_TRUE(renderer.hasScrollViewAncestor(6)) << "a deeper descendant of a scroll view";
+  EXPECT_FALSE(renderer.hasScrollViewAncestor(99)) << "an unknown tag";
+}
+
 TEST(LoomRendererTest, LiveReadsAskNothingOfAViewThatIsNotMountedYet) {
   // `measure` of a view whose commit has not been applied has no native view to read: the UI
   // thread is not asked for its scroll offsets or its position, and the layout answers.

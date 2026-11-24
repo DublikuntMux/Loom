@@ -786,6 +786,13 @@ class LoomRenderer final {
    * `tag` is unknown, has no frame of its own, or `ancestorTag` is not an
    * ancestor - the cases `measureLayout` reports as a failure.
    */
+  /**
+   * True when a scroll view sits between `tag` and the root. A view with no scroll container above it
+   * is positioned by the layout alone (nothing moves it natively behind Loom's back), so a measure
+   * of it needs no UI thread read of its position.
+   */
+  bool hasScrollViewAncestor(Tag tag) const;
+
   bool metricsRelativeTo(
       Tag tag,
       Tag ancestorTag,

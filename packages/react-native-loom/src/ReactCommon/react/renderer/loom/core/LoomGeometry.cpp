@@ -714,6 +714,21 @@ bool LoomRenderer::metricsRelativeTo(
   return true;
 }
 
+bool LoomRenderer::hasScrollViewAncestor(Tag tag) const {
+  const auto* node = find(tag);
+  while (node != nullptr && node->parent != 0) {
+    const auto* parent = find(node->parent);
+    if (parent == nullptr) {
+      return true; // an unknown ancestor: stay on the live read
+    }
+    if (isScrollViewName(parent->componentName)) {
+      return true;
+    }
+    node = parent;
+  }
+  return false;
+}
+
 thread_local LoomRenderer::LiveReadScope* LoomRenderer::activeLiveReads_ =
     nullptr;
 

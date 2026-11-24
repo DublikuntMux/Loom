@@ -489,7 +489,11 @@ jsi::Value LoomBinding::getDirectDOM(
           method != "measureLayout",
           computedOnly ? &isMounted : nullptr,
           computedOnly ? &computedReadGate : nullptr,
-          computedOnly && !LoomPlatformTraits::current().measureReadsLivePosition);
+          // The layout alone places a view with no scroll container above it, on every platform;
+          // only a view inside a scroll container needs the host's live position (Android hosts
+          // list cells in separate scroll content views that are not layout ancestors).
+          computedOnly &&
+              (!LoomPlatformTraits::current().measureReadsLivePosition || !owner->hasScrollViewAncestor(ref->tag)));
     }
     const auto measureLive = timeMeasure ? LoomWorkerProfile::Clock::now() : LoomWorkerProfile::Clock::time_point{};
     LoomRenderer::Metrics metrics;
