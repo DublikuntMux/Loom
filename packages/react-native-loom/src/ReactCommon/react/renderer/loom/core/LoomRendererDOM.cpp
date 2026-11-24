@@ -57,11 +57,19 @@ jsi::Value LoomBinding::getDirectDOM(
   // the renderer's own state, and nothing it reports needs a native view.
   const bool fastMeasure = measureMethod && !asyncMeasure && worker_->computesAhead() &&
       !worker_->onUIThread();
+  // The layout readers answer from the renderer's computed layout alone, like `measure`: with
+  // `computeAhead` and JavaScript on its own thread they wait for the layout of every submitted commit
+  // but not for it to be mounted. Waiting for the mount (`synchronize`) made a screen whose first
+  // commit creates a heavy native view (a map) stall JavaScript for as long as the UI thread took to
+  // create it, because a library read a bounding rect in a layout effect.
+  const bool layoutReader = method == "getBoundingClientRect" || method == "getInnerSize" ||
+      method == "getBorderWidth" || method == "getOffset";
+  const bool fastRead = layoutReader && worker_->computesAhead() && !worker_->onUIThread();
   const bool timeMeasure = LoomWorkerProfile::enabled() && measureMethod;
   const auto measureStart = timeMeasure ? LoomWorkerProfile::Clock::now() : LoomWorkerProfile::Clock::time_point{};
   std::shared_lock<std::shared_mutex> computedReadGate;
   bool computedOnly = false;
-  if (fastMeasure && worker_->awaitComputed()) {
+  if ((fastMeasure || fastRead) && worker_->awaitComputed()) {
     computedReadGate = worker_->readLock();
     computedOnly = true;
   }
@@ -358,6 +366,25 @@ jsi::Value LoomBinding::getDirectDOM(
     }
     if (method != "getTagName" && method != "getTextContent") {
       requireNativeMetrics(owner.get(), tag);
+    }
+    // Read while holding only the computed-layout gate: a live read (a scroll offset, a position) is
+    // one UI thread round trip made through a scope, which releases the gate while it waits (the UI
+    // thread may be waiting for that gate to apply a job), exactly as `measure` does. Without the
+    // scope each scroll ancestor would be its own round trip made with the gate held.
+    const std::function<bool(Tag)> layoutIsMounted = [this](Tag candidate) {
+      std::lock_guard state(stateMutex_);
+      const auto found = mounted_.find(candidate);
+      return found != mounted_.end() && found->second.token->active;
+    };
+    std::optional<LoomRenderer::LiveReadScope> layoutLiveReads;
+    if (computedOnly) {
+      layoutLiveReads.emplace(
+          *owner,
+          tag,
+          true,
+          &layoutIsMounted,
+          &computedReadGate,
+          !LoomPlatformTraits::current().measureReadsLivePosition || !owner->hasNativelyPositionedAncestor(tag));
     }
     LoomRenderer::Metrics metrics;
     const bool includeTransform =
