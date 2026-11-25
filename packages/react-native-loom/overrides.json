@@ -31,6 +31,7 @@
     {
       "type": "platform",
       "file": "Libraries/LayoutAnimation/__tests__/LayoutAnimation-test.js",
+      "devOnly": true,
       "area": "animation",
       "layer": "core"
     },
@@ -1130,36 +1131,42 @@
     {
       "type": "platform",
       "file": "ReactCommon/react/renderer/loom/tests/LoomRendererTest.cpp",
+      "devOnly": true,
       "area": "renderer-core",
       "layer": "core"
     },
     {
       "type": "platform",
       "file": "ReactCommon/react/renderer/loom/tests/LoomSnapshotTest.cpp",
+      "devOnly": true,
       "area": "renderer-core",
       "layer": "core"
     },
     {
       "type": "platform",
       "file": "ReactCommon/react/renderer/loom/tests/LoomTestMode.h",
+      "devOnly": true,
       "area": "threading",
       "layer": "core"
     },
     {
       "type": "platform",
       "file": "ReactCommon/react/renderer/loom/tests/LoomTestTraits.h",
+      "devOnly": true,
       "area": "renderer-core",
       "layer": "core"
     },
     {
       "type": "platform",
       "file": "ReactCommon/react/renderer/loom/tests/LoomWorkerTest.cpp",
+      "devOnly": true,
       "area": "renderer-core",
       "layer": "core"
     },
     {
       "type": "platform",
       "file": "ReactCommon/react/renderer/loom/tests/TestUIManagerDelegate.h",
+      "devOnly": true,
       "area": "renderer-core",
       "layer": "core"
     },
