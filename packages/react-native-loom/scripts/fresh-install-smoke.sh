@@ -22,6 +22,9 @@
 #   --clean            delete an app's native build output once it has been checked (disk is tight)
 #   --resume           reuse an app that already exists under --work (skips creation and install)
 #
+# GRADLE_ARGS adds Gradle arguments (e.g. --offline once the downloads are cached; a slow GitHub tarball
+# download of Hermes can otherwise stall a build).
+#
 # Loom is compiled from source by default (loom.compileFromSource=true) because a prebuilt exists on
 # Maven Central only for released Loom versions.
 #
@@ -219,8 +222,8 @@ build_android() {
   log "$name: Android Release build"
   local abi; abi="$(adb_ shell getprop ro.product.cpu.abi | tr -d '\r')"
   # A second attempt: the build downloads Hermes, Boost and others, and a dropped connection is not a Loom failure.
-  (cd "$dir/android" && { ./gradlew :app:assembleRelease -PreactNativeArchitectures="$abi" --console=plain \
-    || ./gradlew :app:assembleRelease -PreactNativeArchitectures="$abi" --console=plain; }) > "$WORK/logs/$name-android-build.log" 2>&1 \
+  (cd "$dir/android" && { ./gradlew :app:assembleRelease -PreactNativeArchitectures="$abi" --console=plain ${GRADLE_ARGS:-} \
+    || ./gradlew :app:assembleRelease -PreactNativeArchitectures="$abi" --console=plain ${GRADLE_ARGS:-}; }) > "$WORK/logs/$name-android-build.log" 2>&1 \
     || { fail "$name android: Gradle build failed (see logs/$name-android-build.log)"; return; }
   local apk; apk="$(ls "$dir"/android/app/build/outputs/apk/release/*.apk | head -1)"
   adb_ uninstall "$pkg" > /dev/null 2>&1
