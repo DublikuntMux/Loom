@@ -870,7 +870,7 @@ void LoomLayoutAnimationsProxy::frame(
       // A container that arrived: its target shows, the copy goes.
       if (const auto containerIt = containers_.find(tag); containerIt != containers_.end()) {
         restore(containerIt->second.target, batch);
-        removeContainer(tag, batch);
+        removeContainer(tag, batch, true);
       }
     }
     it = completedAnimations_.erase(it);
@@ -1148,10 +1148,39 @@ Tag LoomLayoutAnimationsProxy::createContainer(
   return tag;
 }
 
-void LoomLayoutAnimationsProxy::removeContainer(const Tag tag, LoomMountBatch &out) {
+LoomLayoutAnimationsProxy::SharedConfig LoomLayoutAnimationsProxy::sharedTransitionConfigOf(const Tag tag) const {
+#if defined(LOOM_REANIMATED_GE_4_8)
+  // 4.8.0 keeps a shared transition's config apart from the layout animation configs.
+  if (const auto config = layoutAnimationsManager_->getSharedTransitionConfig(tag)) {
+    return {config->animation, config->callback};
+  }
+  return {};
+#else
+  return {layoutAnimationsManager_->getLayoutAnimationConfig(tag, LayoutAnimationType::SHARED_ELEMENT_TRANSITION), nullptr};
+#endif
+}
+
+void LoomLayoutAnimationsProxy::runSharedTransitionCallback(
+    const std::shared_ptr<Serializable> &callback,
+    const bool finished) {
+#if defined(LOOM_REANIMATED_GE_4_8)
+  if (!callback) {
+    return;
+  }
+  LayoutAnimationsManager::runGuardedOnUIRuntime(uiRuntime_, "sharedTransitionCallback", [&](jsi::Runtime &rt) {
+    callback->toJSValue(rt).asObject(rt).asFunction(rt).call(rt, finished);
+  });
+#else
+  (void)callback;
+  (void)finished;
+#endif
+}
+
+void LoomLayoutAnimationsProxy::removeContainer(const Tag tag, LoomMountBatch &out, const bool finished) {
   if (!containers_.contains(tag)) {
     return;
   }
+  runSharedTransitionCallback(containers_.at(tag).callback, finished);
   out.append(DirectRemoveOperation{.parentTag = surfaceId_, .tag = tag, .index = containerIndex(tag)});
   out.append(DirectDeleteOperation{.tag = tag});
   containerOrder_.erase(std::find(containerOrder_.begin(), containerOrder_.end(), tag));
@@ -1177,8 +1206,8 @@ void LoomLayoutAnimationsProxy::startSharedTransitions(
       continue;
     }
     const auto targetTag = targetIt->second;
-    const auto config =
-        layoutAnimationsManager_->getLayoutAnimationConfig(sourceTag, LayoutAnimationType::SHARED_ELEMENT_TRANSITION);
+    const auto sharedConfig = sharedTransitionConfigOf(sourceTag);
+    const auto config = sharedConfig.animation;
     const auto &source = followed_.at(sourceTag);
     const auto &target = followed_.at(targetTag);
     if (!config || !source.hasLayout || !target.hasLayout) {
@@ -1227,6 +1256,7 @@ void LoomLayoutAnimationsProxy::startSharedTransitions(
     hide(targetTag, out);
     const auto containerTag = createContainer(sourceTag, targetTag, sourceFrame, false, out);
     containers_.at(containerTag).targetFrame = *targetFrame;
+    containers_.at(containerTag).callback = sharedConfig.callback;
     auto targetView = target;
     targetView.layout.x = targetFrame->origin.x;
     targetView.layout.y = targetFrame->origin.y;
@@ -1261,7 +1291,7 @@ void LoomLayoutAnimationsProxy::retargetSharedTransitions(const LoomLayoutAnimat
       continue;
     }
     const auto config =
-        layoutAnimationsManager_->getLayoutAnimationConfig(container.source, LayoutAnimationType::SHARED_ELEMENT_TRANSITION);
+        sharedTransitionConfigOf(container.source).animation;
     if (!config) {
       continue;
     }
@@ -1390,7 +1420,7 @@ void LoomLayoutAnimationsProxy::handleProgressTransition(
     restore(container.target, out);
     sources.push_back(container.source);
     cancelLayoutAnimation(tag);
-    removeContainer(tag, out);
+    removeContainer(tag, out, transition.state == State::End);
   }
   if (transition.state == State::End) {
     pendingPop_ = PendingPop{.sourceScreen = transition.sourceScreen, .sourceViews = std::move(sources)};
