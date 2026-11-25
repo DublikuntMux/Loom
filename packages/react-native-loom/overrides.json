@@ -62,6 +62,12 @@
       "layer": "core"
     },
     {
+      "type": "platform",
+      "file": "Libraries/Loom/index.d.ts",
+      "area": "js-renderer",
+      "layer": "core"
+    },
+    {
       "type": "patch",
       "file": "Libraries/Performance/Systrace.js",
       "area": "profiling",

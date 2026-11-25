@@ -1,3 +1,6 @@
+import type * as React from 'react';
+import type {ViewProps} from 'react-native';
+
 /**
  * Loom's runtime settings. Read and write them while the app runs; a change
  * applies to work that starts afterwards (the next text draw, the next commit).
@@ -62,3 +65,124 @@ export interface LoomBuildInfo {
 }
 
 export const Loom: LoomSettings & LoomBuildInfo;
+
+// ---------------------------------------------------------------------------------------------
+// Signals, hooks and components. Real implementations under the Loom renderer; plain-JS stand-ins
+// under stock React Native (see inert.js), so one import works everywhere.
+// ---------------------------------------------------------------------------------------------
+
+
+/**
+ * What every signal provides, whatever it holds.
+ *
+ * `value` tracks the active effect or binding; `peek()` reads without tracking; `subscribe` calls
+ * `listener` on every later change and returns the unsubscribe function.
+ */
+export interface SignalCore<T> {
+  readonly value: T;
+  peek(): T;
+  subscribe(listener: (value: T) => void): () => void;
+  valueOf(): T;
+  toString(): string;
+}
+
+/**
+ * A signal that holds a number, string or boolean also types as that primitive, so it goes wherever
+ * a React Native prop takes one: `<Text>{count}</Text>`, `style={{opacity: fade, color: tint}}`.
+ * At runtime the Loom renderer binds the host prop to the signal; `valueOf()` makes it coerce to its
+ * value in plain JavaScript. Objects, arrays and functions stay plain signals.
+ */
+type SignalPrimitive<T> = T extends number | string | boolean ? T : unknown;
+
+/** A signal that can be read but not written (what `useLoomState` and `computed` hand out). */
+export type ReadonlySignal<T> = SignalCore<T> & SignalPrimitive<T>;
+
+/** A computed value: read-only, recomputed when a signal it read changes. */
+export type Computed<T> = ReadonlySignal<T>;
+
+/** A writable signal. */
+export type Signal<T> = Omit<SignalCore<T>, 'value'> & {value: T} & SignalPrimitive<T>;
+
+export interface SignalOptions {
+  /**
+   * Lets a paint-only binding (opacity, transform, color) skip the JS commit and write straight to
+   * the native view. Needs the Loom renderer; ignored elsewhere.
+   */
+  native?: boolean;
+}
+
+/** The marker every signal carries (`signal[IS_SIGNAL] === true`). */
+export const IS_SIGNAL: unique symbol;
+
+export function signal<T>(initial: T, options?: SignalOptions): Signal<T>;
+export function computed<T>(fn: () => T): Computed<T>;
+/** Runs `fn` now and whenever a signal it read changes. `fn` may return a cleanup. Returns the dispose function. */
+export function effect(fn: () => void | (() => void)): () => void;
+/** Writes inside `fn` notify once, when the outermost `batch` ends. Returns what `fn` returns. */
+export function batch<T>(fn: () => T): T;
+/** Runs `fn` without recording the signals it reads as dependencies. */
+export function untracked<T>(fn: () => T): T;
+export function isSignal(value: unknown): value is ReadonlySignal<unknown>;
+/** True once any signal was created. */
+export function isSignalsUsed(): boolean;
+
+/**
+ * This component's state: `[signal, set]`, created on the first render and kept for its lifetime.
+ * Neither re-renders the component; display the signal (`<Text>{sig}</Text>`, `opacity={sig}`) and
+ * the host updates, or read it with `useLoomValue(sig)` where the render body needs the value.
+ */
+export function useLoomState<T>(
+  initial: T | (() => T),
+  options?: SignalOptions,
+): [ReadonlySignal<T>, (next: T | ((previous: T) => T)) => void];
+/** A computed value created once; `fn` always sees the latest closure. */
+export function useLoomComputed<T>(fn: () => T): Computed<T>;
+/** An effect with no dependency array: runs after commit and again when a signal it read changes. */
+export function useLoomEffect(fn: () => void | (() => void)): void;
+/** Runs once after the first commit; the cleanup `fn` returns runs on unmount. */
+export function useLoomMount(fn: () => void | (() => void)): void;
+/** Re-renders this component when `sig` changes and returns its current value. */
+export function useLoomValue<T>(sig: ReadonlySignal<T>): T;
+
+/** A component's props as signals: one `ReadonlySignal` per prop. */
+export type SignalProps<P> = {readonly [K in keyof P]-?: ReadonlySignal<P[K]>};
+
+/**
+ * A component whose body runs once. Its props arrive as signals, so an update is a signal write and
+ * reaches the host through bindings, never a render.
+ */
+export function loomComponent<P extends object>(
+  fn: (props: SignalProps<P>) => React.ReactElement | null,
+): React.ComponentType<P>;
+
+export interface LoomShellProps extends ViewProps {
+  /** Names the region in a snapshot. Default `'shell'`. */
+  id?: string;
+  /** While false the children are not mounted (a snapshot's placeholders stay up). Default true. */
+  ready?: boolean;
+  /** Placeholder color; defaults to a neutral gray that follows the color scheme. */
+  color?: string;
+}
+
+/** A region a snapshot stores as placeholders. A plain `View` where nothing is replayed. */
+export const LoomShell: React.ComponentType<LoomShellProps>;
+
+export interface LoomSnapshotCaptureOptions {
+  /** Skip the capture: the screen shows private data. */
+  sensitive?: boolean;
+  /** Replay only snapshots younger than this many milliseconds. 0 (default) means no limit. */
+  maxAgeMs?: number;
+}
+
+export interface LoomSnapshotApi {
+  /** Captures the current screen under `routeKey`. Does nothing when snapshots are off. */
+  capture(routeKey: string, options?: LoomSnapshotCaptureOptions): void;
+  /** Forgets the route's snapshot now. */
+  disable(routeKey: string): void;
+  /** True while a replayed screen is being hydrated. */
+  isHydrating(): boolean;
+  /** True when this launch's first screen was replayed from a snapshot. Constant after the first render. */
+  isReplayed(): boolean;
+}
+
+export const LoomSnapshot: LoomSnapshotApi;

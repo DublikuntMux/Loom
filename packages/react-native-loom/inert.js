@@ -1,0 +1,53 @@
+'use strict';
+
+/**
+ * The Loom API for an app that is not running the Loom renderer (stock React Native, `loom.renderer`
+ * false). Everything imports and behaves as plain JavaScript, so shared code and libraries need no
+ * guard:
+ *
+ *   - signals, computed values, effects and the hooks are the real implementations (pure JS);
+ *   - `LoomShell` is a `View` that shows its children when `ready`;
+ *   - `LoomSnapshot` methods do nothing.
+ *
+ * Nothing binds a signal to a host prop here: `<Text>{sig}</Text>` needs the Loom renderer.
+ */
+
+const React = require('react');
+const signals = require('./src/Libraries/Renderer/loom/LoomSignals');
+const hooks = require('./src/Libraries/Renderer/loom/LoomHooks');
+const {loomComponent} = require('./src/Libraries/Renderer/loom/LoomComponent');
+
+function LoomShell(props) {
+  const {id, ready, color, children, ...viewProps} = props;
+  // Required lazily: this module also loads where React Native is not installed (tooling, tests).
+  const {View} = require('react-native');
+  return React.createElement(View, viewProps, ready === false ? null : children);
+}
+
+const noop = () => {};
+
+const LoomSnapshot = {
+  capture: noop,
+  disable: noop,
+  isHydrating: () => false,
+  isReplayed: () => false,
+};
+
+module.exports = {
+  IS_SIGNAL: signals.IS_SIGNAL,
+  signal: signals.signal,
+  computed: signals.computed,
+  effect: signals.effect,
+  batch: signals.batch,
+  untracked: signals.untracked,
+  isSignal: signals.isSignal,
+  isSignalsUsed: signals.isSignalsUsed,
+  useLoomState: hooks.useLoomState,
+  useLoomComputed: hooks.useLoomComputed,
+  useLoomEffect: hooks.useLoomEffect,
+  useLoomMount: hooks.useLoomMount,
+  useLoomValue: hooks.useLoomValue,
+  loomComponent,
+  LoomShell,
+  LoomSnapshot,
+};
