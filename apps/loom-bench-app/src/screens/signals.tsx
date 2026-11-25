@@ -1,6 +1,6 @@
 import React, {useEffect, useRef, useState as reactUseState} from 'react';
 import {Pressable, ScrollView, StyleSheet, Text, View} from 'react-native';
-import {bind, loomComponent, useLoomComputed, useLoomSignal, useLoomValue} from 'react-native/Libraries/Loom';
+import {LoomDevOverlay, bind, loomComponent, useLoomComputed, useLoomSignal, useLoomValue} from 'react-native/Libraries/Loom';
 import {Screen, Sub, Title, useScreenReady} from '../components/common';
 import {getLog, launchConfig, windowStart, windowStop} from '../bench/probe';
 import {useTheme} from '../theme';
@@ -234,6 +234,7 @@ export function SignalsScreen() {
         <RowCard />
         {PERF_VARIANT ? <PerfRun variant={PERF_VARIANT as 'A' | 'B' | 'C'} /> : null}
       </ScrollView>
+      <LoomDevOverlay bottom={96} />
     </Screen>
   );
 }
