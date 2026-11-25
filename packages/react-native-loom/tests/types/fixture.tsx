@@ -4,6 +4,7 @@ import {
   LoomShell,
   LoomSnapshot,
   batch,
+  bind,
   computed,
   effect,
   isSignal,
@@ -13,7 +14,7 @@ import {
   useLoomComputed,
   useLoomEffect,
   useLoomMount,
-  useLoomState,
+  useLoomSignal,
   useLoomValue,
   type Computed,
   type ReadonlySignal,
@@ -48,37 +49,38 @@ void read;
 
 // Hooks.
 function Counter() {
-  const [opacity, setOpacity] = useLoomState(1);
-  const [label, setLabel] = useLoomState('hello');
-  const [items, setItems] = useLoomState<string[]>([], {native: false});
+  const opacity = useLoomSignal(1, {name: 'opacity', native: true});
+  const label = useLoomSignal('hello');
+  const items = useLoomSignal<string[]>([], {native: false});
   const doubled = useLoomComputed(() => opacity.value * 2);
   useLoomEffect(() => {
     void label.value;
     return () => {};
   });
   useLoomMount(() => {
-    setOpacity(previous => previous / 2);
-    setLabel('bye');
-    setItems(list => [...list, 'a']);
+    opacity.value = opacity.peek() / 2;
+    label.value = 'bye';
+    items.value = [...items.peek(), 'a'];
   });
   const plain: number = useLoomValue(doubled);
   const listValue: string[] = useLoomValue(items);
   void plain;
   void listValue;
   return (
-    <View style={{opacity, backgroundColor: label}}>
-      <Text style={{opacity: doubled}}>{label}</Text>
+    <View style={{opacity: bind(opacity), backgroundColor: bind(label)}}>
+      <Text style={{opacity: bind(doubled)}}>{label}</Text>
       <Text>{count}</Text>
-      <LoomShell id="list" ready={plain > 0} style={{opacity}} color="#eee">
+      <LoomShell id="list" ready={plain > 0} style={{opacity: bind(opacity)}} color="#eee">
         <Text>{name}</Text>
       </LoomShell>
+      <View style={{transform: [{scale: bind(opacity)}]}} />
     </View>
   );
 }
 
 // loomComponent: props arrive as signals.
 const Row = loomComponent<{title: string; opacity: number; onPress?: () => void}>(props$ => (
-  <View style={{opacity: props$.opacity}}>
+  <View style={{opacity: bind(props$.opacity)}}>
     <Text>{props$.title}</Text>
   </View>
 ));
@@ -93,9 +95,17 @@ Loom.snapshot = replayed;
 void Counter;
 void alias.signal;
 
-// Rejected: a signal of the wrong type is not a prop of that type.
-// @ts-expect-error a string signal is not a number
-const bad = <View style={{opacity: name}} />;
+// Rejected: a signal is an honest object, not its value.
+// @ts-expect-error a number signal has no number methods
+count.toFixed();
+// @ts-expect-error a string signal is not a number, even bound
+const bad = <View style={{opacity: bind(name)}} />;
 void bad;
+// @ts-expect-error a prop takes the value or `bind(signal)`; a bare signal is not a number
+const bare = <View style={{opacity: count}} />;
+void bare;
 // @ts-expect-error read-only signals have no setter
-useLoomState(0)[0].value = 2;
+double.value = 2;
+// @ts-expect-error an object signal is not a text child
+const objectChild = <Text>{signal({a: 1})}</Text>;
+void objectChild;

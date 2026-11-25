@@ -1,5 +1,5 @@
 /**
- * The hooks: `useLoomState` never re-renders, only `useLoomValue` subscribes, and effects keep
+ * The hooks: `useLoomSignal` never re-renders, only `useLoomValue` subscribes, and effects keep
  * their lifetime. Uses react-test-renderer, like the repo's other hook tests.
  */
 'use strict';
@@ -8,7 +8,7 @@ const React = require('react');
 const {act, create} = require('react-test-renderer');
 const {signal, computed} = require('../LoomSignals');
 const {
-  useLoomState,
+  useLoomSignal,
   useLoomComputed,
   useLoomEffect,
   useLoomMount,
@@ -23,7 +23,7 @@ describe('Loom hooks', () => {
     let renders = 0;
     function Display() {
       renders++;
-      return React.createElement(Text, null, `${sig}`);
+      return React.createElement(Text, null, sig.peek());
     }
     act(() => {
       create(React.createElement(Display));
@@ -37,51 +37,103 @@ describe('Loom hooks', () => {
     expect(sig.peek()).toBe('b');
   });
 
-  it('never re-renders from useLoomState, and its setter writes the signal', () => {
+  it('never re-renders from useLoomSignal, and writing .value updates the signal', () => {
     let renders = 0;
-    let setter = null;
-    let view = null;
+    let sig = null;
     function DisplayOnly() {
       renders++;
-      const [value, set] = useLoomState(0);
-      setter = set;
-      view = value;
-      return React.createElement(Text, null, `${value}`);
+      sig = useLoomSignal(0, {name: 'count'});
+      return React.createElement(Text, null, String(sig.peek()));
     }
     act(() => {
       create(React.createElement(DisplayOnly));
     });
     expect(renders).toBe(1);
+    expect(sig.name).toBe('count');
     act(() => {
-      setter(5);
+      sig.value = 5;
     });
     expect(renders).toBe(1);
-    expect(view.peek()).toBe(5);
+    expect(sig.peek()).toBe(5);
     act(() => {
-      setter(value => value + 1);
+      sig.value = sig.peek() + 1;
     });
-    expect(view.peek()).toBe(6);
+    expect(sig.peek()).toBe(6);
     expect(renders).toBe(1);
   });
 
-  it('does not re-render a component that reads .value in its body either', () => {
-    let renders = 0;
-    let setter = null;
-    function Reader() {
-      renders++;
-      const [value, set] = useLoomState(0);
-      setter = set;
-      return React.createElement(Text, null, String(value.value));
+  it('accepts a lazy initializer, called once', () => {
+    let calls = 0;
+    function Lazy() {
+      useLoomSignal(() => {
+        calls++;
+        return 1;
+      });
+      return null;
     }
+    let root;
     act(() => {
-      create(React.createElement(Reader));
+      root = create(React.createElement(Lazy));
     });
-    expect(renders).toBe(1);
     act(() => {
-      setter(1);
+      root.update(React.createElement(Lazy));
     });
-    // No owner rule any more: `useLoomValue` is the one subscribing form.
-    expect(renders).toBe(1);
+    expect(calls).toBe(1);
+  });
+
+  describe('a .value read while rendering', () => {
+    let warn;
+    beforeEach(() => {
+      warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    });
+    afterEach(() => {
+      warn.mockRestore();
+    });
+
+    it('does not subscribe the component, and warns once per call site naming useLoomValue', () => {
+      let renders = 0;
+      let sig = null;
+      function Reader() {
+        renders++;
+        sig = useLoomSignal(0, {name: 'count'});
+        return React.createElement(Text, null, String(sig.value)); // the untracked read
+      }
+      let root;
+      act(() => {
+        root = create(React.createElement(Reader));
+      });
+      act(() => {
+        sig.value = 1;
+      });
+      expect(renders).toBe(1);
+      act(() => {
+        root.update(React.createElement(Reader));
+      });
+      act(() => {
+        root.update(React.createElement(Reader));
+      });
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(warn.mock.calls[0][0]).toMatch(/count\.value/);
+      expect(warn.mock.calls[0][0]).toMatch(/useLoomValue/);
+    });
+
+    it('stays quiet for useLoomValue, computed values, effects and event-time reads', () => {
+      let sig = null;
+      function Quiet() {
+        sig = useLoomSignal(1);
+        const shown = useLoomValue(sig);
+        const doubled = useLoomComputed(() => sig.value * 2);
+        useLoomEffect(() => {
+          void sig.value;
+        });
+        return React.createElement(Text, {onPress: () => sig.value}, String(shown + doubled.peek()));
+      }
+      act(() => {
+        create(React.createElement(Quiet));
+      });
+      void sig.value; // outside render
+      expect(warn).not.toHaveBeenCalled();
+    });
   });
 
   it('re-renders a useLoomValue subscriber', () => {
@@ -90,9 +142,11 @@ describe('Loom hooks', () => {
     let view = null;
     function Subscribed() {
       renders++;
-      const [value, set] = useLoomState('x');
+      const value = useLoomSignal('x');
       const shown = useLoomValue(value);
-      setter = set;
+      setter = next => {
+        value.value = next;
+      };
       view = value;
       return React.createElement(Text, null, shown);
     }
@@ -183,7 +237,7 @@ describe('Loom hooks', () => {
       renders++;
       const doubled = useLoomComputed(() => base.value * factor);
       compute = doubled;
-      return React.createElement(Text, null, String(doubled.value));
+      return React.createElement(Text, null, String(doubled.peek()));
     }
     act(() => {
       create(React.createElement(Doubled));
@@ -199,10 +253,10 @@ describe('Loom hooks', () => {
     expect(renders).toBe(1);
   });
 
-  it('forwards the native option to the state signal', () => {
+  it('forwards the native option to the signal', () => {
     let native = null;
     function Native() {
-      const [value] = useLoomState(1, {native: true});
+      const value = useLoomSignal(1, {native: true});
       native = value;
       return React.createElement(Text, null, String(value.peek()));
     }
@@ -218,7 +272,7 @@ describe('Loom hooks', () => {
     const seen = [];
     function Keep() {
       renders++;
-      const [value] = useLoomState(1);
+      const value = useLoomSignal(1);
       seen.push(value);
       return null;
     }

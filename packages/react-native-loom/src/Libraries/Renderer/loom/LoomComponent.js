@@ -3,7 +3,7 @@
  * signal write and reaches the host through the bindings, never a render.
  *
  *   const Row = loomComponent(function Row(props$) {
- *     const [open, setOpen] = useLoomState(false); // one per instance, created on the first render
+ *     const open = useLoomSignal(false); // one per instance, created on the first render
  *     return (
  *       <View style={{opacity: props$.opacity}}>
  *         <Text>{props$.title}</Text>

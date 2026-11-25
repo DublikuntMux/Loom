@@ -12,7 +12,7 @@ const loom = require('../index.js');
 test('the public entry exports the whole API', () => {
   for (const name of [
     'Loom', 'IS_SIGNAL', 'signal', 'computed', 'effect', 'batch', 'untracked', 'isSignal', 'isSignalsUsed',
-    'useLoomState', 'useLoomComputed', 'useLoomEffect', 'useLoomMount', 'useLoomValue', 'loomComponent',
+    'useLoomSignal', 'bind', 'useLoomComputed', 'useLoomEffect', 'useLoomMount', 'useLoomValue', 'loomComponent',
     'LoomShell', 'LoomSnapshot',
   ]) {
     assert.notEqual(loom[name], undefined, name);
@@ -35,7 +35,8 @@ test('signals work as plain JS without the Loom renderer', () => {
   count.value = 5;
   assert.deepEqual(seen, [2, 4, 8]);
   assert.equal(loom.isSignal(count), true);
-  assert.equal(count + 1, 6); // valueOf
+  assert.throws(() => count + 1, /primitive/); // no implicit conversion (development)
+  assert.equal(count.value + 1, 6);
 });
 
 test('LoomSnapshot methods are no-ops and Loom reports the stock renderer', () => {

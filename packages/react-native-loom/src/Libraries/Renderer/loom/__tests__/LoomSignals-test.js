@@ -3,7 +3,7 @@
  */
 'use strict';
 
-const {signal, computed, effect, batch, untracked, isSignal, readonly} = require('../LoomSignals');
+const {signal, computed, effect, batch, untracked, isSignal} = require('../LoomSignals');
 
 describe('Loom signals', () => {
   it('runs an effect once for a diamond of computed values', () => {
@@ -129,44 +129,23 @@ describe('Loom signals', () => {
     expect(seen).toEqual([1, 2]);
   });
 
-  it('offers a read-only view over the same node', () => {
-    const source = signal(1);
-    const view = readonly(source);
-    expect(isSignal(view)).toBe(true);
-    expect(view.peek()).toBe(1);
-    expect(`${view}`).toBe('1');
-    expect(view.valueOf()).toBe(1);
-
-    let runs = 0;
-    const dispose = effect(() => {
-      view.value;
-      runs++;
-    });
-    source.value = 2;
-    expect(runs).toBe(2);
-
-    const seen = [];
-    const unsubscribe = view.subscribe(value => seen.push(value));
-    source.value = 4;
-    expect(seen).toEqual([4]);
-    unsubscribe();
-
-    expect(() => {
-      view.value = 3;
-    }).toThrow('Loom: write through the setter returned by useLoomState');
-    expect(source.peek()).toBe(4);
-    dispose();
-  });
-
-  it('exposes signals to template strings and isSignal', () => {
+  it('has no implicit conversion: a signal used as a primitive throws in development', () => {
     const a = signal(5);
-    expect(`${a}`).toBe('5');
-    expect(a.valueOf()).toBe(5);
+    const derived = computed(() => a.value + 1);
+    expect(() => `${a}`).toThrow(/primitive/);
+    expect(() => a > 3).toThrow(/useLoomValue/);
+    expect(() => derived + 1).toThrow(/primitive/);
+    expect(a.value).toBe(5);
+    expect(a.valueOf).toBe(Object.prototype.valueOf);
     expect(isSignal(a)).toBe(true);
     expect(isSignal({})).toBe(false);
     expect(isSignal(null)).toBe(false);
-    const derived = computed(() => a.value + 1);
-    expect(`${derived}`).toBe('6');
+  });
+
+  it('names a signal from its option or, in development, its call site', () => {
+    expect(signal(0, {name: 'count'}).name).toBe('count');
+    expect(computed(() => 1, {name: 'one'}).name).toBe('one');
+    expect(signal(0).name).toMatch(/LoomSignals-test/);
   });
 
   it('runs the other effects of a pass when one throws, and keeps it subscribed', () => {
@@ -223,5 +202,24 @@ describe('Loom signals', () => {
         a.value = a.value + 1;
       }),
     ).toThrow(/effect loop/);
+  });
+});
+
+describe('Loom signals in production', () => {
+  it('converts to a constant instead of throwing, with no lookup', () => {
+    const previous = global.__DEV__;
+    global.__DEV__ = false;
+    try {
+      jest.isolateModules(() => {
+        const prod = require('../LoomSignals');
+        const a = prod.signal(5);
+        expect(`${a}`).toBe('');
+        expect(+a).toBeNaN();
+        expect(a.name).toBeUndefined();
+        expect(prod.bind(a)).toBe(a);
+      });
+    } finally {
+      global.__DEV__ = previous;
+    }
   });
 });

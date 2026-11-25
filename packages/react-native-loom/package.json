@@ -31,7 +31,6 @@
     "index.d.ts",
     "inert.js",
     "bin",
-    "babel-plugin-loom-signals",
     "adapters",
     "hosts",
     "!hosts/headless/tests",

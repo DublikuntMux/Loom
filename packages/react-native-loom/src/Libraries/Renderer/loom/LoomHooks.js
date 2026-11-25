@@ -2,44 +2,60 @@
  * The Loom hooks: React's binding to the signal core (LoomSignals.js). Every hook keeps its
  * identity stable, so a component may call them unconditionally like any other hook.
  *
- * A signal never schedules a render by itself. `useLoomState` is the component's writable state and
- * never re-renders it: display it (`<Text>{sig}</Text>`, `opacity={sig}`) and the binding updates
- * the host. `useLoomValue(sig)` is the one hook that makes a component re-render for a signal, and
- * the Babel plugin hoists exactly that call for the values a render body really uses.
+ * A signal never schedules a render by itself. `useLoomSignal` is the component's writable state and
+ * never re-renders it: pass the signal to a View or Text (`<Text>{count}</Text>`, `opacity={fade}`) and
+ * the binding updates the host. `useLoomValue(sig)` is the one hook that makes a component re-render
+ * for a signal.
  */
 'use strict';
 
 const React = require('react');
-const {signal, computed, effect, readonly} = require('./LoomSignals');
+const {signal, computed, effect, observerCount, setRenderProbe} = require('./LoomSignals');
 
-const {useEffect, useRef, useSyncExternalStore} = React;
+const {useDebugValue, useEffect, useRef, useSyncExternalStore} = React;
+
+if (__DEV__) {
+  // While a component renders, React's `H` is a real hooks dispatcher. Outside a component it is null,
+  // or the "context only" dispatcher whose every hook is the same throwing function (so two different
+  // hooks being one function means no component is rendering).
+  const internals = React.__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE;
+  setRenderProbe(() => {
+    const dispatcher = internals != null ? internals.H : null;
+    return dispatcher != null && dispatcher.useState !== dispatcher.useReducer;
+  });
+}
+
+function debugValue(sig) {
+  return {value: sig.peek(), bindings: observerCount(sig)};
+}
 
 /**
- * `[sig, set]`: this component's state, created on its first render and kept for its lifetime.
- * `sig` is read-only; `set` accepts a value or an updater. Neither ever re-renders the component:
- * use `useLoomValue(sig)` where the render body needs the changing value.
+ * A writable signal owned by this component: created on the first render and kept for its lifetime.
+ * Read and write `.value`; `.peek()` reads without tracking. Writing never re-renders the component.
+ * `options.native` lets a binding skip the JS commit (LoomSignalTable); `options.name` names it in
+ * devtools.
  */
-function useLoomState(initial, options) {
+function useLoomSignal(initial, options) {
   const ref = useRef(null);
   if (ref.current === null) {
-    // `options.native` lets a paint-only binding skip the commit (LoomSignalTable).
-    const source = signal(typeof initial === 'function' ? initial() : initial, options);
-    const entry = {source, view: readonly(source), set: null};
-    entry.set = next => {
-      source.value = typeof next === 'function' ? next(source.peek()) : next;
-    };
-    ref.current = entry;
+    ref.current = signal(typeof initial === 'function' ? initial() : initial, options);
   }
-  return [ref.current.view, ref.current.set];
+  if (__DEV__) {
+    useDebugValue(ref.current, debugValue); // eslint-disable-line react-hooks/rules-of-hooks
+  }
+  return ref.current;
 }
 
 /** A computed value created once; `fn` reads through a ref so it always sees the latest closure. */
-function useLoomComputed(fn) {
+function useLoomComputed(fn, options) {
   const ref = useRef(null);
   const latest = useRef(fn);
   latest.current = fn;
   if (ref.current === null) {
-    ref.current = computed(() => latest.current());
+    ref.current = computed(() => latest.current(), options);
+  }
+  if (__DEV__) {
+    useDebugValue(ref.current, debugValue); // eslint-disable-line react-hooks/rules-of-hooks
   }
   return ref.current;
 }
@@ -67,11 +83,15 @@ function useLoomMount(fn) {
 
 /** Subscribes this component to `sig`: re-renders when it changes, returns its current value. */
 function useLoomValue(sig) {
-  return useSyncExternalStore(sig.subscribe, sig.peek);
+  const value = useSyncExternalStore(sig.subscribe, sig.peek);
+  if (__DEV__) {
+    useDebugValue(sig, debugValue); // eslint-disable-line react-hooks/rules-of-hooks
+  }
+  return value;
 }
 
 module.exports = {
-  useLoomState,
+  useLoomSignal,
   useLoomComputed,
   useLoomEffect,
   useLoomMount,

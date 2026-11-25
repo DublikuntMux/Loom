@@ -1,5 +1,5 @@
 /**
- * Loom signals: the reactive core behind `useLoomState`, the host bindings (LoomBind.js) and
+ * Loom signals: the reactive core behind `useLoomSignal`, the host bindings (LoomBind.js) and
  * `loomComponent`. No React import: hooks live in LoomHooks.js, and this module only knows
  * plain nodes.
  *
@@ -32,6 +32,62 @@ let flushing = false;
 let pendingEffects = new Set();
 let signalsUsed = false;
 let nextSignalId = 0;
+
+// A signal is not a number or a string: using one where a primitive is expected (`count > 3`,
+// `${count}`) would silently read an untracked value. Development throws; production returns a
+// constant, so the check costs nothing there.
+const toPrimitive = __DEV__
+  ? function signalToPrimitive() {
+      throw new Error(
+        'Loom: a signal was used as a primitive value. Read `.value`, or call `useLoomValue(signal)` in render.',
+      );
+    }
+  : function signalToPrimitive(hint) {
+      return hint === 'number' ? NaN : '';
+    };
+
+// Development only: React sets its hooks dispatcher while it renders, and LoomHooks installs the probe
+// that reads it. A `.value` read during render that nothing tracks is a stale read waiting to happen.
+let renderProbe = null;
+const warnedReadSites = new Set();
+
+function setRenderProbe(probe) {
+  renderProbe = probe;
+}
+
+/** Development only: a `.value` read with no active observer while a component renders. Warns once per call site. */
+function checkRenderRead(node) {
+  if (renderProbe === null || renderProbe() !== true) {
+    return;
+  }
+  const site = callSite();
+  if (warnedReadSites.has(site)) {
+    return;
+  }
+  warnedReadSites.add(site);
+  console.warn(
+    'Loom: `' + (node.name || 'a signal') + '.value` was read while rendering ' + site + ' and is not tracked, so ' +
+      'this component will not update when it changes. Use `useLoomValue(signal)` to subscribe, or pass the signal ' +
+      'itself to a View or Text.',
+  );
+}
+
+/** Development only: the first stack frame outside the Loom signal modules (`fn (file:line:col)`). */
+function callSite() {
+  const stack = new Error().stack;
+  if (typeof stack !== 'string') {
+    return 'unknown';
+  }
+  const lines = stack.split('\n');
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (line.indexOf('Error') === 0 || line.indexOf('LoomSignals.js') !== -1 || line.indexOf('LoomHooks.js') !== -1) {
+      continue;
+    }
+    return line.trim().replace(/^at\s+/, '');
+  }
+  return 'unknown';
+}
 
 /** True once any `signal()` was created; the renderer's binding hooks are inert before that. */
 function isSignalsUsed() {
@@ -154,6 +210,8 @@ function signal(initial, options) {
     get value() {
       if (activeObserver !== null) {
         link(activeObserver, node);
+      } else if (__DEV__) {
+        checkRenderRead(node);
       }
       return node.value;
     },
@@ -178,14 +236,15 @@ function signal(initial, options) {
     subscribe(listener) {
       return subscribeTo(node, readSource, listener);
     },
-    valueOf() {
-      return node.value;
-    },
-    toString() {
-      return String(node.value);
-    },
+    [Symbol.toPrimitive]: toPrimitive,
     [IS_SIGNAL]: true,
   };
+  if (__DEV__) {
+    node.name = options != null && options.name != null ? options.name : callSite();
+    source.name = node.name;
+  } else if (options != null && options.name != null) {
+    source.name = options.name;
+  }
   if (options != null && options.native === true) {
     // The native signal table (phase 4) addresses a signal by this id.
     source.native = true;
@@ -200,50 +259,6 @@ function readSource(node) {
     link(activeObserver, node);
   }
   return node.value;
-}
-
-/**
- * A read-only view over the same node. `useLoomState` returns one, so a component cannot write
- * through `.value` and bypass its setter. Bindings treat it exactly like the signal: same node,
- * same `subscribe`, same marker.
- */
-function readonly(source) {
-  const node = nodes.get(source);
-  if (node === undefined) {
-    return source; // not a Loom signal: nothing to wrap
-  }
-  const view = {
-    peek() {
-      return node.value;
-    },
-    subscribe(listener) {
-      return subscribeTo(node, readSource, listener);
-    },
-    valueOf() {
-      return node.value;
-    },
-    toString() {
-      return String(node.value);
-    },
-    [IS_SIGNAL]: true,
-  };
-  Object.defineProperty(view, 'value', {
-    enumerable: true,
-    get() {
-      return readSource(node);
-    },
-    set(_value) {
-      if (__DEV__) {
-        throw new Error('Loom: write through the setter returned by useLoomState');
-      }
-    },
-  });
-  if (source.native === true) {
-    view.native = true;
-    view.signalId = source.signalId;
-  }
-  nodes.set(view, node);
-  return view;
 }
 
 function recompute(node) {
@@ -293,7 +308,7 @@ function readComputed(node) {
 }
 
 /** A read-only, cached, lazy value derived from other signals. */
-function computed(fn) {
+function computed(fn, options) {
   const node = {
     fn,
     value: undefined,
@@ -307,6 +322,9 @@ function computed(fn) {
   };
   const source = {
     get value() {
+      if (__DEV__ && activeObserver === null) {
+        checkRenderRead(node);
+      }
       return readComputed(node);
     },
     peek() {
@@ -315,14 +333,15 @@ function computed(fn) {
     subscribe(listener) {
       return subscribeTo(node, readComputed, listener);
     },
-    valueOf() {
-      return peekComputed(node);
-    },
-    toString() {
-      return String(peekComputed(node));
-    },
+    [Symbol.toPrimitive]: toPrimitive,
     [IS_SIGNAL]: true,
   };
+  if (options != null && options.name != null) {
+    source.name = options.name;
+  } else if (__DEV__) {
+    source.name = callSite();
+  }
+  node.name = source.name;
   nodes.set(source, node);
   return source;
 }
@@ -395,6 +414,20 @@ function untracked(fn) {
   }
 }
 
+/** The number of nodes (bindings, effects, computed values) observing `sig`; 0 for anything else. */
+function observerCount(sig) {
+  const node = nodes.get(sig);
+  return node === undefined || node.observers === undefined ? 0 : node.observers.size;
+}
+
+/**
+ * Marks a signal passed where React Native's types want its value (`style={{opacity: bind(fade)}}`). At
+ * runtime it is the signal itself: the renderer accepts a signal with or without it.
+ */
+function bind(sig) {
+  return sig;
+}
+
 function isSignal(value) {
   return value != null && value[IS_SIGNAL] === true;
 }
@@ -407,6 +440,9 @@ module.exports = {
   batch,
   untracked,
   isSignal,
+  bind,
   isSignalsUsed,
-  readonly,
+  observerCount,
+  setRenderProbe,
+  callSite,
 };

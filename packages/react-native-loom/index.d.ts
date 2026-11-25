@@ -73,49 +73,51 @@ export const Loom: LoomSettings & LoomBuildInfo;
 
 
 /**
- * What every signal provides, whatever it holds.
+ * A signal: a value holder that is not React state. `value` reads and writes it (a read inside an
+ * effect, a computed value or a binding is tracked); `peek()` reads without tracking; `subscribe`
+ * calls `listener` on every later change and returns the unsubscribe function.
  *
- * `value` tracks the active effect or binding; `peek()` reads without tracking; `subscribe` calls
- * `listener` on every later change and returns the unsubscribe function.
+ * A signal is an honest object, never its value: `sig.toFixed()` does not compile and `${sig}` throws
+ * in development. Show it by passing it to a `View` or `Text`, or read it with `useLoomValue(sig)`.
  */
-export interface SignalCore<T> {
+export interface ReadonlySignal<T> {
   readonly value: T;
   peek(): T;
   subscribe(listener: (value: T) => void): () => void;
-  valueOf(): T;
-  toString(): string;
+  /** The name shown in devtools. */
+  readonly name?: string;
 }
 
-/**
- * A signal that holds a number, string or boolean also types as that primitive, so it goes wherever
- * a React Native prop takes one: `<Text>{count}</Text>`, `style={{opacity: fade, color: tint}}`.
- * At runtime the Loom renderer binds the host prop to the signal; `valueOf()` makes it coerce to its
- * value in plain JavaScript. Objects, arrays and functions stay plain signals.
- */
-type SignalPrimitive<T> = T extends number | string | boolean ? T : unknown;
-
-/** A signal that can be read but not written (what `useLoomState` and `computed` hand out). */
-export type ReadonlySignal<T> = SignalCore<T> & SignalPrimitive<T>;
+/** A writable signal. */
+export interface Signal<T> extends ReadonlySignal<T> {
+  value: T;
+}
 
 /** A computed value: read-only, recomputed when a signal it read changes. */
 export type Computed<T> = ReadonlySignal<T>;
 
-/** A writable signal. */
-export type Signal<T> = Omit<SignalCore<T>, 'value'> & {value: T} & SignalPrimitive<T>;
-
 export interface SignalOptions {
+  /** The name devtools show. Without one, development builds use the call site. */
+  name?: string;
   /**
-   * Lets a paint-only binding (opacity, transform, color) skip the JS commit and write straight to
-   * the native view. Needs the Loom renderer; ignored elsewhere.
+   * Lets a binding skip the JS commit and write straight to the native view (paint, layout and text
+   * props). Needs the Loom renderer; ignored elsewhere.
    */
   native?: boolean;
+}
+
+/** Children of a `View` or `Text` can be a signal of a string or number: `<Text>{count}</Text>`. */
+declare module 'react' {
+  interface DO_NOT_USE_OR_YOU_WILL_BE_FIRED_EXPERIMENTAL_REACT_NODES {
+    loomSignal: ReadonlySignal<string | number>;
+  }
 }
 
 /** The marker every signal carries (`signal[IS_SIGNAL] === true`). */
 export const IS_SIGNAL: unique symbol;
 
 export function signal<T>(initial: T, options?: SignalOptions): Signal<T>;
-export function computed<T>(fn: () => T): Computed<T>;
+export function computed<T>(fn: () => T, options?: {name?: string}): Computed<T>;
 /** Runs `fn` now and whenever a signal it read changes. `fn` may return a cleanup. Returns the dispose function. */
 export function effect(fn: () => void | (() => void)): () => void;
 /** Writes inside `fn` notify once, when the outermost `batch` ends. Returns what `fn` returns. */
@@ -127,16 +129,21 @@ export function isSignal(value: unknown): value is ReadonlySignal<unknown>;
 export function isSignalsUsed(): boolean;
 
 /**
- * This component's state: `[signal, set]`, created on the first render and kept for its lifetime.
- * Neither re-renders the component; display the signal (`<Text>{sig}</Text>`, `opacity={sig}`) and
- * the host updates, or read it with `useLoomValue(sig)` where the render body needs the value.
+ * Passes a signal where React Native's types ask for its value: `style={{opacity: bind(fade)}}`,
+ * `<View opacity={bind(fade)}>`. React Native's prop types have no extension point for signals, so this
+ * is typed as `T`; at runtime it returns the signal itself (the renderer accepts a signal with or
+ * without it). Children need no `bind`: `<Text>{count}</Text>` type-checks as is.
  */
-export function useLoomState<T>(
-  initial: T | (() => T),
-  options?: SignalOptions,
-): [ReadonlySignal<T>, (next: T | ((previous: T) => T)) => void];
+export function bind<T>(sig: ReadonlySignal<T>): T;
+
+/**
+ * A writable signal owned by this component, created on the first render and kept for its lifetime.
+ * Writing it never re-renders the component: show it (`<Text>{count}</Text>`, `opacity: bind(fade)`)
+ * or read it with `useLoomValue(sig)` where the render body needs the value.
+ */
+export function useLoomSignal<T>(initial: T | (() => T), options?: SignalOptions): Signal<T>;
 /** A computed value created once; `fn` always sees the latest closure. */
-export function useLoomComputed<T>(fn: () => T): Computed<T>;
+export function useLoomComputed<T>(fn: () => T, options?: {name?: string}): Computed<T>;
 /** An effect with no dependency array: runs after commit and again when a signal it read changes. */
 export function useLoomEffect(fn: () => void | (() => void)): void;
 /** Runs once after the first commit; the cleanup `fn` returns runs on unmount. */

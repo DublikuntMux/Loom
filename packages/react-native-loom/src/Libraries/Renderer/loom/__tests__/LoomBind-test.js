@@ -74,7 +74,7 @@ afterAll(() => {
 
 const LoomBuffer = require('../LoomBuffer');
 const {Instance} = require('../LoomTypes');
-const {signal, readonly} = require('../LoomSignals');
+const {signal} = require('../LoomSignals');
 const {resolveProps, createSignalText, disposeBindings} = require('../LoomBind');
 
 function makeView(tag) {
@@ -140,16 +140,6 @@ describe('LoomBind', () => {
     const after = LoomBuffer.writeUpdate.mock.calls[0][2];
     expect(after.style[0]).toEqual({width: 10});
     expect(after.style[1]).toEqual({opacity: 0.5, margin: 2});
-  });
-
-  it('binds a read-only view exactly like its signal', () => {
-    const source = signal(1);
-    const view = readonly(source);
-    const instance = makeView(4);
-    resolveProps(instance, {opacity: view});
-    source.value = 0.25;
-    expect(LoomBuffer.writeUpdate).toHaveBeenCalledTimes(1);
-    expect(LoomBuffer.writeUpdate.mock.calls[0][2].opacity).toBe(0.25);
   });
 
   it('writes a signal text child as one OP_TEXT on the reserved child tag', () => {

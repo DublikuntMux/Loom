@@ -8,7 +8,7 @@ const React = require('react');
 const {act, create} = require('react-test-renderer');
 const {loomComponent} = require('../LoomComponent');
 const {signal} = require('../LoomSignals');
-const {useLoomState, useLoomValue} = require('../LoomHooks');
+const {useLoomSignal, useLoomValue} = require('../LoomHooks');
 
 const Text = 'LoomTestText';
 const View = 'LoomTestView';
@@ -21,11 +21,11 @@ describe('loomComponent', () => {
     const Row = loomComponent(function Row(props$) {
       runs++;
       captured = props$;
-      created.push(useLoomState(false)[0]);
+      created.push(useLoomSignal(false));
       return React.createElement(
         View,
         {title: props$.title},
-        React.createElement(Text, null, String(props$.title)),
+        React.createElement(Text, null, String(props$.title.peek())),
       );
     });
 
@@ -111,7 +111,7 @@ describe('loomComponent', () => {
     const seen = [];
     const Row = loomComponent(function Row(props$) {
       seen.push(props$.value);
-      return React.createElement(Text, null, String(props$.value));
+      return React.createElement(Text, null, String(props$.value.peek()));
     });
     let root;
     act(() => {
