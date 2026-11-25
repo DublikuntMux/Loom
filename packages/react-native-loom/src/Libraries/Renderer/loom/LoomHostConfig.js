@@ -32,7 +32,7 @@ const {setPublicInstanceGetter, detachBlock, createBlockInstance, placeBlock, up
 const {descFor} = require('./LoomFold');
 const {resolveProps, disposeBindings, createSignalText, updateSignalText} = require('./LoomBind');
 const Snapshot = require('./LoomSnapshot');
-const {digestProps, setHydrating, boundaryClaimed, boundaryResolved, trace: snapshotTrace} = Snapshot;
+const {digestProps, setHydrating, boundaryClaimed, boundaryResolved, trace: snapshotTrace, tracing} = Snapshot;
 
 // Hydration counters and trace state (snapshot trace only; no effect on behaviour).
 const hydrateStats = {canCalls: 0, canHits: 0, misses: 0, instances: 0, texts: 0, patched: 0};
@@ -201,7 +201,9 @@ function dropStaleMirror(parent) {
     for (let i = 0; i < placeholders.length; i++) {
       writeOp(OP_REMOVE, parent.nativeTag, placeholders[i]);
     }
-    snapshotTrace('shell placeholders removed parent=' + parent.nativeTag + ' count=' + placeholders.length);
+    if (tracing()) {
+      snapshotTrace('shell placeholders removed parent=' + parent.nativeTag + ' count=' + placeholders.length);
+    }
   }
   if (parent.firstHydratable == null) {
     return;
@@ -217,7 +219,9 @@ function dropStaleMirror(parent) {
   }
   parent.firstHydratable = null;
   if (removed > 0) {
-    snapshotTrace('stale mirror removed parent=' + parent.nativeTag + ' count=' + removed);
+    if (tracing()) {
+      snapshotTrace('stale mirror removed parent=' + parent.nativeTag + ' count=' + removed);
+    }
   }
 }
 
@@ -249,7 +253,9 @@ function dropStaleRoots(container) {
       writeOp(OP_REMOVE, containerTag(container), stale[i].nativeTag);
     }
   }
-  snapshotTrace('stale mirror removed root count=' + stale.length);
+  if (tracing()) {
+    snapshotTrace('stale mirror removed root count=' + stale.length);
+  }
   container.staleRoots = null;
 }
 
@@ -289,7 +295,9 @@ function insertInContainerBefore(container, child, before) {
 
 function removeChild(parent, child) {
   if (child != null && child.hydrated === false) {
-    snapshotTrace('remove mirror tag=' + child.nativeTag + ' hydrated=false');
+    if (tracing()) {
+      snapshotTrace('remove mirror tag=' + child.nativeTag + ' hydrated=false');
+    }
   }
   disposeBindings(child);
   if (parent.isSlot === true) {
@@ -301,7 +309,9 @@ function removeChild(parent, child) {
 
 function removeChildFromContainer(container, child) {
   if (child != null && child.hydrated === false) {
-    snapshotTrace('remove mirror tag=' + child.nativeTag + ' hydrated=false');
+    if (tracing()) {
+      snapshotTrace('remove mirror tag=' + child.nativeTag + ' hydrated=false');
+    }
   }
   disposeBindings(child);
   writeOp(OP_REMOVE, containerTag(container), child.nativeTag);
@@ -380,9 +390,11 @@ function createHydratable(tree, container) {
   for (let i = 0; i < tree.length; i++) {
     if (!valid(tree[i])) {
       const entry = tree[i];
-      snapshotTrace(
-        'hydratable null root entry tag=' + entry[0] + ' jsType=' + entry[1] + ' text=' + String(entry[4]).slice(0, 12),
-      );
+      if (tracing()) {
+        snapshotTrace(
+          'hydratable null root entry tag=' + entry[0] + ' jsType=' + entry[1] + ' text=' + String(entry[4]).slice(0, 12),
+        );
+      }
       return null;
     }
   }
@@ -430,7 +442,6 @@ function createHydratable(tree, container) {
     return node;
   };
   const hydratable = {first: null};
-  traceMirrorContainer = container;
   let previous = null;
   for (let i = 0; i < tree.length; i++) {
     const built = build(tree[i]);
@@ -452,13 +463,8 @@ function countProps(props) {
   return count;
 }
 
-let traceMirrorContainer = null;
-
 function getFirstHydratableChildWithinContainer(container) {
   const first = container.hydratable != null ? container.hydratable.first : null;
-  snapshotTrace(
-    'first hydratable within container: hasMirror=' + (container.hydratable != null) + ' first=' + (first != null ? first.nativeTag : 'null') + ' container=' + (container.containerTag !== undefined ? container.containerTag : 'none') + ' sameContainer=' + (container === traceMirrorContainer),
-  );
   return first;
 }
 
@@ -484,7 +490,6 @@ function getNextHydratableSibling(node) {
  */
 function canHydrateSuspenseInstance(node) {
   if (node == null || node.boundaryUnclaimed === undefined || node.boundaryUnclaimed <= 0) {
-    snapshotTrace('canHydrateSuspense miss tag=' + (node != null ? node.nativeTag : 'none'));
     return null;
   }
   node.boundaryUnclaimed--;
@@ -515,17 +520,8 @@ function commitHydratedSuspenseInstance() {
 
 const EMPTY_PROPS = {};
 
-let hydrateTraceMiss = false;
-let hydrateTraceCount = 0;
-
 function canHydrateInstance(node, type, props) {
   if (node == null || node.isText === true || node.hostType !== type) {
-    if (hydrateTraceMiss === false) {
-      hydrateTraceMiss = true;
-      snapshotTrace(
-        'miss tag=' + (node != null ? node.nativeTag : 'none') + ' why=type expectedType=' + type + ' actualType=' + (node != null ? node.hostType : 'none'),
-      );
-    }
     return null;
   }
   // The structure matches; the props may not (a width a layout measured, a value a later render set). The
@@ -534,21 +530,22 @@ function canHydrateInstance(node, type, props) {
   return node;
 }
 
+/** `reason` is a function so a miss builds its message only when tracing is on. */
 function hydrateMiss(reason) {
   hydrateStats.misses++;
-  if (hydrateStats.misses <= 3) {
-    snapshotTrace('miss ' + reason);
+  if (hydrateStats.misses <= 3 && tracing()) {
+    snapshotTrace('miss ' + reason());
   }
 }
 
 function canHydrateTextInstance(node, text) {
   hydrateStats.canCalls++;
   if (node == null || node.isText !== true) {
-    hydrateMiss('text tag=' + (node != null ? node.nativeTag : 'none') + ' why=not-text');
+    hydrateMiss(() => 'text tag=' + (node != null ? node.nativeTag : 'none') + ' why=not-text');
     return null;
   }
   if (node.text !== text) {
-    hydrateMiss('text tag=' + node.nativeTag + ' why=text expected=' + JSON.stringify(String(node.text)) + ' actual=' + JSON.stringify(String(text)));
+    hydrateMiss(() => 'text tag=' + node.nativeTag + ' why=text expected=' + JSON.stringify(String(node.text)) + ' actual=' + JSON.stringify(String(text)));
     return null;
   }
   hydrateStats.canHits++;
@@ -568,7 +565,9 @@ function hydrateInstance(node, type, props, hostContext, handle) {
     node.type = getType(nativeName);
   } catch (error) {
     // A component whose view config is still not registered: a clean fallback (React client-renders).
-    snapshotTrace('hydrate type unavailable ' + nativeName + ': ' + String(error && error.message));
+    if (tracing()) {
+      snapshotTrace('hydrate type unavailable ' + nativeName + ': ' + String(error && error.message));
+    }
     return false;
   }
   node.currentProps = resolveProps(node, props);
@@ -587,9 +586,6 @@ function hydrateInstance(node, type, props, hostContext, handle) {
   }
   node.propCount = countProps(props);
   // React throws on a falsy return, whatever `currentProps` holds: this node was adopted, so true.
-  if (hydrateStats.instances % 100 === 0) {
-    snapshotTrace('hydrateInstance count=' + hydrateStats.instances);
-  }
   return true;
 }
 
@@ -605,9 +601,11 @@ function clearContainer(container) {
   if (container.hydratable == null) {
     return;
   }
-  snapshotTrace(
-    'clearContainer called, first=' + (container.hydratable.first != null ? container.hydratable.first.nativeTag : 'none'),
-  );
+  if (tracing()) {
+    snapshotTrace(
+      'clearContainer first=' + (container.hydratable.first != null ? container.hydratable.first.nativeTag : 'none'),
+    );
+  }
   let node = container.hydratable.first;
   while (node != null) {
     writeOp(OP_REMOVE, containerTag(container), node.nativeTag);
@@ -632,9 +630,11 @@ function commitHydratedContainer(container) {
     }
   }
   container.staleRoots = staleRoots.length === 0 ? null : staleRoots;
-  snapshotTrace(
-    'commitHydratedContainer totals instances=' + hydrateStats.instances + ' texts=' + hydrateStats.texts + ' canCalls=' + hydrateStats.canCalls + ' hits=' + hydrateStats.canHits + ' misses=' + hydrateStats.misses + ' patched=' + hydrateStats.patched + ' mirrorNodes=' + mirrorNodes + ' staleRoots=' + staleRoots.length,
-  );
+  if (tracing()) {
+    snapshotTrace(
+      'commitHydratedContainer instances=' + hydrateStats.instances + ' texts=' + hydrateStats.texts + ' hits=' + hydrateStats.canHits + ' misses=' + hydrateStats.misses + ' patched=' + hydrateStats.patched + ' mirrorNodes=' + mirrorNodes + ' staleRoots=' + staleRoots.length,
+    );
+  }
   container.hydratable = null;
   const ui = global.nativeFabricUIManager;
   if (ui != null && typeof ui.loomSnapshotHydrated === 'function') {
@@ -745,7 +745,6 @@ const hostConfig = {
   getNextHydratableSiblingAfterSingleton: returnNull,
   // 0.34's deferred hydration: no Activity boundary is ever hydratable in this renderer.
   canHydrateActivityInstance: (instance, rootOrSingleton) => {
-    snapshotTrace('canHydrateActivity instance=' + (instance != null ? instance.nativeTag : 'null') + ' rootOrSingleton=' + rootOrSingleton);
     return null;
   },
   hydrateActivityInstance: noop,

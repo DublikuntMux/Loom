@@ -55,7 +55,6 @@ LoomBinding::LoomBinding(
   }
   text_ = host_->textServices();
   installLoomFabricBridge();
-  LoomMarks::buildMarker();
   // A surface that started before this binding existed (iOS bridgeless) is replayed lazily, from
   // `snapshotReplayed`: the worker_/renderer this call needs do not exist yet in the constructor.
   // Power-of-two bucket counts keep these on mask indexing (see LoomTagHash).

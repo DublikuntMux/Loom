@@ -280,10 +280,14 @@ void LoomBinding::startSnapshotReplayInternal(SurfaceId surfaceId) {
         // be hydrated (its type and digest are unknown). Replaying is still useful, so the tree stays
         // and only the mirror is dropped: JS renders normally over it.
         bool complete = true;
+        const bool tracing = LoomMarks::traceEnabled();
         int reported = 0;
         for (const auto& node : mirror->nodes) {
           if (!node.isText && node.nativeType.empty() && node.jsType.empty()) {
             complete = false;
+            if (!tracing) {
+              break;
+            }
             if (reported < 5) {
               reported++;
               Tag parent = 0;
@@ -298,15 +302,17 @@ void LoomBinding::startSnapshotReplayInternal(SurfaceId surfaceId) {
                   break;
                 }
               }
-              LOG(WARNING) << "Loom snapshots: no JS record tag=" << node.tag
-                           << " component=" << node.componentName
-                           << " nativeType=" << node.nativeType << " jsType=" << node.jsType
-                           << " children=" << node.children.size() << " parent=" << parent;
+              LoomMarks::trace(
+                  "no JS record",
+                  "tag=" + std::to_string(node.tag) + " component=" + node.componentName +
+                      " nativeType=" + node.nativeType + " jsType=" + node.jsType +
+                      " children=" + std::to_string(node.children.size()) +
+                      " parent=" + std::to_string(parent));
             }
           }
         }
         if (!complete) {
-          LOG(WARNING) << "Loom snapshots: replay without hydration";
+          LoomMarks::trace("replay without hydration", "");
         }
         if (complete) {
           LoomMarks::trace(

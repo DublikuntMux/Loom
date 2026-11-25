@@ -581,8 +581,7 @@ void LoomSnapshotStore::reEnableOnNewVersion(RouteInfo& route, const std::string
   if (!route.disabled || route.disabledAtVersion.empty() || route.disabledAtVersion == appVersion) {
     return;
   }
-  LOG(INFO) << "Loom snapshots: the app version changed to " << appVersion
-            << "; a disabled route is enabled again";
+  LoomMarks::trace("route re-enabled", "appVersion=" + appVersion);
   route.disabled = false;
   route.mismatches = 0;
   route.disabledAtVersion.clear();
@@ -599,8 +598,8 @@ void LoomSnapshotStore::recordMismatch(const std::string& routeKey) {
   if (route.mismatches >= 2) {
     // Two failed hydrations in a row: this route's snapshot is wrong for the current JS, so it is
     // dropped and the route goes back to a normal launch for good (a capture cannot revive it).
-    LOG(INFO) << "Loom snapshots: disabling route " << routeKey << " after " << route.mismatches
-              << " mismatches";
+    LoomMarks::trace(
+        "route disabled", routeKey + " mismatches=" + std::to_string(route.mismatches));
     route.disabled = true;
     route.disabledAtVersion = env_.appVersion;
     eraseFileLocked(route.file);

@@ -39,14 +39,12 @@ function reportGlobalError(error) {
 }
 
 function onUncaughtError(error, info) {
-  Snapshot.trace('uncaught error: ' + String(error && error.message ? error.message : error).slice(0, 200));
   if (ErrorDialog.showErrorDialog({errorBoundary: null, error, componentStack: info.componentStack != null ? info.componentStack : ''}) !== false) {
     reportGlobalError(error);
   }
 }
 
 function onCaughtError(error, info) {
-  Snapshot.trace('caught error: ' + String(error && error.message ? error.message : error).slice(0, 200));
   if (ErrorDialog.showErrorDialog({errorBoundary: info.errorBoundary, error, componentStack: info.componentStack != null ? info.componentStack : ''}) !== false) {
     console.error(error);
   }
@@ -80,9 +78,9 @@ function recoverableFor(rootTag, options) {
     options != null && options.onRecoverableError !== undefined ? options.onRecoverableError : reportGlobalError;
   let reported = false;
   return (error, errorInfo) => {
-    Snapshot.trace(
-      'recoverable error hydration=' + isHydrationError(error) + ': ' + String(error && error.message ? error.message : error).slice(0, 200) + ' cause=' + String(error != null && error.cause != null ? (error.cause.message || error.cause) : '').slice(0, 200) + ' stack=' + String(errorInfo && errorInfo.componentStack ? errorInfo.componentStack : '').slice(0, 600),
-    );
+    if (Snapshot.tracing()) {
+      Snapshot.trace('recoverable error hydration=' + isHydrationError(error) + ': ' + String(error && error.message ? error.message : error).slice(0, 200));
+    }
     if (reported === false && isHydrationError(error)) {
       reported = true;
       const ui = global.nativeFabricUIManager;
@@ -117,12 +115,11 @@ function render(element, rootTag, callback, concurrentRoot, options) {
     }
     let tree = replayed && typeof ui.loomHydrationTree === 'function' ? ui.loomHydrationTree(rootTag) : null;
     let hydratable = tree != null ? createHydratable(tree, container) : null;
-    Snapshot.trace(
-      'render path replayed=' + replayed + ' tree=' + (tree == null ? 'null' : tree.length) + ' hydratable=' + (hydratable != null) + ' rootTag=' + rootTag,
-    );
+    if (Snapshot.tracing()) {
+      Snapshot.trace('render replayed=' + replayed + ' hydratable=' + (hydratable != null));
+    }
     if (hydratable != null) {
       container.hydratable = hydratable;
-      Snapshot.trace('hydrate container created');
       Snapshot.setHydrating(true);
       const root = reconciler.createHydrationContainer(
         element,

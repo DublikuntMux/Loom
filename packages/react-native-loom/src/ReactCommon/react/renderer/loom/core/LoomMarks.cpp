@@ -46,9 +46,13 @@ void LoomMarks::setSink(Sink sink) {
   markSink.store(sink, std::memory_order_relaxed);
 }
 
+bool LoomMarks::traceEnabled() {
+  return LoomSettings::get(LoomSettingId::Snapshot) != 0 &&
+      LoomSettings::get(LoomSettingId::SnapshotTrace) != 0;
+}
+
 void LoomMarks::trace(const std::string& event, const std::string& detail) {
-  if (LoomSettings::get(LoomSettingId::Snapshot) == 0 ||
-      LoomSettings::get(LoomSettingId::SnapshotTrace) == 0) {
+  if (!traceEnabled()) {
     return;
   }
 #if defined(__ANDROID__)
@@ -62,35 +66,16 @@ void LoomMarks::trace(const std::string& event, const std::string& detail) {
 #endif
 }
 
-void LoomMarks::buildMarker() {
-#ifndef LOOM_BUILD_SHA
-#define LOOM_BUILD_SHA "unknown"
-#endif
-#if defined(__ANDROID__)
-  __android_log_print(
-      ANDROID_LOG_WARN, "Loom", "LOOM_TRACE build %s %s %s", LOOM_BUILD_SHA, __DATE__, __TIME__);
-#elif defined(__APPLE__)
-  os_log_with_type(
-      OS_LOG_DEFAULT,
-      OS_LOG_TYPE_DEFAULT,
-      "LOOM_TRACE build %{public}s %{public}s %{public}s",
-      LOOM_BUILD_SHA,
-      __DATE__,
-      __TIME__);
-#else
-  std::fprintf(stderr, "LOOM_TRACE build %s %s %s\n", LOOM_BUILD_SHA, __DATE__, __TIME__);
-  std::fflush(stderr);
-#endif
-}
-
 void LoomMarks::mark(const char* name) {
   const auto sink = markSink.load(std::memory_order_relaxed);
   if (sink != nullptr) {
     sink(name);
     return;
   }
-  // The host installed no sink (a plain app, or the bench before its probe is ready): one line, so
-  // the marks still sit next to `js_ready` in a device log.
+  // No sink (a plain app): log only when snapshot tracing is on, so a shipped build stays silent.
+  if (!traceEnabled()) {
+    return;
+  }
   logMark(name);
 }
 

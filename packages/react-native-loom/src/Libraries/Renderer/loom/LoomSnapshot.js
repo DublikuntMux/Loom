@@ -24,11 +24,30 @@ const MAX_RECORDS = 20000;
 const MAX_ARMED_MS = 20000;
 let armedAt = 0;
 
-/** A trace line to the platform log (only with `snapshot` and `snapshotTrace` on, native side). */
+// `snapshot` and `snapshotTrace` are startup settings: read once, then a plain boolean. Not cached
+// until the settings object exists (the binding may install after this module loads).
+let traceOn = null;
+
+/** True when trace lines are wanted. Callers that build a message guard on this so an off trace costs nothing. */
+function tracing() {
+  if (traceOn === null) {
+    const ui = host();
+    const settings = ui != null ? ui.loomSettings : null;
+    if (settings == null) {
+      return false;
+    }
+    traceOn = settings.snapshot === true && settings.snapshotTrace === true;
+  }
+  return traceOn;
+}
+
+/** A trace line to the platform log. A no-op, with no JSI call, unless `snapshot` and `snapshotTrace` are on. */
 function trace(message) {
-  const ui = host();
-  if (ui != null && typeof ui.loomSnapshotTrace === 'function') {
-    ui.loomSnapshotTrace(message);
+  if (tracing()) {
+    const ui = host();
+    if (typeof ui.loomSnapshotTrace === 'function') {
+      ui.loomSnapshotTrace(message);
+    }
   }
 }
 
@@ -358,7 +377,9 @@ function capture(routeKey, options) {
   if (unsafeReason !== null) {
     // A node this screen holds cannot be replayed faithfully: no snapshot for the route (and an older
     // one is dropped), so a launch never replays something that cannot be rebuilt.
-    trace('capture skipped: unsupported prop ' + unsafeReason + ' route=' + routeKey);
+    if (tracing()) {
+      trace('capture skipped: unsupported prop ' + unsafeReason + ' route=' + routeKey);
+    }
     unsafeReason = null;
     records.clear();
     capturing = false;
@@ -446,6 +467,7 @@ function isCapturing() {
 
 module.exports = {
   trace,
+  tracing,
   arm,
   record,
   refresh,
