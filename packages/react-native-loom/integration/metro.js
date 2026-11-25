@@ -23,6 +23,12 @@ function withLoom(config, projectRoot) {
   const reconcilerRoot = require('fs').realpathSync(require('../lib/jsRenderer').resolveReconcilerDir());
   const reconcilerDir = () => reconcilerRoot;
   const appReactDir = path.dirname(require.resolve('react/package.json', {paths: [projectRoot]}));
+  // The JS renderer ships in every Loom build (`jsRenderer` only picks which one runs), so its React
+  // requirement is checked whenever Loom is wired in.
+  require('../lib/jsRenderer').assertAppReactVersion(
+    JSON.parse(require('fs').readFileSync(path.join(appReactDir, 'package.json'), 'utf8')).version,
+    appReactDir,
+  );
   const upstream = config.resolver && config.resolver.resolveRequest;
   const serializer = config.serializer || {};
   const upstreamRunBeforeMainModule = serializer.getModulesRunBeforeMainModule;
@@ -58,7 +64,7 @@ function withLoom(config, projectRoot) {
         }
         // W1: every element goes through the Loom JSX runtime (which forwards to the real one).
         if (
-          moduleName === 'react/jsx-runtime' &&
+          (moduleName === 'react/jsx-runtime' || moduleName === 'react/jsx-dev-runtime') &&
           !context.originModulePath.startsWith(rendererDir) &&
           !context.originModulePath.startsWith(reconcilerDir() + path.sep)
         ) {

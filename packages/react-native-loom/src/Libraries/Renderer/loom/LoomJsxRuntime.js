@@ -79,7 +79,7 @@ function bindChildren(children) {
   return children;
 }
 
-function jsx(type, props, key) {
+function build(create, type, props, key) {
   if (isEnabled()) {
     if (View === null) {
       View = require('../../Components/View/View').default;
@@ -109,22 +109,40 @@ function jsx(type, props, key) {
           // View.js rewrites these props: apply the same mapping here (null: the wrapper stays).
           hostProps = hostViewProps(props);
           if (hostProps === null) {
-            return real.jsx(type, props, key);
+            return create(type, props, key);
           }
           break;
         }
       }
-      return folding ? Fold.fold(real, NativeView, hostProps, key) : real.jsx(NativeView, hostProps, key);
+      return folding ? Fold.fold(real, NativeView, hostProps, key) : create(NativeView, hostProps, key);
     }
     if (type === Text) {
       const host = hostTextProps(props);
       if (host !== null) {
         // Not 'RCTText': the host config decides between RCTText and RCTVirtualText from the host context.
-        return folding ? Fold.fold(real, 'LoomText', host, key) : real.jsx('LoomText', host, key);
+        return folding ? Fold.fold(real, 'LoomText', host, key) : create('LoomText', host, key);
       }
     }
   }
-  return real.jsx(type, props, key);
+  return create(type, props, key);
 }
 
-module.exports = {Fragment: real.Fragment, jsx, jsxs: jsx};
+function jsx(type, props, key) {
+  return build(real.jsx, type, props, key);
+}
+
+// `jsxs` is the call Babel emits for static children: the real one skips the list-key check for them.
+function jsxs(type, props, key) {
+  return build(real.jsxs, type, props, key);
+}
+
+/**
+ * `react/jsx-dev-runtime` (babel-preset-expo in development) routes here too: `jsxDEV` is the same call
+ * with a static-children flag (React 19 ignores the source and self arguments), so wrapper elision,
+ * signal children and folding behave the same in development.
+ */
+function jsxDEV(type, props, key, isStaticChildren) {
+  return build(isStaticChildren === true ? real.jsxs : real.jsx, type, props, key);
+}
+
+module.exports = {Fragment: real.Fragment, jsx, jsxs, jsxDEV};

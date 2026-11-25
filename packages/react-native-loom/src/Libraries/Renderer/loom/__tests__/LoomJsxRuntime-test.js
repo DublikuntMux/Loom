@@ -1,0 +1,37 @@
+'use strict';
+
+// The runtime Metro substitutes for `react/jsx-runtime` and `react/jsx-dev-runtime`. Without the Loom
+// renderer's native binding it must be a transparent pass-through of React's own runtime.
+
+global.__DEV__ = true;
+
+const loomRuntime = require('../LoomJsxRuntime');
+const real = require('react/jsx-runtime');
+
+describe('LoomJsxRuntime', () => {
+  test('exports jsx, jsxs and jsxDEV with the real Fragment', () => {
+    expect(typeof loomRuntime.jsx).toBe('function');
+    expect(typeof loomRuntime.jsxs).toBe('function');
+    expect(typeof loomRuntime.jsxDEV).toBe('function');
+    expect(loomRuntime.Fragment).toBe(real.Fragment);
+  });
+
+  test('jsx and jsxDEV create the same element as React', () => {
+    const expected = real.jsx('div', {id: 'a'}, 'k');
+    expect(loomRuntime.jsx('div', {id: 'a'}, 'k')).toEqual(expected);
+    expect(loomRuntime.jsxDEV('div', {id: 'a'}, 'k', false, undefined, undefined)).toEqual(expected);
+  });
+
+  test('static children (jsxs, or jsxDEV with isStaticChildren) take the real jsxs path', () => {
+    // React's development jsxs freezes the static children list; jsx validates it as a dynamic list.
+    const viaJsxs = [real.jsx('b', {}, 'a'), real.jsx('i', {}, 'b')];
+    loomRuntime.jsxs('p', {children: viaJsxs});
+    expect(Object.isFrozen(viaJsxs)).toBe(true);
+    const viaDev = [real.jsx('b', {}, 'a'), real.jsx('i', {}, 'b')];
+    loomRuntime.jsxDEV('p', {children: viaDev}, undefined, true);
+    expect(Object.isFrozen(viaDev)).toBe(true);
+    const dynamic = [real.jsx('b', {}, 'a'), real.jsx('i', {}, 'b')];
+    loomRuntime.jsxDEV('p', {children: dynamic}, undefined, false);
+    expect(Object.isFrozen(dynamic)).toBe(false);
+  });
+});

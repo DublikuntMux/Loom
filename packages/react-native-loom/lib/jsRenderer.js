@@ -6,6 +6,9 @@ const path = require('path');
 /** The react-reconciler release the JS renderer is built against. A branch for another React changes only this and package.json. */
 const RECONCILER_VERSION = '0.34.0';
 
+/** The React series that reconciler pins (its `react` peer is `^19.3.0`): `<major>.<minor>`. */
+const REACT_SERIES = '19.3';
+
 const PKG_ROOT = path.resolve(__dirname, '..');
 
 /** The JS renderer's own copy of react-reconciler, never the app's hoisted one. */
@@ -22,4 +25,18 @@ function resolveReconcilerDir() {
   return dir;
 }
 
-module.exports = {RECONCILER_VERSION, resolveReconcilerDir};
+/**
+ * The app's `react` must be the release the reconciler pins; another one fails the bundle with a clear
+ * message instead of a confusing crash at startup. `appReactVersion` is read from the app's react package.
+ */
+function assertAppReactVersion(appReactVersion, appReactDir) {
+  const series = String(appReactVersion).split('.').slice(0, 2).join('.');
+  if (series !== REACT_SERIES) {
+    throw new Error(
+      `react-native-loom's JS renderer needs React ${REACT_SERIES}.x (react-reconciler ${RECONCILER_VERSION}), ` +
+        `but the app's react is ${appReactVersion} (${appReactDir}). Install react@${REACT_SERIES}.x.`,
+    );
+  }
+}
+
+module.exports = {RECONCILER_VERSION, REACT_SERIES, resolveReconcilerDir, assertAppReactVersion};

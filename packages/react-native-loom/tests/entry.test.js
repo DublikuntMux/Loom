@@ -1,0 +1,48 @@
+'use strict';
+
+// `react-native-loom` under stock React Native (no `react-native/Libraries/Loom`): every export is
+// there and inert. Here react-native is the stock package, which has no Libraries/Loom.
+
+const assert = require('node:assert/strict');
+const {test} = require('node:test');
+
+global.__DEV__ = true;
+const loom = require('../index.js');
+
+test('the public entry exports the whole API', () => {
+  for (const name of [
+    'Loom', 'IS_SIGNAL', 'signal', 'computed', 'effect', 'batch', 'untracked', 'isSignal', 'isSignalsUsed',
+    'useLoomState', 'useLoomComputed', 'useLoomEffect', 'useLoomMount', 'useLoomValue', 'loomComponent',
+    'LoomShell', 'LoomSnapshot',
+  ]) {
+    assert.notEqual(loom[name], undefined, name);
+  }
+});
+
+test('signals work as plain JS without the Loom renderer', () => {
+  const count = loom.signal(1);
+  const double = loom.computed(() => count.value * 2);
+  const seen = [];
+  const dispose = loom.effect(() => {
+    seen.push(double.value);
+  });
+  count.value = 2;
+  loom.batch(() => {
+    count.value = 3;
+    count.value = 4;
+  });
+  dispose();
+  count.value = 5;
+  assert.deepEqual(seen, [2, 4, 8]);
+  assert.equal(loom.isSignal(count), true);
+  assert.equal(count + 1, 6); // valueOf
+});
+
+test('LoomSnapshot methods are no-ops and Loom reports the stock renderer', () => {
+  assert.equal(loom.LoomSnapshot.capture('home', {sensitive: true}), undefined);
+  assert.equal(loom.LoomSnapshot.disable('home'), undefined);
+  assert.equal(loom.LoomSnapshot.isReplayed(), false);
+  assert.equal(loom.LoomSnapshot.isHydrating(), false);
+  assert.equal(loom.Loom.renderer, 'fabric');
+  assert.equal(loom.Loom.jsFold, false);
+});
