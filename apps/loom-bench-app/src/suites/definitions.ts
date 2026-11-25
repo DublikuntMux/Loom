@@ -75,6 +75,45 @@ export const SUITES: Record<string, Suite> = {
     ],
   },
 
+  // Control for the leaf UI thread difference: Loom with and without extra JS thread load, around React.
+  'signals-cost-burn': {
+    id: 'signals-cost-burn',
+    description: 'leaf: loom, loomburn (loom + 3.5 ms of JS thread load), react, loom, loomburn.',
+    start: 'signals-cost',
+    steps: [
+      {action: 'js', controller: 'signalsCost', method: 'run', args: ['leaf', 'idle', 150], name: 'sc-leaf-idle'},
+      {action: 'js', controller: 'signalsCost', method: 'run', args: ['leaf', 'loom', 150], name: 'sc-leaf-loom'},
+      {action: 'js', controller: 'signalsCost', method: 'run', args: ['leaf', 'loomburn', 150], name: 'sc-leaf-loomburn'},
+      {action: 'js', controller: 'signalsCost', method: 'run', args: ['leaf', 'react', 150], name: 'sc-leaf-react'},
+      {action: 'js', controller: 'signalsCost', method: 'run', args: ['leaf', 'loom', 150, '2'], name: 'sc-leaf-loom2'},
+      {action: 'js', controller: 'signalsCost', method: 'run', args: ['leaf', 'loomburn', 150, '2'], name: 'sc-leaf-loomburn2'},
+    ],
+  },
+
+  // The parent case alone, for a re-run after a change that only touches how a tick that renders and writes is sent.
+  'signals-cost-parent': {
+    id: 'signals-cost-parent',
+    description: 'parent case only: react, loom, native.',
+    start: 'signals-cost',
+    steps: [
+      {action: 'js', controller: 'signalsCost', method: 'run', args: ['leaf', 'idle', 150], name: 'sc-leaf-idle'},
+      ...(['react', 'loom', 'native'] as const).map<Step>(arm => ({action: 'js', controller: 'signalsCost', method: 'run', args: [arm === 'react' ? 'parent' : 'parent', arm, 150], name: `sc-parent-${arm}`})),
+    ],
+  },
+
+  // The cases whose UI thread time needs a drift check: React and Loom back to back, A B A B (names carry the pass).
+  'signals-cost-ab': {
+    id: 'signals-cost-ab',
+    description: 'leaf and siblings50: react, loom, react, loom, one write per frame for 150 frames.',
+    start: 'signals-cost',
+    steps: [
+      {action: 'js', controller: 'signalsCost', method: 'run', args: ['leaf', 'idle', 150], name: 'sc-leaf-idle'},
+      ...(['leaf', 'siblings50'] as const).flatMap<Step>(id =>
+        (['react', 'loom', 'react', 'loom'] as const).map<Step>((arm, pass) => ({action: 'js', controller: 'signalsCost', method: 'run', args: [id, arm, 150, pass < 2 ? '' : '2'], name: `sc-${id}-${arm}${pass < 2 ? '' : '2'}`})),
+      ),
+    ],
+  },
+
   // Synthetic per-commit scenarios (screens/commits.tsx): 1,000 cells, each step waits for the last
   // cell (or measure), so a step time is the work itself; setup steps are unmeasured.
 

@@ -13,7 +13,7 @@ import {Screen, useScreenReady} from '../components/common';
 import {registerController} from '../bench/bridge';
 import {log, windowStart, windowStop} from '../bench/probe';
 
-type Arm = 'react' | 'loom' | 'native' | 'idle';
+type Arm = 'react' | 'loom' | 'native' | 'idle' | 'loomburn';
 type Case = 'leaf' | 'siblings50' | 'list200' | 'style' | 'parent';
 
 /** The active case component registers how to write value `i`. */
@@ -245,6 +245,13 @@ const nextFrame = () => new Promise<void>(resolve => requestAnimationFrame(() =>
 type HermesStats = Record<string, number>;
 const hermes = () => (globalThis as {HermesInternal?: {getInstrumentedStats?: () => HermesStats}}).HermesInternal?.getInstrumentedStats?.() ?? {};
 
+/** Stats after a full collection when the engine exposes `gc` (retained bytes, not noise from garbage). */
+const hermesAfterGc = () => {
+  (globalThis as {gc?: () => void}).gc?.();
+  return hermes();
+};
+const gcAvailable = typeof (globalThis as {gc?: unknown}).gc === 'function';
+
 const BOUND_VIEWS: Record<Case, number> = {leaf: 1, siblings50: 1, list200: 200, style: 1, parent: 1};
 
 export function SignalsCostScreen() {
@@ -255,19 +262,27 @@ export function SignalsCostScreen() {
     () =>
       registerController('signalsCost', {
         /** Mounts one arm of a case, writes a new value once per frame `frames` times inside a native window. */
-        run: async (id: Case, arm: Arm, frames: number) => {
-          const label = `sc-${id}-${arm}`;
+        run: async (id: Case, arm: Arm, frames: number, pass = '') => {
+          const label = `sc-${id}-${arm}${pass}`;
           write = null;
-          const before = hermes();
+          const before = hermesAfterGc();
           setActive({id, arm});
           await settle(700);
-          const mounted = hermes();
+          const mounted = hermesAfterGc();
           renders.count = 0;
           const start = hermes();
           windowStart(label);
           for (let i = 1; i <= frames; i++) {
             if (arm !== 'idle') {
               write?.(i);
+              if (arm === 'loomburn') {
+                // Control: the Loom write plus as much JS thread work as React state costs, to see whether the UI
+                // thread's CPU time follows the CPU clock the JS thread's load keeps up (same cycles, fewer ms).
+                const until = Date.now() + 3.5;
+                while (Date.now() < until) {
+                  // spin
+                }
+              }
             }
             await nextFrame();
           }
@@ -276,11 +291,13 @@ export function SignalsCostScreen() {
           log(
             `[bench] sigcost ${JSON.stringify({
               case: id,
-              arm,
+              arm: arm + pass,
               frames,
               renders: renders.count,
               allocPerWrite: ((end.js_totalAllocatedBytes ?? 0) - (start.js_totalAllocatedBytes ?? 0)) / frames,
               heapPerBoundView: ((mounted.js_allocatedBytes ?? 0) - (before.js_allocatedBytes ?? 0)) / BOUND_VIEWS[id],
+              mountAllocPerBoundView: ((mounted.js_totalAllocatedBytes ?? 0) - (before.js_totalAllocatedBytes ?? 0)) / BOUND_VIEWS[id],
+              gcAvailable,
               gcs: (end.js_numGCs ?? 0) - (start.js_numGCs ?? 0),
             })}`,
           );

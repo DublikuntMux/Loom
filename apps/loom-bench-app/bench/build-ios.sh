@@ -10,6 +10,7 @@
 #   DEVELOPMENT_TEAM  signing team (required for a device build; not needed with SIMULATOR=1)
 #   SIMULATOR=1       build for the iOS simulator (no signing); products go to ios-sim-products
 #   DD_ROOT           DerivedData root (default <repo>/.local/bench/real-world/ios-dd)
+#   CONFIGURATION     Xcode configuration (default Release; Debug gives a development build for Metro and the devtools)
 #   CLEAN_DD=1        delete the variant's DerivedData after copying the app (saves ~11 GB each)
 #   SKIP_POD=1        reuse the Pods project of the previous run (same variant only)
 #   XCODE_ARGS        extra xcodebuild arguments (default CODE_SIGN_INJECT_BASE_ENTITLEMENTS=YES so
@@ -39,13 +40,13 @@ esac
 
 if [ -n "$SIMULATOR" ]; then
   DEST=${DEST:-generic/platform=iOS Simulator}
-  SDKDIR=Release-iphonesimulator
+  SDKDIR=${CONFIGURATION:-Release}-iphonesimulator
   PRODUCTS=$DD_ROOT/../ios-sim-products
   SIGN=(CODE_SIGNING_ALLOWED=NO)
 else
   : "${DEVELOPMENT_TEAM:?set DEVELOPMENT_TEAM (or SIMULATOR=1)}"
   DEST=${DEST:-generic/platform=iOS}
-  SDKDIR=Release-iphoneos
+  SDKDIR=${CONFIGURATION:-Release}-iphoneos
   PRODUCTS=$DD_ROOT/../ios-products
   SIGN=(DEVELOPMENT_TEAM="$DEVELOPMENT_TEAM" CODE_SIGN_STYLE=Automatic -allowProvisioningUpdates)
 fi
@@ -82,7 +83,7 @@ if [ $PODS_INSTALLED -eq 0 ]; then
   echo "$WANT_STAMP" > "$POD_STAMP"
 fi
 cd ios || exit 1
-xcodebuild -workspace LoomBenchApp.xcworkspace -scheme LoomBenchApp -configuration Release \
+xcodebuild -workspace LoomBenchApp.xcworkspace -scheme LoomBenchApp -configuration ${CONFIGURATION:-Release} \
   -destination "$DEST" -derivedDataPath "$DD_ROOT/dd-$CONFIG" \
   "${SIGN[@]}" \
   PRODUCT_BUNDLE_IDENTIFIER=com.loombenchapp.bench.$CONFIG \
