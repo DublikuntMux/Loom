@@ -457,6 +457,11 @@ std::optional<Snapshot> LoomSnapshotStore::takePreloaded(
     return std::nullopt;
   }
   auto snapshot = pending.get();
+  {
+    // One launch consumes it: a later surface start (reload) loads the file again.
+    std::lock_guard lock(mutex_);
+    preloaded_ = {};
+  }
   LoomMarks::trace("preload", snapshot.has_value() ? "hit" : "miss reason=no-file");
   return snapshot;
 }

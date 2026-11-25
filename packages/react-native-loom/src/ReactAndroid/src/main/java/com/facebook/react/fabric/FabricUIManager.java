@@ -291,6 +291,10 @@ public class FabricUIManager
    */
   @DoNotStrip
   public int loomMetaDataInt(String key, int absent) {
+    return loomMetaDataIntFor(mReactApplicationContext, key, absent);
+  }
+
+  private static int loomMetaDataIntFor(android.content.Context mReactApplicationContext, String key, int absent) {
     try {
       android.content.pm.ApplicationInfo info =
           mReactApplicationContext
@@ -370,6 +374,42 @@ public class FabricUIManager
 
   @DoNotStrip
   public String loomSnapshotConfig() {
+    return loomSnapshotConfigFor(mReactApplicationContext);
+  }
+
+  /**
+   * Loom: starts the first-screen snapshot's read and parse when the surface starts (the Activity's
+   * context carries the launch intent), before the runtime, TurboModules or the Fabric binding exist,
+   * so the replay finds it parsed.
+   */
+  public static void loomPrefetchSnapshot(android.content.Context context) {
+    try {
+      final String config = loomSnapshotConfigFor(context);
+      if (config != null) {
+        loomPrefetchSnapshotNative(config, loomMetaDataIntFor(context, "loom.snapshot", Integer.MIN_VALUE));
+      }
+    } catch (Throwable ignored) {
+      // The replay loads the snapshot itself.
+    }
+  }
+
+  @DoNotStrip
+  private static native void loomPrefetchSnapshotNative(String config, int manifestSnapshot);
+
+  private static android.app.Activity loomActivityOf(android.content.Context context) {
+    while (context instanceof android.content.ContextWrapper) {
+      if (context instanceof android.app.Activity) {
+        return (android.app.Activity) context;
+      }
+      if (context instanceof ReactApplicationContext) {
+        return ((ReactApplicationContext) context).getCurrentActivity();
+      }
+      context = ((android.content.ContextWrapper) context).getBaseContext();
+    }
+    return context instanceof android.app.Activity ? (android.app.Activity) context : null;
+  }
+
+  private static String loomSnapshotConfigFor(android.content.Context mReactApplicationContext) {
     try {
       android.content.res.Resources res = mReactApplicationContext.getResources();
       android.content.res.Configuration cfg = res.getConfiguration();
@@ -391,7 +431,7 @@ public class FabricUIManager
       }
       String launchKey = "default";
       try {
-        android.app.Activity activity = mReactApplicationContext.getCurrentActivity();
+        android.app.Activity activity = loomActivityOf(mReactApplicationContext);
         if (activity != null && activity.getIntent() != null) {
           // The bench names the route (`--es snapshotRoute home`); a deep link is the route itself.
           String route = activity.getIntent().getStringExtra("snapshotRoute");

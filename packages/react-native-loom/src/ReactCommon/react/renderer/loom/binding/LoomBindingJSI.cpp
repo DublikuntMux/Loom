@@ -224,7 +224,11 @@ void LoomBinding::startSnapshotReplayInternal(SurfaceId surfaceId) {
   auto& store = LoomSnapshotStore::shared();
   const auto env = store.env();
   const auto loadStart = std::chrono::steady_clock::now();
-  auto snapshot = store.load(store.launchKey(), env);
+  // The preload (started at install, or earlier) has usually parsed it already; a miss loads here.
+  auto snapshot = store.takePreloaded(store.launchKey(), env);
+  if (!snapshot.has_value()) {
+    snapshot = store.load(store.launchKey(), env);
+  }
   const auto loadMs = std::chrono::duration<double, std::milli>(
                           std::chrono::steady_clock::now() - loadStart)
                           .count();

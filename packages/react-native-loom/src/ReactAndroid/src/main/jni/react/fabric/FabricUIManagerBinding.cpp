@@ -1629,10 +1629,27 @@ void FabricUIManagerBinding::flushDirectAnimationFrame() {
 #endif
 }
 
+#if LOOM_RENDERER
+namespace {
+void loomPrefetchSnapshotNative(
+    jni::alias_ref<jclass>,
+    jni::alias_ref<jstring> config,
+    jint manifestSnapshot) {
+  LoomAndroidHost::prefetchSnapshot(config->toStdString(), manifestSnapshot);
+}
+} // namespace
+#endif
+
 void FabricUIManagerBinding::registerNatives() {
 #if LOOM_RENDERER
   // Before any runtime exists: the core reads the traits from its first use.
   LoomPlatformTraits::install(LoomAndroidHost::platformTraits());
+#endif
+#if LOOM_RENDERER
+  jni::findClassStatic("com/facebook/react/fabric/FabricUIManager")
+      ->registerNatives({makeNativeMethod(
+          "loomPrefetchSnapshotNative",
+          loomPrefetchSnapshotNative)});
 #endif
   registerHybrid({
       makeNativeMethod("initHybrid", FabricUIManagerBinding::initHybrid),

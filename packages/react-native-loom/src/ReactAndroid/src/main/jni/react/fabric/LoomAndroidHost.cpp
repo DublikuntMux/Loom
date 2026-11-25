@@ -236,43 +236,66 @@ void LoomAndroidHost::loadSettings(facebook::jni::alias_ref<jobject> javaUIManag
 
   // First-screen snapshots: where to store them, the launch environment and the launch key. All
   // from the Java side in one call; anything unreadable leaves the store unconfigured (a miss).
+  // `prefetchSnapshot` normally ran earlier; the store ignores a repeated preload for the same key.
   try {
     static auto snapshotConfig = javaUIManager->getClass()->getMethod<jstring()>("loomSnapshotConfig");
     auto config = snapshotConfig(javaUIManager);
     if (config != nullptr) {
-      const auto parsed = folly::parseJson(config->toStdString());
-      auto& store = LoomSnapshotStore::shared();
-      if (const auto* directory = parsed.get_ptr("directory"); directory != nullptr && directory->isString()) {
-        store.setDirectory(directory->getString());
-      }
-      LoomSnapshotEnv env;
-      if (const auto* value = parsed.get_ptr("appVersion"); value != nullptr && value->isString()) {
-        env.appVersion = value->getString();
-      }
-      if (const auto* value = parsed.get_ptr("scheme"); value != nullptr && value->isString()) {
-        env.scheme = value->getString();
-      }
-      if (const auto* value = parsed.get_ptr("locale"); value != nullptr && value->isString()) {
-        env.locale = value->getString();
-      }
-      if (const auto* value = parsed.get_ptr("fontScale"); value != nullptr && value->isNumber()) {
-        env.fontScale = static_cast<float>(value->asDouble());
-      }
-      if (const auto* value = parsed.get_ptr("width"); value != nullptr && value->isNumber()) {
-        env.width = static_cast<float>(value->asDouble());
-      }
-      if (const auto* value = parsed.get_ptr("height"); value != nullptr && value->isNumber()) {
-        env.height = static_cast<float>(value->asDouble());
-      }
-      store.setEnv(std::move(env));
-      if (const auto* value = parsed.get_ptr("launchKey"); value != nullptr && value->isString()) {
-        store.setLaunchKey(value->getString());
-      }
-      // Read+parse off the critical path: the replay takes this instead of loading synchronously.
-      store.preload(store.launchKey());
+      applySnapshotConfig(config->toStdString());
     }
   } catch (...) {
     // No store: every load is a miss and a launch is normal.
+  }
+}
+
+void LoomAndroidHost::applySnapshotConfig(const std::string& json) {
+  const auto parsed = folly::parseJson(json);
+  auto& store = LoomSnapshotStore::shared();
+  if (const auto* directory = parsed.get_ptr("directory"); directory != nullptr && directory->isString()) {
+    store.setDirectory(directory->getString());
+  }
+  LoomSnapshotEnv env;
+  if (const auto* value = parsed.get_ptr("appVersion"); value != nullptr && value->isString()) {
+    env.appVersion = value->getString();
+  }
+  if (const auto* value = parsed.get_ptr("scheme"); value != nullptr && value->isString()) {
+    env.scheme = value->getString();
+  }
+  if (const auto* value = parsed.get_ptr("locale"); value != nullptr && value->isString()) {
+    env.locale = value->getString();
+  }
+  if (const auto* value = parsed.get_ptr("fontScale"); value != nullptr && value->isNumber()) {
+    env.fontScale = static_cast<float>(value->asDouble());
+  }
+  if (const auto* value = parsed.get_ptr("width"); value != nullptr && value->isNumber()) {
+    env.width = static_cast<float>(value->asDouble());
+  }
+  if (const auto* value = parsed.get_ptr("height"); value != nullptr && value->isNumber()) {
+    env.height = static_cast<float>(value->asDouble());
+  }
+  store.setEnv(std::move(env));
+  if (const auto* value = parsed.get_ptr("launchKey"); value != nullptr && value->isString()) {
+    store.setLaunchKey(value->getString());
+  }
+  // Read+parse off the critical path: the replay takes this instead of loading synchronously.
+  store.preload(store.launchKey());
+}
+
+void LoomAndroidHost::prefetchSnapshot(const std::string& json, int manifestSnapshot) {
+  // Before any renderer or settings load: the setting's manifest and property overrides are read here
+  // the way `loadSettings` reads them, so a launch with snapshots off pays nothing.
+  bool enabled = manifestSnapshot != INT_MIN && manifestSnapshot != 0;
+  int property = 0;
+  if (loomReadProperty("debug.loom.snapshot", LoomSettingType::Bool, property)) {
+    enabled = property != 0;
+  }
+  if (!enabled) {
+    return;
+  }
+  try {
+    applySnapshotConfig(json);
+  } catch (...) {
+    // A launch without a prefetch loads normally.
   }
 }
 
