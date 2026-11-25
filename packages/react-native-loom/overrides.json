@@ -178,6 +178,13 @@
       "layer": "core"
     },
     {
+      "type": "patch",
+      "file": "Libraries/Utilities/useColorScheme.js",
+      "area": "js-renderer",
+      "layer": "core",
+      "baseHash": "a8f6a4ca58c67f8f295d195f80b176ec2ac35c4419b1bb35c1b2825b3c916fc6"
+    },
+    {
       "type": "platform",
       "file": "Libraries/Renderer/loom/LoomShell.js",
       "area": "js-renderer",

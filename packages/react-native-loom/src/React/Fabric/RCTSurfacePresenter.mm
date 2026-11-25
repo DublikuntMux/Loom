@@ -6,6 +6,7 @@
  */
 
 #import "RCTSurfacePresenter.h"
+#include <chrono>
 #import <UIKit/UIKit.h>
 
 #import <React/RCTFont.h>
@@ -658,6 +659,8 @@ extern "C" void LoomTextSetApplyingAnimationFrame(bool animationFrame);
   // Direct renderer batches that arrived before the surface's root view existed (an early replay at
   // registerSurface time). Main thread only; flushed right after the root is attached.
   std::unordered_map<SurfaceId, std::vector<LoomMountBatch>> _directBatchesAwaitingRoot;
+  /** The replay slice being applied: it bypasses the queue that holds later batches behind the replay. */
+  BOOL _applyingReplaySlice;
   std::unordered_set<Tag> _directViewlessTags;
   std::unordered_map<Tag, State::Shared> _directPendingStates;
   // The last paragraph state delivered per tag, with what it was built from. A republish whose
@@ -1006,12 +1009,15 @@ extern "C" void LoomTextSetApplyingAnimationFrame(bool animationFrame);
 - (void)schedulerDirectRendererApplyBatch:(SurfaceId)surfaceId batch:(LoomMountBatch)batch
 {
   RCTAssertMainQueue();
-  if ([_mountingManager.componentViewRegistry findComponentViewWithTag:surfaceId] == nil) {
+  const bool rootMissing = [_mountingManager.componentViewRegistry findComponentViewWithTag:surfaceId] == nil;
+  // Replay batches still waiting (the root is missing, or the replay mount is queued): later batches
+  // queue behind them, so a JS commit never reaches views the replay has not created yet.
+  if (rootMissing || (!_applyingReplaySlice && _directBatchesAwaitingRoot.find(surfaceId) != _directBatchesAwaitingRoot.end())) {
     // No root component view yet: this surface was started early (a replay from registerSurface).
     // Applying here would create children with no parent; keep the batch in order and apply it when
     // the surface view attaches.
     auto &queued = _directBatchesAwaitingRoot[surfaceId];
-    if (queued.size() >= 8) {
+    if (rootMissing && queued.size() >= 8) {
       queued.erase(queued.begin());
       LoomMarks::trace("direct batch dropped", "surface=" + std::to_string(surfaceId));
     }
@@ -2116,26 +2122,91 @@ extern "C" void LoomTextSetApplyingAnimationFrame(bool animationFrame);
   }
 }
 
+/**
+ * Mounts the replayed batches in time-boxed slices, one main-queue task each. The replay creates a few
+ * hundred views (about 100 ms on a fast machine); done in one task it holds the main thread while the
+ * JS thread, which makes short synchronous hops to the main queue as the app starts, waits behind it.
+ * Between slices the main queue runs whatever JS asked for, so JS starts while the replay is mounted.
+ * Batches JS sends meanwhile stay queued behind the replay (the entry exists until the last slice).
+ */
 - (void)loomFlushDirectBatchesAwaitingRootForSurface:(SurfaceId)surfaceId
 {
 #if LOOM_RENDERER
   RCTAssertMainQueue();
-  const auto entry = _directBatchesAwaitingRoot.find(surfaceId);
-  if (entry == _directBatchesAwaitingRoot.end()) {
-    return;
+  // `-LoomReplaySliceMs <ms>` tunes the slice budget (100 or more mounts the replay in one pass).
+  static const double kSliceBudgetMs =
+      [[NSUserDefaults standardUserDefaults] objectForKey:@"LoomReplaySliceMs"] != nil
+      ? [[NSUserDefaults standardUserDefaults] doubleForKey:@"LoomReplaySliceMs"]
+      : 4.0;
+  static const size_t kSliceOperations = kSliceBudgetMs >= 100.0 ? SIZE_MAX : 48;
+  const auto start = std::chrono::steady_clock::now();
+  auto elapsedMs = [&start] {
+    return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+  };
+  bool first = true;
+  while (true) {
+    auto entry = _directBatchesAwaitingRoot.find(surfaceId);
+    if (entry == _directBatchesAwaitingRoot.end()) {
+      return;
+    }
+    auto &queue = entry->second;
+    if (queue.empty()) {
+      _directBatchesAwaitingRoot.erase(entry);
+      break;
+    }
+    // The next slice: up to kSliceOperations operations of the front batch, in phase order.
+    LoomMountBatch &front = queue.front();
+    LoomMountBatch slice;
+    slice.animationFrame = front.animationFrame;
+    size_t taken = 0;
+    for (size_t phase = 0; phase < LoomMountBatch::PhaseCount && taken < kSliceOperations; phase++) {
+      auto &indexes = front.phaseOperationIndexes[phase];
+      size_t used = 0;
+      while (used < indexes.size() && taken < kSliceOperations) {
+        slice.append(std::move(front.operations[indexes[used]]), phase);
+        used++;
+        taken++;
+      }
+      indexes.erase(indexes.begin(), indexes.begin() + static_cast<long>(used));
+    }
+    bool drained = true;
+    for (const auto &indexes : front.phaseOperationIndexes) {
+      if (!indexes.empty()) {
+        drained = false;
+        break;
+      }
+    }
+    if (drained) {
+      queue.erase(queue.begin());
+    }
+    if (first) {
+      LoomMarks::trace("replay mount begin", "surface=" + std::to_string(surfaceId));
+      first = false;
+    }
+    _applyingReplaySlice = YES;
+    [self schedulerDirectRendererApplyBatch:surfaceId batch:std::move(slice)];
+    _applyingReplaySlice = NO;
+    if (_directBatchesAwaitingRoot[surfaceId].empty()) {
+      _directBatchesAwaitingRoot.erase(surfaceId);
+      break;
+    }
+    if (elapsedMs() >= kSliceBudgetMs) {
+      // Yield: the main queue serves JS's requests, then the next slice.
+      dispatch_async(dispatch_get_main_queue(), ^{
+        [self loomFlushDirectBatchesAwaitingRootForSurface:surfaceId];
+      });
+      return;
+    }
   }
-  auto batches = std::move(entry->second);
-  _directBatchesAwaitingRoot.erase(entry);
-  LoomMarks::trace(
-      "direct batches flushed", "surface=" + std::to_string(surfaceId) + " count=" + std::to_string(batches.size()));
-  for (auto &batch : batches) {
-    [self schedulerDirectRendererApplyBatch:surfaceId batch:std::move(batch)];
-  }
+  LoomMarks::trace("replay mount end", "surface=" + std::to_string(surfaceId));
   // First frame of a replayed tree: the app's native splash may hide now. Fires once per process,
   // only when a replay actually produced batches; a miss never reaches here.
   static bool firstFramePosted = false;
   if (!firstFramePosted) {
     firstFramePosted = true;
+    // Posted synchronously, on the main thread, in the turn that applied the last mount slice: an
+    // observer that hides a splash does it in the same Core Animation commit that puts the replayed
+    // tree on screen (a completion block would run a frame later, after the tree is already shown).
     [CATransaction begin];
     [CATransaction setCompletionBlock:^{
       [[NSNotificationCenter defaultCenter] postNotificationName:@"LoomSnapshotFirstFrame" object:nil];

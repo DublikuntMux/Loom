@@ -492,6 +492,9 @@ void applyCommit(
           break;
         }
         renderer.setInstanceHandle(op.tag, op.handle);
+        renderer.setIdentity(op.tag, op.identity);
+        result.created.emplace_back(op.tag, op.identity);
+        renderer.reportLayoutOfAdopted(op.tag);
         adopted = true;
         adoptedCount++;
         break;

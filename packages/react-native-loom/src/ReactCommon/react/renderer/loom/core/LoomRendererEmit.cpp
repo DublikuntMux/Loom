@@ -454,6 +454,28 @@ void LoomRenderer::emitLayout(
   }
 }
 
+void LoomRenderer::dispatchLayoutEvent(Tag tag) {
+  const auto* node = find(tag);
+  if (node == nullptr || node->yogaNode == nullptr || !operations_.dispatchEvent) {
+    return;
+  }
+  operations_.dispatchEvent(
+      surfaceId_,
+      tag,
+      // The shadow-tree path normalizes "layout" to "topLayout" on the way
+      // out, and that is the name the JS renderer matches on.
+      "topLayout",
+      folly::dynamic::object(
+          "layout",
+          folly::dynamic::object(
+              "x", static_cast<double>(YGNodeLayoutGetLeft(node->yogaNode)))(
+              "y", static_cast<double>(YGNodeLayoutGetTop(node->yogaNode)))(
+              "width", static_cast<double>(YGNodeLayoutGetWidth(node->yogaNode)))(
+              "height", static_cast<double>(YGNodeLayoutGetHeight(node->yogaNode)))),
+      RawEvent::Category::Unspecified,
+      false);
+}
+
 void LoomRenderer::emitLayoutEvents() {
   // Sent as a batch after the host has the new geometry, so a handler that
   // measures straight away sees the frame it was told about.
@@ -461,32 +483,22 @@ void LoomRenderer::emitLayoutEvents() {
     if (!isSurfaceActive()) {
       break;
     }
-    const auto* node = find(tag);
-    if (node == nullptr || node->yogaNode == nullptr) {
-      continue;
-    }
-    if (operations_.dispatchEvent) {
-      operations_.dispatchEvent(
-          surfaceId_,
-          tag,
-          // The shadow-tree path normalizes "layout" to "topLayout" on the way
-          // out, and that is the name the JS renderer matches on.
-          "topLayout",
-          folly::dynamic::object(
-              "layout",
-              folly::dynamic::object(
-                  "x",
-                  static_cast<double>(YGNodeLayoutGetLeft(node->yogaNode)))(
-                  "y", static_cast<double>(YGNodeLayoutGetTop(node->yogaNode)))(
-                  "width",
-                  static_cast<double>(YGNodeLayoutGetWidth(node->yogaNode)))(
-                  "height",
-                  static_cast<double>(YGNodeLayoutGetHeight(node->yogaNode)))),
-          RawEvent::Category::Unspecified,
-          false);
-    }
+    dispatchLayoutEvent(tag);
   }
   layoutEvents_.clear();
+}
+
+void LoomRenderer::reportLayoutOfAdopted(Tag tag) {
+  // A replayed node was laid out (and its layout event dropped) before any JS handler existed; the
+  // JS node adopting it is mounted for the first time, so it gets the event a mounted node gets.
+  const auto* node = find(tag);
+  if (node == nullptr || !isSurfaceActive()) {
+    return;
+  }
+  const auto* wantsLayout = findProp(node->props, "onLayout");
+  if (wantsLayout != nullptr && wantsLayout->isBool() && wantsLayout->asBool()) {
+    dispatchLayoutEvent(tag);
+  }
 }
 
 void LoomRenderer::emitDelete(Tag tag) {

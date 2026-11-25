@@ -841,8 +841,11 @@ class LoomRenderer final {
    * First-screen snapshots (see LoomSnapshot.h): the tree under `rootTag` as this renderer holds it,
    * with parents before children and raw text leaves included. `jsType`/`propsHash` stay empty here:
    * the binding fills them from the JS capture records by tag.
+   *
+   * A `<LoomShell>` region named in `shells` is exported as its root plus synthetic placeholders
+   * (bars where text was, boxes for images and unknown views): nothing inside the region is stored.
    */
-  Snapshot exportSnapshot(Tag rootTag) const;
+  Snapshot exportSnapshot(Tag rootTag, const std::vector<SnapshotShell>& shells = {}) const;
   /**
    * Rebuilds a captured tree under `rootTag` with every tag moved by `tagOffset`, then commits once.
    * Keeps the hydration mirror (same tree, `tag + tagOffset`) until JS takes it. The nodes get no
@@ -1467,7 +1470,6 @@ class LoomRenderer final {
   Tag parentOfAny(Tag tag) const;
   void detachRawTextFromParent(RawTextLeaf& leaf);
 
-
   /** A stable `const char*` view of a component name. */
   const char* internComponentName(const std::string& name) const;
   /** The same, as the interned string itself (stable for the renderer's life). */
@@ -1608,6 +1610,14 @@ class LoomRenderer final {
    * commit; virtualized lists size their render window from it.
    */
   void emitLayoutEvents();
+  /** Sends one `topLayout` event with the node's current Yoga frame. */
+  void dispatchLayoutEvent(Tag tag);
+
+ public:
+  /** Hydration: a replayed node taken over by JS reports its layout once, if it asks for `onLayout`. */
+  void reportLayoutOfAdopted(Tag tag);
+
+ private:
   bool isSurfaceActive() const;
   void failSurface(const std::string& reason) noexcept;
 

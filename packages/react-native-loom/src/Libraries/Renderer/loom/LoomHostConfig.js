@@ -32,10 +32,10 @@ const {setPublicInstanceGetter, detachBlock, createBlockInstance, placeBlock, up
 const {descFor} = require('./LoomFold');
 const {resolveProps, disposeBindings, createSignalText, updateSignalText} = require('./LoomBind');
 const Snapshot = require('./LoomSnapshot');
-const {digestProps, setHydrating, trace: snapshotTrace} = Snapshot;
+const {digestProps, setHydrating, boundaryClaimed, boundaryResolved, trace: snapshotTrace} = Snapshot;
 
 // Hydration counters and trace state (snapshot trace only; no effect on behaviour).
-const hydrateStats = {canCalls: 0, canHits: 0, misses: 0, instances: 0, texts: 0};
+const hydrateStats = {canCalls: 0, canHits: 0, misses: 0, instances: 0, texts: 0, patched: 0};
 
 const ROOT_CONTEXT = {isInAParentText: false};
 const TEXT_CONTEXT = {isInAParentText: true};
@@ -194,6 +194,15 @@ function containerTag(container) {
  * swap is invisible.
  */
 function dropStaleMirror(parent) {
+  // A LoomShell root: its replayed placeholders go out in the commit that mounts the real children.
+  if (parent.shellPlaceholders != null) {
+    const placeholders = parent.shellPlaceholders;
+    parent.shellPlaceholders = null;
+    for (let i = 0; i < placeholders.length; i++) {
+      writeOp(OP_REMOVE, parent.nativeTag, placeholders[i]);
+    }
+    snapshotTrace('shell placeholders removed parent=' + parent.nativeTag + ' count=' + placeholders.length);
+  }
   if (parent.firstHydratable == null) {
     return;
   }
@@ -402,6 +411,12 @@ function createHydratable(tree, container) {
     node.hydrated = false;
     node.nextHydratable = null;
     node.firstHydratable = null;
+    // A LoomShell root: [.., children, placeholderTags]; React claims none of them.
+    node.shellPlaceholders = entry.length > 6 && entry[6].length > 0 ? entry[6] : null;
+    // [open, close]: Suspense boundaries that open before / close after this node (see canHydrateSuspenseInstance).
+    node.boundaryOpen = entry.length > 7 ? entry[7][0] : 0;
+    node.boundaryClose = entry.length > 7 ? entry[7][1] : 0;
+    node.boundaryUnclaimed = node.boundaryOpen;
     let previous = null;
     for (let i = 0; i < children.length; i++) {
       const built = build(children[i]);
@@ -454,10 +469,51 @@ function getFirstHydratableChild(parent) {
 }
 
 function getNextHydratableSibling(node) {
-  const next = node.nextHydratable != null ? node.nextHydratable : null;
+  // The node that closes a Suspense boundary is the end of that boundary's content: React hydrates a
+  // boundary on its own and expects nothing after its content (the siblings that follow belong to the
+  // parent, which reaches them through getNextHydratableInstanceAfterSuspenseInstance).
+  const next = node.boundaryClose > 0 ? null : node.nextHydratable != null ? node.nextHydratable : null;
 
   return next;
 }
+
+/**
+ * A Suspense boundary: React hydrates its content in a later pass, but asks for the node that follows
+ * it in this one. The capture marks the boundary on its first and last host nodes; the token is the
+ * boundary's first node and how many boundaries nest inside it from there.
+ */
+function canHydrateSuspenseInstance(node) {
+  if (node == null || node.boundaryUnclaimed === undefined || node.boundaryUnclaimed <= 0) {
+    snapshotTrace('canHydrateSuspense miss tag=' + (node != null ? node.nativeTag : 'none'));
+    return null;
+  }
+  node.boundaryUnclaimed--;
+  boundaryClaimed();
+  return {node, nested: node.boundaryUnclaimed};
+}
+
+function getFirstHydratableChildWithinSuspenseInstance(boundary) {
+  return boundary.node;
+}
+
+/** The first node after the boundary: the walk counts boundaries opening and closing until this one closes. */
+function getNextHydratableInstanceAfterSuspenseInstance(boundary) {
+  let depth = 1 + boundary.nested;
+  let node = boundary.node;
+  depth -= node.boundaryClose;
+  while (depth > 0 && node.nextHydratable != null) {
+    node = node.nextHydratable;
+    depth += node.boundaryOpen - node.boundaryClose;
+  }
+  // A negative depth: boundaries enclosing this one end at the same node, so this one ends their content too.
+  return depth !== 0 ? null : node.nextHydratable != null ? node.nextHydratable : null;
+}
+
+function commitHydratedSuspenseInstance() {
+  boundaryResolved();
+}
+
+const EMPTY_PROPS = {};
 
 let hydrateTraceMiss = false;
 let hydrateTraceCount = 0;
@@ -472,18 +528,17 @@ function canHydrateInstance(node, type, props) {
     }
     return null;
   }
-  // A prop difference is a hydration mismatch by design: slice 1 never patches props.
-  const hash = digestProps(props);
-  if (node.propsHash !== hash) {
-    if (hydrateTraceMiss === false) {
-      hydrateTraceMiss = true;
-      snapshotTrace(
-        'miss tag=' + node.nativeTag + ' why=hash expectedHash=' + node.propsHash + ' actualHash=' + hash,
-      );
-    }
-    return null;
-  }
+  // The structure matches; the props may not (a width a layout measured, a value a later render set). The
+  // replayed view is adopted and the props this render holds are written over it in hydrateInstance.
+  node.propsDiffer = node.propsHash !== digestProps(props);
   return node;
+}
+
+function hydrateMiss(reason) {
+  hydrateStats.misses++;
+  if (hydrateStats.misses <= 3) {
+    snapshotTrace('miss ' + reason);
+  }
 }
 
 function canHydrateTextInstance(node, text) {
@@ -517,11 +572,20 @@ function hydrateInstance(node, type, props, hostContext, handle) {
     return false;
   }
   node.currentProps = resolveProps(node, props);
-  node.propCount = countProps(props);
   node.internalInstanceHandle = handle;
   node.hydrated = true;
   // The replayed node gets this instance's handle (and with it its event target).
   writeOp(OP_ADOPT, node.nativeTag, sideIndex(handle));
+  if (node.propsDiffer === true) {
+    // Every prop this render holds over the replayed ones (same values rewrite to the same state).
+    hydrateStats.patched++;
+    writeUpdate(node, EMPTY_PROPS, node.currentProps);
+  } else if (typeof props.nativeID === 'string') {
+    // The digest leaves `nativeID` out (it is a render-order counter for animated views), so the replayed
+    // view may carry another one: write this launch's.
+    writeUpdate(node, EMPTY_PROPS, {nativeID: props.nativeID});
+  }
+  node.propCount = countProps(props);
   // React throws on a falsy return, whatever `currentProps` holds: this node was adopted, so true.
   if (hydrateStats.instances % 100 === 0) {
     snapshotTrace('hydrateInstance count=' + hydrateStats.instances);
@@ -569,7 +633,7 @@ function commitHydratedContainer(container) {
   }
   container.staleRoots = staleRoots.length === 0 ? null : staleRoots;
   snapshotTrace(
-    'commitHydratedContainer totals instances=' + hydrateStats.instances + ' texts=' + hydrateStats.texts + ' canCalls=' + hydrateStats.canCalls + ' hits=' + hydrateStats.canHits + ' misses=' + hydrateStats.misses + ' mirrorNodes=' + mirrorNodes + ' staleRoots=' + staleRoots.length,
+    'commitHydratedContainer totals instances=' + hydrateStats.instances + ' texts=' + hydrateStats.texts + ' canCalls=' + hydrateStats.canCalls + ' hits=' + hydrateStats.canHits + ' misses=' + hydrateStats.misses + ' patched=' + hydrateStats.patched + ' mirrorNodes=' + mirrorNodes + ' staleRoots=' + staleRoots.length,
   );
   container.hydratable = null;
   const ui = global.nativeFabricUIManager;
@@ -695,23 +759,20 @@ const hostConfig = {
   // View transitions read these; there is no instance measurement to compare.
   hasInstanceChanged: returnFalse,
   hasInstanceAffectedParent: returnFalse,
-  getFirstHydratableChildWithinSuspenseInstance: returnNull,
-  getNextHydratableInstanceAfterSuspenseInstance: returnNull,
+  getFirstHydratableChildWithinSuspenseInstance,
+  getNextHydratableInstanceAfterSuspenseInstance,
   canHydrateInstance,
   canHydrateTextInstance,
-  canHydrateSuspenseInstance: instance => {
-    snapshotTrace('canHydrateSuspense instance=' + (instance != null ? instance.nativeTag : 'null'));
-    return null;
-  },
+  canHydrateSuspenseInstance,
   canHydrateFormStateMarker: returnNull,
   isFormStateMarkerMatching: returnFalse,
   hydrateInstance,
   hydrateTextInstance,
   hydrateSuspenseInstance: noop,
   commitHydratedContainer,
-  commitHydratedSuspenseInstance: noop,
-  clearSuspenseBoundary: noop,
-  clearSuspenseBoundaryFromContainer: noop,
+  commitHydratedSuspenseInstance,
+  clearSuspenseBoundary: boundaryResolved,
+  clearSuspenseBoundaryFromContainer: boundaryResolved,
   shouldDeleteUnhydratedTailInstances: returnFalse,
   diffHydratedPropsForDevWarnings: returnNull,
   diffHydratedTextForDevWarnings: returnNull,

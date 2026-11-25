@@ -15,6 +15,9 @@ jest.mock('../LoomSnapshot', () => ({
   isHydrating: () => hydrating,
 }));
 
+jest.mock('../../../StyleSheet/processColor', () => ({default: color => (typeof color === 'string' ? 1234 : null)}));
+jest.mock('../../../Utilities/useColorScheme', () => ({default: () => 'light'}), {virtual: true});
+
 jest.mock('../../../Components/View/View', () => {
   const ReactMock = require('react');
   return {
@@ -50,7 +53,7 @@ describe('LoomShell', () => {
     render({id: 'messages', style: {flex: 1}});
     expect(viewCalls.length).toBe(1);
     expect(viewCalls[0].loomShell).toBe('messages');
-    expect(viewCalls[0].loomShellColor).toBeUndefined();
+    expect(viewCalls[0].loomShellColor).toBe(1234); // the scheme default, processed
     expect(viewCalls[0].style).toEqual({flex: 1});
     expect(React.Children.count(viewCalls[0].children)).toBe(1);
   });

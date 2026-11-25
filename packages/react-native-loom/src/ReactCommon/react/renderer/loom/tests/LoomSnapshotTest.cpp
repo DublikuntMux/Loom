@@ -10,6 +10,7 @@
 #include <filesystem>
 #include <memory>
 #include <string>
+#include <unordered_set>
 #include <vector>
 
 #include <folly/json.h>
@@ -62,6 +63,8 @@ Snapshot sampleSnapshot(const std::string& routeKey = "home") {
   view.propsHash = 12345;
   view.props = folly::dynamic::object("width", 100.0)("height", 50.0);
   view.children = {4};
+  view.boundaryOpen = 2;
+  view.boundaryClose = 1;
   SnapshotNode text;
   text.tag = 4;
   text.componentName = "RCTRawText";
@@ -121,6 +124,9 @@ TEST(LoomSnapshotTest, DynamicRoundTripKeepsEveryField) {
   EXPECT_EQ(parsed.nodes[0].propsHash, 12345u);
   EXPECT_EQ(parsed.nodes[0].props["width"].asDouble(), 100.0);
   EXPECT_EQ(parsed.nodes[0].children, (std::vector<Tag>{4}));
+  EXPECT_EQ(parsed.nodes[0].boundaryOpen, 2);
+  EXPECT_EQ(parsed.nodes[0].boundaryClose, 1);
+  EXPECT_EQ(parsed.nodes[1].boundaryOpen, 0);
   EXPECT_TRUE(parsed.nodes[1].isText);
   EXPECT_EQ(parsed.nodes[1].text, "hello");
 }
@@ -265,6 +271,168 @@ TEST(LoomSnapshotTest, ReplayRebuildsTheCapturedTree) {
   EXPECT_EQ(replayed.componentName(2 + offset), "RCTView");
   EXPECT_TRUE(replayed.takeHydrationMirror().has_value());
   EXPECT_FALSE(replayed.takeHydrationMirror().has_value()); // one take only
+}
+
+TEST(LoomSnapshotTest, AShellRegionIsExportedAsPlaceholdersAndStoresNothingInsideIt) {
+  LoomRenderer source(1, testOperations());
+  makeRoot(source);
+  source.createNode(2, "RCTView", sizedProps(100)); // the LoomShell root
+  source.createNode(
+      4,
+      "RCTView",
+      folly::dynamic::object("width", 100.0)("backgroundColor", static_cast<int64_t>(0xFF112233))("accessibilityLabel", "SECRET-label"));
+  source.createNode(6, "RCTText", folly::dynamic::object("width", 100.0)("height", 20.0)("fontSize", 14.0));
+  source.createRawTextNode(8, "SECRET-123");
+  source.createNode(
+      10, "RCTImageView", folly::dynamic::object("width", 40.0)("height", 40.0)("source", folly::dynamic::array(folly::dynamic::object("uri", "https://example.com/SECRET.png"))));
+  source.createNode(12, "RCTSomethingNative", folly::dynamic::object("width", 30.0)("height", 30.0)("testID", "SECRET-id"));
+  source.setChildren(6, {8});
+  source.setChildren(4, {6, 10, 12});
+  source.setChildren(2, {4});
+  source.setChildren(1, {2});
+  source.completeRoot(1, {2});
+
+  SnapshotShell shell;
+  shell.tag = 2;
+  shell.id = "messages";
+  shell.color = static_cast<int64_t>(0x14000000);
+  const auto snapshot = source.exportSnapshot(1, {shell});
+
+  // The root, one layer, and a flat rect for what paints: the container, the text bar, the image, the box.
+  ASSERT_EQ(snapshot.nodes.size(), 6u);
+  EXPECT_EQ(snapshot.nodes[0].tag, 2);
+  EXPECT_EQ(snapshot.nodes[0].shellId, "messages");
+  EXPECT_FALSE(snapshot.nodes[0].placeholder);
+  ASSERT_EQ(snapshot.nodes[0].children.size(), 1u); // the layer: removed with one edit
+  std::unordered_set<Tag> seen;
+  for (const auto& node : snapshot.nodes) {
+    EXPECT_TRUE(seen.insert(node.tag).second) << "duplicate tag " << node.tag;
+    if (node.tag != 2) {
+      EXPECT_TRUE(node.placeholder) << "tag " << node.tag;
+      EXPECT_GT(node.tag, 12); // above every real tag
+      EXPECT_TRUE(node.jsType.empty());
+      EXPECT_FALSE(node.isText);
+      EXPECT_EQ(node.props["pointerEvents"].asString(), "none");
+    }
+  }
+  // Nothing from inside the region reaches the serialized form.
+  const auto json = folly::toJson(toDynamic(snapshot));
+  EXPECT_EQ(json.find("SECRET"), std::string::npos);
+  EXPECT_EQ(json.find("example.com"), std::string::npos);
+  const auto find = [&snapshot](Tag tag) -> const SnapshotNode* {
+    for (const auto& node : snapshot.nodes) {
+      if (node.tag == tag) {
+        return &node;
+      }
+    }
+    return nullptr;
+  };
+  const auto* layer = find(snapshot.nodes[0].children[0]);
+  ASSERT_NE(layer, nullptr);
+  ASSERT_EQ(layer->children.size(), 4u);
+  // The container kept its color at its frame; the text became one bar; the image and the unknown
+  // component became boxes of their captured frames, stacked as laid out.
+  const auto* container = find(layer->children[0]);
+  ASSERT_NE(container, nullptr);
+  EXPECT_EQ(container->props["position"].asString(), "absolute");
+  EXPECT_EQ(container->props["width"].asDouble(), 100.0);
+  EXPECT_EQ(container->props["backgroundColor"].asInt(), 0xFF112233);
+  const auto* bar = find(layer->children[1]);
+  ASSERT_NE(bar, nullptr);
+  EXPECT_TRUE(bar->children.empty());
+  EXPECT_EQ(bar->props["backgroundColor"].asInt(), 0x14000000);
+  EXPECT_GE(bar->props["height"].asDouble(), 4.0);
+  const auto* image = find(layer->children[2]);
+  ASSERT_NE(image, nullptr);
+  EXPECT_EQ(image->props["width"].asDouble(), 40.0);
+  EXPECT_EQ(image->props["top"].asDouble(), 20.0);
+  const auto* unknown = find(layer->children[3]);
+  ASSERT_NE(unknown, nullptr);
+  EXPECT_EQ(unknown->props["height"].asDouble(), 30.0);
+  EXPECT_EQ(unknown->props["top"].asDouble(), 60.0);
+
+  // The file form round-trips (v3) and a replay mirrors only the root, with its placeholders.
+  Snapshot parsed;
+  ASSERT_TRUE(fromDynamic(toDynamic(snapshot), parsed));
+  EXPECT_EQ(parsed.nodes[0].shellId, "messages");
+  EXPECT_TRUE(parsed.nodes[1].placeholder);
+  LoomRenderer replayed(2, testOperations());
+  makeRoot(replayed);
+  replayed.replaySnapshot(parsed, LoomRenderer::kReplayTagOffset, 1);
+  const auto mirror = replayed.takeHydrationMirror();
+  ASSERT_TRUE(mirror.has_value());
+  ASSERT_EQ(mirror->nodes.size(), 1u);
+  EXPECT_TRUE(mirror->nodes[0].children.empty());
+  EXPECT_EQ(mirror->nodes[0].shellPlaceholders.size(), 1u);
+}
+
+TEST(LoomSnapshotTest, AShellRegionDropsWhatIsBelowTheWindowInvisibleOrCoveredByAnOpaqueRect) {
+  LoomRenderer source(1, testOperations());
+  makeRoot(source);
+  source.createNode(2, "RCTView", folly::dynamic::object("width", 100.0)("height", 5000.0)); // the shell root
+  const auto opaque = static_cast<int64_t>(0xFFFFFFFF);
+  const auto tint = static_cast<int64_t>(0xFF0000FF);
+  // A row: an absolutely placed swipe layer under an opaque cover, then a visible bar.
+  source.createNode(4, "RCTView", folly::dynamic::object("width", 100.0)("height", 50.0));
+  source.createNode(6, "RCTView", folly::dynamic::object("position", "absolute")("left", 0.0)("top", 0.0)("width", 40.0)("height", 50.0)("backgroundColor", tint));
+  source.createNode(8, "RCTView", folly::dynamic::object("position", "absolute")("left", 0.0)("top", 0.0)("width", 100.0)("height", 50.0)("backgroundColor", opaque));
+  source.createNode(10, "RCTImageView", folly::dynamic::object("position", "absolute")("left", 10.0)("top", 10.0)("width", 20.0)("height", 20.0));
+  // An invisible one, and a row far below the window.
+  source.createNode(12, "RCTImageView", folly::dynamic::object("width", 20.0)("height", 20.0)("opacity", 0.0));
+  source.createNode(14, "RCTView", folly::dynamic::object("width", 100.0)("height", 50.0)("marginTop", 4000.0)("backgroundColor", tint));
+  source.setChildren(4, {6, 8, 10});
+  source.setChildren(2, {4, 12, 14});
+  source.setChildren(1, {2});
+  source.completeRoot(1, {2});
+  SnapshotShell shell;
+  shell.tag = 2;
+  shell.id = "rows";
+  shell.color = static_cast<int64_t>(0x14000000);
+  const auto snapshot = source.exportSnapshot(1, {shell});
+  // The root, the layer, the cover (the swipe layer under it is dropped) and the image above it.
+  ASSERT_EQ(snapshot.nodes.size(), 4u);
+  EXPECT_EQ(snapshot.nodes[2].props["backgroundColor"].asInt(), 0xFFFFFFFF);
+  EXPECT_EQ(snapshot.nodes[3].props["width"].asDouble(), 20.0);
+}
+
+TEST(LoomSnapshotTest, AShellRectThatFillsARoundedClippingParentIsRoundedLikeIt) {
+  LoomRenderer source(1, testOperations());
+  makeRoot(source);
+  source.createNode(2, "RCTView", sizedProps(100)); // the LoomShell root
+  // An avatar: a rounded, clipping wrapper with an image filling it.
+  source.createNode(4, "RCTView", folly::dynamic::object("width", 52.0)("height", 52.0)("borderRadius", 26.0)("overflow", "hidden")("backgroundColor", static_cast<int64_t>(0xFFEEEEEE)));
+  source.createNode(6, "RCTImageView", folly::dynamic::object("width", 52.0)("height", 52.0));
+  source.setChildren(4, {6});
+  source.setChildren(2, {4});
+  source.setChildren(1, {2});
+  source.completeRoot(1, {2});
+  SnapshotShell shell;
+  shell.tag = 2;
+  shell.id = "avatar";
+  shell.color = static_cast<int64_t>(0x14000000);
+  const auto snapshot = source.exportSnapshot(1, {shell});
+  ASSERT_EQ(snapshot.nodes.size(), 4u); // the root, the layer, the wrapper and the image
+  EXPECT_EQ(snapshot.nodes[3].props["borderRadius"].asDouble(), 26.0);
+}
+
+TEST(LoomSnapshotTest, ADisplayContentsWrapperInAShellStandsInAsItsChildren) {
+  LoomRenderer source(1, testOperations());
+  makeRoot(source);
+  source.createNode(2, "RCTView", sizedProps(100)); // the LoomShell root
+  source.createNode(4, "RCTGestureDetector", folly::dynamic::object("display", "contents"));
+  source.createNode(6, "RCTView", folly::dynamic::object("width", 60.0)("height", 60.0)("backgroundColor", static_cast<int64_t>(0xFF445566)));
+  source.setChildren(4, {6});
+  source.setChildren(2, {4});
+  source.setChildren(1, {2});
+  source.completeRoot(1, {2});
+  SnapshotShell shell;
+  shell.tag = 2;
+  shell.id = "rows";
+  shell.color = static_cast<int64_t>(0x14000000);
+  const auto snapshot = source.exportSnapshot(1, {shell});
+  ASSERT_EQ(snapshot.nodes.size(), 3u); // the root, the layer and one rect: the wrapper itself is gone
+  EXPECT_EQ(snapshot.nodes[0].children.size(), 1u);
+  EXPECT_EQ(snapshot.nodes[2].props["width"].asDouble(), 60.0);
 }
 
 TEST(LoomSnapshotTest, ReplayOnAFreshRendererCreatesTheRootAndCommits) {

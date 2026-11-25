@@ -17,7 +17,7 @@ const {isSignal} = require('./LoomSignals');
 let capturing = false;
 let hydrating = false;
 let activeRootTag = 0;
-const records = new Map(); // tag -> {tag, type, nativeType, hash, text, shell}
+const records = new Map(); // tag -> {tag, type, nativeType, hash, text, shell, sb, se}
 // An app that never calls `capture` must not keep recording (memory, and a digest per update): capture
 // stops itself after this many records or this long after being armed.
 const MAX_RECORDS = 20000;
@@ -74,7 +74,7 @@ function feed(hash, text) {
 
 /**
  * A 32-bit FNV-1a of a stable serialization of `props` as the JS host holds them: keys in object
- * order, `style` flattened, functions as `f`, `children`/`ref` ignored, nested values recursed.
+ * order, `style` flattened, functions as `f`, `children`/`ref`/`nativeID` ignored, nested values recursed.
  */
 function digestProps(props) {
   const feedValue = (hash, value, styleSlot, depth) => {
@@ -110,6 +110,11 @@ function digestProps(props) {
     let next = feed(hash, '{');
     for (const key in value) {
       if (key === 'children' || key === 'ref') {
+        continue;
+      }
+      // Not part of the digest: Reanimated numbers every animated view with a module counter, so the id
+      // depends on how many components rendered before it. Hydration writes the current id onto the view.
+      if (key === 'nativeID' && depth === 0) {
         continue;
       }
       if (key === 'style' && styleSlot) {
@@ -190,8 +195,7 @@ function unsafePropName(props, validAttributes) {
 }
 
 /**
- * The shell marker a host node carries (`<LoomShell>`): `{id, color}` (`color` null when the app gave
- * none) or null. A JS-only prop, so it never reaches native; native reads it from the capture row.
+ * The shell marker a host node carries (`<LoomShell>`): `{id, color}` (`color` the processed placeholder color, null when none) or null. A JS-only prop, so it never reaches native; native reads it from the capture row.
  */
 function shellOf(props) {
   const id = props != null ? props.loomShell : undefined;
@@ -199,7 +203,58 @@ function shellOf(props) {
     return null;
   }
   const color = props.loomShellColor;
-  return {id, color: typeof color === 'string' ? color : null};
+  return {id, color: typeof color === 'number' ? color : null};
+}
+
+// The reconciler's root fiber for a surface (set by LoomRenderer): capture reads the Suspense boundaries
+// from it, because a boundary is not a host node and so never reaches the host config.
+let rootFiberGetter = null;
+
+function setRootFiberGetter(getter) {
+  rootFiberGetter = getter;
+}
+
+// Fiber tags (stable across the reconciler versions this renderer supports).
+const FIBER_HOST_COMPONENT = 5;
+const FIBER_HOST_TEXT = 6;
+const FIBER_SUSPENSE = 13;
+
+/** The native tags of the host nodes directly under `fiber` and its siblings (not inside another host node). */
+function topHostTags(fiber, out) {
+  for (let current = fiber; current !== null; current = current.sibling) {
+    if (current.tag === FIBER_HOST_COMPONENT || current.tag === FIBER_HOST_TEXT) {
+      const instance = current.stateNode;
+      if (instance != null && typeof instance.nativeTag === 'number') {
+        out.push(instance.nativeTag);
+      }
+    } else if (current.child !== null) {
+      topHostTags(current.child, out);
+    }
+  }
+}
+
+/**
+ * Every settled Suspense boundary of the tree as the list of host tags directly inside it, outer
+ * boundaries before inner ones. (react-native-screens wraps each screen in one, through react-freeze.)
+ */
+function collectBoundaries(rootFiber) {
+  const boundaries = [];
+  const walk = fiber => {
+    for (let current = fiber; current !== null; current = current.sibling) {
+      if (current.tag === FIBER_SUSPENSE && current.memoizedState === null && current.child !== null) {
+        const hosts = [];
+        topHostTags(current.child, hosts);
+        boundaries.push(hosts);
+      }
+      if (current.child !== null) {
+        walk(current.child);
+      }
+    }
+  };
+  if (rootFiber != null && rootFiber.child != null) {
+    walk(rootFiber.child);
+  }
+  return boundaries;
 }
 
 let unsafeReason = null;
@@ -243,7 +298,7 @@ function record(node) {
     return;
   }
   if (node.type === undefined) {
-    records.set(node.nativeTag, {tag: node.nativeTag, type: null, nativeType: null, hash: 0, text: node.text, shell: null});
+    records.set(node.nativeTag, {tag: node.nativeTag, type: null, nativeType: null, hash: 0, text: node.text, shell: null, sb: 0, se: 0});
     return;
   }
   noteUnsafe(node);
@@ -255,6 +310,8 @@ function record(node) {
     hash: digestProps(node.currentProps),
     text: null,
     shell: shellOf(node.currentProps),
+    sb: 0,
+    se: 0,
   });
 }
 
@@ -269,7 +326,7 @@ function refresh(node) {
       existing.text = node.text;
       return;
     }
-    records.set(node.nativeTag, {tag: node.nativeTag, type: null, nativeType: null, hash: 0, text: node.text, shell: null});
+    records.set(node.nativeTag, {tag: node.nativeTag, type: null, nativeType: null, hash: 0, text: node.text, shell: null, sb: 0, se: 0});
     return;
   }
   const existing = records.get(node.nativeTag);
@@ -310,9 +367,23 @@ function capture(routeKey, options) {
     }
     return;
   }
+  // A Suspense boundary is marked on its first host node (`sb`, opens before it) and on its last (`se`,
+  // closes after it): hydration rebuilds the boundary from those two marks.
+  if (rootFiberGetter !== null) {
+    const boundaries = collectBoundaries(rootFiberGetter(activeRootTag));
+    for (let i = 0; i < boundaries.length; i++) {
+      const hosts = boundaries[i];
+      const first = hosts.length > 0 ? records.get(hosts[0]) : undefined;
+      const last = hosts.length > 0 ? records.get(hosts[hosts.length - 1]) : undefined;
+      if (first !== undefined && last !== undefined) {
+        first.sb++;
+        last.se++;
+      }
+    }
+  }
   const list = [];
   for (const entry of records.values()) {
-    list.push([entry.tag, entry.type, entry.nativeType, entry.hash, entry.text, entry.shell]);
+    list.push([entry.tag, entry.type, entry.nativeType, entry.hash, entry.text, entry.shell, entry.sb, entry.se]);
   }
   records.clear();
   capturing = false;
@@ -343,13 +414,30 @@ function isReplayed() {
   return replayedLaunch;
 }
 
-/** True from the moment a hydration tree is consumed until React commits the hydrated container. */
+// Dehydrated Suspense boundaries claimed but not yet hydrated (or cleared): React hydrates their
+// content in later passes, so the tree is still being hydrated while any is open.
+let pendingBoundaries = 0;
+
+function boundaryClaimed() {
+  pendingBoundaries++;
+}
+
+function boundaryResolved() {
+  if (pendingBoundaries > 0) {
+    pendingBoundaries--;
+  }
+}
+
+/** True from the moment a hydration tree is consumed until React has hydrated the container and every boundary. */
 function isHydrating() {
-  return hydrating;
+  return hydrating || pendingBoundaries > 0;
 }
 
 function setHydrating(value) {
   hydrating = value === true;
+  if (!hydrating && value !== true) {
+    // A new hydration (or a client-render fallback) starts from no open boundaries.
+  }
 }
 
 function isCapturing() {
@@ -364,6 +452,10 @@ module.exports = {
   capture,
   disable,
   isHydrating,
+  boundaryClaimed,
+  boundaryResolved,
+  setRootFiberGetter,
+  collectBoundaries,
   isReplayed,
   setReplayed,
   setHydrating,

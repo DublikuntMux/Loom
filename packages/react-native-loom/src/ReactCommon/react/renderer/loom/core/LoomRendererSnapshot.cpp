@@ -7,7 +7,10 @@
 #include "LoomRendererShared.h"
 #include "../binding/LoomCommitProfile.h"
 
+#include <algorithm>
+#include <cmath>
 #include <cstdlib>
+#include <functional>
 #include <cstring>
 #include <stdexcept>
 #if defined(__ANDROID__)
@@ -58,9 +61,96 @@ void validateSnapshot(const Snapshot& snapshot) {
   }
 }
 
+
+/**
+ * LoomShell placeholders: the only props a placeholder copies from a live node are its paint
+ * (background, border, opacity, transform), so no text, URI or accessibility label can reach a
+ * snapshot through a region. Layout is not copied: a placeholder is placed by its captured frame.
+ */
+bool isDecorationKey(const std::string& key) {
+  return key == "backgroundColor" || key == "opacity" || key == "transform" ||
+      key.rfind("border", 0) == 0;
+}
+
+double numberProp(const folly::dynamic& props, const char* key, double fallback) {
+  if (!props.isObject()) {
+    return fallback;
+  }
+  const auto found = props.find(key);
+  if (found == props.items().end() || !(found->second.isNumber())) {
+    return fallback;
+  }
+  return found->second.asDouble();
+}
+
+/** The processed ARGB of a numeric color, or -1 for anything else (a dynamic color object). */
+int64_t argbOf(const folly::dynamic& props, const char* key) {
+  if (!props.isObject()) {
+    return -1;
+  }
+  const auto found = props.find(key);
+  if (found == props.items().end() || !found->second.isNumber()) {
+    return -1;
+  }
+  return static_cast<int64_t>(static_cast<uint32_t>(found->second.asInt()));
+}
+
+/** A frame inside the shell region, with the props that paint it. */
+struct PlaceholderRect {
+  float x{0};
+  float y{0};
+  float width{0};
+  float height{0};
+  folly::dynamic paint = folly::dynamic::object;
+  bool opaque{false}; // covers whatever lies fully under it
+};
+
+/** The nearest ancestor that clips its children to a rounded frame (`overflow: hidden` + radius). */
+struct RoundedClip {
+  bool active{false};
+  float x{0};
+  float y{0};
+  float width{0};
+  float height{0};
+  double radius{0};
+};
+
+/** Whether the live props paint anything on their own: a background or a border. */
+bool paintsItself(const folly::dynamic& props) {
+  if (!props.isObject()) {
+    return false;
+  }
+  const auto background = props.find("backgroundColor");
+  if (background != props.items().end()) {
+    if (!background->second.isNumber() ||
+        ((static_cast<uint32_t>(background->second.asInt()) >> 24) & 0xFF) != 0) {
+      return true;
+    }
+  }
+  for (const auto& entry : props.items()) {
+    if (entry.first.isString() && entry.second.isNumber()) {
+      const auto& key = entry.first.getString();
+      if (key.rfind("border", 0) == 0 && key.size() > 5 &&
+          key.compare(key.size() - 5, 5, "Width") == 0 && entry.second.asDouble() > 0) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+bool isImageName(const std::string& name) {
+  return name.find("Image") != std::string::npos && name.find("Background") == std::string::npos;
+}
+
+bool isContainerName(const std::string& name) {
+  return name == "View" || name == "RCTView" || name.find("ScrollView") != std::string::npos ||
+      name.find("ScrollContentView") != std::string::npos || name == "SafeAreaView";
+}
+
 } // namespace
 
-Snapshot LoomRenderer::exportSnapshot(Tag rootTag) const {
+Snapshot LoomRenderer::exportSnapshot(Tag rootTag, const std::vector<SnapshotShell>& shells) const {
   // Viewport pruning: a snapshot only has to reproduce the first screen. Frames exist here (the
   // capture runs after layout) and are used only to decide what to drop - never stored for replay,
   // which always lays out again. Only a tail of a children list is ever dropped: the kept prefix
@@ -207,6 +297,204 @@ Snapshot LoomRenderer::exportSnapshot(Tag rootTag) const {
   LoomMarks::trace(
       "snapshot prune totals",
       "kept=" + std::to_string(keptTotal) + " dropped=" + std::to_string(prunedTotal));
+  // LoomShell regions: placeholder tags start above every real tag (same parity), so they cannot
+  // collide with a node of the snapshot or with a JS tag at replay (all tags move by one offset).
+  std::unordered_map<Tag, const SnapshotShell*> shellByTag;
+  for (const auto& shell : shells) {
+    shellByTag[shell.tag] = &shell;
+  }
+  Tag nextPlaceholderTag = 0;
+  if (!shellByTag.empty()) {
+    for (const auto root : snapshot.rootChildren) {
+      nextPlaceholderTag = std::max(nextPlaceholderTag, root);
+    }
+    for (const auto& entry : keptChildren) {
+      nextPlaceholderTag = std::max(nextPlaceholderTag, entry.first);
+      for (const auto child : entry.second) {
+        nextPlaceholderTag = std::max(nextPlaceholderTag, child);
+      }
+    }
+    nextPlaceholderTag += 2;
+  }
+  const auto childrenAfterPrune = [&](Tag tag) -> std::vector<Tag> {
+    const auto kept = keptChildren.find(tag);
+    if (kept != keptChildren.end()) {
+      return kept->second;
+    }
+    const auto* all = childrenOfRef(tag);
+    return all != nullptr ? *all : std::vector<Tag>{};
+  };
+  const float fontScale = std::max(0.5f, LoomSnapshotStore::shared().env().fontScale);
+
+  // A region's placeholders are flat: one absolutely positioned rect for everything that paints (a
+  // decorated container, an image or unknown component as a box, a paragraph as bars), in paint
+  // order, at its captured frame. Nothing that would not show is kept: below the window, invisible,
+  // or fully covered by a later opaque rect (the swipe actions behind a row). Nested layout is not
+  // reproduced, so the replay is a few dozen cheap views whatever the screen's structure.
+  const auto round2 = [](float value) { return std::round(value * 100.0f) / 100.0f; };
+  std::function<void(Tag, float, float, float, float, const folly::dynamic&, const RoundedClip&, std::vector<PlaceholderRect>&)>
+      collect = [&](Tag tag,
+                    float offsetX,
+                    float offsetY,
+                    float inheritedOpacity,
+                    float limitBottom,
+                    const folly::dynamic& color,
+                    const RoundedClip& clip,
+                    std::vector<PlaceholderRect>& rects) {
+    const auto* live = find(tag);
+    if (live == nullptr) {
+      return;
+    }
+    const auto& roles = live->componentRoles;
+    if (roles.isRawText() || (roles.isText() && !roles.isParagraph())) {
+      return;
+    }
+    const std::string name = live->componentName.str();
+    const folly::dynamic& liveProps = live->props.get();
+    if (liveProps.isObject()) {
+      const auto display = liveProps.find("display");
+      if (display != liveProps.items().end() && display->second.isString()) {
+        if (display->second.getString() == "none") {
+          return;
+        }
+        // `display: contents` (a gesture detector, a provider view) has no frame of its own.
+        if (display->second.getString() == "contents" && !roles.isParagraph()) {
+          for (const auto child : childrenAfterPrune(tag)) {
+            collect(child, offsetX, offsetY, inheritedOpacity, limitBottom, color, clip, rects);
+          }
+          return;
+        }
+      }
+    }
+    const float opacity = inheritedOpacity * static_cast<float>(numberProp(liveProps, "opacity", 1.0));
+    if (opacity <= 0.01f) {
+      return;
+    }
+    if (live->yogaNode == nullptr) {
+      return;
+    }
+    const float x = offsetX + YGNodeLayoutGetLeft(live->yogaNode);
+    const float y = offsetY + YGNodeLayoutGetTop(live->yogaNode);
+    const float width = YGNodeLayoutGetWidth(live->yogaNode);
+    const float height = YGNodeLayoutGetHeight(live->yogaNode);
+    if (y >= limitBottom) {
+      return; // starts below the window: it and what it holds are never on the first frame
+    }
+    const auto decorate = [&](PlaceholderRect& rect) {
+      if (liveProps.isObject()) {
+        for (const auto& entry : liveProps.items()) {
+          if (entry.first.isString() && isDecorationKey(entry.first.getString()) &&
+              entry.first.getString() != "opacity") {
+            rect.paint[entry.first.getString()] = entry.second;
+          }
+        }
+      }
+      if (opacity < 0.999f) {
+        rect.paint["opacity"] = opacity;
+      }
+    };
+    // A rect that fills a rounded clipping ancestor (an avatar image in its circle) is rounded the same.
+    const auto inheritClip = [&](PlaceholderRect& rect) {
+      if (clip.active && rect.paint.find("borderRadius") == rect.paint.items().end() &&
+          std::abs(rect.x - clip.x) < 0.5f && std::abs(rect.y - clip.y) < 0.5f &&
+          std::abs(rect.width - clip.width) < 0.5f && std::abs(rect.height - clip.height) < 0.5f) {
+        rect.paint["borderRadius"] = clip.radius;
+      }
+    };
+    const auto place = [&](PlaceholderRect& rect) {
+      rect.x = round2(x);
+      rect.y = round2(y);
+      rect.width = round2(width);
+      rect.height = round2(height);
+    };
+    if (roles.isParagraph()) {
+      if (width <= 0 || height <= 0) {
+        return;
+      }
+      const double fontSize = std::max(1.0, numberProp(liveProps, "fontSize", 14.0));
+      const double lineHeight = numberProp(liveProps, "lineHeight", fontSize * 1.25);
+      const double slot = std::max(1.0, lineHeight * fontScale);
+      const double barHeight = std::max(4.0, std::round(fontSize * fontScale * 0.7));
+      const int lines = std::max(1, std::min(6, static_cast<int>(std::lround(height / slot))));
+      for (int line = 0; line < lines; line++) {
+        PlaceholderRect bar;
+        bar.x = round2(x);
+        bar.y = round2(y + static_cast<float>(line * slot + (slot - barHeight) / 2));
+        bar.width = round2(lines > 1 && line == lines - 1 ? width * 0.6f : width);
+        bar.height = round2(static_cast<float>(barHeight));
+        bar.paint["borderRadius"] = barHeight / 2;
+        bar.paint["backgroundColor"] = color;
+        if (opacity < 0.999f) {
+          bar.paint["opacity"] = opacity;
+        }
+        rects.push_back(std::move(bar));
+      }
+      return;
+    }
+    const bool container = !roles.textInput && !isImageName(name) &&
+        (roles.has(LoomComponentTable::Box) || isContainerName(name));
+    if (container) {
+      if (width > 0 && height > 0 && paintsItself(liveProps)) {
+        PlaceholderRect rect;
+        place(rect);
+        decorate(rect);
+        inheritClip(rect);
+        const auto argb = argbOf(liveProps, "backgroundColor");
+        rect.opaque = argb >= 0 && ((argb >> 24) & 0xFF) == 255 && opacity >= 0.999f &&
+            numberProp(liveProps, "borderRadius", 0.0) == 0.0;
+        rects.push_back(std::move(rect));
+      }
+      RoundedClip childClip = clip;
+      const double radius = numberProp(liveProps, "borderRadius", 0.0);
+      const auto overflow = liveProps.isObject() ? liveProps.find("overflow") : liveProps.items().end();
+      if (radius > 0 && overflow != liveProps.items().end() && overflow->second.isString() &&
+          overflow->second.getString() == "hidden") {
+        childClip = RoundedClip{true, round2(x), round2(y), round2(width), round2(height), radius};
+      }
+      for (const auto child : childrenAfterPrune(tag)) {
+        collect(child, x, y, opacity, limitBottom, color, childClip, rects);
+      }
+      return;
+    }
+    // An image or anything the table does not know: a box of its captured frame.
+    if (width > 0 && height > 0) {
+      PlaceholderRect rect;
+      place(rect);
+      decorate(rect);
+      inheritClip(rect);
+      rect.paint["backgroundColor"] = color;
+      rects.push_back(std::move(rect));
+    }
+  };
+
+  // The region's placeholders: collected flat, then the ones a later opaque rect fully covers dropped.
+  const auto placeholdersOf = [&](Tag shellTag, const folly::dynamic& color) {
+    std::vector<PlaceholderRect> rects;
+    float limitBottom = windowHeight;
+    if (const auto top = absoluteTop.find(shellTag); top != absoluteTop.end()) {
+      limitBottom = windowHeight - top->second;
+    }
+    for (const auto child : childrenAfterPrune(shellTag)) {
+      collect(child, 0.0f, 0.0f, 1.0f, limitBottom, color, RoundedClip{}, rects);
+    }
+    std::vector<PlaceholderRect> shown;
+    shown.reserve(rects.size());
+    for (size_t index = 0; index < rects.size(); index++) {
+      const auto& rect = rects[index];
+      bool covered = false;
+      for (size_t later = index + 1; later < rects.size() && !covered; later++) {
+        const auto& cover = rects[later];
+        covered = cover.opaque && cover.x <= rect.x + 0.5f && cover.y <= rect.y + 0.5f &&
+            cover.x + cover.width >= rect.x + rect.width - 0.5f &&
+            cover.y + cover.height >= rect.y + rect.height - 0.5f;
+      }
+      if (!covered) {
+        shown.push_back(rects[index]);
+      }
+    }
+    return shown;
+  };
+
   // Preorder, parents before children: a replay creates the nodes in this order.
   std::vector<Tag> pending(snapshot.rootChildren.rbegin(), snapshot.rootChildren.rend());
   while (!pending.empty()) {
@@ -217,6 +505,48 @@ Snapshot LoomRenderer::exportSnapshot(Tag rootTag) const {
       exported.tag = node->tag;
       exported.componentName = node->componentName.str();
       exported.props = node->props;
+      if (const auto shell = shellByTag.find(tag); shell != shellByTag.end()) {
+        // A LoomShell root: kept as is (it is adopted by React); everything inside it is replaced.
+        exported.shellId = shell->second->id;
+        exported.shellColor = shell->second->color;
+        const folly::dynamic color = shell->second->color.isNull()
+            ? folly::dynamic(static_cast<int64_t>(0x14000000))
+            : shell->second->color;
+        const auto rects = placeholdersOf(tag, color);
+        std::vector<SnapshotNode> placeholders;
+        // One layer holds every rect, so the swap removes the region's placeholders with one edit; it
+        // also clips them to the region's frame.
+        SnapshotNode layer;
+        layer.tag = nextPlaceholderTag;
+        nextPlaceholderTag += 2;
+        layer.placeholder = true;
+        layer.componentName = exported.componentName;
+        layer.props = folly::dynamic::object("position", "absolute")("left", 0)("top", 0)("right", 0)(
+            "bottom", 0)("overflow", "hidden")("pointerEvents", "none");
+        for (const auto& rect : rects) {
+          SnapshotNode node;
+          node.tag = nextPlaceholderTag;
+          nextPlaceholderTag += 2;
+          node.placeholder = true;
+          node.componentName = exported.componentName;
+          node.props = rect.paint;
+          node.props["position"] = "absolute";
+          node.props["left"] = rect.x;
+          node.props["top"] = rect.y;
+          node.props["width"] = rect.width;
+          node.props["height"] = rect.height;
+          node.props["pointerEvents"] = "none";
+          layer.children.push_back(node.tag);
+          placeholders.push_back(std::move(node));
+        }
+        exported.children.push_back(layer.tag);
+        placeholders.insert(placeholders.begin(), std::move(layer));
+        snapshot.nodes.push_back(std::move(exported));
+        for (auto& made : placeholders) {
+          snapshot.nodes.push_back(std::move(made));
+        }
+        continue;
+      }
       const auto kept = keptChildren.find(tag);
       if (kept != keptChildren.end()) {
         exported.children = kept->second;
@@ -294,16 +624,25 @@ void LoomRenderer::replaySnapshot(const Snapshot& snapshot, Tag tagOffset, Tag r
   mirror.rootChildren = std::move(roots);
   mirror.nodes.reserve(snapshot.nodes.size());
   for (const auto& node : snapshot.nodes) {
+    if (node.placeholder) {
+      continue; // reachable only through its shell root's `shellPlaceholders`, never hydrated
+    }
     SnapshotNode mirrored;
     mirrored.tag = node.tag + tagOffset;
+    mirrored.shellId = node.shellId;
+    mirrored.boundaryOpen = node.boundaryOpen;
+    mirrored.boundaryClose = node.boundaryClose;
     mirrored.componentName = node.componentName;
     mirrored.jsType = node.jsType;
     mirrored.propsHash = node.propsHash;
     mirrored.text = node.text;
     mirrored.isText = node.isText;
-    mirrored.children.reserve(node.children.size());
+    // A shell root reports no children to React (an unclaimed mirror child is a hydration
+    // mismatch); its placeholders are removed when the real children mount.
+    auto& target = node.shellId.empty() ? mirrored.children : mirrored.shellPlaceholders;
+    target.reserve(node.children.size());
     for (const auto child : node.children) {
-      mirrored.children.push_back(child + tagOffset);
+      target.push_back(child + tagOffset);
     }
     mirror.nodes.push_back(std::move(mirrored));
   }

@@ -357,6 +357,9 @@ void adoptOp(Reader& r) {
   r.need(2);
   auto& op = newOp(r, Opcode::Adopt);
   op.tag = static_cast<Tag>(r.nextInteger());
+  // The adopted node is a JS-owned node from here on: it gets an identity like a created one, so
+  // node handles (loomNode) and native props find it.
+  op.identity = ++r.nextIdentity;
   auto fiber = r.sideValue(r.next());
   if (!fiber.isNull() && !fiber.isUndefined()) {
     op.handle = std::make_shared<InstanceHandle>(r.runtime, fiber, op.tag);

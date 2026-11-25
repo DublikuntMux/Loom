@@ -60,6 +60,15 @@ folly::dynamic mirrorToDynamic(const SnapshotMirror& mirror) {
     entry.push_back(static_cast<int64_t>(node.propsHash));
     entry.push_back(node.isText ? folly::dynamic(node.text) : folly::dynamic(nullptr));
     entry.push_back(std::move(children));
+    if (!node.shellId.empty() || node.boundaryOpen != 0 || node.boundaryClose != 0) {
+      auto placeholders = folly::dynamic::array();
+      for (const auto tag : node.shellPlaceholders) {
+        placeholders.push_back(static_cast<int64_t>(tag));
+      }
+      entry.push_back(std::move(placeholders));
+      // [open, close]: the Suspense boundaries that open before / close after this node.
+      entry.push_back(folly::dynamic::array(node.boundaryOpen, node.boundaryClose));
+    }
     return entry;
   };
   auto root = folly::dynamic::array();
@@ -431,7 +440,26 @@ void LoomBinding::snapshotCapture(
                   records = std::move(records),
                   maxAgeMs] {
     auto& store = LoomSnapshotStore::shared();
-    auto snapshot = owner->exportSnapshot(owner->rootTag());
+    // The shell roots the JS capture reported ([tag, type, nativeType, hash, text, {id, color}]):
+    // the export needs them before it walks the tree, to replace each region.
+    std::vector<SnapshotShell> shells;
+    if (records.isArray()) {
+      for (const auto& record : records) {
+        if (record.isArray() && record.size() > 5 && record[5].isObject() &&
+            (record[0].isInt() || record[0].isNumber())) {
+          SnapshotShell shell;
+          shell.tag = static_cast<Tag>(record[0].asInt());
+          if (const auto* id = record[5].get_ptr("id"); id != nullptr && id->isString()) {
+            shell.id = id->getString();
+          }
+          if (const auto* color = record[5].get_ptr("color"); color != nullptr && color->isNumber()) {
+            shell.color = static_cast<int64_t>(color->asInt());
+          }
+          shells.push_back(std::move(shell));
+        }
+      }
+    }
+    auto snapshot = owner->exportSnapshot(owner->rootTag(), shells);
     snapshot.routeKey = routeKey;
     const auto env = store.env();
     snapshot.appVersion = env.appVersion;
@@ -471,6 +499,10 @@ void LoomBinding::snapshotCapture(
       }
       if (record.size() > 3 && (record[3].isInt() || record[3].isNumber())) {
         node.propsHash = static_cast<uint32_t>(record[3].asInt());
+      }
+      if (record.size() > 7 && record[6].isNumber() && record[7].isNumber()) {
+        node.boundaryOpen = static_cast<uint8_t>(record[6].asInt());
+        node.boundaryClose = static_cast<uint8_t>(record[7].asInt());
       }
     }
     store.save(snapshot, store.launchKey());

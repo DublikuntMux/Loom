@@ -134,7 +134,7 @@ describe('LoomSnapshot', () => {
     const container = {containerTag: 1, publicInstance: null};
     const shell = hostConfig.createInstance(
       'RCTView',
-      {loomShell: 'messages', loomShellColor: '#e5e5e5', style: {flex: 1}},
+      {loomShell: 'messages', loomShellColor: 4293453285, style: {flex: 1}},
       container,
       {isInAParentText: false},
       null,
@@ -145,10 +145,10 @@ describe('LoomSnapshot', () => {
     SnapshotModule.capture('chats');
     const records = capture.mock.calls[0][2];
     const byTag = new Map(records.map(row => [row[0], row]));
-    // Every row has the sixth slot; only the shell root carries a marker, and the color is null
-    // when the app gave none (native applies the scheme default at export).
-    expect(records.every(row => row.length === 6)).toBe(true);
-    expect(byTag.get(shell.nativeTag)[5]).toEqual({id: 'messages', color: '#e5e5e5'});
+    // Every row has the sixth slot (shell) and the Suspense open/close counts; only the shell root
+    // carries a marker, and the color is null when the app gave none (native applies the scheme default).
+    expect(records.every(row => row.length === 8)).toBe(true);
+    expect(byTag.get(shell.nativeTag)[5]).toEqual({id: 'messages', color: 4293453285});
     expect(byTag.get(plain.nativeTag)[5]).toBeNull();
     delete global.nativeFabricUIManager;
   });
@@ -215,7 +215,7 @@ describe('LoomSnapshot', () => {
     expect(hostConfig.flushHydrationEvents()).toBeUndefined();
   });
 
-  it('matches a replayed node only on its element type and props digest', () => {
+  it('matches a replayed node on its element type and flags a props difference for patching', () => {
     const props = {opacity: 1};
     const container = {containerTag: 1, publicInstance: null};
     container.hydratable = createHydratable(mirrorTree(digestProps(props)), container);
@@ -223,7 +223,11 @@ describe('LoomSnapshot', () => {
     expect(view.nativeTag).toBe(2);
     expect(view.hostType).toBe('RCTView');
     expect(hostConfig.canHydrateInstance(view, 'RCTView', props)).toBe(view);
-    expect(hostConfig.canHydrateInstance(view, 'RCTView', {opacity: 2})).toBeNull();
+    expect(view.propsDiffer).toBe(false);
+    expect(hostConfig.canHydrateInstance(view, 'RCTView', {opacity: 2})).toBe(view);
+    expect(view.propsDiffer).toBe(true);
+    expect(hostConfig.canHydrateInstance(view, 'RCTView', {opacity: 1, nativeID: '9'})).toBe(view);
+    expect(view.propsDiffer).toBe(false); // nativeID is not part of the digest
     expect(hostConfig.canHydrateInstance(view, 'LoomText', props)).toBeNull();
     expect(hostConfig.getFirstHydratableChildWithinContainer(container)).toBe(view);
     expect(hostConfig.getFirstHydratableChild(view)).toBe(view.firstHydratable);
@@ -308,6 +312,29 @@ describe('LoomSnapshot', () => {
     expect(container.staleRoots).toBeNull();
   });
 
+  it('a LoomShell root claims no mirror children and drops its placeholders on the first real child', () => {
+    const container = {containerTag: 1, publicInstance: null};
+    // [tag, jsType, nativeType, hash, text, children, placeholderTags]
+    container.hydratable = createHydratable([[2, 'RCTView', '', 0, null, [], [4, 6]]], container);
+    const root = container.hydratable.first;
+    expect(root.firstHydratable).toBeNull();
+    expect(root.shellPlaceholders).toEqual([4, 6]);
+    root.hydrated = true;
+    LoomBuffer.writeOp.mockClear();
+    const child = hostConfig.createInstance('RCTView', {}, container, {isInAParentText: false}, null);
+    hostConfig.appendChild(root, child);
+    const removes = LoomBuffer.writeOp.mock.calls.filter(call => call[0] === 11);
+    expect(removes).toEqual([
+      [11, 2, 4],
+      [11, 2, 6],
+    ]);
+    expect(root.shellPlaceholders).toBeNull();
+    // A second child removes nothing more.
+    LoomBuffer.writeOp.mockClear();
+    hostConfig.appendChild(root, hostConfig.createInstance('RCTView', {}, container, {isInAParentText: false}, null));
+    expect(LoomBuffer.writeOp.mock.calls.filter(call => call[0] === 11)).toEqual([]);
+  });
+
   it('removes the root-level replay nodes when the client-render fallback runs', () => {
     const container = {containerTag: 1, publicInstance: null};
     container.hydratable = createHydratable(mirrorTree(1), container);
@@ -344,5 +371,50 @@ describe('LoomSnapshot', () => {
     // 0.34's argument list: index 11 is onDefaultTransitionIndicator, and it must be a function.
     expect(mockReconciler.createHydrationContainer.mock.calls[0][11]).toEqual(expect.any(Function));
     delete global.nativeFabricUIManager;
+  });
+  it('collects the host tags directly inside each settled Suspense boundary', () => {
+    const host = tag => ({tag: 5, stateNode: {nativeTag: tag}, child: null, sibling: null});
+    const a = host(10);
+    const b = host(11);
+    a.sibling = b;
+    const inner = host(12);
+    // Suspense > Offscreen > [a, b > (a nested boundary > inner)]
+    const nested = {tag: 13, memoizedState: null, child: {tag: 22, child: inner, sibling: null}, sibling: null};
+    b.child = nested;
+    const suspense = {tag: 13, memoizedState: null, child: {tag: 22, child: a, sibling: null}, sibling: null};
+    const root = {child: suspense};
+    expect(SnapshotModule.collectBoundaries(root)).toEqual([[10, 11], [12]]);
+    suspense.memoizedState = {};
+    expect(SnapshotModule.collectBoundaries(root)).toEqual([[12]]);
+  });
+  it('hydrates through Suspense boundaries: a boundary token, and the node after it', () => {
+    const container = {containerTag: 1, publicInstance: null};
+    // [tag, jsType, nativeType, hash, text, children, placeholders, [open, close]]
+    const row = (tag, open, close) => [tag, 'RCTView', 'RCTView', 0, null, [], [], [open, close]];
+    // a (opens boundary 1) b (closes 1, opens 2 and 3 which both close here) c (plain) d (outer boundary around d only)
+    const tree = [row(20, 1, 0), row(21, 0, 1), row(22, 2, 2), row(23, 0, 0), row(24, 1, 1)];
+    container.hydratable = createHydratable(tree, container);
+    const [a, b, c, d, e] = [20, 21, 22, 23, 24].map(tag => {
+      let node = container.hydratable.first;
+      while (node.nativeTag !== tag) node = node.nextHydratable;
+      return node;
+    });
+    const outer = hostConfig.canHydrateSuspenseInstance(a);
+    expect(outer).not.toBeNull();
+    expect(hostConfig.getFirstHydratableChildWithinSuspenseInstance(outer)).toBe(a);
+    expect(hostConfig.getNextHydratableInstanceAfterSuspenseInstance(outer)).toBe(c);
+    expect(hostConfig.canHydrateSuspenseInstance(a)).toBeNull(); // its one boundary is claimed
+    const two = hostConfig.canHydrateSuspenseInstance(c);
+    const one = hostConfig.canHydrateSuspenseInstance(c);
+    expect(hostConfig.getNextHydratableInstanceAfterSuspenseInstance(two)).toBe(d);
+    // `one` is inside `two` and both end at c: after it comes the end of `two`'s content, not d.
+    expect(hostConfig.getNextHydratableInstanceAfterSuspenseInstance(one)).toBeNull();
+    // A node that closes a boundary has no next sibling inside it.
+    expect(hostConfig.getNextHydratableSibling(c)).toBeNull();
+    expect(hostConfig.getNextHydratableSibling(d)).toBe(e);
+    expect(hostConfig.canHydrateSuspenseInstance(d)).toBeNull();
+    const last = hostConfig.canHydrateSuspenseInstance(e);
+    expect(hostConfig.getNextHydratableInstanceAfterSuspenseInstance(last)).toBeNull();
+    expect(b).toBeDefined();
   });
 });

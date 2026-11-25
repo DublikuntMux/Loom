@@ -174,7 +174,8 @@ void LoomBinding::loomCommit(
     auto& submitted = submittedIdentities_[surface];
     for (const auto& op : commit->ops) {
       if (op.code == loom_commit::Opcode::Create ||
-          op.code == loom_commit::Opcode::CreateText) {
+          op.code == loom_commit::Opcode::CreateText ||
+          op.code == loom_commit::Opcode::Adopt) {
         submitted[op.tag] = op.identity;
         if (op.inlineText) {
           submitted[op.tag + 2] = op.textIdentity;
@@ -349,7 +350,10 @@ std::shared_ptr<LoomBinding::NodeRef> LoomBinding::makeLoomNodeRef(
   std::shared_ptr<SurfaceToken> token;
   {
     std::lock_guard state(stateMutex_);
-    if (const auto mounted = mounted_.find(tag); mounted != mounted_.end()) {
+    // A replayed node is mounted with no identity until its adopting commit is applied; the identity
+    // that commit registered when it was read (`submittedIdentities_`) is the one to use then.
+    if (const auto mounted = mounted_.find(tag);
+        mounted != mounted_.end() && mounted->second.identity != 0) {
       surface = mounted->second.token->surfaceId;
       identity = mounted->second.identity;
       token = mounted->second.token;

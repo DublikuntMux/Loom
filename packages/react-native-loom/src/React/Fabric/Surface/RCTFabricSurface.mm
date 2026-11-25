@@ -124,13 +124,9 @@ using namespace facebook::react;
       // we start a surface, it can initiate an update that can query the root component.
       [self->_surfacePresenter.mountingManager attachSurfaceToView:self.view
                                                          surfaceId:self->_surfaceHandler->getSurfaceId()];
-#if LOOM_RENDERER
-      // A snapshot replay started at registerSurface time: its batches waited for this root view.
-      if ([self->_surfacePresenter respondsToSelector:@selector(loomFlushDirectBatchesAwaitingRootForSurface:)]) {
-        [self->_surfacePresenter
-            loomFlushDirectBatchesAwaitingRootForSurface:self->_surfaceHandler->getSurfaceId()];
-      }
-#endif
+      // Starting the surface is what makes JS run the app, so it goes first; the replay is mounted in
+      // a later main-queue task (below), so JS renders while the main thread creates its views (about
+      // 100 ms) instead of waiting for them.
       self->_surfaceHandler->start();
       self->_startPending = NO;
 
@@ -138,6 +134,17 @@ using namespace facebook::react;
     }
 
     [self _propagateStageChange];
+#if LOOM_RENDERER
+    // A snapshot replay started at registerSurface time: its batches waited for this root view. Mounted
+    // after the surface start and the stage change went out; a batch JS sends before this runs queues
+    // behind them (see schedulerDirectRendererApplyBatch), so the order holds.
+    if ([self->_surfacePresenter respondsToSelector:@selector(loomFlushDirectBatchesAwaitingRootForSurface:)]) {
+      const auto surfaceId = self->_surfaceHandler->getSurfaceId();
+      dispatch_async(dispatch_get_main_queue(), ^{
+        [self->_surfacePresenter loomFlushDirectBatchesAwaitingRootForSurface:surfaceId];
+      });
+    }
+#endif
   });
 }
 

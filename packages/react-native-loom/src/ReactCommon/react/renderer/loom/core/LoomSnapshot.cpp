@@ -123,7 +123,9 @@ folly::dynamic toDynamic(const Snapshot& snapshot) {
         "jsType", node.jsType)("nativeType", node.nativeType)(
         "propsHash", static_cast<int64_t>(node.propsHash))(
         "props", node.props)("text", node.text)("isText", node.isText)(
-        "children", std::move(children)));
+        "shellId", node.shellId)("shellColor", node.shellColor)(
+        "placeholder", node.placeholder)("boundaryOpen", static_cast<int64_t>(node.boundaryOpen))(
+        "boundaryClose", static_cast<int64_t>(node.boundaryClose))("children", std::move(children)));
   }
   folly::dynamic rootChildren = folly::dynamic::array();
   rootChildren.reserve(snapshot.rootChildren.size());
@@ -187,6 +189,22 @@ bool fromDynamic(const folly::dynamic& value, Snapshot& snapshot) {
     node.propsHash = static_cast<uint32_t>(propsHash);
     node.isText = isText != 0;
     node.props = *props;
+    // v3 additions; a file without them (a shell-less capture) reads as no shell and no placeholder.
+    int64_t placeholder = 0;
+    stringField(entry, "shellId", node.shellId);
+    if (const auto* shellColor = fieldOf(entry, "shellColor")) {
+      node.shellColor = *shellColor; // the processed colour the JS record sent
+    }
+    if (intField(entry, "placeholder", placeholder)) {
+      node.placeholder = placeholder != 0;
+    }
+    int64_t boundary = 0;
+    if (intField(entry, "boundaryOpen", boundary)) {
+      node.boundaryOpen = static_cast<uint8_t>(boundary);
+    }
+    if (intField(entry, "boundaryClose", boundary)) {
+      node.boundaryClose = static_cast<uint8_t>(boundary);
+    }
     parsed.nodes.push_back(std::move(node));
   }
   snapshot = std::move(parsed);

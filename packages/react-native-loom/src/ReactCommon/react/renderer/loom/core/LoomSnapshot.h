@@ -37,13 +37,39 @@ struct SnapshotNode {
   folly::dynamic props; // the renderer node's merged props
   std::string text; // raw text nodes
   bool isText{false};
+  /**
+   * A `<LoomShell>` root: `shellId` names the region and `shellColor` is its placeholder color,
+   * already processed by the JS capture (an ARGB int, or a dynamic-colour object) - native has no
+   * CSS colour parser, so the placeholder props carry the value the props writer would have sent.
+   * Null means the capture resolved none. The region's own subtree is never stored: `children` are
+   * the synthetic placeholders (`placeholder=true`), which replace it on screen.
+   */
+  std::string shellId;
+  folly::dynamic shellColor;
+  /**
+   * Suspense boundaries (React-side, not host nodes): how many boundaries open before this node
+   * (`boundaryOpen`) and close after it (`boundaryClose`). React hydrates a boundary's content in a
+   * later pass, so hydration needs to know where each ends. Both are 0 for most nodes.
+   */
+  uint8_t boundaryOpen{0};
+  uint8_t boundaryClose{0};
+  /** A synthetic placeholder inside a shell region: created at replay, never adopted by React. */
+  bool placeholder{false};
   std::vector<Tag> children;
+  /**
+   * The replay mirror only (never serialised): a shell root's top-level placeholder tags, in order.
+   * The hydration tree reports them next to a shell root with no children, so React claims none.
+   */
+  std::vector<Tag> shellPlaceholders;
 };
 
 /** A captured screen: one tree, the environment it was captured in, and when. */
 struct Snapshot {
-  /** 2: the capture before the JS-number merge fix wrote nodes with no types; those files are misses. */
-  static constexpr uint32_t kVersion = 2;
+  /**
+   * 2: the capture before the JS-number merge fix wrote nodes with no types; those files are misses.
+   * 3: LoomShell regions (`shellId`, `placeholder`) and Suspense boundary marks (`boundaryOpen/Close`).
+   */
+  static constexpr uint32_t kVersion = 3;
 
   uint32_t version{kVersion};
   std::string routeKey;
@@ -69,6 +95,17 @@ struct SnapshotMirror {
   std::vector<Tag> rootChildren;
   /** Parents before children. */
   std::vector<SnapshotNode> nodes;
+};
+
+/**
+ * A `<LoomShell>` region the JS capture reported: the tag of its root, its label, and the processed
+ * color for its placeholders. The binding fills in the capture's scheme default when the app gave
+ * none, so `color` is never null when the export runs.
+ */
+struct SnapshotShell {
+  Tag tag{0};
+  std::string id;
+  folly::dynamic color;
 };
 
 /** The JSON form; `fromDynamic` returns false on any shape error (a corrupt file is a miss). */

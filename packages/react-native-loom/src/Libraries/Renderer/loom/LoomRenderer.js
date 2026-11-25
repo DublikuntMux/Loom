@@ -81,7 +81,7 @@ function recoverableFor(rootTag, options) {
   let reported = false;
   return (error, errorInfo) => {
     Snapshot.trace(
-      'recoverable error hydration=' + isHydrationError(error) + ': ' + String(error && error.message ? error.message : error).slice(0, 200) + ' stack=' + String(errorInfo && errorInfo.componentStack ? errorInfo.componentStack : '').slice(0, 600),
+      'recoverable error hydration=' + isHydrationError(error) + ': ' + String(error && error.message ? error.message : error).slice(0, 200) + ' cause=' + String(error != null && error.cause != null ? (error.cause.message || error.cause) : '').slice(0, 200) + ' stack=' + String(errorInfo && errorInfo.componentStack ? errorInfo.componentStack : '').slice(0, 600),
     );
     if (reported === false && isHydrationError(error)) {
       reported = true;
@@ -93,6 +93,12 @@ function recoverableFor(rootTag, options) {
     user(error);
   };
 }
+
+// Capture reads the Suspense boundaries from the root fiber (see LoomSnapshot).
+Snapshot.setRootFiberGetter(rootTag => {
+  const entry = roots.get(rootTag);
+  return entry !== undefined && entry.root != null ? entry.root.current : null;
+});
 
 /** `concurrentRoot` is ignored: roots are always concurrent. */
 function render(element, rootTag, callback, concurrentRoot, options) {
