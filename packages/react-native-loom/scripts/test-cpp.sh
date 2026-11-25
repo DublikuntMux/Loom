@@ -21,6 +21,13 @@ RN_DIR="$BUILD/react-native"
 
 (cd "$APP" && node "$PKG/bin/loom.js" materialize --out "$RN_DIR")
 
+# Reuse the third-party archives a Gradle build of the app already downloaded (boost alone is 140 MB).
+CACHE="$APP/node_modules/.loom/react-native/ReactAndroid/build/downloads"
+if [ -d "$CACHE" ] && [ "$CACHE" != "$RN_DIR/ReactAndroid/build/downloads" ]; then
+  mkdir -p "$RN_DIR/ReactAndroid/build/downloads"
+  cp -n "$CACHE"/* "$RN_DIR/ReactAndroid/build/downloads/" 2>/dev/null || true
+fi
+
 cmake -S "$PKG/hosts/headless" -B "$BUILD" -G Ninja \
   -DCMAKE_BUILD_TYPE=Release \
   -DLOOM_REACT_NATIVE_DIR="$RN_DIR" \
