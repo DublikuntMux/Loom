@@ -530,22 +530,14 @@ function canHydrateInstance(node, type, props) {
   return node;
 }
 
-/** `reason` is a function so a miss builds its message only when tracing is on. */
-function hydrateMiss(reason) {
-  hydrateStats.misses++;
-  if (hydrateStats.misses <= 3 && tracing()) {
-    snapshotTrace('miss ' + reason());
-  }
-}
-
 function canHydrateTextInstance(node, text) {
   hydrateStats.canCalls++;
   if (node == null || node.isText !== true) {
-    hydrateMiss(() => 'text tag=' + (node != null ? node.nativeTag : 'none') + ' why=not-text');
+    hydrateStats.misses++;
     return null;
   }
   if (node.text !== text) {
-    hydrateMiss(() => 'text tag=' + node.nativeTag + ' why=text expected=' + JSON.stringify(String(node.text)) + ' actual=' + JSON.stringify(String(text)));
+    hydrateStats.misses++;
     return null;
   }
   hydrateStats.canHits++;
