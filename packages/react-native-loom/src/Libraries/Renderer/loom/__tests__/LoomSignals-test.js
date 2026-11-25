@@ -232,3 +232,22 @@ describe('Loom signals in production', () => {
     }
   });
 });
+
+describe('default names from a bundle URL', () => {
+  it('names a signal by its function and bundle line, not the whole URL', () => {
+    const real = Error;
+    const stack = [
+      'Error',
+      '    at callSite (http://localhost:8081/index.bundle//&platform=android&dev=true:10:5)',
+      '    at CounterCard (http://localhost:8081/index.bundle//&platform=android&dev=true:287990:93)',
+    ].join('\n');
+    global.Error = function FakeError() {
+      return {stack};
+    };
+    try {
+      expect(signal(1).name).toBe('CounterCard:287990');
+    } finally {
+      global.Error = real;
+    }
+  });
+});

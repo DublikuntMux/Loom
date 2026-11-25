@@ -105,7 +105,9 @@ function callSite() {
     if (line === '' || line.indexOf('Error') === 0 || OWN_FRAMES.has(name) || line.indexOf('LoomSignals.js') !== -1 || line.indexOf('LoomHooks.js') !== -1) {
       continue;
     }
-    return line;
+    // A bundle URL tells nothing (and is long): name it by the function and the bundle line.
+    const url = line.match(/^(.*?) \(https?:\/\/.*?:(\d+):\d+\)$/);
+    return url !== null ? url[1] + ':' + url[2] : line;
   }
   return 'unknown';
 }
