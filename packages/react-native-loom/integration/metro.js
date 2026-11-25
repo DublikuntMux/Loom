@@ -33,7 +33,7 @@ function withLoom(config, projectRoot) {
   const serializer = config.serializer || {};
   const upstreamRunBeforeMainModule = serializer.getModulesRunBeforeMainModule;
 
-  return {
+  return withDevtoolsPanel({
     ...config,
     resolver: {
       ...config.resolver,
@@ -92,7 +92,35 @@ function withLoom(config, projectRoot) {
         ).map(modulePath => retargetReactNativePath(modulePath, rnDir)),
     },
     watchFolders: [...(config.watchFolders || []), rnDir, reconcilerRoot],
-  };
+  }, projectRoot);
+}
+
+/**
+ * The Loom panel in React Native DevTools (signals, renders, snapshots, renderer) is a Rozenite plugin this
+ * package ships (`dist/rozenite.json`). When the app has `@rozenite/metro` installed, the dev server hosts
+ * it with no other setup. Development servers only: a bundling command, a production NODE_ENV or
+ * `LOOM_DEVTOOLS=0` leave the config as it is. Without the package this returns `config` unchanged.
+ */
+function withDevtoolsPanel(config, projectRoot) {
+  const command = process.argv[2];
+  if (
+    process.env.LOOM_DEVTOOLS === '0' ||
+    process.env.NODE_ENV === 'production' ||
+    command === 'bundle' ||
+    command === 'export' ||
+    command === 'export:embed'
+  ) {
+    return config;
+  }
+  let rozenite;
+  try {
+    rozenite = require(require.resolve('@rozenite/metro', {paths: [projectRoot]}));
+  } catch {
+    return config;
+  }
+  // Metro takes a config that is an async function. Another plugin that wraps this result with an object
+  // merge should call `withLoom` last, or set LOOM_DEVTOOLS=0.
+  return rozenite.withRozenite(config, {enabled: true});
 }
 
 /**

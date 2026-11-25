@@ -284,10 +284,15 @@ function highlight(tag) {
   const instance = ref !== undefined ? ref.deref() : undefined;
   const hook = global.__REACT_DEVTOOLS_GLOBAL_HOOK__;
   const agent = hook != null ? hook.reactDevtoolsAgent : null;
-  if (instance === undefined || instance.publicInstance == null || agent == null || typeof agent.emit !== 'function') {
+  if (instance === undefined || agent == null || typeof agent.emit !== 'function') {
     return false;
   }
-  agent.emit('showNativeHighlight', instance.publicInstance);
+  // The public instance is created lazily (the first ref or measure); the highlight needs it now.
+  const publicInstance = require('./LoomHostConfig').getPublicInstance(instance);
+  if (publicInstance == null) {
+    return false;
+  }
+  agent.emit('showNativeHighlight', publicInstance);
   return true;
 }
 
@@ -330,3 +335,5 @@ module.exports = {
   counters,
   foldRefusals,
 };
+
+require('./LoomDevtoolsPanel').connect(module.exports);

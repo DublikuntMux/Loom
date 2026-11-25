@@ -42,6 +42,7 @@
     "plugin",
     "app.plugin.js",
     "overrides.json",
+    "dist",
     "react-native.config.js",
     "RNLoomReanimated.podspec"
   ],
