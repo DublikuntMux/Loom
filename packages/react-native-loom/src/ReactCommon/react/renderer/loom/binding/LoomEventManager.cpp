@@ -8,6 +8,10 @@
 #include "../core/LoomRenderer.h"
 
 #include <react/renderer/core/DynamicEventPayload.h>
+#include <react/renderer/runtimescheduler/RuntimeScheduler.h>
+#include <react/renderer/core/ShadowNodeFamily.h>
+#include <react/renderer/core/EventQueueProcessor.h>
+#include <react/renderer/core/EventBeat.h>
 #include <react/renderer/loom/host/LoomPlatformTraits.h>
 #include "../worker/LoomWorkerProfile.h"
 
@@ -21,10 +25,6 @@ LoomEventManager::LoomEventManager(
     : eventDispatcher_(std::move(eventDispatcher)) {}
 
 LoomEventManager::~LoomEventManager() {
-  if (listenerInstalled_ && eventDispatcher_ != nullptr) {
-    // Waits for a listener call in flight (the dispatcher holds its lock while calling).
-    eventDispatcher_->removeListener(replayListener_);
-  }
   std::unordered_set<uint64_t> ownedTargets;
   {
     std::lock_guard lock(targetsMutex_);
@@ -71,8 +71,6 @@ void LoomEventManager::registerTarget(
     std::lock_guard lock(targetsMutex_);
     targets_[targetKey] = target;
   }
-  // The view's temporary emitter is replaced right after this call: stop watching it.
-  untrack(targetKey);
   // A replayed node may have emitted an event before JS adopted it: replay what was kept once the
   // target exists (outside the targets lock; `dispatch` takes it).
   std::vector<DeferredEvent> pending;
@@ -122,74 +120,32 @@ bool isReplayTag(Tag tag) {
 }
 } // namespace
 
-void LoomEventManager::trackReplayEmitter(SurfaceId surfaceId, Tag tag, const EventTarget* target) {
-  if (target == nullptr) {
-    return;
-  }
-  const auto targetKey = key(surfaceId, tag);
-  std::lock_guard listenerLock(listenerMutex_);
-  {
-    std::lock_guard lock(replayMutex_);
-    const auto previous = replayByKey_.find(targetKey);
-    if (previous != replayByKey_.end()) {
-      replayByTarget_.erase(previous->second);
-    }
-    replayByKey_[targetKey] = target;
-    replayByTarget_[target] = targetKey;
-    replayCount_.store(replayByKey_.size(), std::memory_order_release);
-  }
-  if (!listenerInstalled_ && eventDispatcher_ != nullptr) {
-    replayListener_ = std::make_shared<const EventListener>(
-        [this](const RawEvent& event) { return interceptReplayEmitted(event); });
-    eventDispatcher_->addListener(replayListener_);
-    listenerInstalled_ = true;
-  }
-}
+namespace {
+/** An event beat that never beats: the replay dispatcher's queue is never used (its listener swallows every event). */
+class ReplayEventBeat final : public EventBeat {
+ public:
+  using EventBeat::EventBeat;
+};
+} // namespace
 
-void LoomEventManager::untrack(uint64_t targetKey) {
-  untrackWhere([targetKey](uint64_t candidate) { return candidate == targetKey; });
-}
-
-void LoomEventManager::untrackSurface(SurfaceId surfaceId) {
-  const auto prefix = static_cast<uint64_t>(static_cast<uint32_t>(surfaceId)) << 32;
-  untrackWhere([prefix](uint64_t candidate) { return (candidate & 0xffffffff00000000ULL) == prefix; });
-}
-
-void LoomEventManager::untrackWhere(const std::function<bool(uint64_t)>& matches) {
-  if (replayCount_.load(std::memory_order_acquire) == 0) {
-    return; // nothing tracked: no locks on the common path
+EventDispatcher::Shared LoomEventManager::replayDispatcher(RuntimeScheduler& runtimeScheduler) {
+  if (replayDispatcher_ == nullptr) {
+    EventQueueProcessor processor(
+        [](jsi::Runtime&, EventTarget*, const std::string&, ReactEventPriority, const EventPayload&, HighResTimeStamp) {},
+        [](jsi::Runtime&) {},
+        [](const StateUpdate&) {},
+        std::weak_ptr<EventLogger>{});
+    auto dispatcher = std::make_shared<EventDispatcher>(
+        processor,
+        std::make_unique<ReplayEventBeat>(std::make_shared<EventBeat::OwnerBox>(), runtimeScheduler),
+        [](const StateUpdate&) {},
+        std::weak_ptr<EventLogger>{});
+    // The listener lives and dies with the dispatcher, which this manager owns.
+    dispatcher->addListener(std::make_shared<const EventListener>(
+        [this](const RawEvent& event) { return parkReplayEmitted(event); }));
+    replayDispatcher_ = std::move(dispatcher);
   }
-  std::lock_guard listenerLock(listenerMutex_);
-  {
-    std::lock_guard lock(replayMutex_);
-    for (auto it = replayByKey_.begin(); it != replayByKey_.end();) {
-      if (matches(it->first)) {
-        replayByTarget_.erase(it->second);
-        it = replayByKey_.erase(it);
-      } else {
-        ++it;
-      }
-    }
-    replayCount_.store(replayByKey_.size(), std::memory_order_release);
-  }
-  syncListener();
-}
-
-void LoomEventManager::syncListener() {
-  // Called with listenerMutex_ held and replayMutex_ released.
-  if (replayCount_.load(std::memory_order_acquire) == 0 && listenerInstalled_ && eventDispatcher_ != nullptr) {
-    eventDispatcher_->removeListener(replayListener_);
-    listenerInstalled_ = false;
-  }
-}
-
-size_t LoomEventManager::trackedReplayEmitterCount() const {
-  std::lock_guard lock(replayMutex_);
-  return replayByKey_.size();
-}
-
-bool LoomEventManager::replayListenerInstalled() const {
-  return listenerInstalled_;
+  return replayDispatcher_;
 }
 
 void LoomEventManager::park(uint64_t targetKey, DeferredEvent deferred) {
@@ -205,27 +161,19 @@ void LoomEventManager::park(uint64_t targetKey, DeferredEvent deferred) {
   }
 }
 
-bool LoomEventManager::interceptReplayEmitted(const RawEvent& event) {
-  if (replayCount_.load(std::memory_order_acquire) == 0) {
-    return false; // every event of an app that is not hydrating: one atomic read
+bool LoomEventManager::parkReplayEmitted(const RawEvent& event) {
+  const auto family = event.shadowNodeFamily.lock();
+  if (family == nullptr) {
+    return true;
   }
-  uint64_t targetKey = 0;
+  const auto surfaceId = family->getSurfaceId();
+  const auto tag = family->getTag();
+  const auto targetKey = key(surfaceId, tag);
   {
-    std::lock_guard lock(replayMutex_);
-    const auto tracked = replayByTarget_.find(event.eventTarget.get());
-    if (tracked == replayByTarget_.end()) {
-      return false;
-    }
-    targetKey = tracked->second;
-  }
-  const auto tag = static_cast<Tag>(static_cast<uint32_t>(targetKey));
-  {
-    // Adopted already (registerTarget untracks right before the view's emitter is replaced, on the
-    // same thread, so this is only a race): let the event take its normal path. Re-enqueueing from
-    // inside a dispatcher listener would re-enter the dispatcher's own lock.
+    // Adopted already: its events take the real target now (the view's emitter was replaced).
     std::lock_guard lock(targetsMutex_);
     if (targets_.find(targetKey) != targets_.end()) {
-      return false;
+      return true;
     }
   }
   if (!isPointerEvent(event.type)) {
@@ -261,7 +209,6 @@ void LoomEventManager::unregisterTarget(SurfaceId surfaceId, Tag tag) {
     std::lock_guard lock(targetsMutex_);
     targets_.erase(targetKey);
   }
-  untrack(targetKey);
   {
     std::lock_guard lock(deferredMutex_);
     deferred_.erase(targetKey);

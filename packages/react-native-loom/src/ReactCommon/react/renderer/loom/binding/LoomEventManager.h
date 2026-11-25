@@ -17,6 +17,8 @@
 namespace facebook::react {
 
 /** Direct-renderer event target and pointer-capture registry. */
+class RuntimeScheduler;
+
 class LoomEventManager final {
  public:
   explicit LoomEventManager(EventDispatcher::Shared eventDispatcher);
@@ -28,19 +30,16 @@ class LoomEventManager final {
   static void releasePointerCapture(SurfaceId, Tag, int32_t pointerId);
   static bool hasPointerCapture(SurfaceId, Tag, int32_t pointerId);
   /**
-   * iOS: a replayed view is created with an emitter before JS has adopted it. `trackReplayEmitter`
-   * marks that emitter's target; an event it emits is parked here (as `deferReplayed` does) and
-   * replayed to the real target once `registerTarget` runs, exactly as Android's native events are.
-   * The listener this installs on the dispatcher is removed in the destructor.
+   * iOS: a replayed view is created with an emitter before JS has adopted it, and may report right away
+   * (a once-only reporter such as safe-area-context's provider). Those emitters are built from component
+   * descriptors that use this private dispatcher, so an event they emit never reaches the app's shared
+   * dispatcher (whose listeners expect a target with a JS instance handle, which a replayed view does not
+   * have yet). The dispatcher parks the event under its node (surface, tag), and `registerTarget` replays it
+   * to the real target, exactly as Android's native events are. Created once; null before that.
    */
-  void trackReplayEmitter(SurfaceId, Tag, const EventTarget*);
-  /** Stops watching every replay emitter of the surface (a surface stop). */
-  void untrackSurface(SurfaceId);
-  /** Test/diagnostic: how many replay emitters are watched, and whether the dispatcher listener is installed. */
-  size_t trackedReplayEmitterCount() const;
-  bool replayListenerInstalled() const;
-  /** Handles `event` when it came from a tracked replay emitter; true when it was parked or forwarded. */
-  bool interceptReplayEmitted(const RawEvent& event);
+  EventDispatcher::Shared replayDispatcher(RuntimeScheduler& runtimeScheduler);
+  /** Handles an event that came through the replay dispatcher: parked under its node. Always true (swallowed). */
+  bool parkReplayEmitted(const RawEvent& event);
 
   void dispatch(
       SurfaceId,
@@ -81,20 +80,7 @@ class LoomEventManager final {
       HighResTimeStamp);
   void park(uint64_t targetKey, DeferredEvent);
   EventDispatcher::Shared eventDispatcher_;
-  /** Forgets (surface, tag) and removes the dispatcher listener once nothing is tracked. */
-  void untrack(uint64_t targetKey);
-  void untrackWhere(const std::function<bool(uint64_t)>&);
-  void syncListener();
-  std::shared_ptr<const EventListener> replayListener_;
-  // Serializes adding/removing the listener (never taken by the listener itself, which only takes
-  // replayMutex_: the dispatcher holds its own lock while calling it, so removal must not hold replayMutex_).
-  std::mutex listenerMutex_;
-  bool listenerInstalled_{false};
-  // Read without a lock on every event: zero means "nothing to intercept".
-  std::atomic<size_t> replayCount_{0};
-  mutable std::mutex replayMutex_;
-  std::unordered_map<const EventTarget*, uint64_t> replayByTarget_;
-  std::unordered_map<uint64_t, const EventTarget*> replayByKey_;
+  EventDispatcher::Shared replayDispatcher_;
   std::mutex targetsMutex_;
   std::unordered_map<uint64_t, SharedEventTarget> targets_;
   static std::unordered_map<uint64_t, uint64_t> pointerCaptureTargets_;

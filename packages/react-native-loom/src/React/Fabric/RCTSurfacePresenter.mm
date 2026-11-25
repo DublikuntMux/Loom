@@ -656,6 +656,8 @@ extern "C" void LoomTextSetApplyingAnimationFrame(bool animationFrame);
   // component views that actually exist.
   std::shared_ptr<LoomEventManager> _directEventManager;
   std::unordered_map<Tag, ShadowNodeFamily::Shared> _directEventFamilies;
+  // Descriptors bound to the replay dispatcher, one per component (see directReplayEmitterForSurface).
+  std::unordered_map<ComponentHandle, ComponentDescriptor::Unique> _directReplayDescriptors;
   std::unordered_map<Tag, InstanceHandle::Shared> _directInstanceHandles;
   std::unordered_map<Tag, std::string> _directComponentNames;
   std::unordered_map<Tag, SurfaceId> _directSurfaceByTag;
@@ -707,6 +709,29 @@ extern "C" void LoomTextSetApplyingAnimationFrame(bool animationFrame);
     _directEventManager = std::make_shared<LoomEventManager>(scheduler.directRendererEventDispatcher);
   }
   return _directEventManager.get();
+}
+
+- (EventEmitter::Shared)directReplayEmitterForSurface:(SurfaceId)surfaceId
+                                                  tag:(Tag)tag
+                                       viewDescriptor:(const RCTComponentViewDescriptor &)viewDescriptor
+                                            scheduler:(RCTScheduler *)scheduler
+{
+  auto weakRuntimeScheduler = _contextContainer->find<std::weak_ptr<RuntimeScheduler>>(RuntimeSchedulerKey);
+  auto runtimeScheduler = weakRuntimeScheduler.has_value() ? weakRuntimeScheduler.value().lock() : nullptr;
+  if (!runtimeScheduler) {
+    return nullptr;
+  }
+  auto dispatcher = [self directEventManager:scheduler]->replayDispatcher(*runtimeScheduler);
+  const auto provider = [viewDescriptor.view.class componentDescriptorProvider];
+  auto &descriptor = _directReplayDescriptors[provider.handle];
+  if (!descriptor) {
+    descriptor = provider.constructor(ComponentDescriptorParameters{dispatcher, _contextContainer, provider.flavor});
+  }
+  auto family = descriptor->createFamily(ShadowNodeFamilyFragment{tag, surfaceId, nullptr});
+  auto eventEmitter = family->getEventEmitter();
+  eventEmitter->getEventTarget()->setEnabled(true);
+  _directEventFamilies[tag] = std::move(family);
+  return eventEmitter;
 }
 
 - (EventEmitter::Shared)directEventEmitterForSurface:(SurfaceId)surfaceId
@@ -853,9 +878,6 @@ extern "C" void LoomTextSetApplyingAnimationFrame(bool animationFrame);
       self->_directContentInsets.erase(tag);
       self->_directOverflowInsets.erase(tag);
       self->_directSurfaceByTag.erase(tag);
-    }
-    if (self->_directEventManager) {
-      self->_directEventManager->untrackSurface(surfaceId);
     }
     self->_directTransactionObservers.erase(surfaceId);
     LoomBinding::releaseSurface(surfaceId);
@@ -1129,16 +1151,16 @@ extern "C" void LoomTextSetApplyingAnimationFrame(bool animationFrame);
               [viewDescriptor.view updateEventEmitter:eventEmitter];
             } else if (operation.tag >= LoomRenderer::kReplayTagOffset) {
               // A replayed view has no JS instance yet, but the view may report right away (a once-only
-              // reporter such as safe-area-context's provider). Its emitter parks those events in
-              // LoomEventManager; they reach JS when the node is adopted (registerTarget), the same
-              // path Android's native events take.
-              eventEmitter = [self directEventEmitterForSurface:surfaceId
-                                                            tag:operation.tag
-                                            componentDescriptor:componentDescriptor
-                                                 instanceHandle:nullptr];
-              [self directEventManager:scheduler]->trackReplayEmitter(
-                  surfaceId, operation.tag, eventEmitter->getEventTarget().get());
-              [viewDescriptor.view updateEventEmitter:eventEmitter];
+              // reporter such as safe-area-context's provider). Its emitter comes from a descriptor bound
+              // to LoomEventManager's replay dispatcher, which parks those events until the node is
+              // adopted (registerTarget) and never lets them reach the app's shared dispatcher.
+              eventEmitter = [self directReplayEmitterForSurface:surfaceId
+                                                             tag:operation.tag
+                                                    viewDescriptor:viewDescriptor
+                                                        scheduler:scheduler];
+              if (eventEmitter) {
+                [viewDescriptor.view updateEventEmitter:eventEmitter];
+              }
             }
             [self directDeferFinalize:viewDescriptor.view
                                  mask:RNComponentViewUpdateMaskProps |
@@ -1903,6 +1925,7 @@ extern "C" void LoomTextSetApplyingAnimationFrame(bool animationFrame);
     // The manager's destructor drops every target it still holds.
     self->_directEventManager.reset();
     self->_directEventFamilies.clear();
+    self->_directReplayDescriptors.clear();
     self->_directInstanceHandles.clear();
   };
   if (RCTIsMainQueue()) {
