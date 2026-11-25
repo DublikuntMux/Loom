@@ -62,7 +62,11 @@ class LoomLayoutAnimationsProxy : public LayoutAnimationsProxyCommon, public Loo
       ShadowViewMutationList mutations) const override;
 
   // LayoutAnimationsProxyCommon
+#if defined(LOOM_REANIMATED_GE_4_8)
+  std::optional<SurfaceId> endLayoutAnimation(int tag, bool shouldRemove) const override;
+#else
   std::optional<SurfaceId> endLayoutAnimation(int tag, bool shouldRemove) override;
+#endif
   void startSurface(
       const ShadowTree &shadowTree,
       std::weak_ptr<const MountingOverrideDelegate> mountingOverrideDelegate) override;

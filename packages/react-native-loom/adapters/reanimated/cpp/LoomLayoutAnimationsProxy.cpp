@@ -812,8 +812,22 @@ void LoomLayoutAnimationsProxy::frame(
     }
     auto &animation = running != layoutAnimations_.end() ? running->second : completed->second.animation;
     auto view = animation.finalView;
-    if (values.newProps) {
-      view.props = values.newProps;
+    Props::Shared newProps;
+#if defined(LOOM_REANIMATED_GE_4_8) && defined(ANDROID)
+    // Reanimated 4.8.0 on Android keeps the frame as base props + a style object; the platform
+    // builds the props, as Reanimated's iOS path does with cloneProps.
+    if (values.base) {
+      newProps = componentDescriptorRegistry_->at(animation.finalView.componentHandle)
+                     .cloneProps(
+                         PropsParserContext{surfaceId_, *contextContainer_},
+                         values.base,
+                         RawProps(folly::dynamic(values.style)));
+    }
+#else
+    newProps = values.newProps;
+#endif
+    if (newProps) {
+      view.props = newProps;
     }
     updateLayoutMetrics(view.layoutMetrics, values.frame, animation.frameOffset);
 
@@ -887,7 +901,11 @@ void LoomLayoutAnimationsProxy::reconcileFinalFrame(
   }
 }
 
+#if defined(LOOM_REANIMATED_GE_4_8)
+std::optional<SurfaceId> LoomLayoutAnimationsProxy::endLayoutAnimation(const int tag, const bool shouldRemove) const {
+#else
 std::optional<SurfaceId> LoomLayoutAnimationsProxy::endLayoutAnimation(const int tag, const bool shouldRemove) {
+#endif
   auto lock = std::unique_lock<std::recursive_mutex>(mutex);
   const auto it = layoutAnimations_.find(tag);
   if (it == layoutAnimations_.end()) {
@@ -1094,8 +1112,13 @@ Tag LoomLayoutAnimationsProxy::createContainer(
   {
     const auto manager = layoutAnimationsManager_->getSharedTransitionManager();
     const auto lock = std::unique_lock<std::mutex>(manager->mutex_);
+#if defined(LOOM_REANIMATED_GE_4_8)
+    tag = manager->nextOverlayTag_;
+    manager->nextOverlayTag_ -= 10;
+#else
     tag = manager->nextContainerTag_;
     manager->nextContainerTag_ += 2;
+#endif
   }
   auto view = followed_.at(source);
   if (view.props.isObject()) {
@@ -1250,7 +1273,11 @@ void LoomLayoutAnimationsProxy::retargetSharedTransitions(const LoomLayoutAnimat
     targetView.layout.height = frame->size.height;
     const auto after = shadowViewOf(tag, targetView);
     if (hasPendingLayoutAnimation(tag)) {
+#if defined(LOOM_REANIMATED_GE_4_8)
+      updateLayoutAnimationTarget(tag, after, nullptr, config);
+#else
       updateLayoutAnimationTarget(tag, after, config);
+#endif
     } else if (const auto animationIt = layoutAnimations_.find(tag); animationIt != layoutAnimations_.end()) {
       enqueueLayoutAnimation(ManagedLayoutAnimationStart{
           .tag = tag,
@@ -1334,15 +1361,17 @@ void LoomLayoutAnimationsProxy::handleProgressTransition(
       const auto &from = animationIt->second.startView.layoutMetrics.frame;
       const auto &to = animationIt->second.finalView.layoutMetrics.frame;
       const auto mix = [&](double a, double b) { return a + transition.progress * (b - a); };
-      updateMap_.insert_or_assign(
-          tag,
-          UpdateValues{
-              nullptr,
-              Frame(
-                  mix(from.origin.x, to.origin.x),
-                  mix(from.origin.y, to.origin.y),
-                  mix(from.size.width, to.size.width),
-                  mix(from.size.height, to.size.height))});
+      const Frame frame(
+          mix(from.origin.x, to.origin.x),
+          mix(from.origin.y, to.origin.y),
+          mix(from.size.width, to.size.width),
+          mix(from.size.height, to.size.height));
+#if defined(LOOM_REANIMATED_GE_4_8) && defined(ANDROID)
+      // Reanimated 4.8.0 Android layout: base props, style, frame.
+      updateMap_.insert_or_assign(tag, UpdateValues{nullptr, folly::dynamic::object(), frame});
+#else
+      updateMap_.insert_or_assign(tag, UpdateValues{nullptr, frame});
+#endif
     }
     return;
   }
