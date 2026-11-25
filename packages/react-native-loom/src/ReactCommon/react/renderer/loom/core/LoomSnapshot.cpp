@@ -470,20 +470,24 @@ std::optional<Snapshot> LoomSnapshotStore::load(
     const std::string& launchKey,
     const LoomSnapshotEnv& env) {
   std::lock_guard lock(mutex_);
+  lastLaunch_ = LaunchOutcome{launchKey, "no-directory", 0, 0};
   if (directory_.empty()) {
     return std::nullopt;
   }
   readIndexLocked();
+  lastLaunch_.outcome = "unknown-launch";
   const auto mapping = launchKeys_.find(launchKey);
   if (mapping == launchKeys_.end()) {
     return std::nullopt;
   }
   const auto routeKey = mapping->second;
+  lastLaunch_.outcome = "no-route";
   const auto route = routes_.find(routeKey);
   if (route == routes_.end()) {
     return std::nullopt;
   }
   reEnableOnNewVersion(route->second, env.appVersion);
+  lastLaunch_.outcome = "route-disabled";
   if (route->second.disabled) {
     return std::nullopt;
   }
@@ -491,9 +495,11 @@ std::optional<Snapshot> LoomSnapshotStore::load(
   const auto path = filePath(name);
   std::error_code error;
   const auto readStart = std::chrono::steady_clock::now();
+  lastLaunch_.outcome = "no-file-for-this-environment";
   if (!std::filesystem::exists(path, error)) {
     return std::nullopt;
   }
+  lastLaunch_.outcome = "unreadable";
   std::ifstream in(path, std::ios::binary);
   if (!in) {
     return std::nullopt;
@@ -519,6 +525,9 @@ std::optional<Snapshot> LoomSnapshotStore::load(
   LoomMarks::trace(
       "load timings", "read_ms=" + std::to_string(static_cast<int>(readMs)) + " parse_ms=" +
           std::to_string(static_cast<int>(parseMs)) + " bytes=" + std::to_string(text.size()));
+  lastLaunch_.readMs = readMs;
+  lastLaunch_.parseMs = parseMs;
+  lastLaunch_.outcome = "environment-or-version-mismatch";
   if (!ok || snapshot.version != Snapshot::kVersion || snapshot.routeKey != routeKey ||
       !envMatches(snapshot, env)) {
     eraseFileLocked(name);
@@ -527,6 +536,7 @@ std::optional<Snapshot> LoomSnapshotStore::load(
     return std::nullopt;
   }
   if (snapshot.capturedAtMs + snapshot.maxAgeMs < nowMs()) {
+    lastLaunch_.outcome = "stale";
     eraseFileLocked(name); // stale: a miss, and the file is not kept
     route->second.file.clear();
     writeIndexLocked();
@@ -535,6 +545,7 @@ std::optional<Snapshot> LoomSnapshotStore::load(
   // The hit path does no write at all: an index write here (atomic rename) was most of the load
   // time. `recordHydrated` and the next capture keep `lastUsed` current for the LRU.
   route->second.file = name;
+  lastLaunch_.outcome = "hit";
   return snapshot;
 }
 
@@ -646,6 +657,67 @@ bool LoomSnapshotStore::disabled(const std::string& routeKey) {
   }
   reEnableOnNewVersion(route->second, env_.appVersion);
   return route->second.disabled;
+}
+
+void LoomSnapshotStore::remove(const std::string& routeKey) {
+  std::lock_guard lock(mutex_);
+  if (directory_.empty()) {
+    return;
+  }
+  readIndexLocked();
+  const auto route = routes_.find(routeKey);
+  if (route == routes_.end()) {
+    return;
+  }
+  eraseFileLocked(route->second.file);
+  route->second.file.clear();
+  writeIndexLocked();
+}
+
+folly::dynamic LoomSnapshotStore::describe() {
+  std::lock_guard lock(mutex_);
+  folly::dynamic result = folly::dynamic::object();
+  auto routes = folly::dynamic::array();
+  if (!directory_.empty()) {
+    readIndexLocked();
+    const auto launch = launchKeys_.find(launchKey_);
+    result["launchRoute"] = launch != launchKeys_.end() ? folly::dynamic(launch->second) : folly::dynamic(nullptr);
+    for (const auto& [routeKey, info] : routes_) {
+      folly::dynamic entry = folly::dynamic::object("route", routeKey)("file", info.file)(
+          "mismatches", info.mismatches)("disabled", info.disabled)(
+          "ageMs", info.lastUsedMs > 0 ? nowMs() - info.lastUsedMs : 0);
+      if (!info.file.empty()) {
+        std::error_code error;
+        const auto bytes = std::filesystem::file_size(filePath(info.file), error);
+        entry["bytes"] = error ? 0 : static_cast<int64_t>(bytes);
+        std::ifstream in(filePath(info.file), std::ios::binary);
+        if (in) {
+          std::stringstream buffer;
+          buffer << in.rdbuf();
+          Snapshot snapshot;
+          try {
+            if (fromDynamic(folly::parseJson(buffer.str()), snapshot)) {
+              entry["nodes"] = static_cast<int64_t>(snapshot.nodes.size());
+              entry["appVersion"] = snapshot.appVersion;
+              entry["scheme"] = snapshot.scheme;
+              entry["locale"] = snapshot.locale;
+              entry["width"] = snapshot.width;
+              entry["height"] = snapshot.height;
+              entry["fontScale"] = snapshot.fontScale;
+              entry["capturedAgeMs"] = nowMs() - snapshot.capturedAtMs;
+            }
+          } catch (const std::exception&) {
+          }
+        }
+      }
+      routes.push_back(std::move(entry));
+    }
+  }
+  result["routes"] = std::move(routes);
+  result["lastLaunch"] = folly::dynamic::object("launchKey", lastLaunch_.launchKey)(
+      "outcome", lastLaunch_.outcome)("readMs", lastLaunch_.readMs)(
+      "parseMs", lastLaunch_.parseMs);
+  return result;
 }
 
 } // namespace facebook::react

@@ -179,6 +179,14 @@ class LoomSnapshotStore {
   void disable(const std::string& routeKey);
   /** True when the route has no usable snapshot any more. */
   bool disabled(const std::string& routeKey);
+  /** Deletes the route's file but leaves the route enabled (the next capture writes it again). */
+  void remove(const std::string& routeKey);
+  /**
+   * What the store holds, for development tools: `{launchRoute, lastLaunch: {launchKey, outcome, readMs,
+   * parseMs}, routes: [{route, file, bytes, ageMs, nodes, appVersion, scheme, locale, width, height,
+   * fontScale, mismatches, disabled}]}`.
+   */
+  folly::dynamic describe();
 
  private:
   LoomSnapshotStore() = default;
@@ -205,7 +213,16 @@ class LoomSnapshotStore {
   void trimLocked();
   bool writeFileAtomically(const std::filesystem::path& path, const std::string& contents);
 
+  /** How the last `load` ended: a hit, or the reason for a miss. */
+  struct LaunchOutcome {
+    std::string launchKey;
+    std::string outcome;
+    double readMs{0};
+    double parseMs{0};
+  };
+
   mutable std::mutex mutex_;
+  LaunchOutcome lastLaunch_;
   std::filesystem::path directory_;
   std::string launchKey_{"default"};
   std::shared_future<std::optional<Snapshot>> preloaded_;

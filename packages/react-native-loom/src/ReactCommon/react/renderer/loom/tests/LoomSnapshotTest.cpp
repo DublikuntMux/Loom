@@ -163,6 +163,44 @@ TEST(LoomSnapshotTest, StoreLoadsOnlyInTheSameEnvironment) {
   EXPECT_FALSE(store.load("unknown-launch", sampleEnv()).has_value());
 }
 
+TEST(LoomSnapshotTest, DescribeListsTheFilesAndTheLastLaunchOutcome) {
+  freshDirectory("describe");
+  auto& store = LoomSnapshotStore::shared();
+  store.setLaunchKey("home");
+  store.setEnv(sampleEnv());
+  store.save(sampleSnapshot("home"), "home");
+
+  EXPECT_TRUE(store.load("home", sampleEnv()).has_value());
+  auto described = store.describe();
+  EXPECT_EQ(described["lastLaunch"]["outcome"].asString(), "hit");
+  EXPECT_EQ(described["launchRoute"].asString(), "home");
+  ASSERT_EQ(described["routes"].size(), 1u);
+  const auto& route = described["routes"][0];
+  EXPECT_EQ(route["route"].asString(), "home");
+  EXPECT_EQ(route["nodes"].asInt(), 2);
+  EXPECT_GT(route["bytes"].asInt(), 0);
+  EXPECT_FALSE(route["disabled"].asBool());
+
+  auto wider = sampleEnv();
+  wider.width = 420;
+  EXPECT_FALSE(store.load("home", wider).has_value());
+  EXPECT_EQ(store.describe()["lastLaunch"]["outcome"].asString(), "no-file-for-this-environment");
+  EXPECT_FALSE(store.load("other", sampleEnv()).has_value());
+  EXPECT_EQ(store.describe()["lastLaunch"]["outcome"].asString(), "unknown-launch");
+}
+
+TEST(LoomSnapshotTest, RemoveDeletesTheFileButKeepsTheRouteEnabled) {
+  freshDirectory("remove");
+  auto& store = LoomSnapshotStore::shared();
+  store.save(sampleSnapshot("home"), "home");
+  store.remove("home");
+  EXPECT_FALSE(store.load("home", sampleEnv()).has_value());
+  EXPECT_FALSE(store.disabled("home"));
+  store.save(sampleSnapshot("home"), "home"); // a later capture writes it again
+  EXPECT_TRUE(store.load("home", sampleEnv()).has_value());
+  EXPECT_EQ(store.describe()["routes"][0]["file"].isString(), true);
+}
+
 TEST(LoomSnapshotTest, AnOlderSnapshotVersionIsAMiss) {
   freshDirectory("version-miss");
   auto& store = LoomSnapshotStore::shared();

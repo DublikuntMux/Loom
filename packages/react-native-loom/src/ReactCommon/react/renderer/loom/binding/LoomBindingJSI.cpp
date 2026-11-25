@@ -671,6 +671,34 @@ jsi::Value LoomBinding::get(
           return jsi::Value::undefined();
         });
   }
+  // Development tools: what the snapshot store holds, and deleting one route's file.
+  if (method == "loomSnapshotList") {
+    return jsi::Function::createFromHostFunction(
+        runtime,
+        name,
+        0,
+        [](jsi::Runtime& rt,
+           const jsi::Value&,
+           const jsi::Value*,
+           size_t) -> jsi::Value {
+          return jsi::valueFromDynamic(
+              rt, LoomSnapshotStore::shared().describe());
+        });
+  }
+  if (method == "loomSnapshotDelete") {
+    return jsi::Function::createFromHostFunction(
+        runtime,
+        name,
+        1,
+        [](jsi::Runtime& rt,
+           const jsi::Value&,
+           const jsi::Value* arguments,
+           size_t count) -> jsi::Value {
+          requireArguments(rt, "loomSnapshotDelete", 1, count);
+          LoomSnapshotStore::shared().remove(stringFromValue(rt, arguments[0]));
+          return jsi::Value::undefined();
+        });
+  }
   if (method == "loomHydrationTree") {
     return jsi::Function::createFromHostFunction(
         runtime,
