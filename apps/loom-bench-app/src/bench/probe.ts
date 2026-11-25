@@ -32,6 +32,10 @@ export type LaunchConfig = {
   plainImages?: boolean;
   /** Bench-only: busy-wait this many ms at entry so the replayed native frame can be screenshotted. */
   holdMs?: number;
+  /** Bench-only: a LoomShell stays not ready this long, so its replayed placeholders can be screenshotted. */
+  shellHoldMs?: number;
+  /** Bench-only: render the chats list without LoomShell, to compare a plain snapshot with a shell one. */
+  noShell?: boolean;
   freezePresence?: boolean;
   round?: number;
   jsOnMain?: boolean;

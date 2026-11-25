@@ -2,7 +2,7 @@ import React, {useEffect, useMemo} from 'react';
 import {Linking, StatusBar, StyleSheet} from 'react-native';
 import {NavigationContainer} from '@react-navigation/native';
 import {GestureHandlerRootView} from 'react-native-gesture-handler';
-import {SafeAreaProvider} from 'react-native-safe-area-context';
+import {SafeAreaProvider, initialWindowMetrics} from 'react-native-safe-area-context';
 import {KeyboardProvider} from 'react-native-keyboard-controller';
 import {QueryClientProvider} from '@tanstack/react-query';
 import {scheduleOnRN, scheduleOnUI} from 'react-native-worklets';
@@ -78,7 +78,8 @@ export default function App() {
   }, [hideSplash]);
   return (
     <GestureHandlerRootView style={styles.root}>
-      <SafeAreaProvider>
+      {/* initialMetrics: the provider renders its children on the first render instead of after the native insets event, so a replayed snapshot can hydrate through it. */}
+      <SafeAreaProvider initialMetrics={initialWindowMetrics}>
         <KeyboardProvider>
           <QueryClientProvider client={queryClient}>
             <ThemeProvider>

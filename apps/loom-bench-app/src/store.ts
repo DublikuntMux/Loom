@@ -1,6 +1,7 @@
 import {create} from 'zustand';
 import {createJSONStorage, persist} from 'zustand/middleware';
 import {createMMKV} from 'react-native-mmkv';
+import {LoomSnapshot} from 'react-native/Libraries/Loom';
 
 // MMKV is read synchronously before the first render (persisted session and settings), as in real
 // apps. Everything under `session` survives launches.
@@ -53,7 +54,9 @@ type Ready = {
 };
 let toastId = 0;
 export const useApp = create<Ready>(set => ({
-  splashHidden: false,
+  // A replayed screen is already on display: the JS splash must not render over it (and its first render
+  // must match the replayed tree, which has no splash).
+  splashHidden: LoomSnapshot.isReplayed(),
   ready: {},
   markReady: id => set(s => (s.ready[id] ? s : {ready: {...s.ready, [id]: true}})),
   unready: id =>

@@ -82,9 +82,6 @@ static void LoomRegisterFirstFrame(void)
                    queue:NSOperationQueue.mainQueue
               usingBlock:^(NSNotification *note) {
                 BenchLine(@"first_replayed_frame");
-                // Hide the native splash here, at the replayed frame, with no fade: the replayed
-                // tree is already on screen. `+[RNBootSplash hideAndClearPromiseQueue]` hides
-                // immediately; looked up by name so Loom links nothing from the library.
                 Class bootSplash = NSClassFromString(@"RNBootSplash");
                 SEL hideSelector = NSSelectorFromString(@"hideAndClearPromiseQueue");
                 if (bootSplash != Nil && [bootSplash respondsToSelector:hideSelector]) {
@@ -279,6 +276,9 @@ static double gDidFinishMs = 0;
     out[@"nocache"] = @([args containsObject:@"-BenchNoCache"]);
     out[@"plainImages"] = @([args containsObject:@"-BenchPlainImages"]);
     if (NSString *hold = arg(@"-BenchHoldMs")) out[@"holdMs"] = @(hold.intValue);
+    // Bench-only: how long a LoomShell keeps its placeholders after JS has hydrated (JS reads it).
+    out[@"noShell"] = @([args containsObject:@"-BenchNoShell"]);
+    if (NSString *shellHold = arg(@"-BenchShellHoldMs")) out[@"shellHoldMs"] = @(shellHold.intValue);
     out[@"variant"] = @LOOM_STR(LOOM_BENCH_VARIANT);
     out[@"jsOnMain"] = @(LOOM_BENCH_JS_ON_MAIN);
     out[@"loom"] = @(LOOM_BENCH_RENDERER);
@@ -288,8 +288,48 @@ static double gDidFinishMs = 0;
   return _config;
 }
 
+/** Bench-only: `-BenchShots 800,2500` writes the app window to Library/Caches/shot-<ms>.png at those times. */
+static void BenchScheduleShots(void)
+{
+  NSArray<NSString *> *args = NSProcessInfo.processInfo.arguments;
+  NSUInteger i = [args indexOfObject:@"-BenchShots"];
+  if (i == NSNotFound || i + 1 >= args.count) return;
+  for (NSString *part in [args[i + 1] componentsSeparatedByString:@","]) {
+    int ms = part.intValue;
+    if (ms <= 0) continue;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)ms * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+      UIWindow *window = nil;
+      for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+        if (![scene isKindOfClass:UIWindowScene.class]) continue;
+        for (UIWindow *candidate in ((UIWindowScene *)scene).windows) {
+          if (candidate.isKeyWindow || window == nil) window = candidate;
+        }
+      }
+      if (window == nil) return;
+      UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithBounds:window.bounds];
+      UIImage *image = [renderer imageWithActions:^(UIGraphicsImageRendererContext *context) {
+        [window drawViewHierarchyInRect:window.bounds afterScreenUpdates:NO];
+      }];
+      NSString *dir = NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, YES).firstObject;
+      NSString *path = [dir stringByAppendingPathComponent:[NSString stringWithFormat:@"shot-%d.png", ms]];
+      [UIImagePNGRepresentation(image) writeToFile:path atomically:YES];
+      // The view tree next to the picture (private `recursiveDescription`), to see what is mounted.
+      if ([window respondsToSelector:NSSelectorFromString(@"recursiveDescription")]) {
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Warc-performSelector-leaks"
+        NSString *tree = [window performSelector:NSSelectorFromString(@"recursiveDescription")];
+#pragma clang diagnostic pop
+        [tree writeToFile:[dir stringByAppendingPathComponent:[NSString stringWithFormat:@"shot-%d.txt", ms]]
+               atomically:YES encoding:NSUTF8StringEncoding error:nil];
+      }
+      BenchLine([NSString stringWithFormat:@"shot %d", ms]);
+    });
+  }
+}
+
 - (void)start
 {
+  BenchScheduleShots();
   if (Method m = class_getInstanceMethod(UIApplication.class, @selector(sendEvent:))) {
     gOriginalSendEvent = method_setImplementation(m, (IMP)BenchSendEvent);
   }
