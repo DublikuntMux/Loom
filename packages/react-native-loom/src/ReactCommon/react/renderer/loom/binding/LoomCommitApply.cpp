@@ -274,14 +274,15 @@ std::string validate(
     bool ok = true;
     switch (op.code) {
       case Opcode::Create:
-        ok = entriesDefined(op) && (op.a == 0 || known(op.a));
+        ok = entriesDefined(op) &&
+            (op.a == 0 || op.a == commit.surface || known(op.a));
         created.insert(op.tag);
         if (op.inlineText) {
           created.insert(op.tag + 2);
         }
         break;
       case Opcode::CreateText:
-        ok = op.a == 0 || known(op.a);
+        ok = op.a == 0 || op.a == commit.surface || known(op.a);
         created.insert(op.tag);
         break;
       case Opcode::Update:
