@@ -1,0 +1,60 @@
+/**
+ * `<LoomShell>`: a region of a screen that a snapshot stores as placeholders.
+ *
+ *   <LoomShell id="messages" ready={!loading}>
+ *     <FlatList ... />
+ *   </LoomShell>
+ *
+ * At capture the native export replaces everything inside the region with bars and boxes (no text,
+ * no image URIs reach disk). At a replayed launch the region shows those placeholders; this
+ * component adopts the replayed View, then mounts the children in its second commit, which is also
+ * the commit that drops the placeholders (the mirror's stale-child removal). While `ready` is
+ * false the children are not mounted, so the placeholders stay until the data is there.
+ *
+ * Off a replay (no snapshot, a miss, the setting off) it is a View rendering `ready ? children :
+ * null`: the placeholders do not exist and nothing is deferred.
+ */
+'use strict';
+
+const React = require('react');
+const View = require('../../Components/View/View').default;
+const Snapshot = require('./LoomSnapshot');
+
+const {useLayoutEffect, useState} = React;
+
+const DEFAULT_ID = 'shell';
+
+function LoomShell(props) {
+  const id = props.id !== undefined ? props.id : DEFAULT_ID;
+  const ready = props.ready !== undefined ? props.ready : true;
+  // Whether this instance's first render is part of a hydration, read once: the replayed View has
+  // to be adopted with no children (React would treat unclaimed mirror children as a mismatch), and
+  // the children go in the next commit, which drops the placeholders.
+  const [hydrating] = useState(Snapshot.isHydrating);
+  const [revealed, setRevealed] = useState(false);
+
+  useLayoutEffect(() => {
+    if (hydrating === true && revealed === false) {
+      setRevealed(true);
+    }
+  }, [hydrating, revealed]);
+
+  const children = hydrating === true && revealed === false ? null : ready === true ? props.children : null;
+
+  const viewProps = {};
+  for (const key in props) {
+    if (key !== 'id' && key !== 'ready' && key !== 'color' && key !== 'children') {
+      viewProps[key] = props[key];
+    }
+  }
+  // JS-only props: the view config does not declare them, so they never reach native, but the
+  // hydration digest covers them (capture and replay hash the same props).
+  viewProps.loomShell = id;
+  if (props.color !== undefined) {
+    viewProps.loomShellColor = props.color;
+  }
+  viewProps.children = children;
+  return React.createElement(View, viewProps);
+}
+
+module.exports = {LoomShell};

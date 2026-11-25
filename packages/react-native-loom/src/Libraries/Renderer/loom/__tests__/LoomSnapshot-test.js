@@ -127,6 +127,32 @@ describe('LoomSnapshot', () => {
     delete global.nativeFabricUIManager;
   });
 
+  it('records a LoomShell marker and sends it as the row shell', () => {
+    const capture = jest.fn();
+    global.nativeFabricUIManager = {loomSettings: {snapshot: true}, loomSnapshotCapture: capture};
+    SnapshotModule.arm(1);
+    const container = {containerTag: 1, publicInstance: null};
+    const shell = hostConfig.createInstance(
+      'RCTView',
+      {loomShell: 'messages', loomShellColor: '#e5e5e5', style: {flex: 1}},
+      container,
+      {isInAParentText: false},
+      null,
+    );
+    const plain = hostConfig.createInstance('RCTView', {opacity: 1}, container, {isInAParentText: false}, null);
+    hostConfig.appendChildToContainer(container, shell);
+    hostConfig.appendChildToContainer(container, plain);
+    SnapshotModule.capture('chats');
+    const records = capture.mock.calls[0][2];
+    const byTag = new Map(records.map(row => [row[0], row]));
+    // Every row has the sixth slot; only the shell root carries a marker, and the color is null
+    // when the app gave none (native applies the scheme default at export).
+    expect(records.every(row => row.length === 6)).toBe(true);
+    expect(byTag.get(shell.nativeTag)[5]).toEqual({id: 'messages', color: '#e5e5e5'});
+    expect(byTag.get(plain.nativeTag)[5]).toBeNull();
+    delete global.nativeFabricUIManager;
+  });
+
   it('never hands records over for a sensitive screen', () => {
     const capture = jest.fn();
     global.nativeFabricUIManager = {loomSettings: {snapshot: true}, loomSnapshotCapture: capture};

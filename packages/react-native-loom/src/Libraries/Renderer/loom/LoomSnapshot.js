@@ -17,7 +17,7 @@ const {isSignal} = require('./LoomSignals');
 let capturing = false;
 let hydrating = false;
 let activeRootTag = 0;
-const records = new Map(); // tag -> {tag, type, nativeType, hash, text}
+const records = new Map(); // tag -> {tag, type, nativeType, hash, text, shell}
 // An app that never calls `capture` must not keep recording (memory, and a digest per update): capture
 // stops itself after this many records or this long after being armed.
 const MAX_RECORDS = 20000;
@@ -189,6 +189,19 @@ function unsafePropName(props, validAttributes) {
   return null;
 }
 
+/**
+ * The shell marker a host node carries (`<LoomShell>`): `{id, color}` (`color` null when the app gave
+ * none) or null. A JS-only prop, so it never reaches native; native reads it from the capture row.
+ */
+function shellOf(props) {
+  const id = props != null ? props.loomShell : undefined;
+  if (typeof id !== 'string') {
+    return null;
+  }
+  const color = props.loomShellColor;
+  return {id, color: typeof color === 'string' ? color : null};
+}
+
 let unsafeReason = null;
 
 function noteUnsafe(node) {
@@ -230,7 +243,7 @@ function record(node) {
     return;
   }
   if (node.type === undefined) {
-    records.set(node.nativeTag, {tag: node.nativeTag, type: null, nativeType: null, hash: 0, text: node.text});
+    records.set(node.nativeTag, {tag: node.nativeTag, type: null, nativeType: null, hash: 0, text: node.text, shell: null});
     return;
   }
   noteUnsafe(node);
@@ -241,6 +254,7 @@ function record(node) {
     nativeType: node.type.name,
     hash: digestProps(node.currentProps),
     text: null,
+    shell: shellOf(node.currentProps),
   });
 }
 
@@ -255,13 +269,14 @@ function refresh(node) {
       existing.text = node.text;
       return;
     }
-    records.set(node.nativeTag, {tag: node.nativeTag, type: null, nativeType: null, hash: 0, text: node.text});
+    records.set(node.nativeTag, {tag: node.nativeTag, type: null, nativeType: null, hash: 0, text: node.text, shell: null});
     return;
   }
   const existing = records.get(node.nativeTag);
   if (existing !== undefined) {
     noteUnsafe(node);
     existing.hash = digestProps(node.currentProps);
+    existing.shell = shellOf(node.currentProps);
   }
 }
 
@@ -297,7 +312,7 @@ function capture(routeKey, options) {
   }
   const list = [];
   for (const entry of records.values()) {
-    list.push([entry.tag, entry.type, entry.nativeType, entry.hash, entry.text]);
+    list.push([entry.tag, entry.type, entry.nativeType, entry.hash, entry.text, entry.shell]);
   }
   records.clear();
   capturing = false;

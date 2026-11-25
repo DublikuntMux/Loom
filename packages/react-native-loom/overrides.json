@@ -179,6 +179,12 @@
     },
     {
       "type": "platform",
+      "file": "Libraries/Renderer/loom/LoomShell.js",
+      "area": "js-renderer",
+      "layer": "core"
+    },
+    {
+      "type": "platform",
       "file": "Libraries/Renderer/loom/LoomSignals.js",
       "area": "js-renderer",
       "layer": "core"

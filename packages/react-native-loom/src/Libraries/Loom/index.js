@@ -21,6 +21,7 @@ const {
 } = require('../Renderer/loom/LoomSignals');
 const {loomComponent} = require('../Renderer/loom/LoomComponent');
 const Snapshot = require('../Renderer/loom/LoomSnapshot');
+const {LoomShell} = require('../Renderer/loom/LoomShell');
 const {
   useLoomState,
   useLoomComputed,
@@ -44,6 +45,7 @@ module.exports = {
   useLoomMount,
   useLoomValue,
   loomComponent,
+  LoomShell,
   LoomSnapshot: {
     capture: Snapshot.capture,
     disable: Snapshot.disable,
