@@ -230,7 +230,7 @@ build_android() {
   adb_ install -r "$apk" > "$WORK/logs/$name-android-install.log" 2>&1 || { fail "$name android: install failed"; return; }
   check_android "$name" "$pkg" fabric
   check_android "$name" "$pkg" loom
-  adb_ shell setprop debug.loom.js_renderer ''
+  adb_ shell 'setprop debug.loom.js_renderer ""'
   adb_ uninstall "$pkg" > /dev/null 2>&1
   if [ "$CLEAN" = 1 ]; then rm -rf "$dir/android/app/build" "$dir/android/.gradle" "$dir/node_modules/.loom/react-native/ReactAndroid/build" 2>/dev/null; fi
 }
