@@ -79,7 +79,7 @@ const LoomBuffer = require('../LoomBuffer');
 const {Instance} = require('../LoomTypes');
 LoomBuffer.styleTable.process.backgroundColor = require('../LoomRNContract').processColor;
 const {signal, computed, observerCount} = require('../LoomSignals');
-const {resolveProps, createSignalText, disposeBindings, clearContainer} = require('../LoomBind');
+const {resolveProps, createSignalText, disposeBindings, clearContainer, foldNativeSets} = require('../LoomBind');
 
 function makeView(tag) {
   const type = {id: 1, name: 'RCTView', attrs: {opacity: 1, backgroundColor: 2}, process: null, diffs: null};
@@ -279,6 +279,20 @@ describe('LoomBind', () => {
       tint.value = 'blue';
       await settle();
       expect(nativeSetMany).toHaveBeenLastCalledWith(1, [tint.signalId, 0x00ff00]);
+    });
+
+    it('lets a React commit in the same tick carry the native writes in its own buffer', async () => {
+      const fade = signal(1, {native: true});
+      const instance = makeView(4);
+      instance.currentProps = resolveProps(instance, {opacity: fade});
+      fade.value = 0.5;
+      foldNativeSets(instance.container); // what resetAfterCommit does with ops pending
+      expect(LoomBuffer.writeUpdate).toHaveBeenCalledTimes(1);
+      expect(LoomBuffer.writeUpdate.mock.calls[0][2].opacity).toBe(0.5);
+      await settle();
+      expect(nativeSetMany).not.toHaveBeenCalled();
+      // The tree now owns the new value: a later render does not put the old one back.
+      expect(resolveProps(instance, {opacity: fade}).opacity).toBe(0.5);
     });
 
     it('sends every native signal written in a tick in one call per surface', async () => {

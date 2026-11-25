@@ -179,19 +179,50 @@ function fallbackReason(instance, key, isStyle, value, nested) {
 // each get the new value from their own subscription, but the native table fans one value out to all of
 // them, so one `loomSignalSet` is all it takes (200 bindings used to mean 200 worker jobs per write).
 const pendingNativeSets = new Map();
-let nativeSetScheduled = false;
 
-function queueNativeSet(container, signalId, value) {
-  pendingNativeSets.set(containerTagOf(container) + ':' + signalId, {tag: containerTagOf(container), signalId, value});
-  if (nativeSetScheduled === true) {
+// `writer` (a prop binding and its instance) lets a React commit in the same tick take the value through
+// its own buffer instead (`foldNativeSets`); a text binding passes none and always goes native.
+function queueNativeSet(container, signalId, value, instance, binding) {
+  const key = containerTagOf(container) + ':' + signalId;
+  let entry = pendingNativeSets.get(key);
+  if (entry === undefined) {
+    entry = {tag: containerTagOf(container), signalId, value, writers: [], foldable: true};
+    pendingNativeSets.set(key, entry);
+  }
+  entry.value = value;
+  if (instance !== undefined) {
+    entry.writers.push(instance, binding, value);
+  } else {
+    entry.foldable = false;
+  }
+  scheduleFlush();
+}
+
+/**
+ * React is committing a tick in which native signals were also written: their new values go in the commit
+ * buffer (one `loomCommit`, one native batch) instead of a native set of their own (a second batch, and
+ * a second UI thread hop). Called with ops pending, so it adds nothing to a commit that was not going.
+ */
+function foldNativeSets(container) {
+  if (pendingNativeSets.size === 0) {
     return;
   }
-  nativeSetScheduled = true;
-  scheduleMicrotask(flushNativeSets);
+  const tag = containerTagOf(container);
+  for (const [key, entry] of pendingNativeSets) {
+    if (entry.tag !== tag || entry.foldable === false) {
+      continue;
+    }
+    const writers = entry.writers;
+    pendingNativeSets.delete(key);
+    for (let i = 0; i < writers.length; i += 3) {
+      const binding = writers[i + 1];
+      binding.pinned = plainValue(writers[i + 2]);
+      writeBound(writers[i], binding, writers[i + 2]);
+    }
+  }
 }
 
 function flushNativeSets() {
-  nativeSetScheduled = false;
   const sets = Array.from(pendingNativeSets.values());
   pendingNativeSets.clear();
   if (nativeSet === null) {
@@ -248,6 +279,14 @@ function scheduleBoundCommit(container) {
   scheduleMicrotask(hopBoundCommit);
 }
 
+function scheduleFlush() {
+  if (commitScheduled === true) {
+    return;
+  }
+  commitScheduled = true;
+  scheduleMicrotask(hopBoundCommit);
+}
+
 // The second hop: a `setState` made after our write queued React's root scheduling microtask behind ours.
 function hopBoundCommit() {
   scheduleMicrotask(queueBoundCommitTask);
@@ -267,10 +306,11 @@ function flushBoundCommits() {
   for (let i = 0; i < containers.length; i++) {
     if (!hasOps()) {
       // React's own commit already flushed the shared buffer.
-      return;
+      break;
     }
     commit(containerTagOf(containers[i]));
   }
+  flushNativeSets();
 }
 
 function findBinding(bindings, path) {
@@ -511,7 +551,7 @@ function applyBound(instance, binding, value) {
   if (binding.native === true) {
     const encoded = nativeValue(instance, binding.key, binding.isStyle, plainValue(value));
     if (encoded !== undefined) {
-      queueNativeSet(instance.container, binding.signal.signalId, encoded);
+      queueNativeSet(instance.container, binding.signal.signalId, encoded, instance, binding);
       return;
     }
     binding.native = false; // a value native cannot take: from here the tree owns the key
@@ -521,6 +561,11 @@ function applyBound(instance, binding, value) {
       Devtools.bindingCreated(binding.signal, instance, binding.path, 'js', reason);
     }
   }
+  writeBound(instance, binding, value);
+}
+
+/** One bound value into the instance's props and the commit buffer. */
+function writeBound(instance, binding, value) {
   const oldProps = instance.currentProps;
   const next = {...oldProps};
   let written = value;
@@ -675,4 +720,5 @@ module.exports = {
   updateSignalText,
   scheduleBoundCommit,
   clearContainer,
+  foldNativeSets,
 };

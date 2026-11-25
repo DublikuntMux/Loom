@@ -30,7 +30,7 @@ const {
 const {allocateTags, getType, Instance, TextInstance, resolveContainer} = require('./LoomTypes');
 const {setPublicInstanceGetter, detachBlock, createBlockInstance, placeBlock, updateBlock, createSlotInstance, slotAppend, slotInsert, slotRemove} = require('./LoomBlock');
 const {descFor} = require('./LoomFold');
-const {resolveProps, disposeBindings, createSignalText, updateSignalText} = require('./LoomBind');
+const {resolveProps, disposeBindings, createSignalText, updateSignalText, foldNativeSets} = require('./LoomBind');
 const Snapshot = require('./LoomSnapshot');
 
 // Development only (LoomDevtools.js); production bundles drop the require.
@@ -813,6 +813,7 @@ function commitHydratedContainer(container) {
 
 function resetAfterCommit(container) {
   if (hasOps()) {
+    foldNativeSets(container);
     commit(container.containerTag);
   }
 }
