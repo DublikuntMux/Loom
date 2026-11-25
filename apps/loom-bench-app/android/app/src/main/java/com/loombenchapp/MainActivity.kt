@@ -146,6 +146,16 @@ class MainActivity : ReactActivity() {
     BenchProbe.variant = BuildConfig.BENCH_VARIANT
     BenchProbe.loom = BuildConfig.BENCH_LOOM
     BenchProbe.jsOnMain = BuildConfig.BENCH_JS_ON_MAIN
+    // One snapshot per bench screen: the runner passes `--es snapshotRoute <screen>`. Reflection, as
+    // stock React Native has no LoomSnapshotEvents.
+    intent?.getStringExtra("snapshotRoute")?.let { route ->
+      try {
+        Class.forName("com.facebook.react.fabric.LoomSnapshotEvents")
+            .getMethod("setLaunchKey", String::class.java)
+            .invoke(null, route)
+      } catch (_: Throwable) {
+      }
+    }
     android.os.Trace.beginSection("lb.activity.super.onCreate")
     super.onCreate(savedInstanceState)
     android.os.Trace.endSection()

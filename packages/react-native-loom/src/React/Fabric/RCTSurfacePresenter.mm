@@ -6,6 +6,7 @@
  */
 
 #import "RCTSurfacePresenter.h"
+#import "RCTSurfacePresenter+Loom.h"
 #include <chrono>
 #import <UIKit/UIKit.h>
 
@@ -193,12 +194,15 @@ static int LoomSettingNumber(id value, facebook::react::LoomSettingType type, bo
   return isBool ? ([value boolValue] ? 1 : 0) : [value intValue];
 }
 
+static NSString *gLoomSnapshotLaunchKey = nil;
+
 /**
  * First-screen snapshots: the store's directory, the launch environment and the launch key. The
- * key comes from `LoomSnapshotLaunchKey` (a user default the app or the bench sets, e.g. one per
- * bench screen), else "default"; with no key every launch shares one route, which is the intended
- * single-launch-screen behaviour.
+ * key comes from `loomSetSnapshotLaunchKey:` or the `LoomSnapshotLaunchKey` user default, else
+ * "default"; with no key every launch shares one route, which is the intended single-launch-screen
+ * behaviour.
  */
+
 static void LoomIOSConfigureSnapshots()
 {
   using namespace facebook::react;
@@ -227,16 +231,10 @@ static void LoomIOSConfigureSnapshots()
   env.height = static_cast<float>(screen.height);
   store.setEnv(std::move(env));
 
-  // The bench (and an app that knows its route) names the launch: `-LoomSnapshotRoute <route>`;
-  // otherwise a `LoomSnapshotLaunchKey` default; otherwise one shared route.
-  NSString *launchKey = nil;
-  NSArray<NSString *> *arguments = NSProcessInfo.processInfo.arguments;
-  for (NSUInteger i = 0; i + 1 < arguments.count; i++) {
-    if ([arguments[i] isEqualToString:@"-LoomSnapshotRoute"]) {
-      launchKey = arguments[i + 1];
-      break;
-    }
-  }
+  // An app that knows its launch route names it with `+[RCTSurfacePresenter loomSetSnapshotLaunchKey:]`
+  // (before the first surface starts); otherwise the `LoomSnapshotLaunchKey` user default (a launch
+  // argument `-LoomSnapshotLaunchKey <key>` sets it too); otherwise one shared route.
+  NSString *launchKey = gLoomSnapshotLaunchKey;
   if (launchKey == nil) {
     launchKey = [NSUserDefaults.standardUserDefaults stringForKey:@"LoomSnapshotLaunchKey"];
   }
@@ -288,10 +286,6 @@ static bool LoomSendsPropDiffs(const std::string &hostName)
 static void LoomLog(LoomLogLevel level, const char *tag, const char *message)
 {
   os_log(OS_LOG_DEFAULT, "%{public}s: %{public}s", tag, message);
-  if (level != LoomLogLevel::Info) {
-    // The bench harness reads the device console, which has stderr only.
-    fprintf(stderr, "%s: %s\n", tag, message);
-  }
 }
 
 static LoomPlatformTraits LoomIOSTraits()
@@ -618,6 +612,15 @@ class LoomIOSHost final : public LoomHost {
 #endif
 
 extern "C" void LoomTextSetApplyingAnimationFrame(bool animationFrame);
+
+@implementation RCTSurfacePresenter (Loom)
+
++ (void)loomSetSnapshotLaunchKey:(NSString *)launchKey
+{
+  gLoomSnapshotLaunchKey = [launchKey copy];
+}
+
+@end
 
 @implementation RCTSurfacePresenter {
   RCTMountingManager *_mountingManager; // Thread-safe.

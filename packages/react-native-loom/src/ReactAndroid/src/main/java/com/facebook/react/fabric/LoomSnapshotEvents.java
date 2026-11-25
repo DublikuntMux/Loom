@@ -27,6 +27,22 @@ public final class LoomSnapshotEvents {
 
   private static FirstFrameListener sListener;
   private static boolean sFired;
+  private static volatile String sLaunchKey;
+
+  /**
+   * Names this launch for first-screen snapshots (for example the route a deep link opens), so each
+   * launch screen keeps its own snapshot. Call it before the first surface starts, for instance in
+   * the Activity before {@code super.onCreate}. Without it the launch key is the Intent's data URI,
+   * else "default".
+   */
+  public static void setLaunchKey(String launchKey) {
+    sLaunchKey = launchKey;
+  }
+
+  /** The key set by {@link #setLaunchKey}, or null. */
+  public static String getLaunchKey() {
+    return sLaunchKey;
+  }
 
   /** Registers the listener; if the first replayed frame already happened, it is called at once. */
   @UiThread

@@ -326,6 +326,12 @@
       "baseHash": "0fa9e6c6d006b0744c35c02b49617e7abd96495246ca78cbfe79e9c06cdfb74b"
     },
     {
+      "type": "platform",
+      "file": "React/Fabric/RCTSurfacePresenter+Loom.h",
+      "area": "snapshots",
+      "layer": "ios"
+    },
+    {
       "type": "patch",
       "file": "React/Fabric/Surface/RCTFabricSurface.mm",
       "area": "mounting",

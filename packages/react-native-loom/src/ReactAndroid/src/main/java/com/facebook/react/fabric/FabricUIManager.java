@@ -431,15 +431,14 @@ public class FabricUIManager
       }
       String launchKey = "default";
       try {
+        String explicit = LoomSnapshotEvents.getLaunchKey();
         android.app.Activity activity = loomActivityOf(mReactApplicationContext);
-        if (activity != null && activity.getIntent() != null) {
-          // The bench names the route (`--es snapshotRoute home`); a deep link is the route itself.
-          String route = activity.getIntent().getStringExtra("snapshotRoute");
-          if (route != null && !route.isEmpty()) {
-            launchKey = route;
-          } else if (activity.getIntent().getData() != null) {
-            launchKey = activity.getIntent().getData().toString();
-          }
+        if (explicit != null && !explicit.isEmpty()) {
+          launchKey = explicit;
+        } else if (activity != null
+            && activity.getIntent() != null
+            && activity.getIntent().getData() != null) {
+          launchKey = activity.getIntent().getData().toString();
         }
       } catch (Exception e) {
         // "default" stands.
