@@ -863,6 +863,8 @@ class LoomRenderer final {
   void bindSignal(Tag tag, const std::string& key, uint32_t signalId);
   void unbindSignals(Tag tag);
   void setSignals(uint32_t signalId, folly::dynamic value);
+  /** Several signals written in one tick: one patch per bound node and one native commit for all of them. */
+  void setSignalValues(std::vector<std::pair<uint32_t, folly::dynamic>> values);
   /** Stops this surface after host publication or reconciliation fails. */
   void abortCommit(const std::string& reason) noexcept;
   bool hasFailed() const;

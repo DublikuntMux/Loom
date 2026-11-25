@@ -727,7 +727,16 @@ void LoomRenderer::unbindSignals(Tag tag) {
 }
 
 void LoomRenderer::setSignals(uint32_t signalId, folly::dynamic value) {
-  signalTable_.set(signalId, std::move(value));
+  std::vector<std::pair<uint32_t, folly::dynamic>> values;
+  values.emplace_back(signalId, std::move(value));
+  setSignalValues(std::move(values));
+}
+
+void LoomRenderer::setSignalValues(
+    std::vector<std::pair<uint32_t, folly::dynamic>> values) {
+  for (auto& [signalId, value] : values) {
+    signalTable_.set(signalId, std::move(value));
+  }
   auto patches = signalTable_.takePending();
   if (patches.empty()) {
     return;

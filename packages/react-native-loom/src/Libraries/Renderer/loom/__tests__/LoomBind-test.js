@@ -57,6 +57,7 @@ jest.mock('../LoomTypes', () => {
 });
 
 const nativeSet = jest.fn();
+const nativeSetMany = jest.fn();
 const nativeBind = jest.fn();
 const nativeUnbind = jest.fn();
 
@@ -64,6 +65,7 @@ beforeAll(() => {
   // The binding module reads the capabilities once; one global for the whole file, cleared per test.
   global.nativeFabricUIManager = {
     loomSignalSet: nativeSet,
+    loomSignalSetMany: nativeSetMany,
     loomSignalBind: nativeBind,
     loomSignalUnbind: nativeUnbind,
   };
@@ -91,6 +93,7 @@ describe('LoomBind', () => {
     LoomBuffer.writeUpdate.mockClear();
     LoomBuffer.writeOp.mockClear();
     nativeSet.mockClear();
+    nativeSetMany.mockClear();
     nativeBind.mockClear();
     nativeUnbind.mockClear();
   });
@@ -210,14 +213,14 @@ describe('LoomBind', () => {
     fade.value = 0.5;
     // One microtask: 200 subscriptions saw it, but the table fans one value out to every node.
     await new Promise(resolve => setTimeout(resolve, 0));
-    expect(nativeSet).toHaveBeenCalledTimes(1);
-    expect(nativeSet).toHaveBeenLastCalledWith(1, fade.signalId, 0.5);
+    expect(nativeSetMany).toHaveBeenCalledTimes(1);
+    expect(nativeSetMany).toHaveBeenLastCalledWith(1, [fade.signalId, 0.5]);
     // Two writes before the flush: still one call, with the last value.
     fade.value = 0.75;
     fade.value = 0.25;
     await new Promise(resolve => setTimeout(resolve, 0));
-    expect(nativeSet).toHaveBeenCalledTimes(2);
-    expect(nativeSet).toHaveBeenLastCalledWith(1, fade.signalId, 0.25);
+    expect(nativeSetMany).toHaveBeenCalledTimes(2);
+    expect(nativeSetMany).toHaveBeenLastCalledWith(1, [fade.signalId, 0.25]);
   });
 
   it('encodes native values like the commit buffer', async () => {
@@ -227,7 +230,7 @@ describe('LoomBind', () => {
     background.value = 'blue';
     await new Promise(resolve => setTimeout(resolve, 0)); // the coalesced set is one microtask later
     // A string colour reaches native as the processed integer, never as a string.
-    expect(nativeSet).toHaveBeenLastCalledWith(1, background.signalId, 0x00ff00);
+    expect(nativeSetMany).toHaveBeenLastCalledWith(1, [background.signalId, 0x00ff00]);
     // A value native cannot represent (a function, a host object) falls back to a JS update.
     const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
     const opacity = signal(1, {native: true});
@@ -246,7 +249,7 @@ describe('LoomBind', () => {
     expect(nativeBind).toHaveBeenCalledWith(1, 4, 'opacity', fade.signalId);
     fade.value = 0.5;
     await new Promise(resolve => setTimeout(resolve, 0)); // coalesced into one microtask
-    expect(nativeSet).toHaveBeenCalledWith(1, fade.signalId, 0.5);
+    expect(nativeSetMany).toHaveBeenCalledWith(1, [fade.signalId, 0.5]);
     expect(LoomBuffer.writeUpdate).not.toHaveBeenCalled();
     expect(instance.currentProps.opacity).toBe(1);
     disposeBindings(instance);
@@ -263,7 +266,7 @@ describe('LoomBind', () => {
       expect(nativeBind).toHaveBeenCalledWith(1, 4, 'width', width.signalId);
       width.value = 20;
       await settle();
-      expect(nativeSet).toHaveBeenLastCalledWith(1, width.signalId, 20);
+      expect(nativeSetMany).toHaveBeenLastCalledWith(1, [width.signalId, 20]);
       expect(LoomBuffer.writeUpdate).not.toHaveBeenCalled();
     });
 
@@ -275,7 +278,39 @@ describe('LoomBind', () => {
       resolveProps(instance, {style: {backgroundColor: tint}});
       tint.value = 'blue';
       await settle();
-      expect(nativeSet).toHaveBeenLastCalledWith(1, tint.signalId, 0x00ff00);
+      expect(nativeSetMany).toHaveBeenLastCalledWith(1, [tint.signalId, 0x00ff00]);
+    });
+
+    it('sends every native signal written in a tick in one call per surface', async () => {
+      const width = signal(10, {native: true});
+      const fade = signal(1, {native: true});
+      const instance = makeView(4);
+      resolveProps(instance, {opacity: fade, style: {width}});
+      width.value = 20;
+      fade.value = 0.5;
+      await settle();
+      expect(nativeSetMany).toHaveBeenCalledTimes(1);
+      expect(nativeSetMany).toHaveBeenCalledWith(1, [width.signalId, 20, fade.signalId, 0.5]);
+    });
+
+    it('falls back to one call per signal when the build has no batched set', async () => {
+      const saved = global.nativeFabricUIManager;
+      const single = jest.fn();
+      global.nativeFabricUIManager = {loomSignalSet: single, loomSignalBind: jest.fn(), loomSignalUnbind: jest.fn()};
+      jest.isolateModules(() => {
+        const isolated = require('../LoomBind');
+        const {signal: isolatedSignal} = require('../LoomSignals');
+        const {Instance: IsolatedInstance} = require('../LoomTypes');
+        const type = {id: 1, name: 'RCTView', attrs: {opacity: 1}, process: null, diffs: null};
+        const view = new IsolatedInstance(4, type, {}, null, {containerTag: 1});
+        view.placed = true;
+        const fade = isolatedSignal(1, {native: true});
+        isolated.resolveProps(view, {opacity: fade});
+        fade.value = 0.5;
+      });
+      await settle();
+      expect(single).toHaveBeenCalledTimes(1);
+      global.nativeFabricUIManager = saved;
     });
 
     it('keeps a key the view config does not know on the JS path', () => {
@@ -295,7 +330,7 @@ describe('LoomBind', () => {
       expect(nativeBind).toHaveBeenCalledWith(1, instance.nativeTag + 2, 'text', title.signalId);
       title.value = 'b';
       await settle();
-      expect(nativeSet).toHaveBeenLastCalledWith(1, title.signalId, 'b');
+      expect(nativeSetMany).toHaveBeenLastCalledWith(1, [title.signalId, 'b']);
       expect(LoomBuffer.writeOp).not.toHaveBeenCalled();
       expect(instance.children[0].text).toBe('b');
       disposeBindings(instance);
@@ -309,7 +344,7 @@ describe('LoomBind', () => {
       instance.placed = true;
       count.value = 5;
       await settle();
-      expect(nativeSet).toHaveBeenLastCalledWith(1, count.signalId, '5');
+      expect(nativeSetMany).toHaveBeenLastCalledWith(1, [count.signalId, '5']);
     });
   });
 
@@ -377,7 +412,7 @@ describe('LoomBind', () => {
       fade.value = 0.5;
       clearContainer(1);
       await new Promise(resolve => setTimeout(resolve, 0));
-      expect(nativeSet).not.toHaveBeenCalled();
+      expect(nativeSetMany).not.toHaveBeenCalled();
     });
 
     it('keeps the last value, reports once with the signal name, and recovers when a computed throws', () => {

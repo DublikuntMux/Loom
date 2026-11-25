@@ -56,6 +56,7 @@ function containerTagOf(container) {
 // The native signal table, when this build has one. Read once, after the binding exists.
 let nativeRead = false;
 let nativeSet = null;
+let nativeSetMany = null;
 let nativeBind = null;
 let nativeUnbind = null;
 
@@ -68,6 +69,7 @@ function nativeCapabilities() {
     nativeRead = true;
     if (typeof ui.loomSignalSet === 'function') {
       nativeSet = ui.loomSignalSet;
+      nativeSetMany = typeof ui.loomSignalSetMany === 'function' ? ui.loomSignalSetMany : null;
       nativeBind = ui.loomSignalBind;
       nativeUnbind = ui.loomSignalUnbind;
     }
@@ -195,8 +197,24 @@ function flushNativeSets() {
   if (nativeSet === null) {
     return;
   }
+  if (nativeSetMany === null) {
+    for (let i = 0; i < sets.length; i++) {
+      nativeSet(sets[i].tag, sets[i].signalId, sets[i].value);
+    }
+    return;
+  }
+  // Every signal written this tick, per surface, in one call: native applies them as one batch.
+  const byContainer = new Map();
   for (let i = 0; i < sets.length; i++) {
-    nativeSet(sets[i].tag, sets[i].signalId, sets[i].value);
+    let flat = byContainer.get(sets[i].tag);
+    if (flat === undefined) {
+      flat = [];
+      byContainer.set(sets[i].tag, flat);
+    }
+    flat.push(sets[i].signalId, sets[i].value);
+  }
+  for (const [tag, flat] of byContainer) {
+    nativeSetMany(tag, flat);
   }
 }
 

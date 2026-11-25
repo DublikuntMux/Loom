@@ -804,6 +804,35 @@ jsi::Value LoomBinding::get(
           return jsi::Value::undefined();
         });
   }
+  // `[signalId, value, signalId, value, ...]` for one surface: every signal written in a tick, applied
+  // as one native commit (the JS side sends them together).
+  if (method == "loomSignalSetMany") {
+    return jsi::Function::createFromHostFunction(
+        runtime,
+        name,
+        2,
+        [this](
+            jsi::Runtime& rt,
+            const jsi::Value&,
+            const jsi::Value* arguments,
+            size_t count) -> jsi::Value {
+          requireArguments(rt, "loomSignalSetMany", 2, count);
+          auto surface = surfaceIdFromValue(rt, arguments[0]);
+          auto pairs = arguments[1].asObject(rt).asArray(rt);
+          std::vector<std::pair<uint32_t, folly::dynamic>> values;
+          const auto length = pairs.length(rt);
+          for (size_t index = 0; index + 1 < length; index += 2) {
+            values.emplace_back(
+                static_cast<uint32_t>(pairs.getValueAtIndex(rt, index).asNumber()),
+                signalValueFromJs(rt, pairs.getValueAtIndex(rt, index + 1)));
+          }
+          submitSignalJob(
+              surface, [values = std::move(values)](LoomRenderer& renderer) {
+                renderer.setSignalValues(values);
+              });
+          return jsi::Value::undefined();
+        });
+  }
   if (method == "loomSignalSet") {
     return jsi::Function::createFromHostFunction(
         runtime,

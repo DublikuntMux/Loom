@@ -5448,4 +5448,35 @@ TEST(LoomRendererTest, SignalSetOfATextChildUpdatesTheRawTextAndCommits) {
   EXPECT_EQ(renderer.textContent(2), "new");
 }
 
+TEST(LoomRendererTest, SignalsWrittenTogetherApplyAsOneBatch) {
+  int batches = 0;
+  folly::dynamic batch = folly::dynamic::array();
+  auto operations = testOperations();
+  operations.applyBatch = [&](SurfaceId, LoomMountBatch next) {
+    ++batches;
+    batch = encodeForTest(next);
+  };
+  LoomRenderer renderer(1, std::move(operations));
+  makeRoot(renderer);
+  renderer.createNode(2, "RCTView", sizedProps(100));
+  renderer.completeRoot(1, {2});
+
+  renderer.bindSignal(2, "opacity", 41);
+  renderer.bindSignal(2, "width", 42);
+  batches = 0;
+  std::vector<std::pair<uint32_t, folly::dynamic>> values;
+  values.emplace_back(41, 0.5);
+  values.emplace_back(42, 80.0);
+  renderer.setSignalValues(std::move(values));
+  EXPECT_EQ(batches, 1);
+  bool opacity = false;
+  bool width = false;
+  for (const auto& [tag, props] : updatesOf(batch)) {
+    opacity = opacity || (tag == 2 && props.count("opacity") != 0);
+    width = width || (tag == 2 && props.count("width") != 0);
+  }
+  EXPECT_TRUE(opacity);
+  EXPECT_TRUE(width);
+}
+
 } // namespace facebook::react
