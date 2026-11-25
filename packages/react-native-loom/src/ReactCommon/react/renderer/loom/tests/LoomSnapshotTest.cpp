@@ -16,6 +16,7 @@
 #include <folly/json.h>
 #include <gtest/gtest.h>
 
+#include <react/renderer/core/DynamicEventPayload.h>
 #include <react/renderer/loom/binding/LoomEventManager.h>
 #include <react/renderer/loom/core/LoomRenderer.h>
 #include <react/renderer/loom/core/LoomSnapshot.h>
@@ -490,6 +491,61 @@ TEST(LoomSnapshotTest, EventOnAReplayedNodeIsDropped) {
   manager.registerTarget(1, 2 + LoomRenderer::kReplayTagOffset, nullptr);
   manager.dispatch(1, 2 + LoomRenderer::kReplayTagOffset, "topTouchStart", folly::dynamic::object());
   SUCCEED();
+}
+
+TEST(LoomSnapshotTest, DeferredEventsAreDroppedWithTheirNodeAndSurface) {
+  const Tag replayA = 5 + LoomRenderer::kReplayTagOffset;
+  const Tag replayB = 6 + LoomRenderer::kReplayTagOffset;
+  LoomEventManager manager(nullptr);
+  // Surface 41: two replayed nodes that were never adopted. Surface 42: one more.
+  manager.dispatch(41, replayA, "topInsetsChange", folly::dynamic::object());
+  manager.dispatch(41, replayB, "topInsetsChange", folly::dynamic::object());
+  manager.dispatch(42, replayA, "topInsetsChange", folly::dynamic::object());
+  ASSERT_EQ(LoomEventManager::deferredEventCount(41, replayA), 1u);
+  ASSERT_EQ(LoomEventManager::deferredEventCount(41, replayB), 1u);
+  ASSERT_EQ(LoomEventManager::deferredEventCount(42, replayA), 1u);
+
+  // The node is removed: its parked events go with it, the others stay.
+  manager.unregisterTarget(41, replayA);
+  EXPECT_EQ(LoomEventManager::deferredEventCount(41, replayA), 0u);
+  EXPECT_EQ(LoomEventManager::deferredEventCount(41, replayB), 1u);
+
+  // The surface stops: everything parked for it goes, other surfaces are untouched.
+  LoomEventManager::clearSurface(41);
+  EXPECT_EQ(LoomEventManager::deferredEventCount(41, replayB), 0u);
+  EXPECT_EQ(LoomEventManager::deferredEventCount(42, replayA), 1u);
+  LoomEventManager::clearSurface(42);
+  EXPECT_EQ(LoomEventManager::deferredEventCount(42, replayA), 0u);
+}
+
+TEST(LoomSnapshotTest, EventFromAReplayViewsEmitterIsParkedUntilAdoption) {
+  const Tag replay = 7 + LoomRenderer::kReplayTagOffset;
+  LoomEventManager manager(nullptr);
+  auto replayTarget = std::make_shared<EventTarget>(nullptr, 43);
+  auto otherTarget = std::make_shared<EventTarget>(nullptr, 43);
+  manager.trackReplayEmitter(43, replay, replayTarget.get());
+
+  const auto event = [](const SharedEventTarget& target, const char* type) {
+    return RawEvent(
+        type,
+        DynamicEventPayload::create(folly::dynamic::object()),
+        target,
+        std::weak_ptr<const ShadowNodeFamily>{});
+  };
+  // An emitter nobody tracks is left to the dispatcher.
+  EXPECT_FALSE(manager.interceptReplayEmitted(event(otherTarget, "topInsetsChange")));
+  EXPECT_EQ(LoomEventManager::deferredEventCount(43, replay), 0u);
+
+  // The tracked emitter's events are parked, the latest per type.
+  EXPECT_TRUE(manager.interceptReplayEmitted(event(replayTarget, "topInsetsChange")));
+  EXPECT_TRUE(manager.interceptReplayEmitted(event(replayTarget, "topInsetsChange")));
+  EXPECT_TRUE(manager.interceptReplayEmitted(event(replayTarget, "topLayout")));
+  EXPECT_EQ(LoomEventManager::deferredEventCount(43, replay), 2u);
+
+  // Removing the node releases them and stops watching the emitter.
+  manager.unregisterTarget(43, replay);
+  EXPECT_EQ(LoomEventManager::deferredEventCount(43, replay), 0u);
+  EXPECT_FALSE(manager.interceptReplayEmitted(event(replayTarget, "topInsetsChange")));
 }
 
 } // namespace facebook::react

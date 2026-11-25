@@ -701,6 +701,14 @@ extern "C" void LoomTextSetApplyingAnimationFrame(bool animationFrame);
 }
 
 #if LOOM_RENDERER
+- (LoomEventManager *)directEventManager:(RCTScheduler *)scheduler
+{
+  if (!_directEventManager) {
+    _directEventManager = std::make_shared<LoomEventManager>(scheduler.directRendererEventDispatcher);
+  }
+  return _directEventManager.get();
+}
+
 - (EventEmitter::Shared)directEventEmitterForSurface:(SurfaceId)surfaceId
                                                  tag:(Tag)tag
                                  componentDescriptor:(const ComponentDescriptor &)componentDescriptor
@@ -1116,6 +1124,18 @@ extern "C" void LoomTextSetApplyingAnimationFrame(bool animationFrame);
                                             componentDescriptor:componentDescriptor
                                                  instanceHandle:instanceHandle->second];
               [viewDescriptor.view updateEventEmitter:eventEmitter];
+            } else if (operation.tag >= LoomRenderer::kReplayTagOffset) {
+              // A replayed view has no JS instance yet, but the view may report right away (a once-only
+              // reporter such as safe-area-context's provider). Its emitter parks those events in
+              // LoomEventManager; they reach JS when the node is adopted (registerTarget), the same
+              // path Android's native events take.
+              eventEmitter = [self directEventEmitterForSurface:surfaceId
+                                                            tag:operation.tag
+                                            componentDescriptor:componentDescriptor
+                                                 instanceHandle:nullptr];
+              [self directEventManager:scheduler]->trackReplayEmitter(
+                  surfaceId, operation.tag, eventEmitter->getEventTarget().get());
+              [viewDescriptor.view updateEventEmitter:eventEmitter];
             }
             [self directDeferFinalize:viewDescriptor.view
                                  mask:RNComponentViewUpdateMaskProps |
@@ -1485,10 +1505,7 @@ extern "C" void LoomTextSetApplyingAnimationFrame(bool animationFrame);
   _directInstanceHandles[tag] = instanceHandle;
   auto scheduler = [self scheduler];
   if (scheduler) {
-    if (!_directEventManager) {
-      _directEventManager =
-          std::make_shared<LoomEventManager>(scheduler.directRendererEventDispatcher);
-    }
+    [self directEventManager:scheduler];
     // Register before the component-view lookup: flattened tags have no view,
     // and they are exactly the ones whose onLayout/responder events were being
     // dropped.
@@ -1507,20 +1524,6 @@ extern "C" void LoomTextSetApplyingAnimationFrame(bool animationFrame);
                                             instanceHandle:std::move(instanceHandle)];
     [view updateEventEmitter:eventEmitter];
     [self directDeferFinalize:view mask:RNComponentViewUpdateMaskEventEmitter];
-    // A replayed view that reports once and then dedupes (safe-area-context's provider) sent that report
-    // before it had an emitter, and the view dropped it. Reset its "already sent" flag and lay it out
-    // again, now that the emitter exists, so the report reaches JS. (Android replays the dropped event
-    // itself, in LoomEventManager; here the emitter is the view's own.)
-    if (tag >= LoomRenderer::kReplayTagOffset &&
-        [NSStringFromClass([view class]) isEqualToString:@"RNCSafeAreaProviderComponentView"]) {
-      @try {
-        [(id)view setValue:@NO forKey:@"_initialInsetsSent"];
-      } @catch (NSException *) {
-      }
-      [(UIView *)view setNeedsLayout];
-      [(UIView *)view layoutIfNeeded];
-      LoomMarks::trace("ios adopt", "safe-area provider re-measured tag=" + std::to_string(tag));
-    }
     // An image state that had to wait for this emitter (a replayed view, adopted just now).
     if (_directImageStateDeferred.erase(tag) != 0) {
       if (const auto props = _directImageProps.find(tag); props != _directImageProps.end()) {

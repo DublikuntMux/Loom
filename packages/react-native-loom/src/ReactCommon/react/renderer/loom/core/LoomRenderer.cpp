@@ -59,7 +59,7 @@ LoomRenderer::~LoomRenderer() {
   if (isSurfaceActive()) {
     std::vector<Tag> released;
     for (const auto& entry : nodes_) {
-      if (entry.second->hasEventTarget) {
+      if (entry.second->hasEventTarget || entry.first >= kReplayTagOffset) {
         released.push_back(entry.first);
       }
     }
@@ -139,7 +139,9 @@ void LoomRenderer::dropSubtree(Tag tag) {
   for (const Tag childTag : children) {
     dropSubtree(childTag);
   }
-  if (node->hasEventTarget) {
+  // A replayed node that was never adopted has no event target, but events its view emitted while it
+  // waited are parked per tag (LoomEventManager), so its removal releases them too.
+  if (node->hasEventTarget || tag >= kReplayTagOffset) {
     if (releasedEventTargets_ != nullptr) {
       releasedEventTargets_->push_back(tag);
     } else if (operations_.unregisterEventTarget) {

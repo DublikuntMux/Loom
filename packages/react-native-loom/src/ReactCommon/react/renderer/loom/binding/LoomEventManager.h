@@ -25,6 +25,16 @@ class LoomEventManager final {
   static void setPointerCapture(SurfaceId, Tag, int32_t pointerId);
   static void releasePointerCapture(SurfaceId, Tag, int32_t pointerId);
   static bool hasPointerCapture(SurfaceId, Tag, int32_t pointerId);
+  /**
+   * iOS: a replayed view is created with an emitter before JS has adopted it. `trackReplayEmitter`
+   * marks that emitter's target; an event it emits is parked here (as `deferReplayed` does) and
+   * replayed to the real target once `registerTarget` runs, exactly as Android's native events are.
+   * The listener this installs on the dispatcher is removed in the destructor.
+   */
+  void trackReplayEmitter(SurfaceId, Tag, const EventTarget*);
+  /** Handles `event` when it came from a tracked replay emitter; true when it was parked or forwarded. */
+  bool interceptReplayEmitted(const RawEvent& event);
+
   void dispatch(
       SurfaceId,
       Tag,
@@ -43,6 +53,8 @@ class LoomEventManager final {
   struct DeferredEvent {
     std::string type;
     folly::dynamic payload;
+    /** Set instead of `payload` for an event a view's own emitter produced (its payload needs a runtime). */
+    SharedEventPayload sharedPayload;
     RawEvent::Category category{RawEvent::Category::Unspecified};
     bool unique{false};
     HighResTimeStamp timestamp{HighResTimeStamp::now()};
@@ -53,7 +65,19 @@ class LoomEventManager final {
 
  private:
   static uint64_t key(SurfaceId, Tag);
+  void enqueue(
+      const SharedEventTarget&,
+      const std::string&,
+      SharedEventPayload,
+      RawEvent::Category,
+      bool unique,
+      HighResTimeStamp);
+  void park(uint64_t targetKey, DeferredEvent);
   EventDispatcher::Shared eventDispatcher_;
+  std::shared_ptr<const EventListener> replayListener_;
+  std::mutex replayMutex_;
+  std::unordered_map<const EventTarget*, uint64_t> replayByTarget_;
+  std::unordered_map<uint64_t, const EventTarget*> replayByKey_;
   std::mutex targetsMutex_;
   std::unordered_map<uint64_t, SharedEventTarget> targets_;
   static std::unordered_map<uint64_t, uint64_t> pointerCaptureTargets_;
