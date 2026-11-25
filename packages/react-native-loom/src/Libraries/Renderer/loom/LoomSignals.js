@@ -18,6 +18,9 @@
 
 const IS_SIGNAL = Symbol.for('react-native-loom.signal');
 
+// Development only: the event stream (LoomDevtools.js). Production bundles drop the require.
+const Devtools = __DEV__ ? require('./LoomDevtools') : null;
+
 const CLEAN = 0;
 const DIRTY = 1;
 
@@ -52,6 +55,12 @@ const toPrimitive = __DEV__
 // that reads it. A `.value` read during render that nothing tracks is a stale read waiting to happen.
 let renderProbe = null;
 const warnedReadSites = new Set();
+// Development only: the component a signal was last passed to as a prop, named in the render-read warning.
+const passedTo = new WeakMap();
+
+function notePassedTo(sig, componentName) {
+  passedTo.set(sig, componentName);
+}
 
 function setRenderProbe(probe) {
   renderProbe = probe;
@@ -67,10 +76,12 @@ function checkRenderRead(node) {
     return;
   }
   warnedReadSites.add(site);
+  const component = node.source !== undefined ? passedTo.get(node.source) : undefined;
   console.warn(
     'Loom: `' + (node.name || 'a signal') + '.value` was read while rendering ' + site + ' and is not tracked, so ' +
-      'this component will not update when it changes. Use `useLoomValue(signal)` to subscribe, or pass the signal ' +
-      'itself to a View or Text.',
+      'this component will not update when it changes. ' +
+      (component !== undefined ? 'The signal was passed to <' + component + '>, which is not a View or Text, so nothing binds it. ' : '') +
+      'Use `useLoomValue(signal)` to subscribe, or pass the signal itself to a View or Text.',
   );
 }
 
@@ -184,6 +195,9 @@ function flush() {
 }
 
 function runEffect(node) {
+  if (__DEV__) {
+    Devtools.effectRan(node);
+  }
   node.state = CLEAN;
   unlink(node);
   if (node.cleanup !== null) {
@@ -224,6 +238,9 @@ function signal(initial, options) {
       if (Object.is(node.value, next)) {
         return; // an equal write changes nothing: no version bump, no effect
       }
+      if (__DEV__) {
+        Devtools.signalWritten(source, node, node.value, next);
+      }
       node.value = next;
       node.version++;
       if (flushing === true && node.name !== undefined) {
@@ -249,6 +266,7 @@ function signal(initial, options) {
   };
   if (__DEV__) {
     node.name = options != null && options.name != null ? options.name : callSite();
+    node.source = source;
     source.name = node.name;
   } else if (options != null && options.name != null) {
     node.name = options.name;
@@ -260,6 +278,9 @@ function signal(initial, options) {
     source.signalId = ++nextSignalId;
   }
   nodes.set(source, node);
+  if (__DEV__) {
+    Devtools.signalCreated(source, node, 'signal');
+  }
   return source;
 }
 
@@ -291,6 +312,9 @@ function recompute(node) {
   }
   activeObserver = previousObserver;
   node.computing = false;
+  if (__DEV__ && node.source !== undefined) {
+    Devtools.computedRan(node.source, node);
+  }
   if (!Object.is(node.value, next)) {
     node.value = next;
     node.version++;
@@ -352,7 +376,11 @@ function computed(fn, options) {
     source.name = callSite();
   }
   node.name = source.name;
+  node.source = source;
   nodes.set(source, node);
+  if (__DEV__) {
+    Devtools.signalCreated(source, node, 'computed');
+  }
   return source;
 }
 
@@ -460,6 +488,31 @@ function untracked(fn) {
   }
 }
 
+/** Development only: what a consumer shows for a signal: its value, the signals it reads, and who observes it. */
+function describeSignal(source) {
+  const node = nodes.get(source);
+  if (node === undefined) {
+    return {value: Devtools.show(undefined), sources: [], observers: []};
+  }
+  let value;
+  try {
+    value = Devtools.show(node.fn !== undefined && node.state === DIRTY ? '(stale)' : node.value);
+  } catch {
+    value = '[error]';
+  }
+  const sources = [];
+  if (node.sources !== undefined) {
+    for (const entry of node.sources) {
+      sources.push(entry.node.name || 'unnamed');
+    }
+  }
+  const observers = [];
+  for (const observer of node.observers || []) {
+    observers.push(observer.isEffect === true ? 'effect' : observer.name || 'computed');
+  }
+  return {value, sources, observers};
+}
+
 /** The number of nodes (bindings, effects, computed values) observing `sig`; 0 for anything else. */
 function observerCount(sig) {
   const node = nodes.get(sig);
@@ -490,6 +543,8 @@ module.exports = {
   subscribeBound,
   isSignalsUsed,
   observerCount,
+  describeSignal,
+  notePassedTo,
   setRenderProbe,
   callSite,
 };

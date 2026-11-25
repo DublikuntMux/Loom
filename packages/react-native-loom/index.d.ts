@@ -174,6 +174,56 @@ export interface LoomShellProps extends ViewProps {
 /** A region a snapshot stores as placeholders. A plain `View` where nothing is replayed. */
 export const LoomShell: React.ComponentType<LoomShellProps>;
 
+export interface LoomDevOverlayProps {
+  /** Distance from the bottom edge, in points. Default 90 (clears a tab bar). */
+  bottom?: number;
+}
+
+/**
+ * The in-app Loom devtools, for apps without the React Native DevTools panel: a pill that opens the
+ * Signals, Renders, Snapshots and Renderer tabs. Development builds only; in production it renders
+ * nothing and costs nothing. Render it once, near the root of the app.
+ */
+export const LoomDevOverlay: React.ComponentType<LoomDevOverlayProps>;
+
+/** One entry of the development event stream (`LoomDevtools.subscribe`). */
+export interface LoomDevtoolsEvent {
+  seq: number;
+  t: number;
+  type: string;
+  [field: string]: unknown;
+}
+
+/**
+ * The development event stream the DevTools panel and the overlay read: signal writes, bindings, hook
+ * re-renders, fold eligibility, commits and snapshot outcomes. `null` in production builds and under
+ * stock React Native.
+ */
+export interface LoomDevtoolsApi {
+  subscribe(listener: (event: LoomDevtoolsEvent) => void): () => void;
+  getEvents(): LoomDevtoolsEvent[];
+  clear(): void;
+  /** Keep the writer's stack with every signal write. */
+  setVerbose(verbose: boolean): void;
+  listSignals(): Array<{
+    id: number;
+    name: string;
+    kind: 'signal' | 'computed';
+    native: boolean;
+    value: string;
+    sources: string[];
+    observers: string[];
+    bindings: Array<{tag: number; path: string; mode: 'js' | 'native'; reason: string | null}>;
+  }>;
+  /** Highlights a bound native view in the React DevTools overlay. False when nothing could highlight it. */
+  highlight(tag: number): boolean;
+  nativeSnapshots(): unknown;
+  deleteSnapshot(route: string): void;
+  disableSnapshot(route: string): void;
+}
+
+export const LoomDevtools: LoomDevtoolsApi | null;
+
 export interface LoomSnapshotCaptureOptions {
   /** Skip the capture: the screen shows private data. */
   sensitive?: boolean;

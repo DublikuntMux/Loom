@@ -2,6 +2,8 @@ import {Text, View} from 'react-native';
 import {
   Loom,
   LoomShell,
+  LoomDevOverlay,
+  LoomDevtools,
   LoomSnapshot,
   batch,
   bind,
@@ -109,3 +111,11 @@ double.value = 2;
 // @ts-expect-error an object signal is not a text child
 const objectChild = <Text>{signal({a: 1})}</Text>;
 void objectChild;
+
+// Devtools.
+function Devtools() {
+  const events: number = LoomDevtools?.getEvents().length ?? 0;
+  void events;
+  return <LoomDevOverlay bottom={40} />;
+}
+void Devtools;

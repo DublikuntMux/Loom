@@ -229,10 +229,13 @@ describe('LoomBind', () => {
     // A string colour reaches native as the processed integer, never as a string.
     expect(nativeSet).toHaveBeenLastCalledWith(1, background.signalId, 0x00ff00);
     // A value native cannot represent (a function, a host object) falls back to a JS update.
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
     const opacity = signal(1, {native: true});
     resolveProps(instance, {opacity});
     opacity.value = () => 1;
     expect(LoomBuffer.writeUpdate).toHaveBeenCalled();
+    expect(warn.mock.calls[0][0]).toMatch(/runs on the JS path: its value is a function/); // development warning, once
+    warn.mockRestore();
   });
 
   it('uses the native signal table for an opt-in paint-only value', async () => {
@@ -276,10 +279,13 @@ describe('LoomBind', () => {
     });
 
     it('keeps a key the view config does not know on the JS path', () => {
+      const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
       const unknown = signal(1, {native: true});
       const instance = makeView(4);
       resolveProps(instance, {mystery: unknown});
       expect(nativeBind).not.toHaveBeenCalled();
+      expect(warn.mock.calls[0][0]).toMatch(/the view config does not know `mystery`/);
+      warn.mockRestore();
     });
 
     it('binds a native signal text child to the raw text leaf and updates it natively', async () => {

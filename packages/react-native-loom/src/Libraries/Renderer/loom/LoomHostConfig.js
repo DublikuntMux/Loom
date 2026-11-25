@@ -32,6 +32,9 @@ const {setPublicInstanceGetter, detachBlock, createBlockInstance, placeBlock, up
 const {descFor} = require('./LoomFold');
 const {resolveProps, disposeBindings, createSignalText, updateSignalText} = require('./LoomBind');
 const Snapshot = require('./LoomSnapshot');
+
+// Development only (LoomDevtools.js); production bundles drop the require.
+const Devtools = __DEV__ ? require('./LoomDevtools') : null;
 const {digestProps, setHydrating, isHydrating, boundaryClaimed, boundaryResolved, trace: snapshotTrace, tracing} = Snapshot;
 
 // Hydration counters and trace state (snapshot trace only; no effect on behaviour). `misses` counts probes
@@ -558,6 +561,23 @@ function reportHydrationMismatch(container, where) {
     return;
   }
   container.hydrationMismatch = true;
+  if (__DEV__) {
+    Devtools.emit('snapshot:mismatch', {where, root: containerTag(container)});
+    // The native store disables a route after two mismatches in a row: say so once it did.
+    Promise.resolve().then(() => {
+      const list = Devtools.nativeSnapshots();
+      const launch = list != null ? list.launchRoute : null;
+      const route = launch != null && list.routes != null ? list.routes.find(r => r.route === launch) : null;
+      if (route != null && route.disabled === true) {
+        Devtools.warnOnce(
+          'snapshot-disabled:' + launch,
+          'Loom: the snapshot route "' + launch + '" was disabled after repeated hydration mismatches (' + where + '). ' +
+            'It launches normally until the app version changes; find the mismatch in the Snapshots tab, or call ' +
+            '`LoomSnapshot.disable` deliberately.',
+        );
+      }
+    });
+  }
   if (tracing()) {
     snapshotTrace('hydration mismatch (' + where + ') root=' + containerTag(container));
   }
@@ -610,6 +630,12 @@ function canHydrateInstance(node, type, props) {
   }
   if (node == null || node.isText === true || node.hostType !== type) {
     hydrateStats.misses++;
+    if (__DEV__) {
+      Devtools.emit('snapshot:miss', {
+        expected: type,
+        found: node == null ? 'none' : node.isText === true ? 'text:' + String(node.text).slice(0, 20) : node.hostType + '#' + node.nativeTag,
+      });
+    }
     if (tracing()) {
       snapshotTrace('canHydrateInstance miss expected=' + type + ' found=' + (node == null ? 'none' : node.isText === true ? 'text:' + String(node.text).slice(0, 20) : node.hostType + '#' + node.nativeTag));
     }
@@ -633,10 +659,16 @@ function canHydrateTextInstance(node, text) {
   }
   if (node == null || node.isText !== true) {
     hydrateStats.misses++;
+    if (__DEV__) {
+      Devtools.emit('snapshot:miss', {expected: 'text:' + String(text).slice(0, 20), found: node == null ? 'none' : node.hostType + '#' + node.nativeTag});
+    }
     return null;
   }
   if (node.text !== text) {
     hydrateStats.misses++;
+    if (__DEV__) {
+      Devtools.emit('snapshot:miss', {expected: 'text:' + String(text).slice(0, 20), found: 'text:' + String(node.text).slice(0, 20), tag: node.nativeTag});
+    }
     return null;
   }
   hydrateStats.canHits++;
@@ -761,6 +793,17 @@ function commitHydratedContainer(container) {
     snapshotTrace(
       'commitHydratedContainer instances=' + hydrateStats.instances + ' texts=' + hydrateStats.texts + ' hits=' + hydrateStats.canHits + ' misses=' + hydrateStats.misses + ' patched=' + hydrateStats.patched + ' mirrorNodes=' + mirrorNodes + ' staleRoots=' + staleRoots.length,
     );
+  }
+  if (__DEV__) {
+    Devtools.emit('snapshot:hydrate', {
+      instances: hydrateStats.instances,
+      texts: hydrateStats.texts,
+      hits: hydrateStats.canHits,
+      misses: hydrateStats.misses,
+      patched: hydrateStats.patched,
+      mirrorNodes,
+      staleRoots: staleRoots.length,
+    });
   }
   container.hydratable = null;
   setHydrating(false);

@@ -380,6 +380,15 @@ function capture(routeKey, options) {
     if (tracing()) {
       trace('capture skipped: unsupported prop ' + unsafeReason + ' route=' + routeKey);
     }
+    if (__DEV__) {
+      const Devtools = require('./LoomDevtools');
+      Devtools.emit('snapshot:capture-refused', {route: routeKey, prop: unsafeReason});
+      Devtools.warnOnce(
+        'capture-refused:' + routeKey,
+        'Loom: no snapshot is captured for "' + routeKey + '" because ' + unsafeReason + ' cannot be replayed faithfully. ' +
+          'Remove that prop from the first screen, or wrap the region in <LoomShell> so it is stored as a placeholder.',
+      );
+    }
     unsafeReason = null;
     records.clear();
     capturing = false;
@@ -409,6 +418,9 @@ function capture(routeKey, options) {
   records.clear();
   capturing = false;
   const maxAgeMs = options != null && typeof options.maxAgeMs === 'number' ? options.maxAgeMs : 0;
+  if (__DEV__) {
+    require('./LoomDevtools').emit('snapshot:capture', {route: routeKey, nodes: list.length});
+  }
   ui.loomSnapshotCapture(activeRootTag, routeKey, list, maxAgeMs);
 }
 

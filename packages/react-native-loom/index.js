@@ -133,5 +133,7 @@ module.exports = {
   useLoomValue: api.useLoomValue,
   loomComponent: api.loomComponent,
   LoomShell: api.LoomShell,
+  LoomDevOverlay: api.LoomDevOverlay,
+  LoomDevtools: api.LoomDevtools,
   LoomSnapshot: api.LoomSnapshot,
 };

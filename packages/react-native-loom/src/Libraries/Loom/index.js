@@ -21,6 +21,10 @@ const {
 const {loomComponent} = require('../Renderer/loom/LoomComponent');
 const Snapshot = require('../Renderer/loom/LoomSnapshot');
 const {LoomShell} = require('../Renderer/loom/LoomShell');
+const {LoomDevOverlay} = require('../Renderer/loom/LoomDevOverlay');
+
+// Development only: the event stream the DevTools panel and the overlay read. Production bundles drop it.
+const LoomDevtools = __DEV__ ? require('../Renderer/loom/LoomDevtools') : null;
 const {
   useLoomSignal,
   useLoomComputed,
@@ -46,6 +50,8 @@ module.exports = {
   useLoomValue,
   loomComponent,
   LoomShell,
+  LoomDevOverlay,
+  LoomDevtools,
   LoomSnapshot: {
     capture: Snapshot.capture,
     disable: Snapshot.disable,

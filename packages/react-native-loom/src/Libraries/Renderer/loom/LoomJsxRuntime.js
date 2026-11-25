@@ -10,7 +10,7 @@
 
 const real = require('react/jsx-runtime');
 const LoomSelect = require('./LoomSelect');
-const {isSignal, isSignalsUsed} = require('./LoomSignals');
+const {isSignal, isSignalsUsed, notePassedTo} = require('./LoomSignals');
 let Fold = null; // loaded when the elision is on: the renderer's modules stay out of the Fabric arm
 
 // The props `View.js` rewrites (its VIEW_OWN_PROPS): a View with any of them keeps its wrapper.
@@ -79,6 +79,15 @@ function bindChildren(children) {
   return children;
 }
 
+/** Development only: remembers which component a signal prop went to, for the render-read warning. */
+function noteSignalProps(type, props) {
+  for (const name in props) {
+    if (isSignal(props[name])) {
+      notePassedTo(props[name], type.displayName || type.name || 'Anonymous');
+    }
+  }
+}
+
 function build(create, type, props, key) {
   if (isEnabled()) {
     if (View === null) {
@@ -123,6 +132,9 @@ function build(create, type, props, key) {
         return folding ? Fold.fold(real, 'LoomText', host, key) : create('LoomText', host, key);
       }
     }
+  }
+  if (__DEV__ && typeof type === 'function' && props != null && isSignalsUsed() === true) {
+    noteSignalProps(type, props); // a View or Text took its signals above; anything reaching here reads them itself
   }
   return create(type, props, key);
 }

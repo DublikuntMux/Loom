@@ -50,5 +50,8 @@ module.exports = {
   useLoomValue: hooks.useLoomValue,
   loomComponent,
   LoomShell,
+  // The overlay and the devtools stream exist only under the Loom renderer.
+  LoomDevOverlay: () => null,
+  LoomDevtools: null,
   LoomSnapshot,
 };

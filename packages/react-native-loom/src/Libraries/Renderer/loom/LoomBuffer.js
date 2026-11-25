@@ -554,8 +554,12 @@ function commit(rootTag) {
   if (loomCommit === null) {
     loomCommit = global.nativeFabricUIManager.loomCommit;
   }
+  const devStart = __DEV__ ? now() : 0;
   try {
     loomCommit(rootTag, defsBuffer, defsLength, buf.buffer, opsLength, side);
+    if (__DEV__) {
+      require('./LoomDevtools').committed(opsLength, now() - devStart);
+    }
   } finally {
     side.length = 0;
     if (profile !== null) {

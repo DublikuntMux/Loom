@@ -31,6 +31,9 @@ const {allocateTags, getType, Instance, TextInstance} = require('./LoomTypes');
 const {processColor} = require('./LoomRNContract');
 const {isSignal, isSignalsUsed, subscribeBound} = require('./LoomSignals');
 
+// Development only (LoomDevtools.js); production bundles drop the require.
+const Devtools = __DEV__ ? require('./LoomDevtools') : null;
+
 const scheduleMicrotask =
   typeof queueMicrotask === 'function' ? queueMicrotask : fn => Promise.resolve().then(fn);
 
@@ -146,6 +149,28 @@ function nativeValue(instance, key, isStyle, value) {
 
 function isColorProcess(process) {
   return process === processColor;
+}
+
+/** Development only: why a native signal's binding of `key` has to use the JS path. */
+function fallbackReason(instance, key, isStyle, value, nested) {
+  if (nested) {
+    return 'it is nested in a style value (`transform`, `shadowOffset`), which JS rebuilds';
+  }
+  if (nativeCapabilities() !== true) {
+    return 'this build has no native signal table';
+  }
+  const known = isStyle ? styleTable.attrs[key] !== undefined : instance.type.attrs[key] !== undefined;
+  if (!known) {
+    return 'the view config does not know `' + key + '`';
+  }
+  if (typeof value === 'function') {
+    return 'its value is a function';
+  }
+  const process = isStyle ? styleTable.process[key] : instance.type.process !== null ? instance.type.process[key] : undefined;
+  if (isColorProcess(process)) {
+    return 'its value is a platform color, which is resolved per view';
+  }
+  return 'its value is a host object or another value native cannot represent';
 }
 
 // Native sets are coalesced per (container, signal) and sent once per microtask: N bindings of one signal
@@ -373,7 +398,20 @@ function bindInstance(instance, state, path, key, signal, value, nested) {
     nativeBind(containerTagOf(instance.container), instance.nativeTag, key, signal.signalId);
     instance.nativeSignalBound = true;
   }
-  binding.dispose = subscribeBound(signal, nextValue => applyBound(instance, binding, nextValue));
+  const unsubscribe = subscribeBound(signal, nextValue => applyBound(instance, binding, nextValue));
+  binding.dispose = unsubscribe;
+  if (__DEV__) {
+    let reason = null;
+    if (signal.native === true && !binding.native) {
+      reason = fallbackReason(instance, key, isStyle, value, nested !== null);
+      Devtools.nativeFallback(signal, key, reason);
+    }
+    Devtools.bindingCreated(signal, instance, path, binding.native ? 'native' : 'js', reason);
+    binding.dispose = () => {
+      Devtools.bindingDisposed(signal, instance, path);
+      unsubscribe();
+    };
+  }
   state.next.push(binding);
 }
 
@@ -459,6 +497,11 @@ function applyBound(instance, binding, value) {
       return;
     }
     binding.native = false; // a value native cannot take: from here the tree owns the key
+    if (__DEV__) {
+      const reason = fallbackReason(instance, binding.key, binding.isStyle, plainValue(value), false);
+      Devtools.nativeFallback(binding.signal, binding.key, reason);
+      Devtools.bindingCreated(binding.signal, instance, binding.path, 'js', reason);
+    }
   }
   const oldProps = instance.currentProps;
   const next = {...oldProps};
@@ -550,7 +593,15 @@ function bindText(instance, signal, text) {
     nativeBind(containerTagOf(instance.container), instance.nativeTag + 2, 'text', signal.signalId);
     instance.nativeSignalBound = true;
   }
-  binding.dispose = subscribeBound(signal, value => writeBoundText(instance, binding, value));
+  const unsubscribe = subscribeBound(signal, value => writeBoundText(instance, binding, value));
+  binding.dispose = unsubscribe;
+  if (__DEV__) {
+    Devtools.bindingCreated(signal, instance, 'text', binding.native ? 'native' : 'js', null);
+    binding.dispose = () => {
+      Devtools.bindingDisposed(signal, instance, 'text');
+      unsubscribe();
+    };
+  }
   return binding;
 }
 

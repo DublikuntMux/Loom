@@ -46,4 +46,28 @@ describe('LoomJsxRuntime', () => {
     expect(viaDev.props.children.map(child => child._store.validated)).toEqual([1, 1]);
     expect(viaJsx.props.children.map(child => child._store.validated)).toEqual([0, 0]);
   });
+
+  test('names the component a signal prop was passed to in the untracked render-read warning (development)', () => {
+    const React = require('react');
+    const {act, create} = require('react-test-renderer');
+    const {signal} = require('../LoomSignals');
+    require('../LoomHooks'); // installs the render probe the warning needs
+    global.IS_REACT_ACT_ENVIRONMENT = true;
+    const shared = signal(3, {name: 'handed'});
+    function Reader({sig}) {
+      return real.jsx('LoomTestText', {children: String(sig.value)});
+    }
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    let renderer;
+    act(() => {
+      renderer = create(loomRuntime.jsx(Reader, {sig: shared}));
+    });
+    act(() => {
+      renderer.unmount();
+    });
+    const message = warn.mock.calls.map(call => call[0]).find(text => /handed\.value/.test(text));
+    warn.mockRestore();
+    expect(message).toMatch(/passed to <Reader>/);
+    expect(React).toBeDefined();
+  });
 });

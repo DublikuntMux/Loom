@@ -16,6 +16,17 @@
 
 const {defineBlock, slot, hole} = require('./LoomBlock');
 
+// Development only (LoomDevtools.js); production bundles drop the require.
+const Devtools = __DEV__ ? require('./LoomDevtools') : null;
+
+/** Development only: remembers why an element was not folded, then returns null like `analyze` does. */
+function refuse(reason, hostType) {
+  if (__DEV__) {
+    Devtools.foldRefused(reason, hostType);
+  }
+  return null;
+}
+
 const TEXT_KID = {kind: 'text'};
 const HOLE_KID = {kind: 'hole'};
 const VIRTUAL_STRIPPED = {accessible: true, allowFontScaling: true, ellipsizeMode: true};
@@ -72,15 +83,15 @@ function analyze(hostType, props) {
     }
     if (typeof child === 'string' || typeof child === 'number') {
       if (!isText) {
-        return null;
+        return refuse('a string child of a View', hostType);
       }
       kids.push(TEXT_KID);
       kidSigs.push('T');
       vals.push('' + child);
     } else if (Array.isArray(child)) {
-      return null;
+      return refuse('array or fragment children', hostType);
     } else if (!isElement(child)) {
-      return null;
+      return refuse('a child that is not an element', hostType);
     } else if (child.type === 'LoomBlock') {
       const inner = child.props.node;
       kids.push(inner);
@@ -97,7 +108,7 @@ function analyze(hostType, props) {
       const leaf = analyze(child.type, child.props);
       if (leaf === null) {
         if (isText) {
-          return null;
+          return refuse('a Text holds a child that cannot be folded', hostType);
         }
         kids.push(HOLE_KID);
         kidSigs.push('H');
@@ -115,7 +126,7 @@ function analyze(hostType, props) {
       }
     } else {
       if (isText) {
-        return null; // its host context would have to be a text
+        return refuse('a component inside a Text (its host context is a text)', hostType);
       }
       kids.push(HOLE_KID);
       kidSigs.push('H');
@@ -145,6 +156,9 @@ function fold(real, hostType, props, key) {
     return real.jsx(hostType, props, key);
   }
   const shape = result.node.id;
+  if (__DEV__) {
+    Devtools.foldShape(shape, result.folded, result.holes === null ? 0 : result.holes.length);
+  }
   const blockProps = {node: result.node, v: result.vals};
   if (result.holes !== null) {
     blockProps.holes = result.holes;

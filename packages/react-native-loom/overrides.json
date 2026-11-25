@@ -132,6 +132,24 @@
     },
     {
       "type": "platform",
+      "file": "Libraries/Renderer/loom/LoomDevtools.js",
+      "area": "js-renderer",
+      "layer": "core"
+    },
+    {
+      "type": "platform",
+      "file": "Libraries/Renderer/loom/LoomDevOverlay.js",
+      "area": "js-renderer",
+      "layer": "core"
+    },
+    {
+      "type": "platform",
+      "file": "Libraries/Renderer/loom/LoomDevOverlayImpl.js",
+      "area": "js-renderer",
+      "layer": "core"
+    },
+    {
+      "type": "platform",
       "file": "Libraries/Renderer/loom/LoomFoldEligibility.js",
       "area": "js-renderer",
       "layer": "core"
