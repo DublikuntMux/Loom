@@ -548,4 +548,31 @@ TEST(LoomSnapshotTest, EventFromAReplayViewsEmitterIsParkedUntilAdoption) {
   EXPECT_FALSE(manager.interceptReplayEmitted(event(replayTarget, "topInsetsChange")));
 }
 
+TEST(LoomSnapshotTest, ReplayEmitterIsForgottenOnRemovalBeforeAdoptionAndOnSurfaceStop) {
+  const Tag a = 8 + LoomRenderer::kReplayTagOffset;
+  const Tag b = 9 + LoomRenderer::kReplayTagOffset;
+  LoomEventManager manager(nullptr);
+  auto first = std::make_shared<EventTarget>(nullptr, 45);
+  auto second = std::make_shared<EventTarget>(nullptr, 45);
+  auto other = std::make_shared<EventTarget>(nullptr, 46);
+  manager.trackReplayEmitter(45, a, first.get());
+  manager.trackReplayEmitter(45, b, second.get());
+  manager.trackReplayEmitter(46, a, other.get());
+  EXPECT_EQ(manager.trackedReplayEmitterCount(), 3u);
+
+  // The node is removed before JS adopted it: the pointer is no longer mapped.
+  manager.unregisterTarget(45, a);
+  EXPECT_EQ(manager.trackedReplayEmitterCount(), 2u);
+
+  // A surface stop forgets whatever is left for that surface only.
+  auto third = std::make_shared<EventTarget>(nullptr, 45);
+  manager.trackReplayEmitter(45, a, third.get());
+  EXPECT_EQ(manager.trackedReplayEmitterCount(), 3u);
+  manager.untrackSurface(45);
+  EXPECT_EQ(manager.trackedReplayEmitterCount(), 1u);
+  manager.untrackSurface(46);
+  EXPECT_EQ(manager.trackedReplayEmitterCount(), 0u);
+  EXPECT_FALSE(manager.replayListenerInstalled());
+}
+
 } // namespace facebook::react

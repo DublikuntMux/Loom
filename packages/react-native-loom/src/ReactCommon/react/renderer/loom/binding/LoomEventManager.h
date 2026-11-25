@@ -1,6 +1,8 @@
 /* Copyright (c) Meta Platforms, Inc. and affiliates. */
 #pragma once
 
+#include <atomic>
+#include <functional>
 #include <mutex>
 #include <string>
 #include <unordered_map>
@@ -32,6 +34,11 @@ class LoomEventManager final {
    * The listener this installs on the dispatcher is removed in the destructor.
    */
   void trackReplayEmitter(SurfaceId, Tag, const EventTarget*);
+  /** Stops watching every replay emitter of the surface (a surface stop). */
+  void untrackSurface(SurfaceId);
+  /** Test/diagnostic: how many replay emitters are watched, and whether the dispatcher listener is installed. */
+  size_t trackedReplayEmitterCount() const;
+  bool replayListenerInstalled() const;
   /** Handles `event` when it came from a tracked replay emitter; true when it was parked or forwarded. */
   bool interceptReplayEmitted(const RawEvent& event);
 
@@ -74,8 +81,18 @@ class LoomEventManager final {
       HighResTimeStamp);
   void park(uint64_t targetKey, DeferredEvent);
   EventDispatcher::Shared eventDispatcher_;
+  /** Forgets (surface, tag) and removes the dispatcher listener once nothing is tracked. */
+  void untrack(uint64_t targetKey);
+  void untrackWhere(const std::function<bool(uint64_t)>&);
+  void syncListener();
   std::shared_ptr<const EventListener> replayListener_;
-  std::mutex replayMutex_;
+  // Serializes adding/removing the listener (never taken by the listener itself, which only takes
+  // replayMutex_: the dispatcher holds its own lock while calling it, so removal must not hold replayMutex_).
+  std::mutex listenerMutex_;
+  bool listenerInstalled_{false};
+  // Read without a lock on every event: zero means "nothing to intercept".
+  std::atomic<size_t> replayCount_{0};
+  mutable std::mutex replayMutex_;
   std::unordered_map<const EventTarget*, uint64_t> replayByTarget_;
   std::unordered_map<uint64_t, const EventTarget*> replayByKey_;
   std::mutex targetsMutex_;

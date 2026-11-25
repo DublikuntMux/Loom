@@ -18,16 +18,10 @@ namespace facebook::react {
 
 LoomEventManager::LoomEventManager(
     EventDispatcher::Shared eventDispatcher)
-    : eventDispatcher_(std::move(eventDispatcher)) {
-  if (eventDispatcher_ != nullptr) {
-    replayListener_ = std::make_shared<const EventListener>(
-        [this](const RawEvent& event) { return interceptReplayEmitted(event); });
-    eventDispatcher_->addListener(replayListener_);
-  }
-}
+    : eventDispatcher_(std::move(eventDispatcher)) {}
 
 LoomEventManager::~LoomEventManager() {
-  if (replayListener_ != nullptr && eventDispatcher_ != nullptr) {
+  if (listenerInstalled_ && eventDispatcher_ != nullptr) {
     // Waits for a listener call in flight (the dispatcher holds its lock while calling).
     eventDispatcher_->removeListener(replayListener_);
   }
@@ -77,15 +71,8 @@ void LoomEventManager::registerTarget(
     std::lock_guard lock(targetsMutex_);
     targets_[targetKey] = target;
   }
-  {
-    // The view's temporary emitter is replaced right after this call: stop watching it.
-    std::lock_guard lock(replayMutex_);
-    const auto tracked = replayByKey_.find(targetKey);
-    if (tracked != replayByKey_.end()) {
-      replayByTarget_.erase(tracked->second);
-      replayByKey_.erase(tracked);
-    }
-  }
+  // The view's temporary emitter is replaced right after this call: stop watching it.
+  untrack(targetKey);
   // A replayed node may have emitted an event before JS adopted it: replay what was kept once the
   // target exists (outside the targets lock; `dispatch` takes it).
   std::vector<DeferredEvent> pending;
@@ -140,13 +127,69 @@ void LoomEventManager::trackReplayEmitter(SurfaceId surfaceId, Tag tag, const Ev
     return;
   }
   const auto targetKey = key(surfaceId, tag);
-  std::lock_guard lock(replayMutex_);
-  const auto previous = replayByKey_.find(targetKey);
-  if (previous != replayByKey_.end()) {
-    replayByTarget_.erase(previous->second);
+  std::lock_guard listenerLock(listenerMutex_);
+  {
+    std::lock_guard lock(replayMutex_);
+    const auto previous = replayByKey_.find(targetKey);
+    if (previous != replayByKey_.end()) {
+      replayByTarget_.erase(previous->second);
+    }
+    replayByKey_[targetKey] = target;
+    replayByTarget_[target] = targetKey;
+    replayCount_.store(replayByKey_.size(), std::memory_order_release);
   }
-  replayByKey_[targetKey] = target;
-  replayByTarget_[target] = targetKey;
+  if (!listenerInstalled_ && eventDispatcher_ != nullptr) {
+    replayListener_ = std::make_shared<const EventListener>(
+        [this](const RawEvent& event) { return interceptReplayEmitted(event); });
+    eventDispatcher_->addListener(replayListener_);
+    listenerInstalled_ = true;
+  }
+}
+
+void LoomEventManager::untrack(uint64_t targetKey) {
+  untrackWhere([targetKey](uint64_t candidate) { return candidate == targetKey; });
+}
+
+void LoomEventManager::untrackSurface(SurfaceId surfaceId) {
+  const auto prefix = static_cast<uint64_t>(static_cast<uint32_t>(surfaceId)) << 32;
+  untrackWhere([prefix](uint64_t candidate) { return (candidate & 0xffffffff00000000ULL) == prefix; });
+}
+
+void LoomEventManager::untrackWhere(const std::function<bool(uint64_t)>& matches) {
+  if (replayCount_.load(std::memory_order_acquire) == 0) {
+    return; // nothing tracked: no locks on the common path
+  }
+  std::lock_guard listenerLock(listenerMutex_);
+  {
+    std::lock_guard lock(replayMutex_);
+    for (auto it = replayByKey_.begin(); it != replayByKey_.end();) {
+      if (matches(it->first)) {
+        replayByTarget_.erase(it->second);
+        it = replayByKey_.erase(it);
+      } else {
+        ++it;
+      }
+    }
+    replayCount_.store(replayByKey_.size(), std::memory_order_release);
+  }
+  syncListener();
+}
+
+void LoomEventManager::syncListener() {
+  // Called with listenerMutex_ held and replayMutex_ released.
+  if (replayCount_.load(std::memory_order_acquire) == 0 && listenerInstalled_ && eventDispatcher_ != nullptr) {
+    eventDispatcher_->removeListener(replayListener_);
+    listenerInstalled_ = false;
+  }
+}
+
+size_t LoomEventManager::trackedReplayEmitterCount() const {
+  std::lock_guard lock(replayMutex_);
+  return replayByKey_.size();
+}
+
+bool LoomEventManager::replayListenerInstalled() const {
+  return listenerInstalled_;
 }
 
 void LoomEventManager::park(uint64_t targetKey, DeferredEvent deferred) {
@@ -163,12 +206,12 @@ void LoomEventManager::park(uint64_t targetKey, DeferredEvent deferred) {
 }
 
 bool LoomEventManager::interceptReplayEmitted(const RawEvent& event) {
+  if (replayCount_.load(std::memory_order_acquire) == 0) {
+    return false; // every event of an app that is not hydrating: one atomic read
+  }
   uint64_t targetKey = 0;
   {
     std::lock_guard lock(replayMutex_);
-    if (replayByTarget_.empty()) {
-      return false;
-    }
     const auto tracked = replayByTarget_.find(event.eventTarget.get());
     if (tracked == replayByTarget_.end()) {
       return false;
@@ -176,17 +219,16 @@ bool LoomEventManager::interceptReplayEmitted(const RawEvent& event) {
     targetKey = tracked->second;
   }
   const auto tag = static_cast<Tag>(static_cast<uint32_t>(targetKey));
-  SharedEventTarget target;
   {
+    // Adopted already (registerTarget untracks right before the view's emitter is replaced, on the
+    // same thread, so this is only a race): let the event take its normal path. Re-enqueueing from
+    // inside a dispatcher listener would re-enter the dispatcher's own lock.
     std::lock_guard lock(targetsMutex_);
-    const auto adopted = targets_.find(targetKey);
-    if (adopted != targets_.end()) {
-      target = adopted->second;
+    if (targets_.find(targetKey) != targets_.end()) {
+      return false;
     }
   }
-  if (target != nullptr) {
-    enqueue(target, event.type, event.eventPayload, event.category, event.isUnique, event.eventStartTimeStamp);
-  } else if (!isPointerEvent(event.type)) {
+  if (!isPointerEvent(event.type)) {
     park(targetKey, DeferredEvent{event.type, folly::dynamic(), event.eventPayload, event.category, event.isUnique, event.eventStartTimeStamp, false});
     if (LoomMarks::traceEnabled()) {
       LoomMarks::trace("deferred event", "tag=" + std::to_string(tag) + " type=" + event.type);
@@ -219,14 +261,7 @@ void LoomEventManager::unregisterTarget(SurfaceId surfaceId, Tag tag) {
     std::lock_guard lock(targetsMutex_);
     targets_.erase(targetKey);
   }
-  {
-    std::lock_guard lock(replayMutex_);
-    const auto tracked = replayByKey_.find(targetKey);
-    if (tracked != replayByKey_.end()) {
-      replayByTarget_.erase(tracked->second);
-      replayByKey_.erase(tracked);
-    }
-  }
+  untrack(targetKey);
   {
     std::lock_guard lock(deferredMutex_);
     deferred_.erase(targetKey);

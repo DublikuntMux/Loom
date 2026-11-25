@@ -854,6 +854,9 @@ extern "C" void LoomTextSetApplyingAnimationFrame(bool animationFrame);
       self->_directOverflowInsets.erase(tag);
       self->_directSurfaceByTag.erase(tag);
     }
+    if (self->_directEventManager) {
+      self->_directEventManager->untrackSurface(surfaceId);
+    }
     self->_directTransactionObservers.erase(surfaceId);
     LoomBinding::releaseSurface(surfaceId);
   };
