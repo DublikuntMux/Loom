@@ -150,7 +150,9 @@ function fold(real, hostType, props, key) {
     blockProps.holes = result.holes;
     blockProps.children = result.holes;
   }
-  return real.jsx('LoomBlock', blockProps, key == null ? shape : key + '#' + shape);
+  // The holes are a fixed list built here, in the order of the element's children: a static list (`jsxs`), so
+  // React's development build does not ask it for keys.
+  return (result.holes !== null ? real.jsxs : real.jsx)('LoomBlock', blockProps, key == null ? shape : key + '#' + shape);
 }
 
 /** The block descriptor of a node tree. A root text node is virtual when the block sits inside a text. */

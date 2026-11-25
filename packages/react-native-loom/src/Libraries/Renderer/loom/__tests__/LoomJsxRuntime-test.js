@@ -34,4 +34,16 @@ describe('LoomJsxRuntime', () => {
     loomRuntime.jsxDEV('p', {children: dynamic}, undefined, false);
     expect(Object.isFrozen(dynamic)).toBe(false);
   });
+
+  test('React 19.3 treats the children of jsxs as validated and those of jsx as unvalidated', () => {
+    // The development reconciler asks an unvalidated keyless child for a key, so a call that is `jsxs` to the
+    // app must stay `jsxs` here: forwarding it to `jsx` would add key warnings the app never had.
+    const keyless = () => [real.jsx('b', {}), real.jsx('i', {})];
+    const viaJsxs = loomRuntime.jsxs('p', {children: keyless()});
+    const viaDev = loomRuntime.jsxDEV('p', {children: keyless()}, undefined, true);
+    const viaJsx = loomRuntime.jsx('p', {children: keyless()});
+    expect(viaJsxs.props.children.map(child => child._store.validated)).toEqual([1, 1]);
+    expect(viaDev.props.children.map(child => child._store.validated)).toEqual([1, 1]);
+    expect(viaJsx.props.children.map(child => child._store.validated)).toEqual([0, 0]);
+  });
 });
