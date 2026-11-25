@@ -399,7 +399,7 @@ function createHydratable(tree, container) {
       return null;
     }
   }
-  const build = entry => {
+  const build = (entry, parent) => {
     // [tag, jsType, nativeType, propsHash, text|null, children]
     const tag = entry[0];
     const jsType = entry[1];
@@ -420,6 +420,7 @@ function createHydratable(tree, container) {
     }
     node.hostType = jsType;
     node.propsHash = propsHash;
+    node.parentMirror = parent;
     node.placed = true;
     node.hydrated = false;
     node.nextHydratable = null;
@@ -432,7 +433,7 @@ function createHydratable(tree, container) {
     node.boundaryUnclaimed = node.boundaryOpen;
     let previous = null;
     for (let i = 0; i < children.length; i++) {
-      const built = build(children[i]);
+      const built = build(children[i], node);
       if (previous === null) {
         node.firstHydratable = built;
       } else {
@@ -445,7 +446,7 @@ function createHydratable(tree, container) {
   const hydratable = {first: null};
   let previous = null;
   for (let i = 0; i < tree.length; i++) {
-    const built = build(tree[i]);
+    const built = build(tree[i], null);
     if (previous === null) {
       hydratable.first = built;
     } else {
@@ -469,17 +470,48 @@ function getFirstHydratableChildWithinContainer(container) {
   return first;
 }
 
-function getFirstHydratableChild(parent) {
-  const first = parent.firstHydratable != null ? parent.firstHydratable : null;
+/**
+ * A snapshot may hold fewer children than this render makes: capture prunes the part of a long list below the
+ * fold, and a list can also have grown since. React then asks for a host node after the last replayed child.
+ * That is not a mismatch: the node does not exist natively yet, so hydration hands React a tail slot that is
+ * created like a client-rendered node and attached to its parent (see `hydrateInstance`). A parent that does
+ * have a replayed child at that position still compares it (type, text), so a real mismatch is still one.
+ */
+function tailSlot(parent) {
+  const slot = new Instance(0, null, null, null, parent.container);
+  slot.tail = true;
+  slot.isText = false;
+  slot.hostType = null;
+  slot.placed = false;
+  slot.hydrated = false;
+  slot.parentMirror = parent;
+  slot.nextHydratable = null;
+  slot.firstHydratable = null;
+  slot.boundaryOpen = 0;
+  slot.boundaryClose = 0;
+  slot.boundaryUnclaimed = 0;
+  slot.shellPlaceholders = null;
+  return slot;
+}
 
-  return first;
+function getFirstHydratableChild(parent) {
+  if (parent.firstHydratable != null) {
+    return parent.firstHydratable;
+  }
+  return parent.parentMirror !== undefined && parent.block === undefined && parent.shellPlaceholders == null ? tailSlot(parent) : null;
 }
 
 function getNextHydratableSibling(node) {
   // The node that closes a Suspense boundary is the end of that boundary's content: React hydrates a
   // boundary on its own and expects nothing after its content (the siblings that follow belong to the
   // parent, which reaches them through getNextHydratableInstanceAfterSuspenseInstance).
-  const next = node.boundaryClose > 0 ? null : node.nextHydratable != null ? node.nextHydratable : null;
+  let next = null;
+  if (node.boundaryClose <= 0) {
+    if (node.nextHydratable == null && node.parentMirror != null && node.parentMirror.shellPlaceholders == null) {
+      node.nextHydratable = tailSlot(node.parentMirror);
+    }
+    next = node.nextHydratable != null ? node.nextHydratable : null;
+  }
 
   return next;
 }
@@ -565,7 +597,17 @@ function clearBoundary(boundary) {
 
 const EMPTY_PROPS = {};
 
+/** Host types a tail slot can become: the ones `createInstance` makes from a type and props alone. */
+function isTailType(type) {
+  return type !== 'LoomBlock' && type !== 'LoomSlot' && type !== 'LoomSignalText';
+}
+
 function canHydrateInstance(node, type, props) {
+  if (node != null && node.tail === true && isTailType(type)) {
+    node.hostType = type;
+    node.propsDiffer = false;
+    return node;
+  }
   if (node == null || node.isText === true || node.hostType !== type) {
     hydrateStats.misses++;
     if (tracing()) {
@@ -581,6 +623,14 @@ function canHydrateInstance(node, type, props) {
 
 function canHydrateTextInstance(node, text) {
   hydrateStats.canCalls++;
+  if (node != null && node.tail === true) {
+    const fresh = new TextInstance(allocateTags(1), text, null, node.container);
+    fresh.tail = true;
+    fresh.parentMirror = node.parentMirror;
+    fresh.nextHydratable = null;
+    fresh.boundaryClose = 0;
+    return fresh;
+  }
   if (node == null || node.isText !== true) {
     hydrateStats.misses++;
     return null;
@@ -593,8 +643,39 @@ function canHydrateTextInstance(node, text) {
   return node;
 }
 
+/** A tail slot's node joins its parent the way `createInstance` + `appendChild` would have put it there. */
+function attachTail(node) {
+  const parent = node.parentMirror;
+  if (parent.placed) {
+    place(node, parent.nativeTag);
+  } else {
+    appendInitialChild(parent, node);
+  }
+}
+
 function hydrateInstance(node, type, props, hostContext, handle) {
   hydrateStats.instances++;
+  if (node.tail === true) {
+    if (type === 'RCTVirtualText' && !hostContext.isInAParentText) {
+      type = 'RCTText';
+    }
+    const name = type === 'LoomText' ? (hostContext.isInAParentText ? 'RCTVirtualText' : 'RCTText') : type;
+    try {
+      node.type = getType(name);
+    } catch (error) {
+      if (tracing()) {
+        snapshotTrace('hydrate type unavailable ' + name + ': ' + String(error && error.message));
+      }
+      return false;
+    }
+    node.nativeTag = allocateTags(TEXT_TYPES.has(name) ? 2 : 1);
+    node.currentProps = resolveProps(node, props);
+    node.internalInstanceHandle = handle;
+    node.hydrated = true;
+    node.propCount = 0;
+    attachTail(node);
+    return true;
+  }
   // The same rule as createInstance/createText/createSignalText, now that the element has rendered.
   const nativeName =
     type === 'LoomText' || type === 'LoomSignalText'
@@ -634,6 +715,10 @@ function hydrateTextInstance(node, text, handle) {
   hydrateStats.texts++;
   node.internalInstanceHandle = handle;
   node.hydrated = true;
+  if (node.tail === true) {
+    attachTail(node);
+    return true;
+  }
   return node.text === text;
 }
 

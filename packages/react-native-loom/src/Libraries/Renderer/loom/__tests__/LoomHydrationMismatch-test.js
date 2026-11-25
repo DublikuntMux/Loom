@@ -46,6 +46,7 @@ async function hydrate(tree, build) {
   const previousEnv = process.env.NODE_ENV;
   process.env.NODE_ENV = 'production';
   let fake;
+  let buffer;
   const recoverable = [];
   try {
     fake = installFakeUIManager({tree});
@@ -54,6 +55,7 @@ async function hydrate(tree, build) {
     jest.isolateModules(() => {
       React = require('react');
       Renderer = require('../LoomRenderer');
+      buffer = require('../LoomBuffer');
     });
     Renderer.render(build(React), 1, null, true, {onRecoverableError: error => recoverable.push(error)});
     await settle();
@@ -61,7 +63,7 @@ async function hydrate(tree, build) {
   } finally {
     process.env.NODE_ENV = previousEnv;
   }
-  return {calls: fake.calls, recoverable, uninstall: fake.uninstall};
+  return {calls: fake.calls, recoverable, buffer, uninstall: fake.uninstall};
 }
 
 describe('hydration mismatch detection (production reconciler)', () => {
@@ -152,5 +154,61 @@ describe('hydration mismatch detection (production reconciler)', () => {
     expect(result.recoverable).toEqual([]);
     expect(result.calls.mismatch).toEqual([]);
     expect(result.calls.hydrated).toEqual([1]);
+  });
+
+  // A snapshot can hold fewer children than the render makes (capture prunes a long list below the fold, and a
+  // list can have grown): the missing nodes are created like client-rendered ones, not a mismatch.
+  it('creates the children a pruned list is missing instead of reporting a mismatch', async () => {
+    const tree = [node(2, 'RCTView', [node(4, 'RCTView', [node(6, 'RCTView')])])];
+    result = await hydrate(tree, React =>
+      React.createElement(
+        'RCTView',
+        null,
+        React.createElement(
+          'RCTView',
+          null,
+          React.createElement('RCTView', null),
+          React.createElement('RCTView', null, React.createElement('RCTText', null, 'tail')),
+          React.createElement('RCTView', null),
+        ),
+      ),
+    );
+    expect(result.recoverable).toEqual([]);
+    expect(result.calls.mismatch).toEqual([]);
+    expect(result.calls.hydrated).toEqual([1]);
+    // The first child was adopted; the second (with its text view) and the third are created under node 4, the
+    // text view under the second, and its string goes into the text view's own CREATE.
+    const created = result.buffer.writeCreate.mock.calls.map(call => ({tag: call[0], parent: call[3], inlineText: call[4]}));
+    expect(created.map(c => c.parent)).toEqual([4, created[0].tag, 4]);
+    expect(created[1].inlineText).not.toBe(-1);
+  });
+
+  it('creates the missing tail of a list inside a Suspense boundary that hydrates in a later pass', async () => {
+    const tree = [
+      node(2, 'RCTView', [node(4, 'RCTView', [node(6, 'RCTView')], {open: 1, close: 1})]),
+    ];
+    result = await hydrate(tree, React =>
+      React.createElement(
+        'RCTView',
+        null,
+        React.createElement(
+          React.Suspense,
+          {fallback: null},
+          React.createElement('RCTView', null, React.createElement('RCTView', null), React.createElement('RCTView', null)),
+        ),
+      ),
+    );
+    expect(result.recoverable).toEqual([]);
+    expect(result.calls.mismatch).toEqual([]);
+    expect(result.calls.hydrated).toEqual([1]);
+    expect(result.buffer.writeCreate).toHaveBeenCalledTimes(1);
+  });
+
+  it('still reports a mismatch when a replayed child is of another type, even with a created tail', async () => {
+    const tree = [node(2, 'RCTView', [node(4, 'RCTView', [node(6, 'RCTView')])])];
+    result = await hydrate(tree, React =>
+      React.createElement('RCTView', null, React.createElement('RCTView', null, React.createElement('RCTText', null), React.createElement('RCTView', null))),
+    );
+    expect(result.calls.mismatch).toEqual([[1, 1]]);
   });
 });
