@@ -183,9 +183,15 @@ function useNative(instance, signal, key, isStyle, value) {
   return nativeValue(instance, key, isStyle, value) !== undefined;
 }
 
-// Bound commits are collected per container and flushed once per microtask.
+// Bound commits are collected per container and flushed once per tick, after any React render queued
+// in that tick: React's own commit flushes the same buffer (`resetAfterCommit`), so a write that comes
+// with a render (a parent re-rendering for its own reasons) costs one `loomCommit`, not two. The flush
+// waits two microtask hops, so React's root scheduling microtask (queued by a `setState` before or after
+// our write) has queued its render task first, then runs as a Normal-priority task behind it. With no
+// React work pending it is a flush of exactly the bound ops, one task later than a microtask would be.
 const pendingContainers = new Set();
 let commitScheduled = false;
+let Scheduler = null;
 
 function scheduleBoundCommit(container) {
   if (container == null) {
@@ -196,7 +202,19 @@ function scheduleBoundCommit(container) {
     return;
   }
   commitScheduled = true;
-  scheduleMicrotask(flushBoundCommits);
+  scheduleMicrotask(hopBoundCommit);
+}
+
+// The second hop: a `setState` made after our write queued React's root scheduling microtask behind ours.
+function hopBoundCommit() {
+  scheduleMicrotask(queueBoundCommitTask);
+}
+
+function queueBoundCommitTask() {
+  if (Scheduler === null) {
+    Scheduler = require('scheduler');
+  }
+  Scheduler.unstable_scheduleCallback(Scheduler.unstable_NormalPriority, flushBoundCommits);
 }
 
 function flushBoundCommits() {
