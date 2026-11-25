@@ -11,8 +11,9 @@ module.exports = {
   // LoomShell is a plain View in stock: it has no snapshot to be a placeholder in.
   LoomShell: ({id, ready, color, ...props}) => React.createElement(View, props, ready === false ? null : props.children),
   LoomSnapshot: {isReplayed: () => false, capture: noop},
+  bind: sig => sig,
   loomComponent: component => component,
-  useLoomState: initial => [initial, noop],
-  useLoomValue: value => value,
-  useLoomComputed: compute => ({value: compute()}),
+  useLoomSignal: initial => ({value: initial, peek: () => initial}),
+  useLoomValue: sig => sig.peek(),
+  useLoomComputed: compute => ({value: compute(), peek: compute}),
 };

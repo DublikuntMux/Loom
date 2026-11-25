@@ -1,7 +1,6 @@
-"use loom";
-import React, {useEffect, useRef, useState, useState as reactUseState} from 'react';
+import React, {useEffect, useRef, useState as reactUseState} from 'react';
 import {Pressable, ScrollView, StyleSheet, Text, View} from 'react-native';
-import {loomComponent, useLoomComputed, useLoomState, useLoomValue} from 'react-native/Libraries/Loom';
+import {bind, loomComponent, useLoomComputed, useLoomSignal, useLoomValue} from 'react-native/Libraries/Loom';
 import {Screen, Sub, Title, useScreenReady} from '../components/common';
 import {getLog, launchConfig, windowStart, windowStop} from '../bench/probe';
 import {useTheme} from '../theme';
@@ -13,7 +12,7 @@ let rowBodyRuns = 0;
 const SignalRow = loomComponent(function SignalRow(props$: {title: any; opacity: any}) {
   rowBodyRuns++;
   return (
-    <View testID="row" style={[styles.row, {opacity: props$.opacity}]}>
+    <View testID="row" style={[styles.row, {opacity: bind(props$.opacity)}]}>
       <Text testID="row-title" style={styles.rowTitle}>
         {props$.title}
       </Text>
@@ -23,18 +22,20 @@ const SignalRow = loomComponent(function SignalRow(props$: {title: any; opacity:
 });
 
 /**
- * The counter shape from the verification list: `count` and `doubled` are display-only bindings;
- * `count > 3` is a render-body read, so the plugin hoists one `useLoomValue(count)` for it.
+ * `count` and `doubled` are display-only bindings; `isBig` subscribes explicitly with `useLoomValue`,
+ * so only this component re-renders for it.
  */
 function CounterCard() {
   const {colors} = useTheme();
-  const [count, setCount] = useState(0);
+  const count = useLoomSignal(0);
   const doubled = useLoomComputed(() => count.value * 2);
+  const big = useLoomComputed(() => count.value > 3);
+  const isBig = useLoomValue(big);
   const renders = useRef(0);
   renders.current++;
   return (
     <View style={styles.card} testID="counter-card">
-      <Sub>useLoomState + binding</Sub>
+      <Sub>useLoomSignal + binding</Sub>
       <View style={styles.line}>
         <Text style={styles.label}>count</Text>
         <Text testID="count" style={[styles.value, {color: colors.text}]}>
@@ -49,10 +50,10 @@ function CounterCard() {
           {doubled}
         </Text>
       </View>
-      <Pressable testID="inc" style={styles.button} onPress={() => setCount(v => v + 1)}>
+      <Pressable testID="inc" style={styles.button} onPress={() => (count.value += 1)}>
         <Text style={styles.buttonText}>+1</Text>
       </Pressable>
-      <View style={styles.bigRow}>{count > 3 ? <Text testID="big">big</Text> : null}</View>
+      <View style={styles.bigRow}>{isBig ? <Text testID="big">big</Text> : null}</View>
     </View>
   );
 }
@@ -60,12 +61,12 @@ function CounterCard() {
 /** Display-only state: no render-body read at all, so the component renders once. */
 function DisplayOnlyCard() {
   const {colors} = useTheme();
-  const [count, setCount] = useState(0);
+  const count = useLoomSignal(0);
   const renders = useRef(0);
   renders.current++;
   return (
     <View style={styles.card} testID="plain-card">
-      <Sub>useLoomState, display only</Sub>
+      <Sub>useLoomSignal, display only</Sub>
       <View style={styles.line}>
         <Text style={styles.label}>count</Text>
         <Text testID="plain-count" style={[styles.value, {color: colors.text}]}>
@@ -76,7 +77,7 @@ function DisplayOnlyCard() {
           {`${renders.current}`}
         </Text>
       </View>
-      <Pressable testID="plain-inc" style={styles.button} onPress={() => setCount(v => v + 1)}>
+      <Pressable testID="plain-inc" style={styles.button} onPress={() => (count.value += 1)}>
         <Text style={styles.buttonText}>+1</Text>
       </Pressable>
     </View>
@@ -86,21 +87,21 @@ function DisplayOnlyCard() {
 /** Bound styles, native and JS paths: the swatch opacity changes with taps, never with a render. */
 function FadeCard() {
   const {colors} = useTheme();
-  const [fadeNative, setFadeNative] = useLoomState(1, {native: true});
-  const [fadeJs, setFadeJs] = useLoomState(1);
+  const fadeNative = useLoomSignal(1, {native: true});
+  const fadeJs = useLoomSignal(1);
   return (
     <View style={styles.card} testID="fade-card">
       <Sub>Bound style (opacity)</Sub>
       <View style={styles.line}>
-        <View testID="fade-native" style={[styles.swatch, {backgroundColor: colors.accent, opacity: fadeNative}]} />
+        <View testID="fade-native" style={[styles.swatch, {backgroundColor: colors.accent, opacity: bind(fadeNative)}]} />
         <Pressable
           testID="fade-native-toggle"
           style={styles.button}
-          onPress={() => setFadeNative(v => (v === 1 ? 0.25 : 1))}>
+          onPress={() => (fadeNative.value = fadeNative.peek() === 1 ? 0.25 : 1)}>
           <Text style={styles.buttonText}>fade native</Text>
         </Pressable>
-        <View testID="fade-js" style={[styles.swatch, {backgroundColor: colors.primary, opacity: fadeJs}]} />
-        <Pressable testID="fade-js-toggle" style={styles.button} onPress={() => setFadeJs(v => (v === 1 ? 0.25 : 1))}>
+        <View testID="fade-js" style={[styles.swatch, {backgroundColor: colors.primary, opacity: bind(fadeJs)}]} />
+        <Pressable testID="fade-js-toggle" style={styles.button} onPress={() => (fadeJs.value = fadeJs.peek() === 1 ? 0.25 : 1)}>
           <Text style={styles.buttonText}>fade js</Text>
         </Pressable>
       </View>
@@ -114,8 +115,8 @@ function FadeCard() {
  * re-render, and each of those renders only writes the row's signals.
  */
 function RowCard() {
-  const [title, setTitle] = useState('row A');
-  const [opacity, setOpacity] = useState(1);
+  const title = useLoomSignal('row A');
+  const opacity = useLoomSignal(1);
   const [tick, setTick] = reactUseState(0);
   const parent = useRef(0);
   parent.current++;
@@ -130,8 +131,8 @@ function RowCard() {
           testID="row-toggle"
           style={styles.button}
           onPress={() => {
-            setTitle(t => (t === 'row A' ? 'row B' : 'row A'));
-            setOpacity(v => (v === 1 ? 0.4 : 1));
+            title.value = title.peek() === 'row A' ? 'row B' : 'row A';
+            opacity.value = opacity.peek() === 1 ? 0.4 : 1;
             setTick(v => v + 1);
           }}>
           <Text style={styles.buttonText}>row B</Text>
@@ -153,9 +154,9 @@ const PERF_VARIANT = PERF_VARIANTS.has((launchConfig.network ?? '').toUpperCase(
 
 function PerfRun({variant}: {variant: 'A' | 'B' | 'C'}) {
   const [reactOpacity, setReactOpacity] = reactUseState(1);
-  const [jsOpacity, setJsOpacity] = useLoomState(1);
-  const [nativeOpacity, setNativeOpacity] = useLoomState(1, {native: true});
-  const [result, setResult] = useLoomState('');
+  const jsOpacity = useLoomSignal(1);
+  const nativeOpacity = useLoomSignal(1, {native: true});
+  const result = useLoomSignal('');
   const shown = useLoomValue(result);
 
   useEffect(() => {
@@ -164,8 +165,8 @@ function PerfRun({variant}: {variant: 'A' | 'B' | 'C'}) {
       variant === 'A'
         ? (v: number) => setReactOpacity(v)
         : variant === 'B'
-          ? (v: number) => setJsOpacity(v)
-          : (v: number) => setNativeOpacity(v);
+          ? (v: number) => (jsOpacity.value = v)
+          : (v: number) => (nativeOpacity.value = v);
     let frame = 0;
     let stopped = false;
     const start = Date.now();
@@ -185,7 +186,7 @@ function PerfRun({variant}: {variant: 'A' | 'B' | 'C'}) {
       // The probe logs frames/cpu; show them on screen so the harness can read them here.
       setTimeout(() => {
         const lines = getLog().filter(line => line.includes(`label=${label}`));
-        setResult(lines.join(' | '));
+        result.value = lines.join(' | ');
       }, 400);
     };
     requestAnimationFrame(tick);
@@ -203,7 +204,7 @@ function PerfRun({variant}: {variant: 'A' | 'B' | 'C'}) {
           height: 6,
           margin: 1,
           backgroundColor: '#3366ff',
-          opacity: variant === 'A' ? reactOpacity : variant === 'B' ? jsOpacity : nativeOpacity,
+          opacity: variant === 'A' ? reactOpacity : bind(variant === 'B' ? jsOpacity : nativeOpacity),
         }}
       />,
     );
