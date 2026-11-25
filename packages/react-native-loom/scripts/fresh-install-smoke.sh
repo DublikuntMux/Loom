@@ -171,7 +171,7 @@ create_expo() {
   if [ "$RESUME" = 1 ] && [ -d "$dir/node_modules/react-native-loom" ]; then return 0; fi
   log "creating the Expo app"
   rm -rf "$dir"
-  (cd "$WORK" && npx --yes create-expo-app@latest expo --template blank-typescript --no-install --yes) > "$WORK/logs/expo-create.log" 2>&1 || return 1
+  (cd "$WORK" && npx --yes create-expo-app@latest smoke-expo --template blank-typescript --no-install --yes && mv smoke-expo expo) > "$WORK/logs/expo-create.log" 2>&1 || return 1
   (cd "$dir" && npm install --legacy-peer-deps && npm install --legacy-peer-deps "$TARBALL") > "$WORK/logs/expo-install.log" 2>&1 || return 1
   log "setting up the Expo app (config plugin, prebuild)"
   (
