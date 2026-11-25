@@ -218,7 +218,9 @@ build_android() {
   local name="$1" dir="$WORK/$1" pkg="$2"
   log "$name: Android Release build"
   local abi; abi="$(adb_ shell getprop ro.product.cpu.abi | tr -d '\r')"
-  (cd "$dir/android" && ./gradlew :app:assembleRelease -PreactNativeArchitectures="$abi" --console=plain) > "$WORK/logs/$name-android-build.log" 2>&1 \
+  # A second attempt: the build downloads Hermes, Boost and others, and a dropped connection is not a Loom failure.
+  (cd "$dir/android" && { ./gradlew :app:assembleRelease -PreactNativeArchitectures="$abi" --console=plain \
+    || ./gradlew :app:assembleRelease -PreactNativeArchitectures="$abi" --console=plain; }) > "$WORK/logs/$name-android-build.log" 2>&1 \
     || { fail "$name android: Gradle build failed (see logs/$name-android-build.log)"; return; }
   local apk; apk="$(ls "$dir"/android/app/build/outputs/apk/release/*.apk | head -1)"
   adb_ uninstall "$pkg" > /dev/null 2>&1
