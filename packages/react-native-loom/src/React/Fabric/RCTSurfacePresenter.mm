@@ -139,6 +139,7 @@ using namespace facebook::react;
 - (void)schedulerDirectRendererAccessibilityEvent:(SurfaceId)surfaceId tag:(Tag)tag name:(const std::string &)name;
 /** Origin of `tag`'s view in its surface's root view, on the main thread. NO if it is not mounted. */
 - (BOOL)schedulerDirectRendererViewLocationInSurface:(SurfaceId)surfaceId tag:(Tag)tag location:(CGPoint *)location;
+- (BOOL)schedulerDirectRendererScrollOffset:(SurfaceId)surfaceId tag:(Tag)tag offset:(CGPoint *)offset;
 - (void)schedulerDirectRendererSetJSResponder:(SurfaceId)surfaceId
                                           tag:(Tag)tag
                                   isResponder:(BOOL)isResponder
@@ -578,6 +579,16 @@ class LoomIOSHost final : public LoomHost {
                                                   tag:tag
                                           isResponder:isJSResponder
                                  blockNativeResponder:blockNativeResponder];
+  }
+
+  std::pair<float, float> getScrollOffset(SurfaceId surfaceId, Tag tag) override
+  {
+    RCTSurfacePresenter *presenter = presenter_;
+    CGPoint offset;
+    if (!presenter || ![presenter schedulerDirectRendererScrollOffset:surfaceId tag:tag offset:&offset]) {
+      return {0, 0};
+    }
+    return {static_cast<float>(offset.x), static_cast<float>(offset.y)};
   }
 
   std::optional<std::pair<float, float>> getViewLocationInSurface(SurfaceId surfaceId, Tag tag) override
@@ -1767,6 +1778,25 @@ extern "C" void LoomTextSetApplyingAnimationFrame(bool animationFrame);
 {
   (void)surfaceId;
   [_mountingManager sendAccessibilityEvent:tag eventType:RCTNSStringFromString(name)];
+}
+
+- (BOOL)schedulerDirectRendererScrollOffset:(SurfaceId)surfaceId tag:(Tag)tag offset:(CGPoint *)offset
+{
+  (void)surfaceId;
+  if (!NSThread.isMainThread) {
+    return NO;
+  }
+  // The live content offset of a mounted scroll view (RCTScrollViewComponentView hosts a UIScrollView).
+  UIView *view = [_mountingManager.componentViewRegistry findComponentViewWithTag:tag];
+  if (![view respondsToSelector:@selector(scrollView)]) {
+    return NO;
+  }
+  UIScrollView *scrollView = [(id)view scrollView];
+  if (![scrollView isKindOfClass:[UIScrollView class]]) {
+    return NO;
+  }
+  *offset = scrollView.contentOffset;
+  return YES;
 }
 
 - (BOOL)schedulerDirectRendererViewLocationInSurface:(SurfaceId)surfaceId tag:(Tag)tag location:(CGPoint *)location
