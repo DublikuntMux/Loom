@@ -2,6 +2,8 @@ import {create} from 'zustand';
 import {createJSONStorage, persist} from 'zustand/middleware';
 import {createMMKV} from 'react-native-mmkv';
 import {LoomSnapshot} from 'react-native/Libraries/Loom';
+import {Platform} from 'react-native';
+import {mark} from './bench/probe';
 
 // MMKV is read synchronously before the first render (persisted session and settings), as in real
 // apps. Everything under `session` survives launches.
@@ -70,6 +72,11 @@ export const useApp = create<Ready>(set => ({
     }),
   hideSplash: () => {
     set({splashHidden: true});
+    // Android: the splash goes away here when no replay hid it (iOS marks it natively, on the frame it
+    // is gone). A replayed launch was marked by the native first-frame hook.
+    if (Platform.OS === 'android' && !LoomSnapshot.isReplayed()) {
+      mark('splash_hidden');
+    }
     // The native splash (react-native-bootsplash) is kept up from launch; hide it here so both the
     // replayed path and the normal path dismiss it at the same moment the JS splash goes away.
     try {

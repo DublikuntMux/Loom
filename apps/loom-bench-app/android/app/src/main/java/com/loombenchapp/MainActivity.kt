@@ -50,6 +50,7 @@ class MainActivity : ReactActivity() {
     android.os.Trace.beginSection("lb.firstReplayedFrame")
     android.os.Trace.endSection()
     android.util.Log.i("LoomBench", "first_replayed_frame t=${System.currentTimeMillis()}")
+    BenchProbe.mark("splash_hidden", "")
     // Hide the native splash HERE, at the replayed frame, without a fade: the replay is already
     // on screen, so waiting for JS would cover it. Reflection + try/catch: Loom must not depend on
     // a splash library or version; if the call is unavailable the JS hide still runs.

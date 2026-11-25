@@ -19,6 +19,7 @@
 #import <UIKit/UIKit.h>
 #import <React/RCTBridgeModule.h>
 #import <objc/runtime.h>
+#import <objc/message.h>
 
 #include <algorithm>
 #include <mach/mach.h>
@@ -402,6 +403,23 @@ static void BenchScheduleShots(void)
 
 - (void)tick:(CADisplayLink *)link
 {
+  // The native splash going away, whichever path hides it (the replay hook or JS): marked once, at the
+  // first frame that sees it hidden after it was visible. A cold-start measurement ends at the later of
+  // this and `content_appeared`: the splash covers whatever is mounted under it.
+  static bool splashSeen = false, splashMarked = false;
+  if (!splashMarked) {
+    Class bootSplash = NSClassFromString(@"RNBootSplash");
+    SEL visibleSelector = NSSelectorFromString(@"isLoadingViewVisible");
+    if (bootSplash != Nil && [bootSplash respondsToSelector:visibleSelector]) {
+      bool visible = ((bool (*)(Class, SEL))objc_msgSend)(bootSplash, visibleSelector);
+      if (visible) {
+        splashSeen = true;
+      } else if (splashSeen) {
+        splashMarked = true;
+        BenchLine([NSString stringWithFormat:@"mark splash_hidden id= t=%.1f", Since()]);
+      }
+    }
+  }
   if (_lastTick > 0) {
     double ms = (link.timestamp - _lastTick) * 1000.0;
     @synchronized(self) {

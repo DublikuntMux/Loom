@@ -61,6 +61,10 @@ export function useReadyAfter(id: string, needed: number, enabled = true): () =>
     count.current++;
     if (count.current <= needed) {
       mark('ready_progress', `${id}:${count.current}/${needed}`);
+      if (count.current === 1) {
+        // The first row is laid out natively and its handlers are attached: the screen takes input.
+        mark('screen_interactive', id);
+      }
     }
     if (count.current === needed) {
       setOk(true);
