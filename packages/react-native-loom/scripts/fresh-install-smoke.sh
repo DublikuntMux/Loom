@@ -22,7 +22,7 @@
 #   --clean            delete an app's native build output once it has been checked (disk is tight)
 #   --resume           reuse an app that already exists under --work (skips creation and install)
 #
-# HERMES_TARBALL seeds a cached Hermes download. GRADLE_ARGS adds Gradle arguments (e.g. --offline once the downloads are cached; a slow GitHub tarball
+# Hermes: HERMES_TARBALL seeds a cached Hermes download. GRADLE_ARGS adds Gradle arguments (e.g. --offline once the downloads are cached; a slow GitHub tarball
 # download of Hermes can otherwise stall a build).
 #
 # Loom is compiled from source by default (loom.compileFromSource=true) because a prebuilt exists on
@@ -172,7 +172,9 @@ create_expo() {
   log "creating the Expo app"
   rm -rf "$dir"
   (cd "$WORK" && npx --yes create-expo-app@latest smoke-expo --template blank-typescript --no-install --yes && mv smoke-expo expo) > "$WORK/logs/expo-create.log" 2>&1 || return 1
-  (cd "$dir" && npm install --legacy-peer-deps && npm install --legacy-peer-deps "$TARBALL") > "$WORK/logs/expo-install.log" 2>&1 || return 1
+  # Loom 0.89 needs React Native 0.89, and the newest Expo SDK may still pin an older one: move the app to
+  # the React Native Loom targets, as an app adopting Loom has to.
+  (cd "$dir" && npm install --legacy-peer-deps && npm install --legacy-peer-deps "react-native@$RN_VERSION" "$TARBALL") > "$WORK/logs/expo-install.log" 2>&1 || return 1
   log "setting up the Expo app (config plugin, prebuild)"
   (
     cd "$dir"
