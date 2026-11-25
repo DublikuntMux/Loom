@@ -54,8 +54,10 @@ function withLoom(config, projectRoot) {
           }
           return resolved;
         }
-        if (moduleName === 'scheduler' && context.originModulePath.startsWith(reconcilerDir() + path.sep)) {
-          // The app's own scheduler, as for react: Metro does not look next to the reconciler.
+        if (moduleName === 'scheduler' && (fromRenderer || context.originModulePath.startsWith(reconcilerDir() + path.sep))) {
+          // The app's own scheduler, as for react: Metro does not look next to the reconciler. The renderer
+          // itself orders its bound commits behind React's queued render with it (LoomBind.js), so both
+          // must be the same module.
           const resolved = resolve({...context, originModulePath: path.join(projectRoot, 'index.js')}, moduleName, platform);
           if (resolved.type === 'sourceFile' && !resolved.filePath.endsWith('index.native.js')) {
             throw new Error(`Loom's JS renderer needs scheduler's native runtime (index.native.js), but it resolved to ${resolved.filePath}.`);

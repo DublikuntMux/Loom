@@ -85,7 +85,14 @@ function checkRenderRead(node) {
   );
 }
 
-/** Development only: the first stack frame outside the Loom signal modules (`fn (file:line:col)`). */
+// Frames of these functions belong to the signal modules. A bundled app has no file names to tell them
+// apart by (Metro serves one bundle URL), so they are skipped by function name as well as by file.
+const OWN_FRAMES = new Set([
+  'callSite', 'signal', 'computed', 'checkRenderRead', 'get value', 'Object.get value',
+  'useLoomSignal', 'useLoomComputed', 'useLoomValue', 'useLoomValueDev',
+]);
+
+/** Development only: the first stack frame outside the Loom signal modules (`fn (location)`). */
 function callSite() {
   const stack = new Error().stack;
   if (typeof stack !== 'string') {
@@ -93,11 +100,12 @@ function callSite() {
   }
   const lines = stack.split('\n');
   for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
-    if (line.indexOf('Error') === 0 || line.indexOf('LoomSignals.js') !== -1 || line.indexOf('LoomHooks.js') !== -1) {
+    const line = lines[i].trim().replace(/^at\s+/, '');
+    const name = line.split(/ \(|@/)[0];
+    if (line === '' || line.indexOf('Error') === 0 || OWN_FRAMES.has(name) || line.indexOf('LoomSignals.js') !== -1 || line.indexOf('LoomHooks.js') !== -1) {
       continue;
     }
-    return line.trim().replace(/^at\s+/, '');
+    return line;
   }
   return 'unknown';
 }
