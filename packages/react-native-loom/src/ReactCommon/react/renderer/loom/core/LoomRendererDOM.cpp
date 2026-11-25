@@ -45,7 +45,10 @@ jsi::Value LoomBinding::getDirectDOM(
   //
   // These three only need ordering against mounts, and the pointer-capture
   // writes do not read the tree at all, so they run as ordered UI effects
-  // rather than draining the worker queue on the calling thread.
+  // rather than draining the worker queue on the calling thread. `linkRootNode`
+  // only stores the document's instance handle and returns the root reference, so
+  // it must not wait either: with a snapshot it would block JavaScript for the
+  // whole replay mount.
   const bool measureMethod =
       method == "measure" || method == "measureInWindow" || method == "measureLayout";
   // With `asyncMeasure` the measurement runs after the pending commits apply and its callback is
@@ -73,7 +76,7 @@ jsi::Value LoomBinding::getDirectDOM(
     computedReadGate = worker_->readLock();
     computedOnly = true;
   }
-  if (!asyncMeasure && !computedOnly && method != "setNativeProps" &&
+  if (!asyncMeasure && !computedOnly && method != "setNativeProps" && method != "linkRootNode" &&
       method != "setPointerCapture" && method != "releasePointerCapture") {
     worker_->synchronize();
   }
