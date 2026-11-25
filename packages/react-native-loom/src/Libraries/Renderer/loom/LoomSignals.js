@@ -31,6 +31,8 @@ let batchDepth = 0;
 let flushing = false;
 let pendingEffects = new Set();
 let signalsUsed = false;
+// Names of the signals written while effects were flushing: what an effect loop reports.
+const writtenWhileFlushing = new Set();
 let nextSignalId = 0;
 
 // A signal is not a number or a string: using one where a primitive is expected (`count > 3`,
@@ -140,6 +142,7 @@ function flush() {
     return; // an effect wrote: the outer loop takes it
   }
   flushing = true;
+  writtenWhileFlushing.clear();
   // One effect throwing must not strand the others of its pass: a node left DIRTY outside the queue
   // would never run again (`markDirty` skips a node that is already DIRTY). Run them all, then
   // rethrow the first error.
@@ -150,8 +153,10 @@ function flush() {
     while (pendingEffects.size !== 0) {
       if (++passes > MAX_EFFECT_PASSES) {
         pendingEffects.clear();
+        const names = Array.from(writtenWhileFlushing).slice(0, 8).join(', ');
         throw new Error(
-          'Loom signals: effect loop (more than ' + MAX_EFFECT_PASSES + ' passes); a signal write keeps triggering effects',
+          'Loom signals: effect loop (more than ' + MAX_EFFECT_PASSES + ' passes); a signal write keeps triggering effects' +
+            (names !== '' ? ' (written by effects: ' + names + ')' : ''),
         );
       }
       const ready = pendingEffects;
@@ -221,6 +226,9 @@ function signal(initial, options) {
       }
       node.value = next;
       node.version++;
+      if (flushing === true && node.name !== undefined) {
+        writtenWhileFlushing.add(node.name);
+      }
       if (node.observers.size !== 0) {
         for (const observer of node.observers) {
           markDirty(observer);
@@ -243,6 +251,7 @@ function signal(initial, options) {
     node.name = options != null && options.name != null ? options.name : callSite();
     source.name = node.name;
   } else if (options != null && options.name != null) {
+    node.name = options.name;
     source.name = options.name;
   }
   if (options != null && options.native === true) {
@@ -300,11 +309,12 @@ function peekComputed(node) {
 }
 
 function readComputed(node) {
-  const value = peekComputed(node);
+  // Linked before the read: a computed that throws must stay a dependency, or the effect reading it
+  // would never run again once the computed recovers.
   if (activeObserver !== null) {
     link(activeObserver, node);
   }
-  return value;
+  return peekComputed(node);
 }
 
 /** A read-only, cached, lazy value derived from other signals. */
@@ -391,6 +401,42 @@ function subscribeTo(node, read, listener) {
   });
 }
 
+/**
+ * The subscription a host binding makes. Like `subscribe`, but a computed value that throws does not
+ * break the write that triggered it: the binding keeps its last value, the error is reported once
+ * (to LogBox, through `console.error`) with the signal's name, and the next successful recompute
+ * resumes updates.
+ */
+function subscribeBound(source, listener) {
+  const node = nodes.get(source);
+  if (node === undefined) {
+    return source.subscribe(listener);
+  }
+  const read = node.fn !== undefined ? readComputed : readSource;
+  let primed = false;
+  return effect(() => {
+    let value;
+    try {
+      value = read(node);
+    } catch (error) {
+      if (node.reportedError !== true) {
+        node.reportedError = true;
+        console.error(
+          'Loom: the computed value "' + (node.name || 'unnamed') + '" threw while updating a binding; the view keeps ' +
+            'its last value. ' + (error != null && error.message != null ? error.message : String(error)),
+        );
+      }
+      primed = true;
+      return;
+    }
+    node.reportedError = false;
+    if (primed === true) {
+      untracked(() => listener(value));
+    }
+    primed = true;
+  });
+}
+
 /** Writes inside `fn` notify once, at the outermost exit. */
 function batch(fn) {
   batchDepth++;
@@ -441,6 +487,7 @@ module.exports = {
   untracked,
   isSignal,
   bind,
+  subscribeBound,
   isSignalsUsed,
   observerCount,
   setRenderProbe,

@@ -203,6 +203,15 @@ describe('Loom signals', () => {
       }),
     ).toThrow(/effect loop/);
   });
+
+  it('names the signals an effect loop keeps writing', () => {
+    const ticker = signal(0, {name: 'ticker'});
+    expect(() =>
+      effect(() => {
+        ticker.value = ticker.value + 1;
+      }),
+    ).toThrow(/written by effects: ticker/);
+  });
 });
 
 describe('Loom signals in production', () => {

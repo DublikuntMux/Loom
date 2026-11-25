@@ -18,6 +18,7 @@ const Snapshot = require('./LoomSnapshot');
 const {registerRoot, unregisterRoot} = require('./LoomTypes');
 const {createDispatch} = require('./LoomEvents');
 const {takeProfile} = require('./LoomBuffer');
+const {clearContainer} = require('./LoomBind');
 
 const HOST_TEXT = 6;
 const CONCURRENT_ROOT = 1;
@@ -147,6 +148,7 @@ function stopSurface(rootTag) {
       entry.container.publicInstance = null;
       roots.delete(rootTag);
       unregisterRoot(rootTag);
+      clearContainer(rootTag);
     });
   }
 }

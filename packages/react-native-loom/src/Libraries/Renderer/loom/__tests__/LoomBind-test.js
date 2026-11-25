@@ -16,6 +16,8 @@ jest.mock('../LoomBuffer', () => ({
   writeOp: jest.fn(),
   hasOps: () => false,
   commit: jest.fn(),
+  styleTable: {attrs: {opacity: 1, backgroundColor: 2, width: 3, transform: 4, shadowOffset: 5}, process: {}},
+  processValue: (process, value) => process(value),
 }));
 
 jest.mock('../LoomTypes', () => {
@@ -64,7 +66,6 @@ beforeAll(() => {
     loomSignalSet: nativeSet,
     loomSignalBind: nativeBind,
     loomSignalUnbind: nativeUnbind,
-    loomSignalKeys: ['backgroundColor', 'opacity'],
   };
 });
 
@@ -74,8 +75,9 @@ afterAll(() => {
 
 const LoomBuffer = require('../LoomBuffer');
 const {Instance} = require('../LoomTypes');
-const {signal} = require('../LoomSignals');
-const {resolveProps, createSignalText, disposeBindings} = require('../LoomBind');
+LoomBuffer.styleTable.process.backgroundColor = require('../LoomRNContract').processColor;
+const {signal, computed, observerCount} = require('../LoomSignals');
+const {resolveProps, createSignalText, disposeBindings, clearContainer} = require('../LoomBind');
 
 function makeView(tag) {
   const type = {id: 1, name: 'RCTView', attrs: {opacity: 1, backgroundColor: 2}, process: null, diffs: null};
@@ -221,15 +223,15 @@ describe('LoomBind', () => {
   it('encodes native values like the commit buffer', async () => {
     const background = signal('red', {native: true});
     const instance = makeView(4);
-    resolveProps(instance, {backgroundColor: background});
+    resolveProps(instance, {style: {backgroundColor: background}});
     background.value = 'blue';
     await new Promise(resolve => setTimeout(resolve, 0)); // the coalesced set is one microtask later
     // A string colour reaches native as the processed integer, never as a string.
     expect(nativeSet).toHaveBeenLastCalledWith(1, background.signalId, 0x00ff00);
-    // A non-number opacity cannot be owned natively: it falls back to a JS update.
+    // A value native cannot represent (a function, a host object) falls back to a JS update.
     const opacity = signal(1, {native: true});
     resolveProps(instance, {opacity});
-    opacity.value = 'x';
+    opacity.value = () => 1;
     expect(LoomBuffer.writeUpdate).toHaveBeenCalled();
   });
 
@@ -246,5 +248,158 @@ describe('LoomBind', () => {
     expect(instance.currentProps.opacity).toBe(1);
     disposeBindings(instance);
     expect(nativeUnbind).toHaveBeenCalledWith(1, 4);
+  });
+
+  describe('native signals for any prop', () => {
+    const settle = () => new Promise(resolve => setTimeout(resolve, 0));
+
+    it('takes a layout key through the native table, with no JS commit', async () => {
+      const width = signal(10, {native: true});
+      const instance = makeView(4);
+      resolveProps(instance, {style: {width}});
+      expect(nativeBind).toHaveBeenCalledWith(1, 4, 'width', width.signalId);
+      width.value = 20;
+      await settle();
+      expect(nativeSet).toHaveBeenLastCalledWith(1, width.signalId, 20);
+      expect(LoomBuffer.writeUpdate).not.toHaveBeenCalled();
+    });
+
+    it('sends the processed value of the attribute, not the raw one', async () => {
+      const type = {id: 1, name: 'RCTView', attrs: {opacity: 1}, process: null, diffs: null};
+      const instance = new Instance(4, type, {}, null, {containerTag: 1});
+      instance.placed = true;
+      const tint = signal('red', {native: true});
+      resolveProps(instance, {style: {backgroundColor: tint}});
+      tint.value = 'blue';
+      await settle();
+      expect(nativeSet).toHaveBeenLastCalledWith(1, tint.signalId, 0x00ff00);
+    });
+
+    it('keeps a key the view config does not know on the JS path', () => {
+      const unknown = signal(1, {native: true});
+      const instance = makeView(4);
+      resolveProps(instance, {mystery: unknown});
+      expect(nativeBind).not.toHaveBeenCalled();
+    });
+
+    it('binds a native signal text child to the raw text leaf and updates it natively', async () => {
+      const title = signal('a', {native: true});
+      const instance = createSignalText({signal: title}, {containerTag: 1}, {isInAParentText: false}, null);
+      instance.placed = true;
+      expect(nativeBind).toHaveBeenCalledWith(1, instance.nativeTag + 2, 'text', title.signalId);
+      title.value = 'b';
+      await settle();
+      expect(nativeSet).toHaveBeenLastCalledWith(1, title.signalId, 'b');
+      expect(LoomBuffer.writeOp).not.toHaveBeenCalled();
+      expect(instance.children[0].text).toBe('b');
+      disposeBindings(instance);
+      expect(nativeUnbind).toHaveBeenCalledWith(1, instance.nativeTag);
+      expect(nativeUnbind).toHaveBeenCalledWith(1, instance.nativeTag + 2);
+    });
+
+    it('turns a number into its JavaScript string for a native text child', async () => {
+      const count = signal(0.1 + 0.2, {native: true});
+      const instance = createSignalText({signal: count}, {containerTag: 1}, {isInAParentText: false}, null);
+      instance.placed = true;
+      count.value = 5;
+      await settle();
+      expect(nativeSet).toHaveBeenLastCalledWith(1, count.signalId, '5');
+    });
+  });
+
+  describe('signals nested in a style value', () => {
+    it('rebuilds the one array on a change and writes the key', () => {
+      const scale = signal(1);
+      const rotate = signal('0deg');
+      const instance = makeView(4);
+      const style = {transform: [{scale}, {rotate}], width: 10};
+      const resolved = resolveProps(instance, {style});
+      instance.currentProps = resolved;
+      expect(resolved.style.transform).toEqual([{scale: 1}, {rotate: '0deg'}]);
+      expect(style.transform[0].scale).toBe(scale); // the element's own value is not mutated
+      expect(instance.bindings.map(b => b.path)).toEqual(['style.transform[0].scale', 'style.transform[1].rotate']);
+      scale.value = 2;
+      let after = LoomBuffer.writeUpdate.mock.calls[0][2];
+      expect(after.style.transform).toEqual([{scale: 2}, {rotate: '0deg'}]);
+      expect(after.style.width).toBe(10);
+      rotate.value = '90deg';
+      after = LoomBuffer.writeUpdate.mock.calls[1][2];
+      expect(after.style.transform).toEqual([{scale: 2}, {rotate: '90deg'}]);
+    });
+
+    it('binds an object value and a style array layer', () => {
+      const dx = signal(1);
+      const instance = makeView(4);
+      const resolved = resolveProps(instance, {style: [{width: 1}, {shadowOffset: {width: dx, height: 2}}]});
+      instance.currentProps = resolved;
+      expect(resolved.style[1].shadowOffset).toEqual({width: 1, height: 2});
+      dx.value = 5;
+      const after = LoomBuffer.writeUpdate.mock.calls[0][2];
+      expect(after.style[1].shadowOffset).toEqual({width: 5, height: 2});
+      expect(instance.bindings[0].path).toBe('style[1].shadowOffset.width');
+    });
+
+    it('keeps its bindings across a re-resolve with a new element, and drops the one that went', () => {
+      const scale = signal(1);
+      const instance = makeView(4);
+      instance.currentProps = resolveProps(instance, {style: {transform: [{scale}]}});
+      const first = instance.bindings[0];
+      instance.currentProps = resolveProps(instance, {style: {transform: [{scale}]}});
+      expect(instance.bindings[0]).toBe(first);
+      instance.currentProps = resolveProps(instance, {style: {width: 3}});
+      expect(instance.bindings).toBeNull();
+      scale.value = 4;
+      expect(LoomBuffer.writeUpdate).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('lifetime and errors', () => {
+    it('does nothing and leaks nothing for a write after the bound view is disposed', () => {
+      const fade = signal(1);
+      const instance = makeView(4);
+      resolveProps(instance, {opacity: fade});
+      disposeBindings(instance);
+      fade.value = 0.2;
+      expect(LoomBuffer.writeUpdate).not.toHaveBeenCalled();
+      expect(observerCount(fade)).toBe(0);
+    });
+
+    it('drops pending native sets of a stopped surface', async () => {
+      const fade = signal(1, {native: true});
+      const instance = makeView(4);
+      resolveProps(instance, {opacity: fade});
+      fade.value = 0.5;
+      clearContainer(1);
+      await new Promise(resolve => setTimeout(resolve, 0));
+      expect(nativeSet).not.toHaveBeenCalled();
+    });
+
+    it('keeps the last value, reports once with the signal name, and recovers when a computed throws', () => {
+      const error = jest.spyOn(console, 'error').mockImplementation(() => {});
+      const source = signal(1);
+      let explode = false;
+      const derived = computed(() => {
+        const value = source.value; // read before throwing, so the computed stays subscribed
+        if (explode) {
+          throw new Error('boom');
+        }
+        return value * 2;
+      }, {name: 'doubled'});
+      const instance = makeView(4);
+      instance.currentProps = resolveProps(instance, {opacity: derived});
+      expect(() => {
+        explode = true;
+        source.value = 2;
+      }).not.toThrow();
+      source.value = 3;
+      expect(error).toHaveBeenCalledTimes(1);
+      expect(error.mock.calls[0][0]).toMatch(/"doubled"/);
+      expect(LoomBuffer.writeUpdate).not.toHaveBeenCalled();
+      expect(instance.currentProps.opacity).toBe(2);
+      explode = false;
+      source.value = 4;
+      expect(LoomBuffer.writeUpdate.mock.calls[0][2].opacity).toBe(8);
+      error.mockRestore();
+    });
   });
 });

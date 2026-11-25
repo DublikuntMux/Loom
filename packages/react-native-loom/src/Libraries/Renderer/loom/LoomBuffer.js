@@ -594,6 +594,7 @@ function takeProfile() {
 }
 
 module.exports = {
+  processValue,
   OP_CREATE,
   OP_CREATE_TEXT,
   OP_TEXT,
