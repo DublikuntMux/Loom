@@ -276,15 +276,41 @@ function nativeCommitStats() {
 }
 
 /**
- * Highlights the native view of a bound tag in the React DevTools overlay (the existing inspector
- * highlight). Returns false when there is nothing to highlight with.
+ * The React DevTools agent, connecting its backend first when only the Loom panel is open. In a React Native
+ * DevTools session the backend (and with it `hook.reactDevtoolsAgent`) is created when the frontend first
+ * opens the Components or Profiler panel; React Native's `DebuggingOverlayRegistry`, which draws the inspector
+ * highlight, listens to that agent. Initializing the `react-devtools` domain ourselves is what opening the
+ * panel does, so the highlight works without it.
+ */
+function devtoolsAgent() {
+  const hook = global.__REACT_DEVTOOLS_GLOBAL_HOOK__;
+  if (hook == null) {
+    return null;
+  }
+  if (hook.reactDevtoolsAgent == null) {
+    const dispatcher = global.__FUSEBOX_REACT_DEVTOOLS_DISPATCHER__;
+    if (dispatcher != null && global[dispatcher.BINDING_NAME] != null) {
+      try {
+        dispatcher.initializeDomain('react-devtools');
+      } catch {
+        // no frontend to talk to
+      }
+    }
+  }
+  const agent = hook.reactDevtoolsAgent;
+  return agent != null && typeof agent.emit === 'function' ? agent : null;
+}
+
+/**
+ * Highlights the native view of a bound tag with the inspector highlight (`showNativeHighlight`, the event
+ * the Components panel emits on hover). It takes a list of React DevTools instance handles; for Fabric
+ * those are `{canonical: {publicInstance}}`. Returns false when there is nothing to highlight with.
  */
 function highlight(tag) {
   const ref = instances.get(tag);
   const instance = ref !== undefined ? ref.deref() : undefined;
-  const hook = global.__REACT_DEVTOOLS_GLOBAL_HOOK__;
-  const agent = hook != null ? hook.reactDevtoolsAgent : null;
-  if (instance === undefined || agent == null || typeof agent.emit !== 'function') {
+  const agent = instance !== undefined ? devtoolsAgent() : null;
+  if (agent === null) {
     return false;
   }
   // The public instance is created lazily (the first ref or measure); the highlight needs it now.
@@ -292,7 +318,20 @@ function highlight(tag) {
   if (publicInstance == null) {
     return false;
   }
-  agent.emit('showNativeHighlight', publicInstance);
+  // A span inside a paragraph (a nested Text, as in React Native's own shadow tree) has no frame of its own:
+  // highlight the closest ancestor that has one.
+  let target = publicInstance;
+  for (let depth = 0; depth < 8 && target != null; depth++) {
+    const rect = typeof target.getBoundingClientRect === 'function' ? target.getBoundingClientRect() : null;
+    if (rect == null || rect.width > 0 || rect.height > 0) {
+      break;
+    }
+    target = target.parentElement;
+  }
+  if (target == null) {
+    return false;
+  }
+  agent.emit('showNativeHighlight', [{canonical: {publicInstance: target}}]);
   return true;
 }
 
