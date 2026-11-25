@@ -15,11 +15,11 @@ function loadConfigPlugins() {
 const {withSettingsGradle, withAppBuildGradle, withGradleProperties, withPodfile, withPodfileProperties, withDangerousMod, withAndroidManifest, withInfoPlist, AndroidConfig} =
   loadConfigPlugins();
 
-const DEFAULTS = {renderer: true, js: 'background', jsRenderer: 'fabric', compileFromSource: false, releaseProfiling: false};
+const DEFAULTS = {renderer: true, js: 'background', jsRenderer: 'fabric', jsFold: false, snapshot: false, snapshotTrace: false, compileFromSource: false, releaseProfiling: false};
 
 function resolveOptions(props) {
   const options = {...DEFAULTS, ...(props || {})};
-  for (const key of ['renderer', 'compileFromSource', 'releaseProfiling']) {
+  for (const key of ['renderer', 'jsFold', 'snapshot', 'snapshotTrace', 'compileFromSource', 'releaseProfiling']) {
     if (typeof options[key] !== 'boolean') {
       throw new Error(`react-native-loom: "${key}" must be true or false, got ${JSON.stringify(options[key])}`);
     }
@@ -51,17 +51,30 @@ function apply(transform, contents, file) {
   return result.contents;
 }
 
-// The JS renderer is a startup setting the runtime reads (LoomSettings `jsRenderer`).
-function withLoomJsRenderer(config, options) {
-  const value = options.jsRenderer === 'loom';
+// Startup settings the runtime reads (LoomSettings): `<meta-data android:name="loom.<name>">` on Android,
+// the `Loom` dictionary in Info.plist on iOS.
+function runtimeSettings(options) {
+  return {
+    jsRenderer: options.jsRenderer === 'loom',
+    jsFold: options.jsFold,
+    snapshot: options.snapshot,
+    snapshotTrace: options.snapshotTrace,
+  };
+}
+
+function withLoomRuntimeSettings(config, options) {
+  const values = runtimeSettings(options);
   config = withAndroidManifest(config, c => {
     const app = AndroidConfig.Manifest.getMainApplicationOrThrow(c.modResults);
-    app['meta-data'] = (app['meta-data'] || []).filter(item => item.$['android:name'] !== 'loom.jsRenderer');
-    app['meta-data'].push({$: {'android:name': 'loom.jsRenderer', 'android:value': value ? '1' : '0'}});
+    const names = Object.keys(values).map(name => `loom.${name}`);
+    app['meta-data'] = (app['meta-data'] || []).filter(item => !names.includes(item.$['android:name']));
+    for (const [name, value] of Object.entries(values)) {
+      app['meta-data'].push({$: {'android:name': `loom.${name}`, 'android:value': value ? '1' : '0'}});
+    }
     return c;
   });
   return withInfoPlist(config, c => {
-    c.modResults.Loom = {...(c.modResults.Loom || {}), jsRenderer: value};
+    c.modResults.Loom = {...(c.modResults.Loom || {}), ...values};
     return c;
   });
 }
@@ -164,6 +177,11 @@ function withLoomMainThreadFix(config) {
  *   js                 'main' | 'background'  where JavaScript runs (default 'background')
  *   jsRenderer         'fabric' | 'loom'  which JS renderer React runs on, read at app startup
  *                               (default 'fabric'; Android also `setprop debug.loom.js_renderer loom`)
+ *   jsFold             boolean  fold single-host components in the Loom JS renderer (default false)
+ *   snapshot           boolean  first-screen snapshots on (default false). Name the launch with
+ *                               `LoomSnapshotEvents.setLaunchKey` (Android) or
+ *                               `+[RCTSurfacePresenter loomSetSnapshotLaunchKey:]` (iOS) in app code
+ *   snapshotTrace      boolean  snapshot diagnostics in the device log (default false)
  *   compileFromSource  boolean  build Loom from source instead of the prebuilt (default false)
  *   releaseProfiling   boolean  Release builds keep DevTools and tracing (default false)
  *
@@ -178,7 +196,7 @@ function withLoom(config, props) {
   }
   config = withLoomAndroid(config, options);
   config = withLoomIos(config, options);
-  config = withLoomJsRenderer(config, options);
+  config = withLoomRuntimeSettings(config, options);
   if (options.js === 'main') {
     config = withLoomMainThreadFix(config);
   }
@@ -188,3 +206,5 @@ function withLoom(config, props) {
 module.exports = withLoom;
 module.exports.resolveOptions = resolveOptions;
 module.exports.switches = switches;
+module.exports.runtimeSettings = runtimeSettings;
+module.exports.withLoomRuntimeSettings = withLoomRuntimeSettings;

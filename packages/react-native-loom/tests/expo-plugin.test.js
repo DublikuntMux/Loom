@@ -35,3 +35,81 @@ test('every transform is idempotent on its own output', () => {
   const m1 = t.metroConfig(metro).contents;
   assert.equal(t.metroConfig(m1).changed, false);
 });
+
+// plugin/index.js needs Expo's config plugins, which are not installed in this repo: a stub that runs each
+// mod callback on a plain object stands in for them.
+function loadPlugin() {
+  const Module = require('node:module');
+  const original = Module._load;
+  const run = (config, key, fn) => {
+    config[key] = fn({modResults: config[key]}).modResults;
+    return config;
+  };
+  const stub = {
+    withSettingsGradle: c => c,
+    withAppBuildGradle: c => c,
+    withGradleProperties: (c, fn) => run(c, 'gradleProperties', fn),
+    withPodfile: c => c,
+    withPodfileProperties: (c, fn) => run(c, 'podfileProperties', fn),
+    withDangerousMod: c => c,
+    withAndroidManifest: (c, fn) => run(c, 'manifest', fn),
+    withInfoPlist: (c, fn) => run(c, 'infoPlist', fn),
+    AndroidConfig: {Manifest: {getMainApplicationOrThrow: manifest => manifest.application}},
+  };
+  Module._load = function (request, ...rest) {
+    return request === 'expo/config-plugins' ? stub : original.call(this, request, ...rest);
+  };
+  try {
+    delete require.cache[require.resolve('../plugin/index.js')];
+    return require('../plugin/index.js');
+  } finally {
+    Module._load = original;
+  }
+}
+
+test('plugin options: snapshot, snapshotTrace and jsFold are booleans, default off', () => {
+  const plugin = loadPlugin();
+  const options = plugin.resolveOptions({});
+  assert.equal(options.snapshot, false);
+  assert.equal(options.snapshotTrace, false);
+  assert.equal(options.jsFold, false);
+  for (const key of ['snapshot', 'snapshotTrace', 'jsFold']) {
+    assert.throws(() => plugin.resolveOptions({[key]: 'yes'}), new RegExp(`"${key}" must be true or false`));
+  }
+});
+
+test('plugin writes the runtime settings to the manifest and Info.plist, replacing earlier values', () => {
+  const plugin = loadPlugin();
+  const base = () => ({
+    manifest: {application: {'meta-data': [{$: {'android:name': 'loom.snapshot', 'android:value': '0'}}, {$: {'android:name': 'other', 'android:value': 'x'}}]}},
+    infoPlist: {Loom: {asyncText: false}},
+  });
+  const config = plugin.withLoomRuntimeSettings(
+    base(),
+    plugin.resolveOptions({jsRenderer: 'loom', jsFold: true, snapshot: true, snapshotTrace: true}),
+  );
+  const meta = Object.fromEntries(
+    config.manifest.application['meta-data'].map(item => [item.$['android:name'], item.$['android:value']]),
+  );
+  assert.deepEqual(meta, {
+    other: 'x',
+    'loom.jsRenderer': '1',
+    'loom.jsFold': '1',
+    'loom.snapshot': '1',
+    'loom.snapshotTrace': '1',
+  });
+  assert.deepEqual(config.infoPlist.Loom, {
+    asyncText: false,
+    jsRenderer: true,
+    jsFold: true,
+    snapshot: true,
+    snapshotTrace: true,
+  });
+  // Defaults write explicit off values, so a later prebuild can turn a setting back off.
+  const off = plugin.withLoomRuntimeSettings(base(), plugin.resolveOptions({}));
+  assert.equal(off.infoPlist.Loom.snapshot, false);
+  assert.equal(
+    off.manifest.application['meta-data'].filter(item => item.$['android:name'] === 'loom.snapshot').length,
+    1,
+  );
+});
