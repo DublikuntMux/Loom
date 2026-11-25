@@ -295,6 +295,18 @@ describe('LoomBind', () => {
       expect(resolveProps(instance, {opacity: fade}).opacity).toBe(0.5);
     });
 
+    it('folds a native text signal into the React commit the same way', async () => {
+      const title = signal('a', {native: true});
+      const instance = createSignalText({signal: title}, {containerTag: 1}, {isInAParentText: false}, null);
+      instance.placed = true;
+      title.value = 'b';
+      foldNativeSets(instance.container);
+      expect(LoomBuffer.writeOp).toHaveBeenCalledTimes(1);
+      expect(LoomBuffer.writeOp.mock.calls[0]).toEqual([8, instance.nativeTag + 2, 'b']);
+      await settle();
+      expect(nativeSetMany).not.toHaveBeenCalled();
+    });
+
     it('sends every native signal written in a tick in one call per surface', async () => {
       const width = signal(10, {native: true});
       const fade = signal(1, {native: true});

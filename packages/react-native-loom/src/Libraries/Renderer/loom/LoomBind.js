@@ -180,8 +180,8 @@ function fallbackReason(instance, key, isStyle, value, nested) {
 // them, so one `loomSignalSet` is all it takes (200 bindings used to mean 200 worker jobs per write).
 const pendingNativeSets = new Map();
 
-// `writer` (a prop binding and its instance) lets a React commit in the same tick take the value through
-// its own buffer instead (`foldNativeSets`); a text binding passes none and always goes native.
+// The writer (instance, binding, value) lets a React commit in the same tick take the value through its own
+// buffer instead (`foldNativeSets`).
 function queueNativeSet(container, signalId, value, instance, binding) {
   const key = containerTagOf(container) + ':' + signalId;
   let entry = pendingNativeSets.get(key);
@@ -216,8 +216,13 @@ function foldNativeSets(container) {
     pendingNativeSets.delete(key);
     for (let i = 0; i < writers.length; i += 3) {
       const binding = writers[i + 1];
-      binding.pinned = plainValue(writers[i + 2]);
-      writeBound(writers[i], binding, writers[i + 2]);
+      if (binding.key === 'text' && binding.path === 'signal') {
+        binding.pinned = writers[i + 2];
+        writeTextOp(writers[i], writers[i + 2]);
+      } else {
+        binding.pinned = plainValue(writers[i + 2]);
+        writeBound(writers[i], binding, writers[i + 2]);
+      }
     }
   }
 }
@@ -640,9 +645,13 @@ function writeBoundText(instance, binding, value) {
     return; // not created natively yet: `place` folds the raw-text child into the CREATE
   }
   if (binding.native === true) {
-    queueNativeSet(instance.container, binding.signal.signalId, text);
+    queueNativeSet(instance.container, binding.signal.signalId, text, instance, binding);
     return;
   }
+  writeTextOp(instance, text);
+}
+
+function writeTextOp(instance, text) {
   writeOp(OP_TEXT, instance.nativeTag + 2, sideIndex(text));
   scheduleBoundCommit(instance.container);
 }
