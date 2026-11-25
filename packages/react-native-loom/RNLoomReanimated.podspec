@@ -19,11 +19,11 @@ Pod::Spec.new do |s|
   s.name         = "RNLoomReanimated"
   s.version      = loom_package["version"]
   s.summary      = "Loom adapter for react-native-reanimated"
-  s.homepage     = "https://github.com/streetwriters/react-native-loom"
+  s.homepage     = "https://github.com/ammarahm-ed/Loom"
   s.license      = "MIT"
   s.author       = "Loom"
   s.platforms    = { :ios => "15.1" }
-  s.source       = { :git => "https://github.com/streetwriters/react-native-loom.git" }
+  s.source       = { :git => "https://github.com/ammarahm-ed/Loom.git" }
   s.source_files = "#{adapter}/cpp/*.{h,cpp}", "#{adapter}/patched/#{reanimated_version}/ReanimatedModuleProxy.cpp"
   s.dependency "RNReanimated"
   s.dependency "RNWorklets"
