@@ -32,9 +32,10 @@ const {setPublicInstanceGetter, detachBlock, createBlockInstance, placeBlock, up
 const {descFor} = require('./LoomFold');
 const {resolveProps, disposeBindings, createSignalText, updateSignalText} = require('./LoomBind');
 const Snapshot = require('./LoomSnapshot');
-const {digestProps, setHydrating, boundaryClaimed, boundaryResolved, trace: snapshotTrace, tracing} = Snapshot;
+const {digestProps, setHydrating, isHydrating, boundaryClaimed, boundaryResolved, trace: snapshotTrace, tracing} = Snapshot;
 
-// Hydration counters and trace state (snapshot trace only; no effect on behaviour).
+// Hydration counters and trace state (snapshot trace only; no effect on behaviour). `misses` counts probes
+// that found no matching node; React retries the next sibling once, so a miss is not by itself a mismatch.
 const hydrateStats = {canCalls: 0, canHits: 0, misses: 0, instances: 0, texts: 0, patched: 0};
 
 const ROOT_CONTEXT = {isInAParentText: false};
@@ -514,14 +515,62 @@ function getNextHydratableInstanceAfterSuspenseInstance(boundary) {
   return depth !== 0 ? null : node.nextHydratable != null ? node.nextHydratable : null;
 }
 
-function commitHydratedSuspenseInstance() {
+/**
+ * A replayed region of this root that React did not adopt: it is client-rendering what the replay held. This is
+ * the only place a mismatch is decided, from what React does to the host (production builds give no usable
+ * error text). Reported once per root: the route's snapshot is wrong for the current JS, and a second line
+ * for the same launch would count twice against its streak.
+ */
+function reportHydrationMismatch(container, where) {
+  if (container.hydrationMismatch === true) {
+    return;
+  }
+  container.hydrationMismatch = true;
+  if (tracing()) {
+    snapshotTrace('hydration mismatch (' + where + ') root=' + containerTag(container));
+  }
+  const ui = global.nativeFabricUIManager;
+  if (ui != null && typeof ui.loomSnapshotMismatch === 'function') {
+    ui.loomSnapshotMismatch(containerTag(container), 1);
+  }
+}
+
+/**
+ * The replay hydrated: the container committed and every Suspense boundary claimed from it has either
+ * hydrated or been cleared. A mismatch anywhere in the root means it did not, and a route's streak of failed
+ * hydrations must not be reset by a root that failed in a boundary after its container committed.
+ */
+function reportHydratedWhenSettled(container) {
+  if (container.hydratedPending !== true || isHydrating() || container.hydrationMismatch === true) {
+    return;
+  }
+  container.hydratedPending = false;
+  const ui = global.nativeFabricUIManager;
+  if (ui != null && typeof ui.loomSnapshotHydrated === 'function') {
+    ui.loomSnapshotHydrated(containerTag(container));
+  }
+}
+
+function commitHydratedSuspenseInstance(boundary) {
   boundaryResolved();
+  reportHydratedWhenSettled(boundary.node.container);
+}
+
+/** React gave up hydrating this boundary (or deleted it before it hydrated): its replayed content is client-rendered. */
+function clearBoundary(boundary) {
+  boundaryResolved();
+  const container = boundary.node.container;
+  reportHydrationMismatch(container, 'suspense boundary');
 }
 
 const EMPTY_PROPS = {};
 
 function canHydrateInstance(node, type, props) {
   if (node == null || node.isText === true || node.hostType !== type) {
+    hydrateStats.misses++;
+    if (tracing()) {
+      snapshotTrace('canHydrateInstance miss expected=' + type + ' found=' + (node == null ? 'none' : node.isText === true ? 'text:' + String(node.text).slice(0, 20) : node.hostType + '#' + node.nativeTag));
+    }
     return null;
   }
   // The structure matches; the props may not (a width a layout measured, a value a later render set). The
@@ -605,6 +654,7 @@ function clearContainer(container) {
   }
   container.hydratable = null;
   setHydrating(false); // React client-renders this root: it will never reach commitHydratedContainer
+  reportHydrationMismatch(container, 'root');
 }
 
 function commitHydratedContainer(container) {
@@ -628,11 +678,9 @@ function commitHydratedContainer(container) {
     );
   }
   container.hydratable = null;
-  const ui = global.nativeFabricUIManager;
-  if (ui != null && typeof ui.loomSnapshotHydrated === 'function') {
-    ui.loomSnapshotHydrated(containerTag(container));
-  }
   setHydrating(false);
+  container.hydratedPending = true;
+  reportHydratedWhenSettled(container);
 }
 
 function resetAfterCommit(container) {
@@ -762,8 +810,8 @@ const hostConfig = {
   hydrateSuspenseInstance: noop,
   commitHydratedContainer,
   commitHydratedSuspenseInstance,
-  clearSuspenseBoundary: boundaryResolved,
-  clearSuspenseBoundaryFromContainer: boundaryResolved,
+  clearSuspenseBoundary: (parent, boundary) => clearBoundary(boundary),
+  clearSuspenseBoundaryFromContainer: (container, boundary) => clearBoundary(boundary),
   shouldDeleteUnhydratedTailInstances: returnFalse,
   diffHydratedPropsForDevWarnings: returnNull,
   diffHydratedTextForDevWarnings: returnNull,

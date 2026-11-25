@@ -52,43 +52,20 @@ function onCaughtError(error, info) {
 
 function noop() {}
 
-/** Whether a recoverable error is React's hydration-mismatch report (its own wording, not ours). */
-function isHydrationError(error) {
-  if (error == null) {
-    return false;
-  }
-  if (error.name === 'HydrationMismatchException') {
-    return true;
-  }
-  const message = typeof error.message === 'string' ? error.message : '';
-  return (
-    message.indexOf('Hydration failed') === 0 ||
-    message.indexOf('There was an error while hydrating') === 0 ||
-    message.indexOf('Expected server HTML') === 0
-  );
-}
-
 /**
- * The recoverable-error handler of a root: the first hydration mismatch is counted against the
- * route's snapshot (the store disables it at the second in a row) and the host's own handler still
- * runs. React has already switched this root to client rendering; nothing is rethrown.
+ * The recoverable-error handler of a root: the host's own handler still runs. A hydration mismatch is not
+ * detected here: React's messages differ between development and production builds (production reports
+ * `Minified React error #418`), so the host config reports it where React gives up on the replayed
+ * tree (`clearContainer`, `clearSuspenseBoundary`; see `reportHydrationMismatch` in LoomHostConfig).
  */
-function recoverableFor(rootTag, options) {
+function recoverableFor(options) {
   const user =
     options != null && options.onRecoverableError !== undefined ? options.onRecoverableError : reportGlobalError;
-  let reported = false;
   return (error, errorInfo) => {
     if (Snapshot.tracing()) {
-      Snapshot.trace('recoverable error hydration=' + isHydrationError(error) + ': ' + String(error && error.message ? error.message : error).slice(0, 200));
+      Snapshot.trace('recoverable error: ' + String(error && error.message ? error.message : error).slice(0, 200));
     }
-    if (reported === false && isHydrationError(error)) {
-      reported = true;
-      const ui = global.nativeFabricUIManager;
-      if (ui != null && typeof ui.loomSnapshotMismatch === 'function') {
-        ui.loomSnapshotMismatch(rootTag, 1);
-      }
-    }
-    user(error);
+    user(error, errorInfo);
   };
 }
 
@@ -104,7 +81,7 @@ function render(element, rootTag, callback, concurrentRoot, options) {
   if (entry === undefined) {
     const container = {containerTag: rootTag, publicInstance: createPublicRootInstance(rootTag)};
     const ui = global.nativeFabricUIManager;
-    const onRecoverableError = recoverableFor(rootTag, options);
+    const onRecoverableError = recoverableFor(options);
     // A replayed surface: the native tree is already there and React hydrates it. A miss (or the
     // setting off) takes the normal path and arms capture for this launch.
     const replayed =
