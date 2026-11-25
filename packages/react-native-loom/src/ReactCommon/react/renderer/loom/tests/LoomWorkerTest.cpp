@@ -56,6 +56,9 @@ TEST(LoomWorkerTest, TransfersPacketAndResultInFIFOOrder) {
 }
 
 TEST(LoomWorkerTest, DoesNotAdvanceUntilMountIsAcknowledged) {
+  // Acknowledgment gating is the mode without computeAhead (which is on by default and computes the
+  // next job without waiting for the apply).
+  ScopedSetting setting(LoomSettingId::ComputeAhead, 0);
   std::promise<void> prepared;
   auto ready = prepared.get_future();
   LoomWorker worker([&] { prepared.set_value(); });
