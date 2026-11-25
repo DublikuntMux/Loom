@@ -20,6 +20,7 @@ import {Sheets} from '../screens/sheets';
 import {Dashboard, Calendar} from '../screens/dashboard';
 import {Settings, Profile} from '../screens/settings';
 import {CommitsScreen} from '../screens/commits';
+import {SignalsCostScreen} from '../screens/signalsCost';
 import {LongList} from '../screens/longlist';
 import {Media, Onboarding, OnboardingDetail, MapScreen, StressMount, StressTarget} from '../screens/media';
 
@@ -97,6 +98,7 @@ const ProfileStack = makeStack([
   ['map', MapScreen],
   ['stress-mount', StressMount],
   ['commits', CommitsScreen],
+  ['signals-cost', SignalsCostScreen],
   ['longlist', LongList],
   ['longlist-center', LongList],
   ['stress-target', StressTarget],

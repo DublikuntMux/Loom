@@ -60,6 +60,21 @@ export const SUITES: Record<string, Suite> = {
     steps: [{action: 'js', controller: 'commits', method: 'heavy', args: [6], name: 'heavy-mount', measure: {frames: true}}],
   },
 
+  // Loom signals versus React state for the same visible change (screens/signalsCost.tsx). The controller
+  // opens a native probe window around the writes of each (case, arm); the window's JS thread and UI
+  // thread CPU and frames are the numbers (bench/signals-cost.js reports them).
+  'signals-cost': {
+    id: 'signals-cost',
+    description: 'One write per frame for 150 frames: React state vs Loom signal (JS commit) vs native signal, per case.',
+    start: 'signals-cost',
+    steps: [
+      {action: 'js', controller: 'signalsCost', method: 'run', args: ['leaf', 'idle', 150], name: 'sc-leaf-idle'},
+      ...(['leaf', 'siblings50', 'list200', 'style', 'parent'] as const).flatMap<Step>(id =>
+        (['react', 'loom', 'native'] as const).map<Step>(arm => ({action: 'js', controller: 'signalsCost', method: 'run', args: [id, arm, 150], name: `sc-${id}-${arm}`})),
+      ),
+    ],
+  },
+
   // Synthetic per-commit scenarios (screens/commits.tsx): 1,000 cells, each step waits for the last
   // cell (or measure), so a step time is the work itself; setup steps are unmeasured.
 
