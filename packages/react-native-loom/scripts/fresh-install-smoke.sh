@@ -22,7 +22,7 @@
 #   --clean            delete an app's native build output once it has been checked (disk is tight)
 #   --resume           reuse an app that already exists under --work (skips creation and install)
 #
-# GRADLE_ARGS adds Gradle arguments (e.g. --offline once the downloads are cached; a slow GitHub tarball
+# HERMES_TARBALL seeds a cached Hermes download. GRADLE_ARGS adds Gradle arguments (e.g. --offline once the downloads are cached; a slow GitHub tarball
 # download of Hermes can otherwise stall a build).
 #
 # Loom is compiled from source by default (loom.compileFromSource=true) because a prebuilt exists on
@@ -220,6 +220,10 @@ check_android() {
 build_android() {
   local name="$1" dir="$WORK/$1" pkg="$2"
   log "$name: Android Release build"
+  # A cached Hermes tarball (HERMES_TARBALL) saves the slow GitHub download; use with GRADLE_ARGS=--offline.
+  if [ -n "${HERMES_TARBALL:-}" ]; then
+    mkdir -p "$dir/node_modules/.loom/react-native/sdks/download" && cp "$HERMES_TARBALL" "$dir/node_modules/.loom/react-native/sdks/download/hermes.tar.gz"
+  fi
   local abi; abi="$(adb_ shell getprop ro.product.cpu.abi | tr -d '\r')"
   # A second attempt: the build downloads Hermes, Boost and others, and a dropped connection is not a Loom failure.
   (cd "$dir/android" && { ./gradlew :app:assembleRelease -PreactNativeArchitectures="$abi" --console=plain ${GRADLE_ARGS:-} \
@@ -258,7 +262,9 @@ check_ios() {
   sleep 12
   xcrun simctl io "$udid" screenshot "$out.png" > /dev/null 2>&1
   local running=1
-  xcrun simctl spawn "$udid" launchctl list 2>/dev/null | grep -q "UIKitApplication:$bundle" || running=0
+  # Into a variable first: `grep -q` closing the pipe early would fail the pipeline under pipefail.
+  local services; services="$(xcrun simctl spawn "$udid" launchctl list 2>/dev/null)"
+  case "$services" in *"UIKitApplication:$bundle"*) ;; *) running=0 ;; esac
   kill "$logger" > /dev/null 2>&1; wait "$logger" > /dev/null 2>&1
   local ok=1
   [ "$running" = 1 ] || { fail "$name ios $renderer: the app is not running"; ok=0; }
