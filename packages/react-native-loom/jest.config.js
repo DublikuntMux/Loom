@@ -6,6 +6,9 @@ module.exports = {
   testMatch: ['<rootDir>/src/Libraries/Renderer/loom/__tests__/*-test.js'],
   testEnvironment: 'node',
   setupFiles: ['<rootDir>/tests/helpers/jest-setup.js'],
+  haste: {defaultPlatform: 'ios', platforms: ['android', 'ios']},
   globals: {__DEV__: true},
-  transform: {},
+  // Only the React Native sources the event tests load for real are transformed (Flow and ES modules).
+  transform: {'/node_modules/react-native/(src|Libraries)/.*\\.js$': '<rootDir>/tests/helpers/rn-transform.js'},
+  transformIgnorePatterns: ['/node_modules/(?!react-native/(src|Libraries)/)'],
 };
