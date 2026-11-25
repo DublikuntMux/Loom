@@ -221,6 +221,45 @@ function PerfRun({variant}: {variant: 'A' | 'B' | 'C'}) {
   );
 }
 
+/** Innocent uses of a signal that must never throw (the throwing conversions are only for `${sig}`, `sig > 3`). */
+function Holder(props: {sig: any}) {
+  return <Text style={styles.rowSub}>{'holds a signal as a prop'}</Text>;
+}
+
+function InnocentCard() {
+  const sig = useLoomSignal(7, {name: 'innocent'});
+  const [result, setResult] = reactUseState('not run');
+  const run = () => {
+    const steps: Array<[string, () => void]> = [
+      ['console.log(sig)', () => console.log(sig)],
+      ['console.log({sig})', () => console.log({sig})],
+      ['JSON.stringify(sig)', () => void JSON.stringify(sig)],
+      ['JSON.stringify({sig})', () => void JSON.stringify({sig})],
+      ['console.error(props with sig)', () => console.error('props hold a signal', {props: {sig}})],
+      ['console.warn(props with sig)', () => console.warn('props hold a signal', {props: {sig}})],
+    ];
+    const failed: string[] = [];
+    for (const [label, fn] of steps) {
+      try {
+        fn();
+      } catch (error) {
+        failed.push(label + ': ' + String(error).slice(0, 60));
+      }
+    }
+    setResult(failed.length === 0 ? 'innocent uses: all ok' : 'FAILED ' + failed.join(' | '));
+  };
+  return (
+    <View style={styles.card}>
+      <Sub>Innocent uses of a signal (log, stringify, LogBox)</Sub>
+      <Holder sig={sig} />
+      <Pressable testID="innocent-run" onPress={run}>
+        <Text style={styles.label}>run</Text>
+      </Pressable>
+      <Text testID="innocent-result" style={styles.mono}>{result}</Text>
+    </View>
+  );
+}
+
 export function SignalsScreen() {
   useScreenReady('signals', true);
   return (
@@ -232,6 +271,7 @@ export function SignalsScreen() {
         <DisplayOnlyCard />
         <FadeCard />
         <RowCard />
+        <InnocentCard />
         {PERF_VARIANT ? <PerfRun variant={PERF_VARIANT as 'A' | 'B' | 'C'} /> : null}
       </ScrollView>
       <LoomDevOverlay bottom={96} />
