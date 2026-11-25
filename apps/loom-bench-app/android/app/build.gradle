@@ -122,6 +122,11 @@ android {
             // Caution! In production, you need to generate your own keystore file.
             // see https://reactnative.dev/docs/signed-apk-android.
             signingConfig signingConfigs.debug
+            // -PbenchProfileable=1: a release build that is debuggable, so `run-as` + simpleperf can count its
+            // instructions on a user-build device (bench/signals-cost-instructions.js). Release JS and native code.
+            if (project.hasProperty('benchProfileable')) {
+                debuggable true
+            }
             minifyEnabled enableProguardInReleaseBuilds
             proguardFiles getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro"
         }

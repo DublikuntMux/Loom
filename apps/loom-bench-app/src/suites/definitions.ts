@@ -90,6 +90,22 @@ export const SUITES: Record<string, Suite> = {
     ],
   },
 
+  // One case and arm for 600 frames, for an external profiler (simpleperf) to count instructions over: the
+  // controller mounts, then writes once per frame, so seconds 1.5 to 9 are all writes.
+  ...Object.fromEntries(
+    (['leaf', 'siblings50', 'list200'] as const).flatMap(id =>
+      (['react', 'loom', 'native'] as const).map(arm => [
+        `sc-instr-${id}-${arm}`,
+        {
+          id: `sc-instr-${id}-${arm}`,
+          description: `${id}, ${arm}: 600 frames of one write each, no measurement windows around other work.`,
+          start: 'signals-cost',
+          steps: [{action: 'js', controller: 'signalsCost', method: 'run', args: [id, arm, 600], name: `sc-${id}-${arm}`}],
+        },
+      ]),
+    ),
+  ),
+
   // The parent case alone, for a re-run after a change that only touches how a tick that renders and writes is sent.
   'signals-cost-parent': {
     id: 'signals-cost-parent',
