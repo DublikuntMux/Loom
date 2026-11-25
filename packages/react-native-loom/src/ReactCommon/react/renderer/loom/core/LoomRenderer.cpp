@@ -732,13 +732,29 @@ void LoomRenderer::setSignals(uint32_t signalId, folly::dynamic value) {
   if (patches.empty()) {
     return;
   }
+  // A signal bound as a text child is bound to the raw text leaf (key "text"):
+  // the leaf's content changes in place and the paragraph is measured again by
+  // the commit below, exactly as for a JS `OP_TEXT`.
+  bool textChanged = false;
+  for (auto it = patches.begin(); it != patches.end();) {
+    if (findRawText(it->first) != nullptr) {
+      if (it->second.isObject() && it->second.count("text") != 0) {
+        updateRawText(it->first, it->second["text"].asString());
+        textChanged = true;
+      }
+      it = patches.erase(it);
+    } else {
+      ++it;
+    }
+  }
   // The common case: every bound path is a paint-only key, so the value reaches
   // its view with no layout, no text work and no batch of its own.
-  if (tryCommitPaintOnlyProps(patches)) {
+  if (!patches.empty() && !textChanged && tryCommitPaintOnlyProps(patches)) {
     return;
   }
-  // Not eligible right now (a node gone or layout-only, a non-paint path, a
-  // pending commit): the same path a props patch from React takes.
+  // Not eligible right now (a node gone or layout-only, a layout or text path,
+  // a pending commit): the same path a props patch from React takes, in one
+  // native commit and with no JS commit.
   for (const auto& [tag, patch] : patches) {
     if (auto* node = find(tag); node != nullptr) {
       patchProps(*node, patch);

@@ -123,9 +123,32 @@ std::vector<LoomSignalTable::Patch> LoomSignalTable::takePending() {
 }
 
 const std::unordered_set<std::string>& LoomSignalTable::paintKeys() {
-  // Keep in step with `isConservativePaintOnlyPatch` (LoomRendererProps.cpp).
+  // The one list of the paint-only lane (`isConservativePaintOnlyPatch` reads it too). A key belongs
+  // here only if changing its value can neither change layout nor change which views exist: no
+  // Yoga input, no text input, and nothing `isLayoutOnlyView` reads except through
+  // `paintPatchMayFlatten`, which sends a patch that could flatten the view to the full commit.
+  // `zIndex` stays out: it reorders siblings, which needs the mounting diff.
   static const std::unordered_set<std::string> keys = {
-      "backgroundColor", "opacity"};
+      "opacity",
+      "backgroundColor",
+      "transform",
+      "transformOrigin",
+      "tintColor",
+      "color",
+      "shadowColor",
+      "shadowOpacity",
+      "shadowRadius",
+      "backfaceVisibility",
+      "borderColor",
+      "borderTopColor",
+      "borderRightColor",
+      "borderBottomColor",
+      "borderLeftColor",
+      "borderStartColor",
+      "borderEndColor",
+      "borderBlockColor",
+      "borderBlockStartColor",
+      "borderBlockEndColor"};
   return keys;
 }
 

@@ -42,8 +42,9 @@ class LoomSignalTable {
    */
   std::vector<Patch> takePending();
   /**
-   * The keys the paint-only path accepts (`isConservativePaintOnlyPatch`): the only keys a signal
-   * may own, and the list handed to JS as `nativeFabricUIManager.loomSignalKeys`.
+   * The keys of the paint-only lane (`isConservativePaintOnlyPatch`), also handed to JS as
+   * `nativeFabricUIManager.loomSignalKeys`. A signal may own any prop: a paint key takes the
+   * paint-only lane, every other key a native props patch and commit.
    */
   static const std::unordered_set<std::string>& paintKeys();
 

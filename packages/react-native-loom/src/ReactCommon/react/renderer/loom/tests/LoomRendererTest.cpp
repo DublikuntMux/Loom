@@ -5223,11 +5223,27 @@ TEST(LoomSignalTableTest, BindIsIdempotentAndRebindingReplacesTheSignal) {
   EXPECT_TRUE(table.takePending().empty());
 }
 
-TEST(LoomSignalTableTest, PaintKeysMatchThePaintOnlyWhitelist) {
+TEST(LoomSignalTableTest, PaintKeysAreThePaintOnlyLane) {
   const auto& keys = LoomSignalTable::paintKeys();
-  EXPECT_EQ(keys.size(), 2u);
-  EXPECT_EQ(keys.count("opacity"), 1u);
-  EXPECT_EQ(keys.count("backgroundColor"), 1u);
+  for (const char* key :
+       {"opacity",
+        "backgroundColor",
+        "transform",
+        "tintColor",
+        "color",
+        "shadowColor",
+        "shadowOpacity",
+        "shadowRadius",
+        "backfaceVisibility",
+        "borderColor",
+        "borderTopColor",
+        "borderEndColor"}) {
+    EXPECT_EQ(keys.count(key), 1u) << key;
+  }
+  // Layout, text and reordering keys never take the lane.
+  for (const char* key : {"width", "margin", "fontSize", "zIndex", "borderWidth"}) {
+    EXPECT_EQ(keys.count(key), 0u) << key;
+  }
 }
 
 TEST(LoomRendererTest, SignalSetReachesTheViewThroughThePaintOnlyPath) {
@@ -5302,6 +5318,134 @@ TEST(LoomRendererTest, UnbindingASignalStopsItsUpdates) {
   renderer.unbindSignals(2);
   renderer.setSignals(13, 0.9);
   EXPECT_TRUE(batch.empty());
+}
+
+namespace {
+
+/** The ops of a test batch as `{op, tag, props}` for the Update opcode (1) only. */
+std::vector<std::pair<int64_t, folly::dynamic>> updatesOf(
+    const folly::dynamic& batch) {
+  std::vector<std::pair<int64_t, folly::dynamic>> updates;
+  for (size_t index = 0; index < batch.size();) {
+    const auto operation = static_cast<int>(batch[index++].asInt());
+    if (operation == 1) {
+      const auto tag = batch[index++].asInt();
+      updates.emplace_back(tag, batch[index++]);
+    } else {
+      index += operation == 0 ? 4 : 2;
+    }
+  }
+  return updates;
+}
+
+} // namespace
+
+TEST(LoomRendererTest, SignalSetTakesEveryPaintKeyThroughThePaintOnlyPath) {
+  for (const auto& [key, value] : std::vector<std::pair<std::string, folly::dynamic>>{
+           {"transform",
+            folly::dynamic::array(folly::dynamic::object("scale", 2.0))},
+           {"borderColor", 0xFF112233},
+           {"borderTopColor", 0xFF112233},
+           {"shadowColor", 0xFF000000},
+           {"shadowOpacity", 0.5},
+           {"shadowRadius", 4.0},
+           {"tintColor", 0xFF00FF00},
+           {"backfaceVisibility", "hidden"}}) {
+    folly::dynamic batch = folly::dynamic::array();
+    auto operations = testOperations();
+    operations.applyBatch = [&batch](SurfaceId, LoomMountBatch next) {
+      batch = encodeForTest(next);
+    };
+    LoomRenderer renderer(1, std::move(operations));
+    makeRoot(renderer);
+    renderer.createNode(2, "RCTView", sizedProps(100));
+    renderer.completeRoot(1, {2});
+
+    batch = folly::dynamic::array();
+    renderer.bindSignal(2, key, 21);
+    renderer.setSignals(21, value);
+    ASSERT_EQ(batch.size(), 3) << key; // one Update op, no layout
+    EXPECT_EQ(batch[2][key], value) << key;
+  }
+}
+
+TEST(LoomRendererTest, SignalSetOfAnIdentityTransformIsLeftToTheFullCommit) {
+  LoomRenderer renderer(1, testOperations());
+  makeRoot(renderer);
+  renderer.createNode(2, "RCTView", sizedProps(100));
+  renderer.completeRoot(1, {2});
+
+  // A view that exists only for its transform may flatten when the transform is lifted.
+  EXPECT_TRUE(renderer.tryCommitPaintOnlyProps(
+      {{2,
+        folly::dynamic::object(
+            "transform",
+            folly::dynamic::array(folly::dynamic::object("scale", 2.0)))}}));
+  for (const auto& identity :
+       {folly::dynamic::array(),
+        folly::dynamic::array(folly::dynamic::object("scale", 1.0)),
+        folly::dynamic::array(
+            folly::dynamic::object("translateX", 0.0),
+            folly::dynamic::object("rotate", "0deg"))}) {
+    // The node is flattenable (nothing else keeps it): the lane declines.
+    LoomRenderer plain(1, testOperations());
+    makeRoot(plain);
+    plain.createNode(2, "RCTView", folly::dynamic::object("width", 100.0));
+    plain.createNode(3, "RCTView", sizedProps(30));
+    plain.setChildren(2, {3});
+    plain.completeRoot(1, {2});
+    EXPECT_FALSE(plain.tryCommitPaintOnlyProps(
+        {{2, folly::dynamic::object("transform", identity)}}));
+  }
+}
+
+TEST(LoomRendererTest, SignalSetOfALayoutKeyPatchesAndCommitsNatively) {
+  folly::dynamic batch = folly::dynamic::array();
+  auto operations = testOperations();
+  operations.applyBatch = [&batch](SurfaceId, LoomMountBatch next) {
+    batch = encodeForTest(next);
+  };
+  LoomRenderer renderer(1, std::move(operations));
+  makeRoot(renderer);
+  renderer.createNode(2, "RCTView", sizedProps(100));
+  renderer.completeRoot(1, {2});
+
+  batch = folly::dynamic::array();
+  renderer.bindSignal(2, "width", 22);
+  renderer.setSignals(22, 80.0);
+  bool sawWidth = false;
+  for (const auto& [tag, props] : updatesOf(batch)) {
+    if (tag == 2 && props.count("width") != 0) {
+      sawWidth = props["width"].asDouble() == 80.0;
+    }
+  }
+  EXPECT_TRUE(sawWidth);
+}
+
+TEST(LoomRendererTest, SignalSetOfATextChildUpdatesTheRawTextAndCommits) {
+  std::string mountedText;
+  auto operations = testOperations();
+  operations.updateState = [&mountedText](LoomTextStateUpdate update) {
+    mountedText.clear();
+    for (const auto& fragment : update.attributedString->getFragments()) {
+      mountedText += fragment.string;
+    }
+  };
+  LoomRenderer renderer(1, std::move(operations));
+  makeRoot(renderer);
+  renderer.createNode(2, "RCTText", sizedProps(100));
+  renderer.createRawTextNode(3, "old");
+  renderer.setChildren(2, {3});
+  renderer.completeRoot(1, {2});
+
+  renderer.bindSignal(3, "text", 23);
+  renderer.setSignals(23, "new");
+  EXPECT_EQ(renderer.textContent(2), "new");
+  EXPECT_EQ(mountedText, "new");
+  // A write after the leaf's table entry is gone does nothing.
+  renderer.unbindSignals(3);
+  renderer.setSignals(23, "again");
+  EXPECT_EQ(renderer.textContent(2), "new");
 }
 
 } // namespace facebook::react

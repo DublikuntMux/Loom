@@ -4,6 +4,7 @@
 // role flags, and the animated-prop classification.
 
 #include "LoomRendererShared.h"
+#include "LoomSignalTable.h"
 #include "LoomViewClassification.h"
 
 #include <react/renderer/components/view/HostPlatformViewTraitsInitializer.h>
@@ -13,6 +14,8 @@
 #include <react/renderer/core/RawPropsParser.h>
 #include <react/utils/ContextContainer.h>
 #include <yoga/enums/YogaEnums.h>
+
+#include <cstdlib>
 
 #if LOOM_RENDERER
 namespace facebook::react {
@@ -233,8 +236,7 @@ bool isConservativePaintOnlyPatch(const folly::dynamic& patch) {
     if (!item.first.isString()) {
       return false;
     }
-    const auto& key = item.first.getString();
-    if (key != "backgroundColor" && key != "opacity") {
+    if (LoomSignalTable::paintKeys().count(item.first.getString()) == 0) {
       return false;
     }
     // Whether the patch may flatten the view (a null or `opacity: 1`) depends on
@@ -246,6 +248,86 @@ bool isConservativePaintOnlyPatch(const folly::dynamic& patch) {
 } // namespace loom::internal
 
 namespace {
+
+/** The identity value of one transform operation key (`scale`, `translateX`, `rotate`...), or false. */
+bool isIdentityTransformOperation(const folly::dynamic& operation) {
+  if (!operation.isObject() || operation.size() != 1) {
+    return false;
+  }
+  const auto& item = *operation.items().begin();
+  if (!item.first.isString()) {
+    return false;
+  }
+  const auto& name = item.first.getString();
+  const auto& value = item.second;
+  const bool isScale = name.rfind("scale", 0) == 0;
+  if (value.isNumber()) {
+    const double expected = isScale ? 1.0 : 0.0;
+    return name != "perspective" && value.asDouble() == expected;
+  }
+  if (value.isString() && !isScale) {
+    // "0deg", "0rad", "0px": a zero angle or length.
+    return std::atof(value.getString().c_str()) == 0.0 &&
+        name != "perspective";
+  }
+  return false;
+}
+
+/**
+ * True when `value` is a transform that leaves the view untransformed: empty, the identity matrix, or
+ * only identity operations. A view that existed only for its transform may then flatten.
+ */
+bool isIdentityTransformValue(const folly::dynamic& value) {
+  if (!value.isArray()) {
+    return false;
+  }
+  if (value.size() == 16 && value[0].isNumber()) {
+    for (size_t index = 0; index < 16; ++index) {
+      const double expected = index % 5 == 0 ? 1.0 : 0.0;
+      if (!value[index].isNumber() || value[index].asDouble() != expected) {
+        return false;
+      }
+    }
+    return true;
+  }
+  for (const auto& operation : value) {
+    if (!isIdentityTransformOperation(operation)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/** A processed colour with alpha 0: invisible, so it keeps no view alive. */
+bool isTransparentColorValue(const folly::dynamic& value) {
+  return value.isNumber() &&
+      ((static_cast<uint64_t>(value.asInt()) >> 24) & 0xFFu) == 0;
+}
+
+/**
+ * Whether setting `key` to `value` could take away what keeps a view in the mounted tree: a null (a
+ * reset), `opacity: 1`, an identity transform, a transparent background or shadow colour. The
+ * paint-only lane leaves such a patch to the full commit, where flattening is decided.
+ */
+bool patchValueMayDropView(const folly::dynamic& key, const folly::dynamic& value) {
+  if (value.isNull()) {
+    return true;
+  }
+  if (!key.isString()) {
+    return false;
+  }
+  const auto& name = key.getString();
+  if (name == "opacity") {
+    return value.isNumber() && value.asDouble() == 1.0;
+  }
+  if (name == "transform") {
+    return isIdentityTransformValue(value);
+  }
+  if (name == "backgroundColor" || name == "shadowColor") {
+    return isTransparentColorValue(value);
+  }
+  return false;
+}
 
 /** O(1) membership test for `kStyleProps` names. */
 bool isStylePropName(const std::string& key) {
@@ -1189,9 +1271,7 @@ bool LoomRenderer::paintPatchMayFlatten(
   const auto flattened = hoistProps(patch);
   bool resets = false;
   for (const auto& item : flattened.items()) {
-    if (item.second.isNull() ||
-        (item.first == "opacity" && item.second.isNumber() &&
-         item.second.asDouble() == 1.0)) {
+    if (patchValueMayDropView(item.first, item.second)) {
       resets = true;
       break;
     }

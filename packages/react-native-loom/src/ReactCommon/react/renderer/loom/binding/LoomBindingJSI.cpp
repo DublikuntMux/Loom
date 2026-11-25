@@ -22,13 +22,23 @@ namespace facebook::react {
 
 namespace {
 
-/** A signal value from JS: a number (a colour is an int, as in the commit buffer) or a string. */
+/**
+ * A signal value from JS, in the form the commit buffer writes: a number (a colour is an int), a
+ * string, a boolean, null (a reset), or an array or plain object of those (a transform, a shadow
+ * offset). JS only sends what it processed and checked; anything else converts to null.
+ */
 folly::dynamic signalValueFromJs(jsi::Runtime& rt, const jsi::Value& value) {
   if (value.isNumber()) {
     return folly::dynamic(value.asNumber());
   }
   if (value.isString()) {
     return folly::dynamic(value.asString(rt).utf8(rt));
+  }
+  if (value.isBool()) {
+    return folly::dynamic(value.getBool());
+  }
+  if (value.isObject()) {
+    return jsi::dynamicFromValue(rt, value);
   }
   return nullptr;
 }
