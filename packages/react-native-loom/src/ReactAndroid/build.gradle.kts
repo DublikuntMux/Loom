@@ -101,6 +101,8 @@ if (loomProperty("loom.worker") != null) {
 }
 val loomBuildCppTests = loomFlag("loom.cppTests")
 val loomProfile = loomFlag("loom.profile")
+// Only the Loom trace sections (ATrace, for Perfetto): not the diagnostics behind loom.profile.
+val loomTraceSections = loomFlag("loom.trace")
 val loomLeanRelease = loomFlag("loom.leanRelease")
 val loomReleaseProfiling = loomFlag("loom.releaseProfiling")
 if (loomLeanRelease && loomReleaseProfiling) {
@@ -120,6 +122,7 @@ val loomCmakeArguments =
         "-DLOOM_RENDERER=${loomCmakeSwitch(loomRenderer)}",
         "-DLOOM_WORKER=${loomCmakeSwitch(loomWorker)}",
         "-DLOOM_PROFILE=${loomCmakeSwitch(loomProfile)}",
+        "-DLOOM_TRACE_SECTIONS=${loomCmakeSwitch(loomTraceSections)}",
         "-DLOOM_LEAN_RELEASE=${loomCmakeSwitch(loomLeanRelease)}",
         "-DLOOM_RELEASE_PROFILING=${loomCmakeSwitch(loomReleaseProfiling)}",
         "-DLOOM_EXPORT_STUBS_DIR=$loomExportStubsDir",
@@ -713,6 +716,7 @@ android {
     buildConfigField("boolean", "LOOM_RENDERER", "$loomRenderer")
     buildConfigField("boolean", "LOOM_WORKER", "$loomWorker")
     buildConfigField("boolean", "LOOM_PROFILE", "$loomProfile")
+    buildConfigField("boolean", "LOOM_TRACE_SECTIONS", "$loomTraceSections")
     resValue("integer", "react_native_dev_server_port", reactNativeDevServerPort())
     resValue("string", "react_native_dev_server_ip", "localhost")
 

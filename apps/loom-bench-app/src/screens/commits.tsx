@@ -1,7 +1,7 @@
 // Specialized per-commit benchmarks (see bench/commits.js): each scenario is scripted from JS, with
 // no touch input, so every step produces the same commits on both renderers. The phase recorder
 // (src/bench/phase.ts, profiling builds) records every commit; the controller emits the rows.
-import React, {memo, useCallback, useEffect, useRef, useState} from 'react';
+import React, {memo, useCallback, useEffect, useLayoutEffect, useRef, useState} from 'react';
 import {FlatList, Pressable, ScrollView, StyleSheet, Text, View} from 'react-native';
 import {LegendList, type LegendListRef} from '@legendapp/list/react-native';
 import {RemoteImage, ReadyMark, Screen, useScreenReady} from '../components/common';
@@ -37,6 +37,11 @@ const styles = StyleSheet.create({
   statText: {fontSize: 14, color: '#fff'},
   bar: {height: 4, backgroundColor: '#fff5', marginTop: 4},
   barFill: {height: 4, backgroundColor: '#fff'},
+  wrap1k: {flexDirection: 'row', flexWrap: 'wrap'},
+  cell1k: {width: 40, height: 20, margin: 1, backgroundColor: '#8886'},
+  cell1kText: {fontSize: 10, color: '#111'},
+  measuredCell: {width: 160, padding: 4, margin: 1, backgroundColor: '#8886'},
+  measuredText: {fontSize: 12, color: '#111'},
 });
 
 // A realistic row: avatar image, title and body text, nested views, a pressable.
@@ -306,16 +311,73 @@ function Heavy() {
   );
 }
 
-type Mode = 'idle' | 'legend' | 'flat' | 'burst' | 'heavy' | 'textdiff';
+type Mode = 'idle' | 'legend' | 'flat' | 'burst' | 'heavy' | 'textdiff' | 'mount1k' | 'update1k' | 'measure';
 
 
 
 const settle = (ms = 120) => new Promise<void>(r => setTimeout(r, ms));
 
+// Synthetic per-commit scenarios: the last cell (or the last measure) stamps `__synthDone`, and the
+// controller waits for that stamp, so the JS step duration is the real time of the work.
+const synthDone = (): {__synthDone?: number} => globalThis as {__synthDone?: number};
+const waitSynth = async (label: string, timeoutMs = 30000) => {
+  const start = performance.now();
+  while (synthDone().__synthDone === undefined) {
+    if (performance.now() - start > timeoutMs) {
+      log(`[synth] ${label} timed out`);
+      break;
+    }
+    await new Promise<void>(r => setTimeout(r, 2));
+  }
+  synthDone().__synthDone = undefined;
+};
+const N_CELLS = 1000;
+type Kind1k = 'view' | 'text' | 'props' | 'text-unique' | 'resize';
+
+/** One cell of the 1,000-cell scenarios; the last one stamps the commit time. */
+const Cell1k = memo(function Cell1k({i, kind, tick, last}: {i: number; kind: Kind1k; tick: number; last: boolean}) {
+  useEffect(() => {
+    if (last) synthDone().__synthDone = performance.now();
+  }, [last, tick, kind]);
+  if (kind === 'view') {
+    return <View style={styles.cell1k} />;
+  }
+  if (kind === 'text') {
+    return <Text style={styles.cell1kText}>{`${i}`}</Text>;
+  }
+  if (kind === 'props') {
+    return <View style={[styles.cell1k, {backgroundColor: COLORS[(i + tick) % COLORS.length], opacity: 0.5 + (tick % 5) * 0.1}]} />;
+  }
+  if (kind === 'text-unique') {
+    // Every cell shows text no other cell shows, and every step changes it: no measure cache hits.
+    return <Text style={styles.cell1kText}>{`${(tick * N_CELLS + i) % 100000}:${i}`}</Text>;
+  }
+  // resize: the same text, a different width each step, so every cell re-lays out.
+  return <Text style={[styles.cell1kText, {width: 40 + ((i + tick) % 7) * 12, textAlign: 'center'}]}>{`${i}x`}</Text>;
+});
+
+/** Measures itself in a layout effect, like a library that reads its bounding rect while mounting. */
+function Measured({i, count}: {i: number; count: number}) {
+  const ref = useRef<View>(null);
+  useLayoutEffect(() => {
+    ref.current?.measure(() => {
+      if (i === count - 1) synthDone().__synthDone = performance.now();
+    });
+  }, [i, count]);
+  // Wrapped text in every cell, so the commit has real text layout to do (as a feed row does).
+  return (
+    <View ref={ref} style={styles.measuredCell}>
+      <Text style={styles.measuredText}>{text(i, 12)}</Text>
+    </View>
+  );
+}
+
 export function CommitsScreen() {
   const [mode, setMode] = useState<Mode>('idle');
   const [tick, setTick] = useState(0);
   const [textDiffTo, setTextDiffTo] = useState(0);
+  const [kind1k, setKind1k] = useState<Kind1k>('view');
+  const [measureCount, setMeasureCount] = useState(0);
   const legend = useRef<LegendListRef>(null);
   const flat = useRef<FlatList>(null);
   const modeRef = useRef<Mode>('idle');
@@ -325,6 +387,11 @@ export function CommitsScreen() {
     modeRef.current = next;
     setMode(next);
     await settle(700);
+  }, []);
+  // Switches without settling: the caller waits for the stamp instead.
+  const enter = useCallback((next: Mode) => {
+    modeRef.current = next;
+    setMode(next);
   }, []);
 
   useEffect(
@@ -379,6 +446,45 @@ export function CommitsScreen() {
           }
           log('[hostdump] end');
         },
+        /** Clears the synthetic list (unmeasured setup step). */
+        reset1k: async () => {
+          enter('idle');
+          await settle(400);
+        },
+        /** Mounts 1,000 views or text nodes; the step time is mount to the last cell's effect. */
+        mount1k: async (kind: Kind1k) => {
+          setKind1k(kind);
+          setTick(0);
+          synthDone().__synthDone = undefined;
+          enter('mount1k');
+          await waitSynth(`mount1k-${kind}`);
+        },
+        /** Mounts the 1,000 cells for an update (unmeasured setup step). */
+        prepare1k: async (kind: Kind1k) => {
+          setKind1k(kind);
+          setTick(0);
+          synthDone().__synthDone = undefined;
+          enter('update1k');
+          await waitSynth(`prepare1k-${kind}`);
+        },
+        /** Updates the mounted 1,000 cells over `steps` steps; each step waits for the last cell. */
+        update1k: async (steps: number) => {
+          phase()?.clear();
+          for (let s = 1; s <= steps; s++) {
+            phase()?.setStep(s);
+            synthDone().__synthDone = undefined;
+            setTick(s);
+            await waitSynth('update1k');
+          }
+        },
+        /** Mounts `count` measuring cells; each measures itself in a layout effect. */
+        measureEffect: async (count: number) => {
+          phase()?.clear();
+          synthDone().__synthDone = undefined;
+          setMeasureCount(count);
+          enter('measure');
+          await waitSynth('measure-effect');
+        },
         /** Mounts the heavy screen from nothing, `times` times: the first is cold, the rest are warm. */
         heavy: async (times: number) => {
           for (let t = 0; t < times; t++) {
@@ -424,6 +530,24 @@ export function CommitsScreen() {
           {DATA.slice(0, 100).map(item => (
             <Row key={item.id} i={item.i} tick={tick} />
           ))}
+        </ScrollView>
+      ) : null}
+      {mode === 'mount1k' || mode === 'update1k' ? (
+        <ScrollView>
+          <View style={styles.wrap1k}>
+            {Array.from({length: N_CELLS}, (_, i) => (
+              <Cell1k key={i} i={i} kind={kind1k} tick={tick} last={i === N_CELLS - 1} />
+            ))}
+          </View>
+        </ScrollView>
+      ) : null}
+      {mode === 'measure' ? (
+        <ScrollView>
+          <View style={styles.wrap1k}>
+            {Array.from({length: measureCount}, (_, i) => (
+              <Measured key={i} i={i} count={measureCount} />
+            ))}
+          </View>
         </ScrollView>
       ) : null}
       {mode === 'heavy' ? (

@@ -5,6 +5,7 @@
 #pragma once
 #include "../host/LoomPlatformTraits.h"
 #include "LoomWorkerProfile.h"
+#include "../binding/LoomCommitProfile.h"
 
 #include <atomic>
 #include <chrono>
@@ -434,6 +435,7 @@ class LoomWorker final {
     auto* const previousBuilding = building_;
     building_ = result.get();
     try {
+      LOOM_TRACE("loom.worker.compute");
       ComputeScope scope(*this);
       if (!owned->active || owned->active())
         owned->compute();
@@ -522,6 +524,7 @@ class LoomWorker final {
             result->computedOnMain = true;
           }
           {
+            LOOM_TRACE("loom.worker.computeSync");
             ComputeScope scope(*this);
             job->compute();
           }
@@ -617,6 +620,7 @@ class LoomWorker final {
       awaitApplied();
       return;
     }
+    LOOM_TRACE("loomWait.synchronizeOnUI");
     if (applying_)
       return;
     for (;;) {
@@ -649,6 +653,7 @@ class LoomWorker final {
       return false;
     }
     using namespace std::chrono_literals;
+    LOOM_TRACE("loomWait.awaitComputed");
     std::unique_lock lock(mutex_);
     const auto target = submitted_;
     // Bounded like `awaitApplied`: a stuck worker is reported by the watchdog there, not here.
@@ -670,6 +675,7 @@ class LoomWorker final {
    * thread needs held. A watchdog logs and gives up rather than deadlocking.
    */
   void awaitApplied() {
+    LOOM_TRACE("loomWait.awaitApplied");
     using namespace std::chrono_literals;
     constexpr auto kSlice = 2000ms;
     constexpr int kMaxSlices = 3;

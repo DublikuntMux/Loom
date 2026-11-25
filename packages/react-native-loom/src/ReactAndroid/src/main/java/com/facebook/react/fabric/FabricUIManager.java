@@ -2233,6 +2233,15 @@ public class FabricUIManager
     }
   }
 
+  // Loom trace sections for the DISPATCH_UI frame (loom.trace builds only).
+  private static void duiBegin(String name) {
+    if (BuildConfig.LOOM_TRACE_SECTIONS) android.os.Trace.beginSection(name);
+  }
+
+  private static void duiEnd() {
+    if (BuildConfig.LOOM_TRACE_SECTIONS) android.os.Trace.endSection();
+  }
+
   private class DispatchUIFrameCallback extends GuardedFrameCallback {
 
     private volatile boolean mIsMountingEnabled = true;
@@ -2303,6 +2312,7 @@ public class FabricUIManager
         return;
       }
 
+      duiBegin("dui.merge");
       // Drain pending React revision merges first so that animations,
       // preallocation, and mount items operate against the latest revision.
       if (ReactNativeFeatureFlags.enableFabricCommitBranchingMergeOnMainThread()) {
@@ -2315,16 +2325,22 @@ public class FabricUIManager
         }
       }
 
+      duiEnd();
+      duiBegin("dui.cxxAnimations");
       // Drive any animations from C++.
       if ((mDriveCxxAnimations || ReactNativeFeatureFlags.cxxNativeAnimatedEnabled())
           && mBinding != null) {
         mBinding.driveCxxAnimations();
       }
 
+      duiEnd();
+      duiBegin("dui.preallocate");
       if (!ReactNativeFeatureFlags.disableViewPreallocationAndroid() && mBinding != null) {
         mBinding.drainPreallocateViewsQueue();
       }
 
+      duiEnd();
+      duiBegin("dui.animFastLane");
       // Loom animation fast lane: apply the animation props collected since the
       // last flush before this frame's mount dispatch, so a JS-driven or Native
       // Animated frame reaches the screen in the same vsync. This runs after the
@@ -2341,19 +2357,32 @@ public class FabricUIManager
         }
       }
 
+      duiEnd();
+      duiBegin("dui.mount");
       try {
         // First, execute as many pre mount items as we can within frameTimeNanos time.
         // If not all pre mount items were executed, following may happen:
         //   1. In case there are view commands or mount items in MountItemDispatcher: execute
         //   remaining pre mount items.
         //   2. In case there are no view commands or mount items, wait until next frame.
-        mMountItemDispatcher.dispatchPreMountItems(frameTimeNanos);
-        mMountItemDispatcher.tryDispatchMountItems();
+        duiBegin("dui.mount.preMount");
+        try {
+          mMountItemDispatcher.dispatchPreMountItems(frameTimeNanos);
+        } finally {
+          duiEnd();
+        }
+        duiBegin("dui.mount.tryDispatch");
+        try {
+          mMountItemDispatcher.tryDispatchMountItems();
+        } finally {
+          duiEnd();
+        }
       } catch (Exception ex) {
         FLog.e(TAG, "Exception thrown when executing UIFrameGuarded", ex);
         mIsMountingEnabled = false;
         throw ex;
       } finally {
+        duiEnd(); // dui.mount
         // Keep the Choreographer armed while items remain pending or a C++ animation driver
         // needs per-frame ticks from this callback (driveCxxAnimations and
         // driveAnimationBackend run here). Queueing new items re-arms it via
@@ -2369,9 +2398,11 @@ public class FabricUIManager
         }
       }
 
+      duiBegin("dui.animBackend");
       if (mAnimationBackendActive && mBinding != null) {
         mBinding.driveAnimationBackend(frameTimeNanos);
       }
+      duiEnd();
 
       mSynchronousEvents.clear();
     }

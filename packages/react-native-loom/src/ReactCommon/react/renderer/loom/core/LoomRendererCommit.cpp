@@ -4,6 +4,7 @@
 // (finishCommitAfterLayout, flush), surface failure, and constraints.
 
 #include "LoomRendererShared.h"
+#include "../binding/LoomCommitProfile.h"
 
 #if LOOM_RENDERER
 namespace facebook::react {
@@ -592,8 +593,12 @@ bool LoomRenderer::beginCommitLayout() {
 void LoomRenderer::calculateCommitLayout() {
   if (!commitPrepared_)
     return;
+  LOOM_TRACE("loomLayout.calc");
   try {
-    speculateTextMeasurements();
+    {
+      LOOM_TRACE("loomLayout.speculateText");
+      speculateTextMeasurements();
+    }
     layoutTree();
     workerLaidOutAt_ = LoomWorkerProfile::enabled()
         ? LoomWorkerProfile::Clock::now()

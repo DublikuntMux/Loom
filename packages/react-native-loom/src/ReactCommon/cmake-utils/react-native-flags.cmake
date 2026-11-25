@@ -9,6 +9,9 @@ set(CMAKE_VERBOSE_MAKEFILE on)
 if(NOT DEFINED LOOM_PROFILE)
     set(LOOM_PROFILE OFF)
 endif()
+if(NOT DEFINED LOOM_TRACE_SECTIONS)
+    set(LOOM_TRACE_SECTIONS OFF)
+endif()
 # The worker is part of the Loom renderer: on exactly when the renderer is.
 if(DEFINED LOOM_RENDERER AND LOOM_RENDERER)
     set(LOOM_WORKER ON)
@@ -79,5 +82,6 @@ function(target_compile_reactnative_options target_name scope)
   target_compile_definitions(
           ${target_name} ${scope}
           LOOM_PROFILE=$<BOOL:${LOOM_PROFILE}>
+          LOOM_TRACE_SECTIONS=$<BOOL:${LOOM_TRACE_SECTIONS}>
   )
 endfunction()

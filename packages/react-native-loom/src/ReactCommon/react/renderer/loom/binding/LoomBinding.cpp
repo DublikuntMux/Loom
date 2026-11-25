@@ -17,6 +17,7 @@
 #include "LoomBindingInternals.h"
 
 #include "../core/LoomMarks.h"
+#include "LoomCommitProfile.h"
 
 #include <cmath>
 
@@ -685,6 +686,7 @@ std::shared_ptr<LoomRenderer> LoomBinding::renderer(SurfaceId surfaceId) {
   operations.applyBatch = [this](
                               SurfaceId surface,
                               LoomMountBatch batch) {
+    LOOM_TRACE("loom.ui.applyBatch");
     // Layout animations (Reanimated adapter): the driver sees the batch the
     // platform is about to mount. Without a driver this is one atomic load.
     if (auto driver = loomLayoutAnimationDriver(surface)) {

@@ -5,6 +5,7 @@
 
 #include "LoomMarks.h"
 #include "LoomRendererShared.h"
+#include "../binding/LoomCommitProfile.h"
 
 #include <cstdlib>
 #include <cstring>
@@ -237,6 +238,7 @@ Snapshot LoomRenderer::exportSnapshot(Tag rootTag) const {
 }
 
 void LoomRenderer::replaySnapshot(const Snapshot& snapshot, Tag tagOffset, Tag rootTag) {
+  LOOM_TRACE("loom.snapshot.replay");
   if (rootTag == 0) {
     // A renderer created for the replay has no root tag yet: without it every child edit and the
     // commit are silent no-ops (beginCommitLayout returns false when find(rootTag_) is null).

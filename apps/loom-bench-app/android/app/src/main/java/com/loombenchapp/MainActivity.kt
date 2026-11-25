@@ -47,6 +47,8 @@ class MainActivity : ReactActivity() {
   }
 
   private fun onFirstReplayedFrame() {
+    android.os.Trace.beginSection("lb.firstReplayedFrame")
+    android.os.Trace.endSection()
     android.util.Log.i("LoomBench", "first_replayed_frame t=${System.currentTimeMillis()}")
     // Hide the native splash HERE, at the replayed frame, without a fade: the replay is already
     // on screen, so waiting for JS would cover it. Reflection + try/catch: Loom must not depend on
@@ -134,6 +136,7 @@ class MainActivity : ReactActivity() {
       DefaultReactActivityDelegate(this, mainComponentName)
 
   override fun onCreate(savedInstanceState: Bundle?) {
+    android.os.Trace.beginSection("lb.activity.onCreate")
     // Keep the native splash up until JS hides it (BootSplash.hide in the store's hideSplash, which
     // runs at the same moment for a replayed screen and for a normal one).
     com.zoontek.rnbootsplash.RNBootSplash.init(this, R.style.BootTheme)
@@ -142,12 +145,15 @@ class MainActivity : ReactActivity() {
     BenchProbe.variant = BuildConfig.BENCH_VARIANT
     BenchProbe.loom = BuildConfig.BENCH_LOOM
     BenchProbe.jsOnMain = BuildConfig.BENCH_JS_ON_MAIN
+    android.os.Trace.beginSection("lb.activity.super.onCreate")
     super.onCreate(savedInstanceState)
+    android.os.Trace.endSection()
     registerDumpReceiver()
     registerFirstFrame()
     BenchProbe.attach(this)
     val hz = if (Build.VERSION.SDK_INT >= 30) display?.refreshRate else null
     BenchProbe.setRefreshRate(hz ?: 60f)
+    android.os.Trace.endSection()
   }
 
   override fun dispatchTouchEvent(event: MotionEvent): Boolean {

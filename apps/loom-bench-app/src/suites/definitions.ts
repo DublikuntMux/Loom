@@ -60,6 +60,81 @@ export const SUITES: Record<string, Suite> = {
     steps: [{action: 'js', controller: 'commits', method: 'heavy', args: [6], name: 'heavy-mount', measure: {frames: true}}],
   },
 
+  // Synthetic per-commit scenarios (screens/commits.tsx): 1,000 cells, each step waits for the last
+  // cell (or measure), so a step time is the work itself; setup steps are unmeasured.
+
+  'synth-mount-view': {
+    id: 'synth-mount-view',
+    description: 'Mount 1,000 plain Views: cold, then two warm mounts.',
+    start: 'commits',
+    steps: [
+      {action: 'js', controller: 'commits', method: 'reset1k', name: 'reset-1'},
+      {action: 'js', controller: 'commits', method: 'mount1k', args: ['view'], name: 'mount1k-view-cold', measure: {frames: true}},
+      {action: 'js', controller: 'commits', method: 'reset1k', name: 'reset-2'},
+      {action: 'js', controller: 'commits', method: 'mount1k', args: ['view'], name: 'mount1k-view-warm1', measure: {frames: true}},
+      {action: 'js', controller: 'commits', method: 'reset1k', name: 'reset-3'},
+      {action: 'js', controller: 'commits', method: 'mount1k', args: ['view'], name: 'mount1k-view-warm2', measure: {frames: true}},
+    ],
+  },
+
+  'synth-mount-text': {
+    id: 'synth-mount-text',
+    description: 'Mount 1,000 Text nodes: cold, then two warm mounts.',
+    start: 'commits',
+    steps: [
+      {action: 'js', controller: 'commits', method: 'reset1k', name: 'reset-1'},
+      {action: 'js', controller: 'commits', method: 'mount1k', args: ['text'], name: 'mount1k-text-cold', measure: {frames: true}},
+      {action: 'js', controller: 'commits', method: 'reset1k', name: 'reset-2'},
+      {action: 'js', controller: 'commits', method: 'mount1k', args: ['text'], name: 'mount1k-text-warm1', measure: {frames: true}},
+      {action: 'js', controller: 'commits', method: 'reset1k', name: 'reset-3'},
+      {action: 'js', controller: 'commits', method: 'mount1k', args: ['text'], name: 'mount1k-text-warm2', measure: {frames: true}},
+    ],
+  },
+
+  'synth-update-props': {
+    id: 'synth-update-props',
+    description: 'Update the props of 1,000 Views (background and opacity), 20 steps.',
+    start: 'commits',
+    steps: [
+      {action: 'js', controller: 'commits', method: 'prepare1k', args: ['props'], name: 'prepare'},
+      {action: 'js', controller: 'commits', method: 'update1k', args: [20], name: 'update1k-props', measure: {frames: true}},
+      {action: 'js', controller: 'commits', method: 'reset1k', name: 'reset-1'},
+    ],
+  },
+
+  'synth-update-text': {
+    id: 'synth-update-text',
+    description: 'Update the unique text of 1,000 Text nodes, 20 steps.',
+    start: 'commits',
+    steps: [
+      {action: 'js', controller: 'commits', method: 'prepare1k', args: ['text-unique'], name: 'prepare'},
+      {action: 'js', controller: 'commits', method: 'update1k', args: [20], name: 'update1k-text-unique', measure: {frames: true}},
+      {action: 'js', controller: 'commits', method: 'reset1k', name: 'reset-1'},
+    ],
+  },
+
+  'synth-update-resize': {
+    id: 'synth-update-resize',
+    description: 'Change the width of 1,000 Text nodes (same text), 20 steps.',
+    start: 'commits',
+    steps: [
+      {action: 'js', controller: 'commits', method: 'prepare1k', args: ['resize'], name: 'prepare'},
+      {action: 'js', controller: 'commits', method: 'update1k', args: [20], name: 'update1k-resize', measure: {frames: true}},
+      {action: 'js', controller: 'commits', method: 'reset1k', name: 'reset-1'},
+    ],
+  },
+
+  'synth-measure-effect': {
+    id: 'synth-measure-effect',
+    description: 'Mount 50 cells that call measure() in a layout effect (the reader wait we traced).',
+    start: 'commits',
+    steps: [
+      {action: 'js', controller: 'commits', method: 'reset1k', name: 'reset-1'},
+      {action: 'js', controller: 'commits', method: 'measureEffect', args: [50], name: 'measure-effect', measure: {frames: true}},
+      {action: 'js', controller: 'commits', method: 'reset1k', name: 'reset-2'},
+    ],
+  },
+
   feed: {
     id: 'feed',
     description: 'Scroll the feed: 5 flings, paginate 10 pages, jump to item 1,500 and back, pull-to-refresh.',

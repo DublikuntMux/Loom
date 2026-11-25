@@ -648,29 +648,33 @@ internal class LoomViewApplier(
           // `isLayoutable == false` still registers a view state: the tag keeps
           // its props, event routing, commands and accessibility, it just does
           // not get a view. Such tags are never inserted into a parent.
-          profileTimed(profile, "other") {
-            manager.createView(componentName, tag, props, initialState, null, isLayoutable)
+          traced({ "loom.create:$componentName" }) {
+            profileTimed(profile, "createView") {
+              manager.createView(componentName, tag, props, initialState, null, isLayoutable)
+            }
           }
         }
         OP_UPDATE_PROPS -> {
           val tag = instructions[index++]
           val propsSlot = objectIndex++
-          manager.updateProps(
-              tag,
-              objects[propsSlot] as ReadableMap? ?: propsTable?.mapAt(propsSlot)
-                  ?: error("Direct props update $tag has no props"))
+          traced({ "loom.updateProps" }) {
+            manager.updateProps(
+                tag,
+                objects[propsSlot] as ReadableMap? ?: propsTable?.mapAt(propsSlot)
+                    ?: error("Direct props update $tag has no props"))
+          }
         }
         OP_INSERT -> {
           val parentTag = instructions[index++]
           val tag = instructions[index++]
           val position = instructions[index++]
-          profileTimed(profile, "other") { manager.addViewAt(parentTag, tag, position) }
+          profileTimed(profile, "insert") { manager.addViewAt(parentTag, tag, position) }
         }
         OP_REMOVE -> {
           val parentTag = instructions[index++]
           val tag = instructions[index++]
           val position = instructions[index++]
-          profileTimed(profile, "other") { manager.removeViewAt(tag, parentTag, position) }
+          profileTimed(profile, "remove") { manager.removeViewAt(tag, parentTag, position) }
         }
         OP_LAYOUT -> {
           index += 8
@@ -682,9 +686,9 @@ internal class LoomViewApplier(
           val right = dipToPixel(Float.fromBits(instructions[index++]))
           val bottom = dipToPixel(Float.fromBits(instructions[index++]))
           if (op == OP_PADDING) {
-            profileTimed(profile, "other") { manager.updatePadding(tag, left, top, right, bottom) }
+            profileTimed(profile, "padding") { manager.updatePadding(tag, left, top, right, bottom) }
           } else {
-            profileTimed(profile, "other") { manager.updateOverflowInset(tag, left, top, right, bottom) }
+            profileTimed(profile, "padding") { manager.updateOverflowInset(tag, left, top, right, bottom) }
           }
         }
         OP_DELETE -> {
@@ -694,7 +698,7 @@ internal class LoomViewApplier(
             // the same tag before the create that reuses the tag. It is applied here, in order.
             synchronized(ownershipLock) { directTags[surfaceId]?.remove(tag) }
             if (manager.getViewExists(tag)) {
-              profileTimed(profile, "other") { manager.deleteView(tag) }
+              profileTimed(profile, "delete") { manager.deleteView(tag) }
               check(!manager.getViewExists(tag)) {
                 "Cannot reuse Loom renderer tag $tag while its previous view is retained " +
                     "for an active touch"
@@ -752,7 +756,7 @@ internal class LoomViewApplier(
         index++
         synchronized(ownershipLock) { directTags[surfaceId]?.remove(tag) }
         if (manager.getViewExists(tag)) {
-          profileTimed(profile, "other") { manager.deleteView(tag) }
+          profileTimed(profile, "delete") { manager.deleteView(tag) }
         }
       }
     } else {
@@ -849,7 +853,28 @@ internal class LoomViewApplier(
     }
   }
 
+  /**
+   * Trace section (android.os.Trace, shown in Perfetto) around `block`, only in builds with
+   * loom.trace. `name` is built only when tracing is on, so a normal build pays one flag read.
+   */
+  private inline fun traced(name: () -> String, block: () -> Unit) {
+    if (!BuildConfig.LOOM_TRACE_SECTIONS) {
+      block()
+      return
+    }
+    android.os.Trace.beginSection(name())
+    try {
+      block()
+    } finally {
+      android.os.Trace.endSection()
+    }
+  }
+
   private inline fun profileTimed(profile: BatchProfile?, category: String, block: () -> Unit) {
+    traced({ "loom.$category" }) { profileTimedCounted(profile, category, block) }
+  }
+
+  private inline fun profileTimedCounted(profile: BatchProfile?, category: String, block: () -> Unit) {
     if (profile == null) {
       block()
       return

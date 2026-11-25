@@ -8,6 +8,7 @@
 #include "LoomMarks.h"
 #include "LoomRenderer.h"
 #include "LoomRendererInternals.h"
+#include "../binding/LoomCommitProfile.h"
 
 #include <algorithm>
 #include <cmath>
@@ -490,6 +491,7 @@ LoomRenderer::TextMeasurement LoomRenderer::measureTextWithPlatform(
     const Node& node,
     const Size& minimumSize,
     const Size& maximumSize) const {
+  LOOM_TRACE("loomText.platform");
   const auto& text = node.textOrEmpty();
   TextMeasurement measurement;
   if (!operations_.prepareText && !operations_.measureText) {

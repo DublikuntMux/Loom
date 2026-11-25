@@ -122,7 +122,17 @@ public abstract class ViewManager<T extends View, C extends ReactShadowNode<?>>
     Iterator<Map.Entry<String, Object>> iterator = props.internal_backingMap().getEntryIterator();
     while (iterator.hasNext()) {
       Map.Entry<String, Object> entry = iterator.next();
-      delegate.setProperty(viewToUpdate, entry.getKey(), entry.getValue());
+      if (BuildConfig.LOOM_TRACE_SECTIONS) {
+        // Loom bench (loom.trace only): one section per prop, to see which setters cost the most.
+        android.os.Trace.beginSection("loom.prop:" + getName() + "." + entry.getKey());
+        try {
+          delegate.setProperty(viewToUpdate, entry.getKey(), entry.getValue());
+        } finally {
+          android.os.Trace.endSection();
+        }
+      } else {
+        delegate.setProperty(viewToUpdate, entry.getKey(), entry.getValue());
+      }
     }
     onAfterUpdateTransaction(viewToUpdate);
   }
@@ -244,12 +254,23 @@ public abstract class ViewManager<T extends View, C extends ReactShadowNode<?>>
 
       view = recycleView(reactContext, recyclableView);
     } else {
-      view = createViewInstance(reactContext);
+      // Loom trace sections (bench, loom.trace only): constructor and initial props apart.
+      if (BuildConfig.LOOM_TRACE_SECTIONS) android.os.Trace.beginSection("loom.construct:" + getName());
+      try {
+        view = createViewInstance(reactContext);
+      } finally {
+        if (BuildConfig.LOOM_TRACE_SECTIONS) android.os.Trace.endSection();
+      }
     }
     view.setId(reactTag);
     addEventEmitters(reactContext, view);
     if (initialProps != null) {
-      updateProperties(view, initialProps);
+      if (BuildConfig.LOOM_TRACE_SECTIONS) android.os.Trace.beginSection("loom.initialProps:" + getName());
+      try {
+        updateProperties(view, initialProps);
+      } finally {
+        if (BuildConfig.LOOM_TRACE_SECTIONS) android.os.Trace.endSection();
+      }
     }
     // Only present in Fabric; but always present in Fabric.
     if (stateWrapper != null) {

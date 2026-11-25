@@ -58,7 +58,12 @@ object BenchProbe {
     Log.i(TAG, text)
   }
 
-  fun mark(name: String, id: String) = line("mark $name id=$id t=${since()}")
+  // Each JS/native mark is also a zero-length trace section, so it lines up with the other sections.
+  fun mark(name: String, id: String) {
+    android.os.Trace.beginSection("lb.mark $name")
+    android.os.Trace.endSection()
+    line("mark $name id=$id t=${since()}")
+  }
 
   fun arm(id: String) {
     if (armed.add(id)) {
@@ -229,12 +234,15 @@ object BenchProbe {
   }
 
   fun windowStart(label: String, onTouch: Boolean) {
+    // Zero-length marks bracket each measured window in the system trace (analysis of main-thread CPU).
+    android.os.Trace.beginSection("lb.window+ $label"); android.os.Trace.endSection()
     val w = Window(label, onTouch)
     synchronized(windows) { windows[label] = w }
     if (!onTouch) w.begin()
   }
 
   fun windowStop(label: String) {
+    android.os.Trace.beginSection("lb.window- $label"); android.os.Trace.endSection()
     val w = synchronized(windows) { windows.remove(label) } ?: return
     val d = w.durations.sorted()
     fun q(p: Double): Double = if (d.isEmpty()) 0.0 else d[((d.size - 1) * p).toInt()]
