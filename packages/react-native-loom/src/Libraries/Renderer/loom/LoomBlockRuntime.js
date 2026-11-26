@@ -129,6 +129,9 @@ function block(desc, key, values, holes) {
     if (View === null) {
       load();
     }
+    if (__DEV__) {
+      Devtools.foldUnfolded();
+    }
     return interpret(desc.spec, values, holes, key);
   }
   if (!desc.ready) {
@@ -145,6 +148,9 @@ function block(desc, key, values, holes) {
     }
   }
   if (desc.textValues.length !== 0 && !normalizeText(desc, values)) {
+    if (__DEV__) {
+      Devtools.foldUnfolded();
+    }
     return interpret(desc.spec, values, holes, key);
   }
   for (let i = 0; i < desc.textHoles.length; i++) {

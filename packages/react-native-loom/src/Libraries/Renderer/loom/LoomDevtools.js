@@ -128,11 +128,12 @@ function signalCreated(source, node, kind) {
   registry.set(id, {
     ref: typeof WeakRef === 'function' ? new WeakRef(source) : {deref: () => source},
     name: node.name,
+    place: node.place,
     kind,
     native: source.native === true,
     bindings: new Map(),
   });
-  emit('signal:create', {id, name: node.name, kind, native: source.native === true});
+  emit('signal:create', {id, name: node.name, place: node.place, kind, native: source.native === true});
   return id;
 }
 
@@ -209,7 +210,9 @@ function foldShape(shape, folded, holes) {
   emit('fold:shape', {shape, folded, holes});
 }
 
-const foldCounts = {compiled: 0, runtime: 0};
+// compiled: trees the plugin folded and the renderer used; fallback: trees the plugin left unfolded (with the reason);
+// none: renders of a compiled tree that were not folded (the renderer is not folding, or a Text child was an element).
+const foldCounts = {compiled: 0, fallback: 0, none: 0};
 const compileFallbacks = {};
 
 /** A compiled tree (`react-native-loom/babel`, LoomBlockRuntime.js) was used for the first time. */
@@ -223,10 +226,15 @@ function foldCompileFallback(reason, place) {
   const key = reason + ' ' + place;
   if (compileFallbacks[key] === undefined) {
     compileFallbacks[key] = true;
-    foldCounts.runtime++;
+    foldCounts.fallback++;
     console.info('[loom-fold] compile fallback: ' + reason + ' (' + place + ')');
     emit('fold:fallback', {reason, place});
   }
+}
+
+/** A compiled tree rendered unfolded (counted once per render). */
+function foldUnfolded() {
+  foldCounts.none++;
 }
 
 function foldRefused(reason, host) {
@@ -390,6 +398,7 @@ module.exports = {
   loomComponentRerun,
   foldRefused,
   foldCompiled,
+  foldUnfolded,
   foldCompileFallback,
   foldCounts,
   committed,

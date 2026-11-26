@@ -34,6 +34,13 @@ module.exports = function loomBabel(api, options) {
           }
         },
       },
+      CallExpression(path, state) {
+        for (const feature of features) {
+          if (feature.callExpression !== undefined) {
+            feature.callExpression(path, state);
+          }
+        }
+      },
       JSXElement: {
         enter(path, state) {
           for (const feature of features) {

@@ -114,3 +114,14 @@ test('a prop that can be a signal makes the node bound; a handler, a ref and a l
   assert.match(out, /onPress: _loom\.s\(0\)\s*\}, \[\], true, 0, false\]/);
   assert.match(out, /opacity: _loom\.s\(1\)\s*\}, \[\], false, 0, true\]/);
 });
+
+test('signals: development names and source are injected into useLoomSignal and useLoomComputed', () => {
+  const src = "import {useLoomSignal, useLoomComputed} from 'react-native-loom';\nexport function A() { const count = useLoomSignal(0); const twice = useLoomComputed(() => count.value * 2, {native: true}); const own = useLoomSignal(1, {name: 'mine'}); useLoomSignal(2); }";
+  const out = compile(src);
+  assert.match(out, /useLoomSignal\(0, \{\s*name: "count",\s*source: "src\/Screen\.js:2"\s*\}\)/);
+  assert.match(out, /\{\s*name: "twice",\s*source: "src\/Screen\.js:2",\s*native: true\s*\}/);
+  assert.match(out, /useLoomSignal\(1, \{\s*name: 'mine'\s*\}\)/); // the author's own name stays
+  assert.match(out, /useLoomSignal\(2\)/); // not a named variable
+  assert.doesNotMatch(compile(src, {}, 'production'), /source:/);
+  assert.doesNotMatch(compile(src, {signals: false}), /source:/);
+});

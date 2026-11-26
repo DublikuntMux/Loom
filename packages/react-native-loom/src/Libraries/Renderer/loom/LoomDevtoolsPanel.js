@@ -45,6 +45,7 @@ function state() {
     snapshots: Devtools.nativeSnapshots(),
     counters: {...Devtools.counters},
     foldRefusals: {...Devtools.foldRefusals},
+    foldCounts: {...Devtools.foldCounts},
     commitStats: Devtools.nativeCommitStats(),
     verbose: Devtools.isVerbose(),
     events: Devtools.getEvents().slice(-FLUSH_MAX),

@@ -287,6 +287,7 @@ function signal(initial, options) {
   };
   if (__DEV__) {
     node.name = options != null && options.name != null ? options.name : callSite();
+    node.place = options != null && options.source != null ? options.source : undefined; // the Babel plugin's file:line
     node.source = source;
     source.name = node.name;
   } else if (options != null && options.name != null) {
@@ -397,6 +398,9 @@ function computed(fn, options) {
     source.name = callSite();
   }
   node.name = source.name;
+  if (__DEV__) {
+    node.place = options != null && options.source != null ? options.source : undefined;
+  }
   node.source = source;
   nodes.set(source, node);
   if (__DEV__) {
