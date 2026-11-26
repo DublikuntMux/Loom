@@ -13,9 +13,9 @@ export function registerController(name: string, c: Controller): () => void {
   };
 }
 
-// Development builds only: lets a script that is attached to the JS runtime (CDP `Runtime.evaluate`) run a
+// The bench app only (it is not a shipped app): lets a script that is attached to the JS runtime (CDP `Runtime.evaluate`) run a
 // controller method, for measurements that need an external profiler around it (simpleperf).
-if (__DEV__) {
+{
   (globalThis as {__benchCall?: unknown}).__benchCall = (name: string, method: string, ...args: any[]) => callController(name, method, ...args);
 }
 
