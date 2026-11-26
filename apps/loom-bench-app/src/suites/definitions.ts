@@ -106,6 +106,23 @@ export const SUITES: Record<string, Suite> = {
     ),
   ),
 
+  // Retained heap per bound view after a full GC (the `[bench] sigcost` lines), without the timing runs.
+  'sc-heap': {
+    id: 'sc-heap',
+    description: 'leaf idle, then leaf and list200 for react and loom, 30 frames each: heap per bound view.',
+    start: 'signals-cost',
+    steps: [
+      {action: 'js', controller: 'signalsCost', method: 'run', args: ['leaf', 'idle', 30], name: 'sc-leaf-idle'},
+      ...(['leaf', 'list200'] as const).flatMap<Step>(id =>
+        (['react', 'loom'] as const).map<Step>(arm => ({action: 'js', controller: 'signalsCost', method: 'run', args: [id, arm, 30], name: `sc-${id}-${arm}`})),
+      ),
+      {action: 'js', controller: 'signalsCost', method: 'heapParts', name: 'sc-parts'},
+      // The same Loom leaf again: what the first one paid once (module initialisation) is not paid twice.
+      {action: 'js', controller: 'signalsCost', method: 'run', args: ['leaf', 'loom', 30, '2'], name: 'sc-leaf-loom2'},
+      {action: 'js', controller: 'signalsCost', method: 'run', args: ['leaf', 'react', 30, '2'], name: 'sc-leaf-react2'},
+    ],
+  },
+
   // The parent case alone, for a re-run after a change that only touches how a tick that renders and writes is sent.
   'signals-cost-parent': {
     id: 'signals-cost-parent',

@@ -261,6 +261,32 @@ export function SignalsCostScreen() {
   useEffect(
     () =>
       registerController('signalsCost', {
+        /** Retained bytes per object of the signal core's parts, after a full GC (Loom builds only). */
+        heapParts: async () => {
+          // eslint-disable-next-line @typescript-eslint/no-var-requires
+          const core = require('react-native/Libraries/Renderer/loom/LoomSignals');
+          const N = 2000;
+          const measure = (make: () => unknown) => {
+            const keep: unknown[] = new Array(N);
+            const before = hermesAfterGc().js_allocatedBytes ?? 0;
+            for (let i = 0; i < N; i++) {
+              keep[i] = make();
+            }
+            const after = hermesAfterGc().js_allocatedBytes ?? 0;
+            keep.length = 0;
+            return Math.round((after - before) / N);
+          };
+          const shared = core.signal(0);
+          const parts: Record<string, number> = {
+            emptyObject: measure(() => ({})),
+            signal: measure(() => core.signal(0)),
+            signalNamed: measure(() => core.signal(0, {name: 'x'})),
+            computed: measure(() => core.computed(() => shared.value + 1, {name: 'c'})),
+            boundListener: measure(() => core.subscribeBound(shared, () => {})),
+            subscribe: measure(() => shared.subscribe(() => {})),
+          };
+          log(`[bench] sigparts ${JSON.stringify(parts)}`);
+        },
         /** Mounts one arm of a case, writes a new value once per frame `frames` times inside a native window. */
         run: async (id: Case, arm: Arm, frames: number, pass = '') => {
           const label = `sc-${id}-${arm}${pass}`;
