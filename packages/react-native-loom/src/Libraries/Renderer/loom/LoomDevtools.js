@@ -13,8 +13,8 @@
  *   binding:create    {signal, signalId, tag, path, mode: 'js'|'native', reason?}
  *   binding:dispose   {signal, tag, path}
  *   value:render      {signal, site}                            (a useLoomValue re-render)
- *   fold:shape        {shape, folded, holes}
- *   fold:refused      {reason, host}
+ *   fold:compiled     {type, place}
+ *   fold:fallback     {reason, place}
  *   component:rerun   {component}   a loomComponent body ran again after mount
  *   commit            {ops, ms}
  *   snapshot:*        capture / refused / hydrate / mismatch / list
@@ -35,8 +35,6 @@ let verbose = false;
 /** id -> {ref: WeakRef<signal>, name, kind, native, bindings: Map<key, info>} */
 const registry = new Map();
 const idOf = new WeakMap();
-/** Counters that would be too many events: why folds were refused, per reason. */
-const foldRefusals = {};
 const counters = {commits: 0, ops: 0, commitMs: 0, valueRenders: 0};
 /** tag -> WeakRef(instance), for highlighting a bound view. */
 const instances = new Map();
@@ -201,24 +199,18 @@ function loomComponentRerun(name) {
   }
 }
 
-const seenShapes = new Set();
-function foldShape(shape, folded, holes) {
-  if (seenShapes.has(shape)) {
-    return;
-  }
-  seenShapes.add(shape);
-  emit('fold:shape', {shape, folded, holes});
-}
-
 // compiled: trees the plugin folded and the renderer used; fallback: trees the plugin left unfolded (with the reason);
 // none: renders of a compiled tree that were not folded (the renderer is not folding, or a Text child was an element).
 const foldCounts = {compiled: 0, fallback: 0, none: 0};
 const compileFallbacks = {};
 
 /** A compiled tree (`react-native-loom/babel`, LoomBlockRuntime.js) was used for the first time. */
-function foldCompiled(type) {
+function foldCompiled(type, place) {
   foldCounts.compiled++;
-  emit('fold:compiled', {type});
+  if (place !== undefined) {
+    console.info('[loom-fold] compiled: ' + place); // greppable: which trees fold on a screen
+  }
+  emit('fold:compiled', {type, place});
 }
 
 /** The plugin left a tree to the runtime fold: why, and where (file:line). Logged once per place. */
@@ -235,14 +227,6 @@ function foldCompileFallback(reason, place) {
 /** A compiled tree rendered unfolded (counted once per render). */
 function foldUnfolded() {
   foldCounts.none++;
-}
-
-function foldRefused(reason, host) {
-  foldRefusals[reason] = (foldRefusals[reason] || 0) + 1;
-  if (foldRefusals[reason] === 1) {
-    console.info('[loom-fold] refused: ' + reason + ' (' + host + ')'); // greppable in logcat and the Metro log
-    emit('fold:refused', {reason, host});
-  }
 }
 
 // ---- renderer ---------------------------------------------------------------------------------
@@ -394,9 +378,7 @@ module.exports = {
   bindingDisposed,
   nativeFallback,
   valueRendered,
-  foldShape,
   loomComponentRerun,
-  foldRefused,
   foldCompiled,
   foldUnfolded,
   foldCompileFallback,
@@ -410,7 +392,6 @@ module.exports = {
   highlight,
   unhighlight,
   counters,
-  foldRefusals,
 };
 
 require('./LoomDevtoolsPanel').connect(module.exports);

@@ -1,6 +1,7 @@
 /**
- * The runtime fold. With the Loom JS renderer, `View` and `Text` elements are created as host elements by
- * LoomJsxRuntime; here a host element whose children are host elements, strings and components (holes) is
+ * TEST BUILDER (not shipped; the product folds only through the Babel plugin, babel/fold.js). It builds block
+ * elements from host elements at run time so the block tests (LoomBlock-test.js) can exercise LoomBlock.js with
+ * arbitrary shapes. A host element a host element whose children are host elements, strings and components (holes) is
  * turned into ONE 'LoomBlock' element instead: React reconciles a single fiber, and the block runtime
  * (LoomBlock.js) writes the inner nodes into the commit buffer and, on update, only the slots that changed.
  *
@@ -14,17 +15,11 @@
  */
 'use strict';
 
-const {defineBlock, slot, signalSlot, hole} = require('./LoomBlock');
-const {isSignal, isSignalsUsed} = require('./LoomSignals');
+const L = '../../src/Libraries/Renderer/loom/';
+const {defineBlock, slot, signalSlot, hole} = require(L + 'LoomBlock');
+const {isSignal, isSignalsUsed} = require(L + 'LoomSignals');
 
-// Development only (LoomDevtools.js); production bundles drop the require.
-const Devtools = __DEV__ ? require('./LoomDevtools') : null;
-
-/** Development only: remembers why an element was not folded, then returns null like `analyze` does. */
-function refuse(reason, hostType) {
-  if (__DEV__) {
-    Devtools.foldRefused(reason, hostType);
-  }
+function refuse() {
   return null;
 }
 
@@ -127,7 +122,7 @@ function addChild(st, child) {
     return true;
   }
   const type = child.type;
-  if (type === 'LoomBlock') {
+  if (typeof type === 'string' && type.startsWith('LoomBlock')) {
     const inner = child.props.node;
     st.kids.push(inner);
     st.kidsSig += st.kidsSig === '' ? inner.id : ',' + inner.id;
@@ -265,7 +260,7 @@ function isFoldable(child) {
     return false;
   }
   const type = child.type;
-  return type === NativeView || type === 'LoomText' || type === 'LoomBlock' || (type === real.Fragment && child.key === null);
+  return type === NativeView || type === 'LoomText' || (typeof type === 'string' && type.startsWith('LoomBlock')) || (type === real.Fragment && child.key === null);
 }
 
 /**
@@ -286,17 +281,15 @@ function fold(real, hostType, props, key, create) {
     return plainElement(plain, hostType, props, key, list);
   }
   const shape = result.node.id;
-  if (__DEV__) {
-    Devtools.foldShape(shape, result.folded, result.holes === null ? 0 : result.holes.length);
-  }
-  const blockProps = {node: result.node, v: result.vals};
+  // The holes are a fixed list built here, in the order of the element's children: a static list (`jsxs`), so
+  // React's development build does not ask it for keys.
+  const desc = descFor(result.node, false);
+  const blockProps = {desc, node: result.node, v: result.vals};
   if (result.holes !== null) {
     blockProps.holes = result.holes;
     blockProps.children = result.holes;
   }
-  // The holes are a fixed list built here, in the order of the element's children: a static list (`jsxs`), so
-  // React's development build does not ask it for keys.
-  return (result.holes !== null ? real.jsxs : real.jsx)('LoomBlock', blockProps, key == null ? shape : key + '#' + shape);
+  return (result.holes !== null ? real.jsxs : real.jsx)('LoomBlock:' + shape, blockProps, key == null ? shape : key + '#' + shape);
 }
 
 /** The block descriptor of a node tree. A root text node is virtual when the block sits inside a text. */

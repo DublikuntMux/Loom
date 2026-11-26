@@ -1,5 +1,5 @@
 /**
- * Folded blocks (LoomFold.js, LoomBlock.js) under the real reconciler and Loom's renderer: what a block writes
+ * Folded blocks (tests/helpers/foldBuilder.js, LoomBlock.js) under the real reconciler and Loom's renderer: what a block writes
  * on mount and on each kind of update, keyed children inside a block, holes that come and go, refs, events,
  * Suspense and Activity, and the instance handle libraries read. The commit buffer is mocked, so each test reads
  * the operations the block wrote.
@@ -48,7 +48,7 @@ function build(flagOn) {
   Registry.register('RCTText', () => ({uiViewClassName: 'RCTText', validAttributes: {}}));
   Registry.register('RCTVirtualText', () => ({uiViewClassName: 'RCTVirtualText', validAttributes: {}}));
   const real = require('react/jsx-runtime');
-  const Fold = require('../LoomFold');
+  const Fold = require('../../../../../tests/helpers/foldBuilder');
   Fold.init('RCTView', real);
   const Buffer = require('../LoomBuffer');
   const kids = list => (list.length === 1 ? list[0] : list);
@@ -79,7 +79,7 @@ describe('a folded block', () => {
 
   it('is one fiber: a View with a Text and a View inside makes one block element', () => {
     const element = h.V({}, h.T({}, 'hi'), h.V({opacity: 1}));
-    expect(element.type).toBe('LoomBlock');
+    expect(element.type.startsWith('LoomBlock')).toBe(true);
     expect(element.props.node.kids.length).toBe(2);
   });
 
@@ -284,7 +284,7 @@ describe('signals and folding: the block owns the bindings', () => {
   it('folds an element with a signal prop with its siblings, and the binding updates that node with no render', () => {
     const fade = signals.signal(1);
     const element = h.V({}, h.V({style: {opacity: fade}}), h.V({name: 'plain'}));
-    expect(element.type).toBe('LoomBlock');
+    expect(element.type.startsWith('LoomBlock')).toBe(true);
     expect(element.props.holes).toBeUndefined(); // nothing is left unfolded
     h.mount(element);
     const created = h.Buffer.writeCreate.mock.calls.map(call => call[0]);
@@ -299,7 +299,7 @@ describe('signals and folding: the block owns the bindings', () => {
     const scale = signals.signal(1);
     const direct = signals.signal(1);
     const layered = h.V({}, h.V({style: [{width: 1}, {transform: [{scale}]}]}), h.V({opacity: direct}));
-    expect(layered.type).toBe('LoomBlock');
+    expect(layered.type.startsWith('LoomBlock')).toBe(true);
     expect(layered.props.holes).toBeUndefined();
     h.mount(layered);
     h.clear();
@@ -323,7 +323,7 @@ describe('signals and folding: the block owns the bindings', () => {
   it('shows a signal text child and updates its raw text with one text op', () => {
     const count = signals.signal(3);
     const element = h.V({}, h.T({}, textOf(count)), h.V({}));
-    expect(element.type).toBe('LoomBlock');
+    expect(element.type.startsWith('LoomBlock')).toBe(true);
     expect(element.props.holes).toBeUndefined();
     h.mount(element);
     // The text view's only child is its inline text: the CREATE carries '3'.
@@ -500,7 +500,7 @@ describe('what a block does with children it cannot own', () => {
     const item = key => React.createElement('RCTView', {key, name: key});
     const tree = keys => h.Fold.fold(h.real, 'RCTView', {children: [h.V({}), h.Fold.fold(h.real, 'RCTView', {children: keys.map(item)}, undefined, h.real.jsx)]}, undefined, h.real.jsxs);
     const first = tree(['a', 'b', 'c']);
-    expect(first.type).toBe('LoomBlock');
+    expect(first.type.startsWith('LoomBlock')).toBe(true);
     expect(first.props.holes.length).toBe(1);
     h.mount(first);
     const made = h.Buffer.writeCreate.mock.calls.length;
@@ -521,7 +521,7 @@ describe('what a block does with children it cannot own', () => {
     const {real} = h;
     const fragment = real.jsxs(real.Fragment, {children: [h.V({name: 'a'}), h.V({name: 'b'})]});
     const element = h.Fold.fold(real, 'RCTView', {children: [h.V({}), fragment]}, undefined, real.jsxs);
-    expect(element.type).toBe('LoomBlock');
+    expect(element.type.startsWith('LoomBlock')).toBe(true);
     expect(element.props.holes).toBeUndefined();
     expect(element.props.node.kids.length).toBe(3);
     h.mount(element);
@@ -534,7 +534,7 @@ describe('what a block does with children it cannot own', () => {
     const dynamic = real.jsx(real.Fragment, {children: [React.createElement('RCTView', {key: 1})]});
     h.Fold.noteDynamicList(dynamic);
     const element = h.Fold.fold(real, 'RCTView', {children: [h.V({}), keyed, dynamic]}, undefined, real.jsxs);
-    expect(element.type).toBe('LoomBlock');
+    expect(element.type.startsWith('LoomBlock')).toBe(true);
     expect(element.props.holes.length).toBe(2);
     h.mount(element);
   });
@@ -546,7 +546,7 @@ describe('what a block does with children it cannot own', () => {
       return 'inner'; // a string rendered by a component inside a Text
     }
     const element = h.V({}, h.T({}, 'a ', h.real.jsx(Label, {})), h.V({}));
-    expect(element.type).toBe('LoomBlock');
+    expect(element.type.startsWith('LoomBlock')).toBe(true);
     expect(element.props.holes.length).toBe(1);
     expect(element.props.holes[0].type).toBe('LoomTextSlot');
     h.mount(element);
@@ -560,7 +560,7 @@ describe('what a block does with children it cannot own', () => {
     const {React} = h;
     const lazy = React.lazy(() => new Promise(() => {}));
     const element = h.V({}, h.V({}), h.V({}, React.createElement(lazy)));
-    expect(element.type).toBe('LoomBlock');
+    expect(element.type.startsWith('LoomBlock')).toBe(true);
     expect(element.props.holes.length).toBe(1);
     h.mount(element);
   });
@@ -568,7 +568,7 @@ describe('what a block does with children it cannot own', () => {
   it('refuses only a string directly inside a View', () => {
     const element = h.V({}, h.V({}, 'oops'), h.V({}));
     // The inner View is the one refused: it stays an ordinary host element, a hole of the block around it.
-    expect(element.type).toBe('LoomBlock');
+    expect(element.type.startsWith('LoomBlock')).toBe(true);
     expect(element.props.holes.length).toBe(1);
   });
 });

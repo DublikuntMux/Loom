@@ -113,9 +113,6 @@ function RendersTab({c}) {
     h(Text, {style: {color: c.accent, fontSize: 12, marginTop: 8}}, 'Fold'),
     h(Row, {c}, 'compiled trees: ' + Devtools.foldCounts.compiled + '  plugin fallbacks: ' + Devtools.foldCounts.fallback + '  unfolded renders: ' + Devtools.foldCounts.none),
     events.filter(e => e.type === 'fold:fallback').slice(-6).map(e => h(Row, {key: e.seq, c, style: {color: c.warn}}, 'fallback: ' + e.reason + ' (' + e.place + ')')),
-    events.filter(e => e.type === 'fold:shape').slice(-8).map(e => h(Row, {key: e.seq, c}, 'block ' + e.shape + ': ' + e.folded + ' folded, ' + e.holes + ' holes')),
-    Object.keys(Devtools.foldRefusals).length === 0 ? h(Row, {c}, 'No refusals: every host element folds.') : null,
-    Object.keys(Devtools.foldRefusals).map(r => h(Row, {key: r, c, style: {color: c.warn}}, Devtools.foldRefusals[r] + 'x not folded: ' + r)),
   );
 }
 

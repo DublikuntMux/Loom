@@ -24,7 +24,7 @@ function Slot(index) {
   this.text = false; // a text child whose value the plugin could not type: LoomBlockRuntime `block` checks it
 }
 
-/** The host types of blocks: 'LoomBlock' (the runtime fold) and 'LoomBlock:<id>' (one per compiled tree). */
+/** The host types of blocks: 'LoomBlock:<id>' (one per compiled tree). */
 const isBlockType = type => typeof type === 'string' && type.startsWith('LoomBlock');
 const isSlotValue = value => value instanceof Slot;
 const slot = index => new Slot(index);

@@ -12,7 +12,6 @@ const real = require('react/jsx-runtime');
 const LoomSelect = require('./LoomSelect');
 const {isSignal, isSignalsUsed, notePassedTo} = require('./LoomSignals');
 let Snapshot = null;
-let Fold = null; // loaded when the elision is on: the renderer's modules stay out of the Fabric arm
 
 // The props `View.js` rewrites (its VIEW_OWN_PROPS): a View with any of them keeps its wrapper.
 const VIEW_OWN_PROPS = {
@@ -44,14 +43,9 @@ let hostViewProps = null;
 // Valid only with the Loom JS renderer (a host type the Fabric renderer does not know must never reach it).
 // Decided once the native binding exists, then cached.
 let enabled = null;
-// `jsFold`: host-only subtrees become one block fiber (LoomFold.js). A launch that replayed a snapshot does not
-// fold: React hydrates the replayed views one for one, and a block is not one of them. A re-render of a hydrated
-// component must not change its fibers' types, so this holds for the whole process, not only the hydrating pass.
+// `jsFold`: host-only subtrees the Babel plugin compiled (`react-native-loom/babel`, LoomBlockRuntime.js) become one
+// block fiber. Only the compiler folds: a tree it cannot decide stays plain elements.
 let folding = false;
-// The runtime fold (LoomFold.js) analyses each host element it is given, and that costs more than the fibers it
-// saves: 2x to 3x slower than plain elements in the production microbench (`yarn bench:fold`, trees profile, deep,
-// row, components). Off. Folding is the compile-time block (`react-native-loom/babel`, LoomBlockRuntime.js).
-const RUNTIME_FOLD = false;
 function isEnabled() {
   if (enabled === null) {
     const native = global.nativeFabricUIManager;
@@ -109,8 +103,6 @@ function load() {
   const TextModule = require('../../Text/Text');
   Text = TextModule.default;
   hostTextProps = TextModule.loomHostTextProps;
-  Fold = require('./LoomFold');
-  Fold.init(NativeView, real);
   Snapshot = require('./LoomSnapshot');
 }
 
@@ -137,24 +129,18 @@ function build(create, type, props, key) {
           break;
         }
       }
-      return RUNTIME_FOLD && folding && !Snapshot.isReplayed() ? Fold.fold(real, NativeView, hostProps, key, create) : create(NativeView, hostProps, key);
+      return create(NativeView, hostProps, key);
     }
     if (type === Text) {
       const host = hostTextProps(props);
       if (host !== null) {
         // Not 'RCTText': the host config decides between RCTText and RCTVirtualText from the host context.
-        return RUNTIME_FOLD && folding && !Snapshot.isReplayed() ? Fold.fold(real, 'LoomText', host, key, create) : create('LoomText', host, key);
+        return create('LoomText', host, key);
       }
     }
   }
   if (__DEV__ && typeof type === 'function' && props != null && isSignalsUsed() === true) {
     noteSignalProps(type, props); // a View or Text took its signals above; anything reaching here reads them itself
-  }
-  if (RUNTIME_FOLD && folding && type === real.Fragment && create === real.jsx && props != null && Array.isArray(props.children)) {
-    // `<>{items.map(...)}</>`: one dynamic child, which a block must not flatten into its shape.
-    const element = create(type, props, key);
-    Fold.noteDynamicList(element);
-    return element;
   }
   return create(type, props, key);
 }

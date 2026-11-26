@@ -103,7 +103,7 @@ enum class LoomSettingId : uint8_t {
    */
   JsRenderer,
   /**
-   * With the Loom JS renderer: fold host-only `View` / `Text` subtrees into one block fiber (see LoomFold.js).
+   * With the Loom JS renderer: fold host-only `View` / `Text` subtrees into one block fiber (compiled by react-native-loom/babel, see LoomBlockRuntime.js).
    * Ignored when the Fabric JS renderer runs. A startup setting, read-only for JavaScript: `debug.loom.js_fold`, the manifest
    * `loom.jsFold` or the `LoomJsFold` user default.
    */
@@ -188,7 +188,7 @@ class LoomSettings {
       {"inlineCommits", LoomSettingType::Bool, kAll, false, 0, 1, 1, 1, 0, "LoomInlineCommits", "debug.loom.inlinecommits"},
       {"presentFirst", LoomSettingType::Bool, kAll, false, 1, 1, 1, 1, 0, "LoomPresentFirst", "debug.loom.presentfirst"},
       {"jsRenderer", LoomSettingType::Bool, kAll, false, 0, 0, 0, 0, 0, "LoomJsRenderer", "debug.loom.js_renderer"},
-      {"jsFold", LoomSettingType::Bool, kAll, false, 0, 0, 0, 0, 0, "LoomJsFold", "debug.loom.js_fold"},
+      {"jsFold", LoomSettingType::Bool, kAll, true, 0, 0, 0, 0, 0, "LoomJsFold", "debug.loom.js_fold"},
       {"snapshot", LoomSettingType::Bool, kAll, false, 0, 0, 0, 0, 0, "LoomSnapshot", "debug.loom.snapshot"},
       {"snapshotTrace", LoomSettingType::Bool, kAll, false, 0, 0, 0, 0, 0, "LoomSnapshotTrace", "debug.loom.snapshot_trace"},
       {"jsOnMainThread", LoomSettingType::Bool, kAll, true, 1, 1, 1, 1, 0, nullptr, nullptr},

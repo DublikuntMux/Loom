@@ -14,7 +14,7 @@ OUT=$(cd "$(dirname "${2:?usage: repack-js-ios.sh <in.app> <out.app>}")" && pwd)
 TMP=$(mktemp -d)
 cd "$APP"
 npx react-native bundle --platform ios --dev false --entry-file "${ENTRY:-index.js}" \
-  --bundle-output "$TMP/main.js" --minify false > "$TMP/bundle.log"
+  --bundle-output "$TMP/main.js" --minify false --reset-cache > "$TMP/bundle.log"
 node_modules/hermes-compiler/hermesc/osx-bin/hermesc -emit-binary -O -w -out "$TMP/main.jsbundle" "$TMP/main.js"
 if [ "$IN" != "$OUT" ]; then
   rm -rf "$OUT"

@@ -27,8 +27,9 @@ let NativeView = null;
  * description it records the indices of the text slots whose value the plugin could not type (`textValues`) and the
  * holes that sit inside a Text (`textHoles`: they get the text host context).
  */
-function define(spec) {
+function define(spec, place) {
   const desc = defineBlock(spec);
+  desc.place = place; // development: file:line of the tree
   desc.type = 'LoomBlock:' + nextId++;
   desc.ready = false;
   desc.textValues = [];
@@ -144,7 +145,7 @@ function block(desc, key, values, holes) {
     bindHost(desc.spec);
     desc.ready = true;
     if (__DEV__) {
-      Devtools.foldCompiled(desc.type);
+      Devtools.foldCompiled(desc.type, desc.place);
     }
   }
   if (desc.textValues.length !== 0 && !normalizeText(desc, values)) {

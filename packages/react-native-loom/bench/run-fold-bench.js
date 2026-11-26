@@ -6,7 +6,7 @@ const {spawnSync} = require('node:child_process');
 const path = require('node:path');
 
 const trees = ['profile', 'deep', 'row', 'components'];
-const modes = ['plain', 'runtime', 'compile'];
+const modes = ['plain', 'compile'];
 const jest = path.resolve(__dirname, '../../../node_modules/.bin/jest');
 const results = {};
 for (const tree of trees) {

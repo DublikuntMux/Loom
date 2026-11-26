@@ -363,7 +363,7 @@ module.exports = function foldFeature(api) {
           t.variableDeclaration('const', [
             t.variableDeclarator(
               t.identifier(entry.id),
-              t.callExpression(t.memberExpression(t.identifier(fold.rt), t.identifier('define')), [entry.spec]),
+              t.callExpression(t.memberExpression(t.identifier(fold.rt), t.identifier('define')), development ? [entry.spec, t.stringLiteral(entry.place)] : [entry.spec]),
             ),
           ]),
         );
@@ -394,7 +394,7 @@ module.exports = function foldFeature(api) {
         return;
       }
       const id = '_loomD' + (fold.descs.length + 1);
-      fold.descs.push({id, spec: result.spec});
+      fold.descs.push({id, spec: result.spec, place: place(path, state)});
       // Values and holes go in two arrays, but JSX evaluates its expressions in source order. When a value follows a
       // hole, the expressions that are not plain names or literals are evaluated into temporaries first, in order.
       const first = ctx.items.findIndex(item => item.kind === 'h');

@@ -50,7 +50,6 @@ const path = require('path');
 const real = require('react/jsx-runtime');
 const {hostConfig} = require('../src/Libraries/Renderer/loom/LoomHostConfig');
 const {hooks} = require('../src/Libraries/Renderer/loom/LoomReactVersion');
-const Fold = require('../src/Libraries/Renderer/loom/LoomFold');
 const createReconciler = require(path.resolve(__dirname, '../../../node_modules/react-reconciler'));
 
 function guarded(config) {
@@ -83,14 +82,7 @@ jest.mock('../src/Libraries/Components/View/View', () => ({default: 'RCTView'}))
 jest.mock('../src/Libraries/Components/View/ViewNativeComponent', () => ({default: 'RCTView'}), {virtual: true});
 jest.mock('../src/Libraries/Text/Text', () => ({default: 'LoomText', loomBlockTextProps: props => ({...props, accessible: false, allowFontScaling: true, ellipsizeMode: 'tail'})}), {virtual: true});
 
-/** The jsx runtime of the `runtime` mode: what LoomJsxRuntime does for a host element. */
-const runtimeJsx = {
-  Fragment: real.Fragment,
-  jsx: (type, props, key) => (type === 'RCTView' || type === 'LoomText' ? Fold.fold(real, type, props, key, real.jsx) : real.jsx(type, props, key)),
-  jsxs: (type, props, key) => (type === 'RCTView' || type === 'LoomText' ? Fold.fold(real, type, props, key, real.jsxs) : real.jsxs(type, props, key)),
-};
-
-const MODES = ['plain', 'runtime', 'compile'];
+const MODES = ['plain', 'compile'];
 
 /** Compiles a tree source for a mode and returns its exports. */
 function load(source, mode) {
@@ -106,7 +98,7 @@ function load(source, mode) {
       return RN;
     }
     if (name === 'react/jsx-runtime') {
-      return mode === 'runtime' ? runtimeJsx : real;
+      return real;
     }
     if (name === 'react-native/Libraries/Renderer/loom/LoomBlockRuntime') {
       return require('../src/Libraries/Renderer/loom/LoomBlockRuntime');
@@ -167,7 +159,6 @@ function median(list) {
 
 function measure(mode, tree) {
   const reconciler = createReconciler(guarded({...hostConfig, ...hooks}));
-  Fold.init('RCTView', real);
   const Component = load(TREES[tree], mode).Item;
   const copies = SCALE[tree];
   let tag = 1;
