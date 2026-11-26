@@ -112,7 +112,7 @@ describe('folded elements and key validation (development reconciler)', () => {
   it('a block with several holes does not ask for keys', () => {
     // A foldable View beside a View holding two components: the components are holes of one block.
     const children = [real.jsx('RCTView', {opacity: 1}), real.jsx('RCTView', {children: [real.jsx(Part, {}), real.jsx(Part, {})]})];
-    const element = Fold.fold(real, 'RCTView', {children}, undefined, true);
+    const element = Fold.fold(real, 'RCTView', {children}, undefined, real.jsxs);
     expect(element.type).toBe('LoomBlock');
     render(element);
     expect(error).not.toHaveBeenCalled();

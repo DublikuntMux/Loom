@@ -141,6 +141,12 @@ function build(create, type, props, key) {
   if (__DEV__ && typeof type === 'function' && props != null && isSignalsUsed() === true) {
     noteSignalProps(type, props); // a View or Text took its signals above; anything reaching here reads them itself
   }
+  if (folding && type === real.Fragment && create === real.jsx && props != null && Array.isArray(props.children)) {
+    // `<>{items.map(...)}</>`: one dynamic child, which a block must not flatten into its shape.
+    const element = create(type, props, key);
+    Fold.noteDynamicList(element);
+    return element;
+  }
   return create(type, props, key);
 }
 

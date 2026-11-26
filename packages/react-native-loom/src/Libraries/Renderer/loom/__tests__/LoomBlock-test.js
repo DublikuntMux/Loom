@@ -52,7 +52,7 @@ function build(flagOn) {
   Fold.init('RCTView', real);
   const Buffer = require('../LoomBuffer');
   const kids = list => (list.length === 1 ? list[0] : list);
-  const element = (type, props, list) => Fold.fold(real, type, list.length === 0 ? props : {...props, children: kids(list)}, undefined);
+  const element = (type, props, list) => Fold.fold(real, type, list.length === 0 ? props : {...props, children: kids(list)}, undefined, list.length > 1 ? real.jsxs : real.jsx);
   Object.assign(h, {
     real,
     Fold,
@@ -279,46 +279,307 @@ describe('holes that come after the block exists (host config)', () => {
   });
 });
 
-describe('signals and folding', () => {
+describe('signals and folding: the block owns the bindings', () => {
   let h;
-  let signal;
+  let signals;
+  const textOf = signal => h.real.jsx('LoomSignalText', {signal});
+  const lastUpdate = () => h.Buffer.writeUpdate.mock.calls[h.Buffer.writeUpdate.mock.calls.length - 1];
   beforeEach(() => {
     jest.useFakeTimers();
     h = build();
-    signal = require('../LoomSignals').signal;
+    signals = require('../LoomSignals');
   });
   afterEach(() => jest.useRealTimers());
 
-  it('leaves an element with a signal prop as an ordinary host element, so its binding works', () => {
-    const fade = signal(1);
+  it('folds an element with a signal prop with its siblings, and the binding updates that node with no render', () => {
+    const fade = signals.signal(1);
     const element = h.V({}, h.V({style: {opacity: fade}}), h.V({name: 'plain'}));
     expect(element.type).toBe('LoomBlock');
-    expect(element.props.holes.length).toBe(1); // the bound View is a hole of the block, the plain one is folded
+    expect(element.props.holes).toBeUndefined(); // nothing is left unfolded
     h.mount(element);
+    const created = h.Buffer.writeCreate.mock.calls.map(call => call[0]);
     h.clear();
     fade.value = 0.25;
     expect(h.Buffer.writeUpdate).toHaveBeenCalledTimes(1);
+    expect(h.Buffer.writeUpdate.mock.calls[0][0].nativeTag).toBe(created[1]); // the bound child, not the root
     expect(h.Buffer.writeUpdate.mock.calls[0][2].style.opacity).toBe(0.25);
   });
 
-  it('finds a signal inside a style layer and a nested transform', () => {
-    const scale = signal(1);
-    const layered = h.V({}, h.V({style: [{width: 1}, {transform: [{scale}]}]}), h.V({}));
-    expect(layered.props.holes.length).toBe(1);
-    const direct = h.V({}, h.V({opacity: signal(1)}), h.V({}));
-    expect(direct.props.holes.length).toBe(1);
+  it('binds a signal in a style layer, a nested transform and a direct prop', () => {
+    const scale = signals.signal(1);
+    const direct = signals.signal(1);
+    const layered = h.V({}, h.V({style: [{width: 1}, {transform: [{scale}]}]}), h.V({opacity: direct}));
+    expect(layered.type).toBe('LoomBlock');
+    expect(layered.props.holes).toBeUndefined();
+    h.mount(layered);
+    h.clear();
+    scale.value = 2;
+    expect(lastUpdate()[2].style[1].transform[0].scale).toBe(2);
+    direct.value = 0.5;
+    expect(lastUpdate()[2].opacity).toBe(0.5);
   });
 
-  it('keeps folding the siblings of a bound element', () => {
-    const element = h.V({}, h.V({opacity: signal(1)}), h.V({}), h.V({}));
+  it('binds a bound root node too', () => {
+    const fade = signals.signal(1);
+    const element = h.V({opacity: fade}, h.V({}), h.V({}));
+    h.mount(element);
+    const rootTag = h.Buffer.writeCreate.mock.calls[0][0];
+    h.clear();
+    fade.value = 0.5;
+    expect(lastUpdate()[0].nativeTag).toBe(rootTag);
+    expect(lastUpdate()[2].opacity).toBe(0.5);
+  });
+
+  it('shows a signal text child and updates its raw text with one text op', () => {
+    const count = signals.signal(3);
+    const element = h.V({}, h.T({}, textOf(count)), h.V({}));
+    expect(element.type).toBe('LoomBlock');
+    expect(element.props.holes).toBeUndefined();
+    h.mount(element);
+    // The text view's only child is its inline text: the CREATE carries '3'.
+    expect(h.Buffer.writeCreate.mock.calls[1][4]).toBe('3');
+    const textTag = h.Buffer.writeCreate.mock.calls[1][0] + 2;
+    h.clear();
+    count.value = 4;
+    expect(h.ops(OP_TEXT)).toEqual([[OP_TEXT, textTag, '4']]);
+  });
+
+  it('shows a signal text among strings in a Text', () => {
+    const name = signals.signal('Ada');
+    const element = h.V({}, h.T({}, 'Hello ', textOf(name), '!'), h.V({}));
+    h.mount(element);
+    const created = h.Buffer.writeCreateText.mock.calls.map(call => call[1]);
+    expect(created).toEqual(['Hello ', 'Ada', '!']);
+    h.clear();
+    name.value = 'Grace';
+    expect(h.ops(OP_TEXT).map(call => call[2])).toEqual(['Grace']);
+  });
+
+  it('binds natively when the signal asks for it: the raw text tag goes to the native table', () => {
+    h.ui.loomSignalSet = jest.fn();
+    h.ui.loomSignalBind = jest.fn();
+    h.ui.loomSignalUnbind = jest.fn();
+    const count = signals.signal(3, {native: true});
+    h.mount(h.V({}, h.T({}, textOf(count)), h.V({})));
+    const textTag = h.Buffer.writeCreate.mock.calls[1][0] + 2;
+    expect(h.ui.loomSignalBind).toHaveBeenCalledWith(expect.anything(), textTag, 'text', count.signalId);
+    h.update(null);
+    expect(h.ui.loomSignalUnbind).toHaveBeenCalledWith(expect.anything(), textTag);
+  });
+
+  it('keeps events and refs working on a bound view', () => {
+    const fade = signals.signal(1);
+    const ref = h.React.createRef();
+    const press = jest.fn();
+    h.mount(h.V({}, h.V({ref, onTouchStart: press, opacity: fade}), h.V({})));
+    expect(ref.current).not.toBeNull();
+    h.touch('topTouchStart', ref);
+    expect(press).toHaveBeenCalledTimes(1);
+    h.clear();
+    fade.value = 0.2;
+    expect(lastUpdate()[2].opacity).toBe(0.2);
+    expect(ref.current).not.toBeNull();
+  });
+
+  it('keeps the committed props of a bound node current for libraries and for the next render', () => {
+    const fade = signals.signal(1);
+    const ref = h.React.createRef();
+    h.mount(h.V({}, h.V({ref, opacity: fade, name: 'a'}), h.V({})));
+    fade.value = 0.5;
+    const handle = require('react-native/react-private-interface').getInternalInstanceHandleFromPublicInstance(ref.current);
+    expect(handle.stateNode.currentProps.opacity).toBe(0.5);
+    h.clear();
+    h.update(h.V({}, h.V({ref, opacity: fade, name: 'b'}), h.V({})));
+    expect(h.Buffer.writeUpdate).toHaveBeenCalledTimes(1); // only the name changed: the bound value is not written again
+    expect(lastUpdate()[2]).toMatchObject({opacity: 0.5, name: 'b'});
+  });
+
+  describe('lifecycle', () => {
+    const count = () => signals.observerCount;
+
+    it('subscribes on mount and disposes on unmount', () => {
+      const fade = signals.signal(1);
+      const name = signals.signal('a');
+      h.mount(h.V({}, h.V({opacity: fade}), h.T({}, textOf(name))));
+      expect(count()(fade)).toBe(1);
+      expect(count()(name)).toBe(1);
+      h.update(null);
+      expect(count()(fade)).toBe(0);
+      expect(count()(name)).toBe(0);
+      h.clear();
+      fade.value = 0;
+      name.value = 'b';
+      expect(h.Buffer.writeUpdate).not.toHaveBeenCalled();
+      expect(h.ops(OP_TEXT)).toEqual([]);
+    });
+
+    it('re-points a prop binding when the slot gets a different signal, and writes the new value once', () => {
+      const first = signals.signal(1);
+      const second = signals.signal(0.5);
+      const tree = signal => h.V({}, h.V({opacity: signal}), h.V({}));
+      h.mount(tree(first));
+      h.clear();
+      h.update(tree(second));
+      expect(count()(first)).toBe(0);
+      expect(count()(second)).toBe(1);
+      expect(h.Buffer.writeUpdate).toHaveBeenCalledTimes(1);
+      expect(lastUpdate()[2].opacity).toBe(0.5);
+      h.clear();
+      first.value = 0.9; // the old signal no longer reaches the view
+      expect(h.Buffer.writeUpdate).not.toHaveBeenCalled();
+      second.value = 0.1;
+      expect(lastUpdate()[2].opacity).toBe(0.1);
+    });
+
+    it('does not rebind or write when a render passes the same signal', () => {
+      const fade = signals.signal(1);
+      const tree = name => h.V({}, h.V({opacity: fade, name}), h.V({}));
+      h.mount(tree('a'));
+      h.update(tree('a'));
+      h.update(tree('b'));
+      expect(count()(fade)).toBe(1);
+    });
+
+    it('drops the binding when a prop stops being a signal', () => {
+      const fade = signals.signal(1);
+      const tree = value => h.V({}, h.V({opacity: value}), h.V({}));
+      h.mount(tree(fade));
+      expect(count()(fade)).toBe(1);
+      h.update(tree(0.3)); // a different shape (the key marks the signal): the block is replaced
+      expect(count()(fade)).toBe(0);
+    });
+
+    it('re-points a text binding and disposes the old one', () => {
+      const first = signals.signal('a');
+      const second = signals.signal('b');
+      const tree = signal => h.V({}, h.T({}, 'x', textOf(signal)), h.V({}));
+      h.mount(tree(first));
+      h.clear();
+      h.update(tree(second));
+      expect(count()(first)).toBe(0);
+      expect(count()(second)).toBe(1);
+      expect(h.ops(OP_TEXT).map(call => call[2])).toEqual(['b']);
+      h.clear();
+      first.value = 'z';
+      expect(h.ops(OP_TEXT)).toEqual([]);
+      second.value = 'c';
+      expect(h.ops(OP_TEXT).map(call => call[2])).toEqual(['c']);
+    });
+
+    it('keeps the binding while an Activity hides and shows the block, and drops it on unmount', () => {
+      const {React} = h;
+      const fade = signals.signal(1);
+      const tree = mode => React.createElement(React.Activity, {mode}, h.V({}, h.V({opacity: fade}), h.V({})));
+      h.mount(tree('visible'));
+      h.update(tree('hidden'));
+      expect(count()(fade)).toBe(1);
+      h.clear();
+      fade.value = 0.4; // written while hidden: the node holds it when the block shows again
+      expect(lastUpdate()[2].opacity).toBe(0.4);
+      h.update(tree('visible'));
+      expect(count()(fade)).toBe(1);
+      fade.value = 0.3;
+      expect(lastUpdate()[2].opacity).toBe(0.3);
+      h.update(null);
+      expect(count()(fade)).toBe(0);
+    });
+
+    it('drops the bindings of a block that a hole component\'s parent removes', () => {
+      const fade = signals.signal(1);
+      function Panel() {
+        return h.V({}, h.V({opacity: fade}), h.V({}));
+      }
+      h.mount(h.V({}, h.V({}), h.V({}, h.real.jsx(Panel, {}))));
+      expect(count()(fade)).toBe(1);
+      h.update(h.V({}, h.V({}), h.V({})));
+      expect(count()(fade)).toBe(0);
+    });
+  });
+});
+
+describe('what a block does with children it cannot own', () => {
+  let h;
+  beforeEach(() => {
+    jest.useFakeTimers();
+    h = build();
+  });
+  afterEach(() => jest.useRealTimers());
+
+  it('makes an array child one keyed hole, and keyed items reorder inside it', () => {
+    const {React} = h;
+    const item = key => React.createElement('RCTView', {key, name: key});
+    const tree = keys => h.Fold.fold(h.real, 'RCTView', {children: [h.V({}), h.Fold.fold(h.real, 'RCTView', {children: keys.map(item)}, undefined, h.real.jsx)]}, undefined, h.real.jsxs);
+    const first = tree(['a', 'b', 'c']);
+    expect(first.type).toBe('LoomBlock');
+    expect(first.props.holes.length).toBe(1);
+    h.mount(first);
+    const made = h.Buffer.writeCreate.mock.calls.length;
+    expect(made).toBe(3 + 3); // the block's three nodes plus the three items
+    h.clear();
+    h.update(tree(['c', 'a', 'b', 'd']));
+    expect(h.Buffer.writeCreate).toHaveBeenCalledTimes(1); // only `d` is new: the others moved, none remounted
+    expect(first.props.node).toBe(tree(['a']).props.node); // the shape does not depend on the list length
+  });
+
+  it('does not change the shape when a dynamic list changes length', () => {
+    const {React} = h;
+    const blockOf = n => h.Fold.fold(h.real, 'RCTView', {children: [h.V({}), Array.from({length: n}, (_, i) => React.createElement('RCTView', {key: i}))]}, undefined, h.real.jsxs);
+    expect(blockOf(1).key).toBe(blockOf(4).key);
+  });
+
+  it('flattens a static fragment into the block', () => {
+    const {real} = h;
+    const fragment = real.jsxs(real.Fragment, {children: [h.V({name: 'a'}), h.V({name: 'b'})]});
+    const element = h.Fold.fold(real, 'RCTView', {children: [h.V({}), fragment]}, undefined, real.jsxs);
+    expect(element.type).toBe('LoomBlock');
+    expect(element.props.holes).toBeUndefined();
     expect(element.props.node.kids.length).toBe(3);
-    expect(element.props.holes.length).toBe(1);
+    h.mount(element);
+    expect(h.Buffer.writeCreate).toHaveBeenCalledTimes(4);
   });
 
-  it('does not fold a Text that holds a signal child', () => {
-    const count = signal(1);
-    const text = h.T({}, h.real.jsx('LoomSignalText', {signal: count}));
-    expect(text.type).toBe('LoomText');
+  it('makes a keyed fragment and a dynamic fragment holes', () => {
+    const {real, React} = h;
+    const keyed = real.jsxs(real.Fragment, {children: [h.V({}), h.V({})]}, 'k');
+    const dynamic = real.jsx(real.Fragment, {children: [React.createElement('RCTView', {key: 1})]});
+    h.Fold.noteDynamicList(dynamic);
+    const element = h.Fold.fold(real, 'RCTView', {children: [h.V({}), keyed, dynamic]}, undefined, real.jsxs);
+    expect(element.type).toBe('LoomBlock');
+    expect(element.props.holes.length).toBe(2);
+    h.mount(element);
+  });
+
+  it('makes a component inside a Text a hole that holds the text host context', () => {
+    const {React} = h;
+    const warn = jest.spyOn(console, 'error').mockImplementation(() => {});
+    function Label() {
+      return 'inner'; // a string rendered by a component inside a Text
+    }
+    const element = h.V({}, h.T({}, 'a ', h.real.jsx(Label, {})), h.V({}));
+    expect(element.type).toBe('LoomBlock');
+    expect(element.props.holes.length).toBe(1);
+    expect(element.props.holes[0].type).toBe('LoomTextSlot');
+    h.mount(element);
+    expect(h.Buffer.writeCreateText.mock.calls.map(call => call[1])).toEqual(['a ', 'inner']);
+    expect(warn).not.toHaveBeenCalled(); // no "Text strings must be rendered within a <Text>"
+    warn.mockRestore();
+    void React;
+  });
+
+  it('makes a portal and a lazy component holes', () => {
+    const {React} = h;
+    const lazy = React.lazy(() => new Promise(() => {}));
+    const element = h.V({}, h.V({}), h.V({}, React.createElement(lazy)));
+    expect(element.type).toBe('LoomBlock');
+    expect(element.props.holes.length).toBe(1);
+    h.mount(element);
+  });
+
+  it('refuses only a string directly inside a View', () => {
+    const element = h.V({}, h.V({}, 'oops'), h.V({}));
+    // The inner View is the one refused: it stays an ordinary host element, a hole of the block around it.
+    expect(element.type).toBe('LoomBlock');
+    expect(element.props.holes.length).toBe(1);
   });
 });
 

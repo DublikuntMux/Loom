@@ -14,7 +14,7 @@
  */
 'use strict';
 
-const {defineBlock, slot, hole} = require('./LoomBlock');
+const {defineBlock, slot, signalSlot, hole} = require('./LoomBlock');
 const {isSignal, isSignalsUsed} = require('./LoomSignals');
 
 // Development only (LoomDevtools.js); production bundles drop the require.
@@ -30,6 +30,7 @@ function refuse(reason, hostType) {
 
 const TEXT_KID = {kind: 'text'};
 const HOLE_KID = {kind: 'hole'};
+const SIGNAL_KID = {kind: 'signal'};
 const VIRTUAL_STRIPPED = {accessible: true, allowFontScaling: true, ellipsizeMode: true};
 
 const nodes = new Map();
@@ -44,8 +45,7 @@ function init(nativeView, jsx) {
 
 /**
  * Whether a prop value is a signal or holds one (a style layer, a nested style value such as a transform). A
- * signal prop is bound to its host view (LoomBind.js), which needs that view to be a host instance of its own,
- * so an element with one is not folded: it stays an ordinary host element, a hole of the block around it.
+ * signal prop is bound to its node by the block that owns it (LoomBlock.js, LoomBind.js).
  */
 function holdsSignal(value, depth) {
   if (value === null || typeof value !== 'object') {
@@ -78,23 +78,137 @@ function isElement(value) {
 }
 
 /**
- * The analysis of one host element: `{node, vals, holes, folded}`, or null when it cannot be part of a block.
- * `folded` counts the elements absorbed below it.
+ * Host elements and fragments whose `children` is one dynamic array (`<View>{items.map(...)}</View>`, made by `jsx`):
+ * the array is a single child, a hole, and not a list of children. The other kind, the fixed list `jsxs` makes, is the
+ * common one and is not recorded.
  */
-function analyze(hostType, props) {
+const dynamicLists = new WeakSet();
+
+/** LoomJsxRuntime: a Fragment made by `jsx` with an array child. */
+function noteDynamicList(element) {
+  dynamicLists.add(element);
+}
+
+/** The plain element for a host element that does not fold, made by the app's own call. */
+function plainElement(create, hostType, props, key, list) {
+  const element = create(hostType, props, key);
+  if (!list && Array.isArray(props.children)) {
+    dynamicLists.add(element);
+  }
+  return element;
+}
+
+/** A child the block cannot own: an ordinary React child of the block, in the slot (the hole) its place describes. */
+function addHole(st, child) {
+  st.kids.push(HOLE_KID);
+  st.kidsSig += st.kidsSig === '' ? 'H' : ',H';
+  // A hole inside a Text carries the text host context for what it holds (a component, an array of strings).
+  (st.holes || (st.holes = [])).push(real.jsx(st.isText ? 'LoomTextSlot' : 'LoomSlot', {children: child}));
+}
+
+/** Adds one child to the analysis; false when the element cannot be a block (a string directly in a View). */
+function addChild(st, child) {
+  if (child == null || typeof child === 'boolean') {
+    return true;
+  }
+  if (typeof child === 'string' || typeof child === 'number') {
+    if (!st.isText) {
+      refuse('a string child of a View', st.hostType);
+      return false;
+    }
+    st.kids.push(TEXT_KID);
+    st.kidsSig += st.kidsSig === '' ? 'T' : ',T';
+    st.vals.push('' + child);
+    return true;
+  }
+  if (Array.isArray(child) || !isElement(child)) {
+    addHole(st, child); // one keyed fragment of whatever the array holds
+    return true;
+  }
+  const type = child.type;
+  if (type === 'LoomBlock') {
+    const inner = child.props.node;
+    st.kids.push(inner);
+    st.kidsSig += st.kidsSig === '' ? inner.id : ',' + inner.id;
+    const innerValues = child.props.v;
+    for (let j = 0; j < innerValues.length; j++) {
+      st.vals.push(innerValues[j]);
+    }
+    if (child.props.holes !== undefined) {
+      st.holes = st.holes === null ? child.props.holes.slice() : st.holes.concat(child.props.holes);
+    }
+    st.folded++;
+    return true;
+  }
+  if (type === NativeView || type === 'LoomText') {
+    const leaf = analyze(type, child.props, !dynamicLists.has(child));
+    if (leaf === null) {
+      addHole(st, child); // refused for its own reason (reported there): it stays an ordinary host element
+      return true;
+    }
+    st.kids.push(leaf.node);
+    st.kidsSig += st.kidsSig === '' ? leaf.node.id : ',' + leaf.node.id;
+    for (let j = 0; j < leaf.vals.length; j++) {
+      st.vals.push(leaf.vals[j]);
+    }
+    if (leaf.holes !== null) {
+      st.holes = st.holes === null ? leaf.holes : st.holes.concat(leaf.holes);
+    }
+    st.folded += 1 + leaf.folded;
+    return true;
+  }
+  if (type === 'LoomSignalText' && st.isText && isSignal(child.props.signal)) {
+    // A signal text child: the block owns the binding of its raw text (LoomBlock.js).
+    st.kids.push(SIGNAL_KID);
+    st.kidsSig += st.kidsSig === '' ? 'S' : ',S';
+    st.vals.push(child.props.signal);
+    return true;
+  }
+  if (type === real.Fragment && child.key === null) {
+    const inside = child.props.children;
+    if (!Array.isArray(inside) || !dynamicLists.has(child)) {
+      return addChildren(st, inside, true); // a static fragment is flattened into the block
+    }
+  }
+  addHole(st, child); // a component, a keyed or dynamic fragment, a portal, lazy...: React reconciles it
+  return true;
+}
+
+/** Adds the children of an element: `list` says whether an array is a fixed list (`jsxs`) or one dynamic child. */
+function addChildren(st, children, list) {
+  if (Array.isArray(children) && list) {
+    for (let i = 0; i < children.length; i++) {
+      if (!addChild(st, children[i])) {
+        return false;
+      }
+    }
+    return true;
+  }
+  return addChild(st, children);
+}
+
+/**
+ * The analysis of one host element: `{node, vals, holes, folded}`, or null when it cannot be part of a block (a
+ * string directly in a View). `folded` counts the elements absorbed below it. `list` is whether an array of children
+ * is the fixed list `jsxs` makes; any other array is one dynamic child, a hole.
+ */
+function analyze(hostType, props, list) {
   const isText = hostType === 'LoomText';
   const keys = [];
   const vals = [];
   let keysSig = '';
   let handled = false; // a function prop (an event handler) or a ref: the node needs an instance handle
+  let bound = false; // a signal prop: the block owns the binding (LoomBind.js), on this node
   const signals = isSignalsUsed() === true;
   for (const key in props) {
     if (key === 'children') {
       continue;
     }
     const value = props[key];
+    let mark = '';
     if (signals && holdsSignal(value, key === 'style' ? 4 : 1)) {
-      return refuse('a signal prop', hostType);
+      bound = true;
+      mark = '$';
     }
     if (key === 'ref') {
       if (value === undefined) {
@@ -105,118 +219,70 @@ function analyze(hostType, props) {
       handled = true;
     }
     keys.push(key);
-    keysSig += keysSig === '' ? key : ',' + key;
+    keysSig += (keysSig === '' ? key : ',' + key) + mark;
     vals.push(value);
   }
-  const children = props.children;
-  const kids = [];
-  let kidsSig = '';
-  let holes = null;
-  let folded = 0;
-  const many = Array.isArray(children);
-  const count = many ? children.length : 1;
-  for (let i = 0; i < count; i++) {
-    const child = many ? children[i] : children;
-    if (child == null || typeof child === 'boolean') {
-      continue;
-    }
-    if (typeof child === 'string' || typeof child === 'number') {
-      if (!isText) {
-        return refuse('a string child of a View', hostType);
-      }
-      kids.push(TEXT_KID);
-      kidsSig += kidsSig === '' ? 'T' : ',T';
-      vals.push('' + child);
-    } else if (Array.isArray(child)) {
-      return refuse('array or fragment children', hostType);
-    } else if (!isElement(child)) {
-      return refuse('a child that is not an element', hostType);
-    } else if (child.type === 'LoomBlock') {
-      const inner = child.props.node;
-      kids.push(inner);
-      kidsSig += kidsSig === '' ? inner.id : ',' + inner.id;
-      const innerValues = child.props.v;
-      for (let j = 0; j < innerValues.length; j++) {
-        vals.push(innerValues[j]);
-      }
-      if (child.props.holes !== undefined) {
-        holes = holes === null ? child.props.holes.slice() : holes.concat(child.props.holes);
-      }
-      folded++;
-    } else if (child.type === NativeView || child.type === 'LoomText') {
-      const leaf = analyze(child.type, child.props);
-      if (leaf === null) {
-        if (isText) {
-          return refuse('a Text holds a child that cannot be folded', hostType);
-        }
-        kids.push(HOLE_KID);
-        kidsSig += kidsSig === '' ? 'H' : ',H';
-        (holes || (holes = [])).push(real.jsx('LoomSlot', {children: child}));
-      } else {
-        kids.push(leaf.node);
-        kidsSig += kidsSig === '' ? leaf.node.id : ',' + leaf.node.id;
-        for (let j = 0; j < leaf.vals.length; j++) {
-          vals.push(leaf.vals[j]);
-        }
-        if (leaf.holes !== null) {
-          holes = holes === null ? leaf.holes : holes.concat(leaf.holes);
-        }
-        folded += 1 + leaf.folded;
-      }
-    } else {
-      if (isText) {
-        return refuse('a component inside a Text (its host context is a text)', hostType);
-      }
-      kids.push(HOLE_KID);
-      kidsSig += kidsSig === '' ? 'H' : ',H';
-      (holes || (holes = [])).push(real.jsx('LoomSlot', {children: child}));
-    }
+  const st = {hostType, isText, kids: [], kidsSig: '', vals, holes: null, folded: 0};
+  if (!addChildren(st, props.children, list === true)) {
+    return null;
   }
-  const sig = (isText ? 'T' : 'V') + (handled ? '!(' : '(') + keysSig + ')[' + kidsSig + ']';
+  const kids = st.kids;
+  const sig = (isText ? 'T' : 'V') + (handled ? '!(' : '(') + keysSig + ')[' + st.kidsSig + ']';
   let node = nodes.get(sig);
   if (node === undefined) {
     let needsHandle = handled;
     for (let i = 0; i < kids.length; i++) {
       needsHandle = needsHandle || kids[i].needsHandle === true;
     }
-    node = {sig, id: nextId++, type: hostType, isText, keys, kids, handled, needsHandle, descs: [null, null]};
+    node = {sig, id: nextId++, type: hostType, isText, keys, kids, handled, bound, needsHandle, descs: [null, null]};
     nodes.set(sig, node);
   }
-  return {node, vals, holes, folded};
+  return {node, vals, holes: st.holes, folded: st.folded};
 }
 
-/** Whether `children` holds a host element or a block: the only children an element can fold. */
-function hasHostChild(children) {
+/** Whether `children` holds something that can fold: a host element or a block, or a fragment that may hold one. */
+function hasHostChild(children, list) {
   if (children === null || typeof children !== 'object') {
     return false;
   }
   if (Array.isArray(children)) {
+    if (!list) {
+      return false; // one dynamic child: a hole
+    }
     for (let i = 0; i < children.length; i++) {
-      const child = children[i];
-      if (child !== null && typeof child === 'object' && (child.type === NativeView || child.type === 'LoomText' || child.type === 'LoomBlock')) {
+      if (isFoldable(children[i])) {
         return true;
       }
     }
     return false;
   }
-  return children.type === NativeView || children.type === 'LoomText' || children.type === 'LoomBlock';
+  return isFoldable(children);
+}
+
+function isFoldable(child) {
+  if (child === null || typeof child !== 'object') {
+    return false;
+  }
+  const type = child.type;
+  return type === NativeView || type === 'LoomText' || type === 'LoomBlock' || (type === real.Fragment && child.key === null);
 }
 
 /**
  * The element to return for a host element: one block when the element has folded children, otherwise the
- * plain host element (a single node gains nothing from being a block).
+ * plain host element (a single node gains nothing from being a block). `create` is the call the app made.
  */
 function fold(real, hostType, props, key, create) {
   // A plain element is made by the call the app made: `jsxs` marks its static children as validated.
   const plain = create === undefined ? real.jsx : create;
+  const list = create === real.jsxs;
   // An element with no host child has nothing to fold into: its parent reads its props when (and if) it folds it, so
   // analysing it here as well would do the same work twice for every leaf.
-  if (!hasHostChild(props.children)) {
-    return plain(hostType, props, key);
+  if (!hasHostChild(props.children, list)) {
+    return plainElement(plain, hostType, props, key, list);
   }
-  const result = analyze(hostType, props);
+  const result = analyze(hostType, props, list);
   if (result === null || result.folded === 0) {
-    return plain(hostType, props, key);
+    return plainElement(plain, hostType, props, key, list);
   }
   const shape = result.node.id;
   if (__DEV__) {
@@ -254,17 +320,19 @@ function descFor(node, rootInText) {
         const kid = n.kids[i];
         if (kid === TEXT_KID) {
           children.push(slot(slots++));
+        } else if (kid === SIGNAL_KID) {
+          children.push(signalSlot(slots++));
         } else if (kid === HOLE_KID) {
           children.push(hole(holes++));
         } else {
           children.push(specOf(kid, n.isText));
         }
       }
-      return [name, props, children, n.needsHandle, n.type];
+      return [name, props, children, n.needsHandle, n.type, n.bound];
     };
     desc = node.descs[index] = defineBlock(specOf(node, rootInText));
   }
   return desc;
 }
 
-module.exports = {init, fold, descFor};
+module.exports = {init, fold, descFor, noteDynamicList};

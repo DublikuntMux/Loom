@@ -741,9 +741,24 @@ function hydrateSignalText(node, props, handle) {
   return true;
 }
 
+/**
+ * The raw text node of a folded block that shows a signal (LoomBlock.js): the same instance a `LoomSignalText`
+ * element makes, with the tag the block gave it. The block owns the binding and disposes it with the block.
+ */
+function createBlockText(tag, signal, container) {
+  const text = String(plainValue(isSignal(signal) ? signal.peek() : signal));
+  const instance = new TextInstance(tag, text, null, container);
+  adoptSignalText(instance, signal, text);
+  return instance;
+}
+
 /** A `LoomSignalText` element received a different `signal` prop. */
 function updateSignalText(instance, oldProps, newProps) {
-  const signal = newProps.signal;
+  repointSignalText(instance, newProps.signal);
+}
+
+/** A signal text now shows `signal`: its binding moves there, and the text is written once. */
+function repointSignalText(instance, signal) {
   const binding = instance.bindings != null ? instance.bindings[0] : null;
   if (binding != null && binding.signal === signal) {
     return;
@@ -765,6 +780,8 @@ module.exports = {
   applyBound,
   disposeBindings,
   createSignalText,
+  createBlockText,
+  repointSignalText,
   placedSignalText,
   hydrateSignalText,
   updateSignalText,

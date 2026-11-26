@@ -58,7 +58,7 @@ function build(settings) {
   Fold.init('RCTView', real);
   const Snapshot = require('../LoomSnapshot');
   const kids = list => (list.length === 1 ? list[0] : list);
-  const folded = (type, props, list = []) => Fold.fold(real, type, list.length === 0 ? props : {...props, children: kids(list)}, undefined);
+  const folded = (type, props, list = []) => Fold.fold(real, type, list.length === 0 ? props : {...props, children: kids(list)}, undefined, list.length > 1 ? real.jsxs : real.jsx);
   const plain = (type, props, ...list) => h.React.createElement(type, props, ...list);
   Object.assign(h, {captured, Snapshot, Fold, real, folded, plain});
   return h;
@@ -150,7 +150,7 @@ describe('a launch that replayed a snapshot', () => {
     const h = build({jsRenderer: 'loom', jsFold: true});
     const Runtime = require('../LoomJsxRuntime');
     const View = require('../../../Components/View/View').default;
-    const tree = () => Runtime.jsx(View, {children: [Runtime.jsx(View, {opacity: 1}), Runtime.jsx(View, {opacity: 0.5})]});
+    const tree = () => Runtime.jsxs(View, {children: [Runtime.jsx(View, {opacity: 1}), Runtime.jsx(View, {opacity: 0.5})]});
     expect(tree().type).toBe('LoomBlock');
     h.Snapshot.setReplayed(true);
     expect(tree().type).toBe('RCTView');

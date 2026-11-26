@@ -63,7 +63,8 @@ function resolveUpdatePriority() {
 }
 
 function getChildHostContext(parent, type) {
-  const isText = TEXT_TYPES.has(type);
+  // A hole of a block inside a Text (`LoomTextSlot`) holds what is inside that text.
+  const isText = TEXT_TYPES.has(type) || type === 'LoomTextSlot';
   return parent.isInAParentText === isText ? parent : isText ? TEXT_CONTEXT : ROOT_CONTEXT;
 }
 
@@ -88,7 +89,7 @@ function createText(props, container, hostContext, fiber) {
 }
 
 function createInstance(type, props, container, hostContext, fiber) {
-  if (type === 'LoomSlot') {
+  if (type === 'LoomSlot' || type === 'LoomTextSlot') {
     return createSlotInstance();
   }
   if (type === 'LoomText') {
@@ -631,7 +632,7 @@ const EMPTY_PROPS = {};
 
 /** Host types a tail slot can become: the ones `createInstance` makes from a type and props alone. */
 function isTailType(type) {
-  return type !== 'LoomBlock' && type !== 'LoomSlot' && type !== 'LoomSignalText';
+  return type !== 'LoomBlock' && type !== 'LoomSlot' && type !== 'LoomTextSlot' && type !== 'LoomSignalText';
 }
 
 function canHydrateInstance(node, type, props) {

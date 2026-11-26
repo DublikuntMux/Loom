@@ -15,12 +15,21 @@
 const {OP_TEXT, sideIndex, writeProps, writeUpdate, writeOp, writeCreate, writeCreateText, sameProps} = require('./LoomBuffer');
 const {allocateTags, getType, Instance} = require('./LoomTypes');
 const Snapshot = require('./LoomSnapshot');
+const Bind = require('./LoomBind');
+const {isSignalsUsed} = require('./LoomSignals');
 
 function Slot(index) {
   this.index = index;
+  this.signal = false;
 }
 
 const slot = index => new Slot(index);
+/** A text slot whose value is a signal: the raw text it makes is bound to it (a block-owned binding). */
+const signalSlot = index => {
+  const made = new Slot(index);
+  made.signal = true;
+  return made;
+};
 const hole = index => ({hole: index});
 
 const OP_APPEND_TAG = 9; // OP_APPEND
@@ -45,10 +54,10 @@ function build(desc) {
   const add = (child, parent, position) => {
     const index = nodes.length;
     if (typeof child === 'string' || child instanceof Slot) {
-      const node = {kind: TEXT, index, text: typeof child === 'string' ? child : null, textSlot: child instanceof Slot ? child.index : -1, children: null};
+      const node = {kind: TEXT, index, text: typeof child === 'string' ? child : null, textSlot: child instanceof Slot ? child.index : -1, signal: child instanceof Slot && child.signal, children: null};
       nodes.push(node);
       if (node.textSlot >= 0) {
-        target(node.textSlot, {node: index, text: true});
+        target(node.textSlot, {node: index, text: true, signal: node.signal});
       }
       return node;
     }
@@ -59,7 +68,7 @@ function build(desc) {
       return node;
     }
     const props = child[2] === undefined ? child[1] : child[1];
-    const node = {kind: ELEMENT, index, type: getType(child[0]), hostType: child[4], staticProps: {}, dynamic: [], children: [], needsHandle: child[3] === true, parentIndex: parent === null ? -1 : parent.index, refSlot: -1};
+    const node = {kind: ELEMENT, index, type: getType(child[0]), hostType: child[4], staticProps: {}, dynamic: [], children: [], needsHandle: child[3] === true, bound: child[5] === true, parentIndex: parent === null ? -1 : parent.index, refSlot: -1};
     nodes.push(node);
     for (const key in props) {
       const value = props[key];
@@ -110,7 +119,11 @@ Object.defineProperties(BlockNode.prototype, {
   type: {get() { return this.block.block.nodes[this.index].type; }},
   container: {get() { return this.block.container; }},
   // The committed props: the block's slot values are updated in the commit.
-  currentProps: {get() { return this.block.props[this.index]; }},
+  // A bound prop writes the props it resolved (LoomBind.js `writeBound`), which are the committed ones.
+  currentProps: {
+    get() { return this.block.props[this.index]; },
+    set(value) { this.block.props[this.index] = value; },
+  },
 });
 
 let publicInstanceOf = null;
@@ -157,9 +170,26 @@ function detachBlock(block) {
       detachRef(block, Number(index));
     }
   }
+  // The block owns the bindings of its inner nodes (the signal props and signal texts inside it).
+  const instances = block.instances;
+  if (instances !== undefined) {
+    for (let i = 0; i < instances.length; i++) {
+      if (instances[i] !== undefined) {
+        Bind.disposeBindings(instances[i]);
+      }
+    }
+  }
+  const texts = block.texts;
+  if (texts !== null && texts !== undefined) {
+    for (let i = 0; i < texts.length; i++) {
+      if (texts[i] !== undefined) {
+        Bind.disposeBindings(texts[i]);
+      }
+    }
+  }
 }
 
-function resolveProps(node, values) {
+function resolveNodeProps(node, values) {
   const props = {...node.staticProps};
   const dynamic = node.dynamic;
   for (let i = 0; i < dynamic.length; i += 2) {
@@ -185,26 +215,50 @@ function createBlockInstance(desc, values, props, container, fiber) {
   instance.pseudo = null;
   instance.instances = []; // inner nodes that have an instance handle (events, refs): the Instance of each
   instance.refs = null;
+  instance.texts = null; // the raw text instances that carry a signal binding, by node index
   return instance;
+}
+
+/** The text a TEXT node starts with; a signal text node makes its raw text instance (carrying the binding) here. */
+function startText(block, node) {
+  if (node.textSlot < 0) {
+    return node.text;
+  }
+  const value = block.values[node.textSlot];
+  if (!node.signal) {
+    return value;
+  }
+  const instance = Bind.createBlockText(block.nativeTag + 2 * node.index, value, block.container);
+  (block.texts || (block.texts = []))[node.index] = instance;
+  return instance.text;
+}
+
+/** The text node is in the commit: a native signal can now address it. */
+function textPlaced(block, node) {
+  if (node.signal) {
+    const instance = block.texts[node.index];
+    instance.placed = true;
+    Bind.placedSignalText(instance);
+  }
 }
 
 function placeNode(block, index, placeHole, parentTag) {
   const node = block.block.nodes[index];
   const tag = block.nativeTag + 2 * index;
   if (node.kind === TEXT) {
-    const text = node.textSlot >= 0 ? block.values[node.textSlot] : node.text;
+    const text = startText(block, node);
     writeCreateText(tag, sideIndex(text), parentTag);
     if (Snapshot.isCapturing()) {
       Snapshot.record({nativeTag: tag, type: undefined, text});
     }
+    textPlaced(block, node);
     return;
   }
   const children = node.children;
   // A text node whose only child is its text carries it in its own CREATE (the text node, the next one in
   // preorder, has the tag + 2 that native gives an inline raw text).
   const inline = children.length === 1 && children[0].kind === TEXT && node.type.name !== 'RCTView';
-  const props = resolveProps(node, block.values);
-  block.props[index] = props;
+  let props = resolveNodeProps(node, block.values);
   // Every element node gets an instance handle shaped like the parts of a fiber the event and public-instance
   // code reads: the Instance as `stateNode`, the parent node's handle (or the block's own fiber) as `return`.
   // Native reports an event only for a node that has a handle, and a touch lands on the innermost node, so a
@@ -216,24 +270,28 @@ function placeNode(block, index, placeHole, parentTag) {
     instance = new BlockNode(block, index, parentInstance.internalInstanceHandle, tag);
     block.instances[index] = instance;
     handle = instance;
-  } else if (index === 0) {
+  }
+  if (node.bound && isSignalsUsed() === true) {
+    // The signal props of this node: the block owns their bindings, on this node's instance.
+    props = Bind.resolveProps(instance, props);
+  }
+  block.props[index] = props;
+  if (index === 0) {
     block.currentProps = props; // the root's handlers are read from here
   }
-  writeCreate(
-    tag,
-    node.type.id,
-    sideIndex(handle),
-    parentTag,
-    inline ? sideIndex(children[0].textSlot >= 0 ? block.values[children[0].textSlot] : children[0].text) : -1,
-  );
+  const inlineText = inline ? startText(block, children[0]) : undefined;
+  writeCreate(tag, node.type.id, sideIndex(handle), parentTag, inline ? sideIndex(inlineText) : -1);
   block.propCounts[index] = writeProps(node.type, props);
   if (Snapshot.isCapturing()) {
     // Capture records what an unfolded render would have: the same host type, native type and props, and the
     // inline text as a node of its own, so a replay of this screen hydrates an unfolded render with the same hits.
     Snapshot.record({nativeTag: tag, type: node.type, hostType: node.hostType, currentProps: props});
     if (inline) {
-      Snapshot.record({nativeTag: tag + 2, type: undefined, text: children[0].textSlot >= 0 ? block.values[children[0].textSlot] : children[0].text});
+      Snapshot.record({nativeTag: tag + 2, type: undefined, text: inlineText});
     }
+  }
+  if (inline) {
+    textPlaced(block, children[0]);
   }
   if (instance !== null) {
     instance.propCount = block.propCounts[index];
@@ -440,7 +498,10 @@ function updateBlock(block, oldProps, newProps) {
     }
     for (let t = 0; t < targets.length; t++) {
       const target = targets[t];
-      if (target.text) {
+      if (target.signal) {
+        // A different signal for this text: the binding moves to it and the text is written once.
+        Bind.repointSignalText(block.texts[target.node], newValues[s]);
+      } else if (target.text) {
         writeOp(OP_TEXT, block.nativeTag + 2 * target.node, sideIndex(newValues[s]));
         if (Snapshot.isCapturing()) {
           Snapshot.refresh({nativeTag: block.nativeTag + 2 * target.node, type: undefined, text: newValues[s]});
@@ -467,8 +528,12 @@ function updateBlock(block, oldProps, newProps) {
       if (pseudo === undefined) {
         pseudo = block.pseudo[index] = {nativeTag: block.nativeTag + 2 * index, type: node.type, propCount: block.propCounts[index]};
       }
-      const before = block.props[index];
-      const after = resolveProps(node, newValues);
+      const before = index === 0 ? block.currentProps : block.props[index];
+      let after = resolveNodeProps(node, newValues);
+      if (node.bound && isSignalsUsed() === true) {
+        // Bindings whose signal is unchanged stay; a different signal is re-pointed; a dropped one is disposed.
+        after = Bind.resolveProps(owner, after);
+      }
       block.props[index] = after;
       if (index === 0) {
         block.currentProps = after; // the handlers listeners read are the committed ones
@@ -483,4 +548,4 @@ function updateBlock(block, oldProps, newProps) {
   }
 }
 
-module.exports = {setPublicInstanceGetter, detachBlock, defineBlock, slot, hole, createBlockInstance, placeBlock, updateBlock, createSlotInstance, slotAppend, slotInsert, slotRemove, blockAppendHole, blockInsertHole, blockRemoveHole};
+module.exports = {setPublicInstanceGetter, detachBlock, defineBlock, slot, signalSlot, hole, createBlockInstance, placeBlock, updateBlock, createSlotInstance, slotAppend, slotInsert, slotRemove, blockAppendHole, blockInsertHole, blockRemoveHole};
