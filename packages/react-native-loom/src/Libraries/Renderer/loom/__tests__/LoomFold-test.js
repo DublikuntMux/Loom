@@ -117,4 +117,19 @@ describe('folded elements and key validation (development reconciler)', () => {
     render(element);
     expect(error).not.toHaveBeenCalled();
   });
+
+  it('a plain element the fold passes through keeps the app\'s jsxs: its static children do not ask for keys', () => {
+    // A View with two component children and no host child: nothing folds, so the element is made as the app made it.
+    const children = [real.jsx(Part, {}), real.jsx(Part, {})];
+    const element = Fold.fold(real, 'RCTView', {children}, undefined, real.jsxs);
+    expect(element.type).toBe('RCTView');
+    render(element);
+    expect(error).not.toHaveBeenCalled();
+  });
+
+  it('control: the same element made with jsx does ask (this is what the fold did before it was given the call)', () => {
+    const children = [real.jsx(Part, {}), real.jsx(Part, {})];
+    render(Fold.fold(real, 'RCTView', {children}, undefined, real.jsx));
+    expect(error.mock.calls.some(call => /unique "key"/.test(String(call[0]) + String(call[1])))).toBe(true);
+  });
 });
