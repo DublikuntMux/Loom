@@ -7,6 +7,8 @@
 // policy, replaying a captured tree, and dropping an event on a replayed (handle-less) node.
 
 #include <chrono>
+#include <fstream>
+#include <unistd.h>
 #include <filesystem>
 #include <memory>
 #include <string>
@@ -19,6 +21,7 @@
 #include <react/renderer/core/DynamicEventPayload.h>
 #include <react/renderer/loom/binding/LoomEventManager.h>
 #include <react/renderer/loom/core/LoomRenderer.h>
+#include <react/renderer/loom/core/LoomReplayGate.h>
 #include <react/renderer/loom/core/LoomSnapshot.h>
 
 #include "LoomTestTraits.h"
@@ -48,6 +51,8 @@ Snapshot sampleSnapshot(const std::string& routeKey = "home") {
   Snapshot snapshot;
   snapshot.routeKey = routeKey;
   snapshot.appVersion = "1.0";
+  snapshot.buildNumber = "1";
+  snapshot.appKey = "App";
   snapshot.scheme = "light";
   snapshot.locale = "en-US";
   snapshot.width = 390;
@@ -83,6 +88,7 @@ Snapshot source_snapshot() {
 LoomSnapshotEnv sampleEnv() {
   LoomSnapshotEnv env;
   env.appVersion = "1.0";
+  env.buildNumber = "1";
   env.scheme = "light";
   env.locale = "en-US";
   env.fontScale = 1;
@@ -109,6 +115,8 @@ TEST(LoomSnapshotTest, DynamicRoundTripKeepsEveryField) {
   EXPECT_EQ(parsed.version, original.version);
   EXPECT_EQ(parsed.routeKey, original.routeKey);
   EXPECT_EQ(parsed.appVersion, original.appVersion);
+  EXPECT_EQ(parsed.buildNumber, original.buildNumber);
+  EXPECT_EQ(parsed.appKey, original.appKey);
   EXPECT_EQ(parsed.scheme, original.scheme);
   EXPECT_EQ(parsed.locale, original.locale);
   EXPECT_EQ(parsed.width, original.width);
@@ -161,6 +169,11 @@ TEST(LoomSnapshotTest, StoreLoadsOnlyInTheSameEnvironment) {
   otherVersion.appVersion = "2.0";
   EXPECT_FALSE(store.load("home", otherVersion).has_value());
   EXPECT_FALSE(store.load("unknown-launch", sampleEnv()).has_value());
+
+  store.save(sampleSnapshot(), "home");
+  auto otherBuild = sampleEnv();
+  otherBuild.buildNumber = "2";
+  EXPECT_FALSE(store.load("home", otherBuild).has_value()); // a new native build recaptures
 }
 
 TEST(LoomSnapshotTest, DescribeListsTheFilesAndTheLastLaunchOutcome) {
@@ -554,6 +567,237 @@ TEST(LoomSnapshotTest, DeferredEventsAreDroppedWithTheirNodeAndSurface) {
   EXPECT_EQ(LoomEventManager::deferredEventCount(42, replayA), 1u);
   LoomEventManager::clearSurface(42);
   EXPECT_EQ(LoomEventManager::deferredEventCount(42, replayA), 0u);
+}
+
+
+namespace {
+std::string readAll(const std::filesystem::path& path) {
+  std::ifstream in(path, std::ios::binary);
+  return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+}
+void writeAll(const std::filesystem::path& path, const std::string& text) {
+  std::ofstream out(path, std::ios::binary | std::ios::trunc);
+  out << text;
+}
+std::filesystem::path snapshotFileOf(const std::filesystem::path& directory) {
+  for (const auto& entry : std::filesystem::directory_iterator(directory)) {
+    if (entry.path().extension() == ".json" && entry.path().filename() != "index.json") {
+      return entry.path();
+    }
+  }
+  return {};
+}
+} // namespace
+
+TEST(LoomSnapshotTest, AMismatchThenAHydratedLaunchResetsTheStreak) {
+  freshDirectory("streak");
+  auto& store = LoomSnapshotStore::shared();
+  store.save(sampleSnapshot("a"), "a");
+  store.recordMismatch("a");
+  store.recordHydrated("a");
+  store.recordMismatch("a");
+  EXPECT_FALSE(store.disabled("a"));
+  store.recordMismatch("a");
+  EXPECT_TRUE(store.disabled("a"));
+  EXPECT_FALSE(store.load("a", sampleEnv()).has_value());
+}
+
+TEST(LoomSnapshotTest, ANewBuildNumberReEnablesADisabledRoute) {
+  freshDirectory("build");
+  auto& store = LoomSnapshotStore::shared();
+  store.setEnv(sampleEnv());
+  store.save(sampleSnapshot("home"), "home");
+  store.disable("home");
+  EXPECT_TRUE(store.disabled("home"));
+  auto next = sampleEnv();
+  next.buildNumber = "2";
+  store.setEnv(next);
+  EXPECT_FALSE(store.disabled("home"));
+  store.setEnv(sampleEnv());
+}
+
+TEST(LoomSnapshotTest, ANewBundleIdentityReEnablesADisabledRouteAndASameOneDoesNot) {
+  freshDirectory("bundle");
+  auto& store = LoomSnapshotStore::shared();
+  store.setEnv(sampleEnv());
+  store.noteBundle("file:a:1:1");
+  store.save(sampleSnapshot("home"), "home");
+  store.recordMismatch("home");
+  store.recordMismatch("home");
+  ASSERT_TRUE(store.disabled("home"));
+  store.noteBundle("file:a:1:1");
+  EXPECT_TRUE(store.disabled("home")); // the same bundle: still disabled
+  store.noteBundle("file:a:2:2");
+  EXPECT_FALSE(store.disabled("home"));
+  // The streak restarted: one mismatch does not disable again.
+  store.save(sampleSnapshot("home"), "home");
+  store.recordMismatch("home");
+  EXPECT_FALSE(store.disabled("home"));
+  // A bundle change never invalidates a healthy snapshot.
+  store.noteBundle("file:a:3:3");
+  EXPECT_TRUE(store.load("home", sampleEnv()).has_value());
+}
+
+TEST(LoomSnapshotTest, ClearAllForgetsEverythingAndInvalidateDoesToo) {
+  const auto directory = freshDirectory("clear");
+  auto& store = LoomSnapshotStore::shared();
+  store.save(sampleSnapshot("a"), "a");
+  store.save(sampleSnapshot("b"), "b");
+  store.clearAll();
+  EXPECT_FALSE(store.load("a", sampleEnv()).has_value());
+  EXPECT_EQ(store.describe()["routes"].size(), 0u);
+  EXPECT_EQ(snapshotFileOf(directory), std::filesystem::path{});
+  store.save(sampleSnapshot("a"), "a");
+  EXPECT_TRUE(store.load("a", sampleEnv()).has_value());
+  store.invalidate("logout");
+  EXPECT_FALSE(store.load("a", sampleEnv()).has_value());
+}
+
+TEST(LoomSnapshotTest, AppKeyPersistsAndAV3FileIsAMiss) {
+  const auto directory = freshDirectory("appkey");
+  auto& store = LoomSnapshotStore::shared();
+  store.save(sampleSnapshot("home"), "home");
+  const auto loaded = store.load("home", sampleEnv());
+  ASSERT_TRUE(loaded.has_value());
+  EXPECT_EQ(loaded->appKey, "App");
+  auto value = folly::parseJson(readAll(snapshotFileOf(directory)));
+  value["version"] = 3;
+  value.erase("appKey");
+  writeAll(snapshotFileOf(directory), folly::toJson(value));
+  EXPECT_FALSE(store.load("home", sampleEnv()).has_value());
+}
+
+TEST(LoomSnapshotTest, CorruptAndHostileFilesAreAMiss) {
+  const auto directory = freshDirectory("hostile");
+  auto& store = LoomSnapshotStore::shared();
+  const auto reload = [&](const folly::dynamic& edit) {
+    store.save(sampleSnapshot("home"), "home");
+    auto file = snapshotFileOf(directory);
+    auto value = folly::parseJson(readAll(file));
+    for (const auto& item : edit.items()) {
+      value[item.first] = item.second;
+    }
+    writeAll(file, folly::toJson(value));
+    return store.load("home", sampleEnv());
+  };
+  // Truncated file.
+  store.save(sampleSnapshot("home"), "home");
+  auto file = snapshotFileOf(directory);
+  auto text = readAll(file);
+  writeAll(file, text.substr(0, text.size() / 2));
+  EXPECT_FALSE(store.load("home", sampleEnv()).has_value());
+  // Wrong version.
+  EXPECT_FALSE(reload(folly::dynamic::object("version", 99)).has_value());
+  // Duplicate tag, a cycle, a missing child.
+  auto nodes = toDynamic(sampleSnapshot())["nodes"];
+  auto duplicate = nodes;
+  duplicate[1]["tag"] = 2;
+  EXPECT_FALSE(reload(folly::dynamic::object("nodes", duplicate)).has_value());
+  auto cycle = nodes;
+  cycle[1]["isText"] = false;
+  cycle[1]["children"] = folly::dynamic::array(2);
+  EXPECT_FALSE(reload(folly::dynamic::object("nodes", cycle)).has_value());
+  auto missing = nodes;
+  missing[0]["children"] = folly::dynamic::array(404);
+  EXPECT_FALSE(reload(folly::dynamic::object("nodes", missing)).has_value());
+  // More references than nodes.
+  auto huge = nodes;
+  folly::dynamic many = folly::dynamic::array();
+  for (int i = 0; i < 1'000'000; i++) {
+    many.push_back(4);
+  }
+  huge[0]["children"] = many;
+  EXPECT_FALSE(reload(folly::dynamic::object("nodes", huge)).has_value());
+  // An untouched save still loads afterwards.
+  store.save(sampleSnapshot("home"), "home");
+  EXPECT_TRUE(store.load("home", sampleEnv()).has_value());
+}
+
+TEST(LoomSnapshotTest, ACorruptIndexStartsEmptyAndWorks) {
+  const auto directory = freshDirectory("badindex");
+  std::filesystem::create_directories(directory);
+  writeAll(directory / "index.json", std::string("\x01\xff garbage {{{", 16));
+  auto& store = LoomSnapshotStore::shared();
+  EXPECT_FALSE(store.load("home", sampleEnv()).has_value());
+  store.save(sampleSnapshot("home"), "home");
+  EXPECT_TRUE(store.load("home", sampleEnv()).has_value());
+}
+
+TEST(LoomSnapshotTest, AnUnwritableDirectoryAndAFailedTempWriteLeaveNothingBroken) {
+  if (geteuid() == 0) {
+    GTEST_SKIP() << "root ignores directory permissions";
+  }
+  const auto directory = freshDirectory("unwritable");
+  auto& store = LoomSnapshotStore::shared();
+  store.save(sampleSnapshot("home"), "home");
+  const auto file = snapshotFileOf(directory);
+  ASSERT_FALSE(file.empty());
+  // The temp path is taken by a directory: the write fails quietly and the old file survives.
+  std::filesystem::create_directories(file.string() + ".tmp");
+  auto changed = sampleSnapshot("home");
+  changed.rootChildren = {2};
+  store.save(changed, "home");
+  EXPECT_TRUE(store.load("home", sampleEnv()).has_value());
+  std::filesystem::remove_all(file.string() + ".tmp");
+  // Read-only directory: save fails quietly, load still hits what exists, and a new route misses.
+  std::filesystem::permissions(directory, std::filesystem::perms::owner_read | std::filesystem::perms::owner_exec);
+  store.save(sampleSnapshot("other"), "other");
+  EXPECT_FALSE(store.load("other", sampleEnv()).has_value());
+  std::filesystem::permissions(directory, std::filesystem::perms::owner_all);
+}
+
+TEST(LoomReplayGateTest, AnIncompleteMirrorClearsTheTree) {
+  LoomReplayGate gate;
+  ASSERT_TRUE(gate.begin());
+  EXPECT_EQ(gate.finish(false), LoomReplayGate::Finish::ClearTree);
+  EXPECT_FALSE(gate.replayed());
+}
+
+TEST(LoomReplayGateTest, ATimeoutThenFinishClearsTheTreeAndNeverIsDone) {
+  LoomReplayGate gate;
+  ASSERT_TRUE(gate.begin());
+  gate.timeout();
+  EXPECT_EQ(gate.phase(), LoomReplayGate::Phase::Cancelled);
+  EXPECT_EQ(gate.finish(true), LoomReplayGate::Finish::ClearTree);
+  EXPECT_FALSE(gate.replayed());
+}
+
+TEST(LoomReplayGateTest, FinishThenTimeoutKeepsDone) {
+  LoomReplayGate gate;
+  ASSERT_TRUE(gate.begin());
+  EXPECT_EQ(gate.finish(true), LoomReplayGate::Finish::Done);
+  gate.timeout();
+  EXPECT_TRUE(gate.replayed());
+  EXPECT_FALSE(gate.begin()); // one replay per surface start
+}
+
+TEST(LoomReplayGateTest, OnlyTheFirstSurfaceClaimsTheReplayAndTheAppKeyMustMatch) {
+  std::atomic<SurfaceId> claim{0};
+  EXPECT_TRUE(LoomReplayGate::claimFirstSurface(claim, 11));
+  EXPECT_TRUE(LoomReplayGate::claimFirstSurface(claim, 11)); // iOS starts the same surface twice
+  EXPECT_FALSE(LoomReplayGate::claimFirstSurface(claim, 12));
+  EXPECT_TRUE(LoomReplayGate::appKeyMatches("App", "App"));
+  EXPECT_FALSE(LoomReplayGate::appKeyMatches("App", "Other"));
+}
+
+TEST(LoomSnapshotTest, AnimationValuesAreNotCapturedButReactsAre) {
+  LoomRenderer renderer(1, testOperations());
+  makeRoot(renderer);
+  renderer.createNode(2, "RCTView", sizedProps(100));
+  renderer.setChildren(1, {2});
+  renderer.completeRoot(1, {2});
+  renderer.cloneNodeWithNewProps(2, folly::dynamic::object("opacity", 1.0));
+  renderer.reflow();
+  renderer.applyAnimationFrame({{2, folly::dynamic::object("opacity", 0.3)("backgroundColor", 7)}}, {});
+  auto exported = renderer.exportSnapshot(1);
+  ASSERT_EQ(exported.nodes.size(), 1u);
+  EXPECT_EQ(exported.nodes[0].props["opacity"].asDouble(), 1.0);
+  EXPECT_EQ(exported.nodes[0].props.count("backgroundColor"), 0u); // only the animation wrote it
+  renderer.cloneNodeWithNewProps(2, folly::dynamic::object("opacity", 0.5));
+  renderer.reflow();
+  renderer.applyAnimationFrame({{2, folly::dynamic::object("opacity", 0.2)}}, {});
+  exported = renderer.exportSnapshot(1);
+  EXPECT_EQ(exported.nodes[0].props["opacity"].asDouble(), 0.5);
 }
 
 } // namespace facebook::react

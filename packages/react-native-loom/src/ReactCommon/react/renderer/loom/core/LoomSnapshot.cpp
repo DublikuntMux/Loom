@@ -11,6 +11,7 @@
 #include <cstdio>
 #include <fstream>
 #include <sstream>
+#include <unordered_set>
 
 #include <folly/json.h>
 #include <glog/logging.h>
@@ -105,6 +106,43 @@ int roundedSize(float value) {
 
 } // namespace
 
+bool snapshotIsSound(const Snapshot& snapshot) {
+  std::unordered_map<Tag, const SnapshotNode*> byTag;
+  byTag.reserve(snapshot.nodes.size());
+  for (const auto& node : snapshot.nodes) {
+    if (node.tag == 0 || !byTag.emplace(node.tag, &node).second) {
+      return false;
+    }
+  }
+  // A tree has one parent per node: more references than nodes (a hostile 1,000,000-entry array)
+  // is rejected before anything walks them.
+  size_t references = snapshot.rootChildren.size();
+  for (const auto& node : snapshot.nodes) {
+    if (node.isText && !node.children.empty()) {
+      return false;
+    }
+    references += node.children.size();
+  }
+  if (references > snapshot.nodes.size()) {
+    return false;
+  }
+  std::unordered_set<Tag> visited;
+  visited.reserve(snapshot.nodes.size());
+  std::vector<Tag> pending(snapshot.rootChildren.rbegin(), snapshot.rootChildren.rend());
+  while (!pending.empty()) {
+    const auto tag = pending.back();
+    pending.pop_back();
+    const auto found = byTag.find(tag);
+    if (found == byTag.end() || !visited.insert(tag).second) {
+      return false; // a missing node, a second parent, or a cycle
+    }
+    for (const auto child : found->second->children) {
+      pending.push_back(child);
+    }
+  }
+  return visited.size() == snapshot.nodes.size();
+}
+
 int64_t snapshotNowMs() {
   return nowMs();
 }
@@ -134,7 +172,7 @@ folly::dynamic toDynamic(const Snapshot& snapshot) {
   }
   return folly::dynamic::object(
       "version", static_cast<int64_t>(snapshot.version))("routeKey", snapshot.routeKey)(
-      "appVersion", snapshot.appVersion)("scheme", snapshot.scheme)("locale", snapshot.locale)(
+      "appKey", snapshot.appKey)("appVersion", snapshot.appVersion)("buildNumber", snapshot.buildNumber)("scheme", snapshot.scheme)("locale", snapshot.locale)(
       "width", snapshot.width)("height", snapshot.height)("fontScale", snapshot.fontScale)(
       "capturedAtMs", snapshot.capturedAtMs)("maxAgeMs", snapshot.maxAgeMs)(
       "rootChildren", std::move(rootChildren))("nodes", std::move(nodes));
@@ -151,6 +189,8 @@ bool fromDynamic(const folly::dynamic& value, Snapshot& snapshot) {
   Snapshot parsed;
   parsed.version = static_cast<uint32_t>(version);
   if (!stringField(value, "routeKey", parsed.routeKey) ||
+      !stringField(value, "appKey", parsed.appKey) ||
+      !stringField(value, "buildNumber", parsed.buildNumber) ||
       !stringField(value, "appVersion", parsed.appVersion) ||
       !stringField(value, "scheme", parsed.scheme) ||
       !stringField(value, "locale", parsed.locale) ||
@@ -207,6 +247,9 @@ bool fromDynamic(const folly::dynamic& value, Snapshot& snapshot) {
     }
     parsed.nodes.push_back(std::move(node));
   }
+  if (!snapshotIsSound(parsed)) {
+    return false;
+  }
   snapshot = std::move(parsed);
   return true;
 }
@@ -252,6 +295,8 @@ uint32_t LoomSnapshotStore::envHash(const std::string& routeKey, const LoomSnaps
   hash = hashAppend(hash, "|");
   hash = hashAppend(hash, env.appVersion);
   hash = hashAppend(hash, "|");
+  hash = hashAppend(hash, env.buildNumber);
+  hash = hashAppend(hash, "|");
   hash = hashAppend(hash, env.scheme);
   hash = hashAppend(hash, "|");
   hash = hashAppend(hash, env.locale);
@@ -271,7 +316,8 @@ std::string LoomSnapshotStore::fileNameFor(
 }
 
 bool LoomSnapshotStore::envMatches(const Snapshot& snapshot, const LoomSnapshotEnv& env) {
-  return snapshot.appVersion == env.appVersion && snapshot.scheme == env.scheme &&
+  return snapshot.appVersion == env.appVersion && snapshot.buildNumber == env.buildNumber &&
+      snapshot.scheme == env.scheme &&
       snapshot.locale == env.locale && std::abs(snapshot.fontScale - env.fontScale) < 0.01f &&
       std::abs(snapshot.width - env.width) <= 1.0f &&
       std::abs(snapshot.height - env.height) <= 1.0f;
@@ -319,6 +365,8 @@ void LoomSnapshotStore::readIndexLocked() {
         intField(entry.second, "mismatches", mismatches);
         intField(entry.second, "disabled", disabled);
         stringField(entry.second, "disabledAtVersion", info.disabledAtVersion);
+        stringField(entry.second, "disabledAtBuild", info.disabledAtBuild);
+        stringField(entry.second, "bundle", info.bundle);
         intField(entry.second, "lastUsedMs", info.lastUsedMs);
         info.mismatches = static_cast<int>(mismatches);
         info.disabled = disabled != 0;
@@ -330,6 +378,67 @@ void LoomSnapshotStore::readIndexLocked() {
     launchKeys_.clear();
     routes_.clear();
   }
+  applyBundleLocked();
+}
+
+void LoomSnapshotStore::applyBundleLocked() {
+  if (bundle_.empty()) {
+    return;
+  }
+  bool changed = false;
+  for (auto& entry : routes_) {
+    auto& route = entry.second;
+    if (route.bundle == bundle_) {
+      continue;
+    }
+    if (route.disabled) {
+      LoomMarks::trace("route re-enabled", "bundle=" + bundle_);
+      route.disabled = false;
+      route.mismatches = 0;
+      route.disabledAtVersion.clear();
+      route.disabledAtBuild.clear();
+    }
+    route.bundle = bundle_;
+    changed = true;
+  }
+  if (changed) {
+    writeIndexLocked();
+  }
+}
+
+void LoomSnapshotStore::noteBundle(const std::string& identity) {
+  std::lock_guard lock(mutex_);
+  bundle_ = identity;
+  if (directory_.empty()) {
+    return; // applied when the index is read, once the directory is set
+  }
+  readIndexLocked(); // applies it on the first read
+  if (indexLoaded_) {
+    applyBundleLocked(); // already read: a later bundle (a reload) still counts
+  }
+}
+
+void LoomSnapshotStore::clearAll() {
+  std::lock_guard lock(mutex_);
+  launchKeys_.clear();
+  routes_.clear();
+  preloaded_ = {};
+  indexLoaded_ = true; // empty in memory: nothing to read back
+  if (directory_.empty()) {
+    return;
+  }
+  std::error_code error;
+  for (const auto& entry : std::filesystem::directory_iterator(directory_, error)) {
+    const auto extension = entry.path().extension();
+    if (extension == ".json" || extension == ".tmp") {
+      std::filesystem::remove(entry.path(), error);
+    }
+  }
+}
+
+void LoomSnapshotStore::invalidate(const std::string& reason) {
+  LoomMarks::trace("invalidate", "reason=" + reason);
+  clearAll();
 }
 
 void LoomSnapshotStore::writeIndexLocked() {
@@ -344,8 +453,8 @@ void LoomSnapshotStore::writeIndexLocked() {
   for (const auto& entry : routes_) {
     routes[entry.first] = folly::dynamic::object(
         "file", entry.second.file)("mismatches", entry.second.mismatches)(
-        "disabled", entry.second.disabled)("disabledAtVersion", entry.second.disabledAtVersion)(
-        "lastUsedMs", entry.second.lastUsedMs);
+        "disabled", entry.second.disabled)("disabledAtVersion", entry.second.disabledAtVersion)("disabledAtBuild", entry.second.disabledAtBuild)(
+        "lastUsedMs", entry.second.lastUsedMs)("bundle", entry.second.bundle);
   }
   const auto text = folly::toJson(
       folly::dynamic::object("launchKeys", std::move(launchKeys))("routes", std::move(routes)));
@@ -365,7 +474,10 @@ bool LoomSnapshotStore::writeFileAtomically(
       return false;
     }
     out.write(contents.data(), static_cast<std::streamsize>(contents.size()));
+    out.flush();
     if (!out) {
+      out.close();
+      std::filesystem::remove(temporary, error); // never leave a partial file behind
       return false;
     }
   }
@@ -449,7 +561,7 @@ std::optional<Snapshot> LoomSnapshotStore::takePreloaded(
     LoomMarks::trace("preload", "miss reason=not-ready");
     return std::nullopt;
   }
-  const bool sameEnv = readEnv.appVersion == env.appVersion && readEnv.scheme == env.scheme &&
+  const bool sameEnv = readEnv.appVersion == env.appVersion && readEnv.buildNumber == env.buildNumber && readEnv.scheme == env.scheme &&
       readEnv.locale == env.locale && readEnv.fontScale == env.fontScale &&
       readEnv.width == env.width && readEnv.height == env.height;
   if (!sameEnv) {
@@ -486,7 +598,7 @@ std::optional<Snapshot> LoomSnapshotStore::load(
   if (route == routes_.end()) {
     return std::nullopt;
   }
-  reEnableOnNewVersion(route->second, env.appVersion);
+  reEnableOnNewVersion(route->second, env.appVersion, env.buildNumber);
   lastLaunch_.outcome = "route-disabled";
   if (route->second.disabled) {
     return std::nullopt;
@@ -559,7 +671,7 @@ void LoomSnapshotStore::save(const Snapshot& snapshot, const std::string& launch
   }
   readIndexLocked();
   auto& route = routes_[snapshot.routeKey];
-  reEnableOnNewVersion(route, snapshot.appVersion);
+  reEnableOnNewVersion(route, snapshot.appVersion, snapshot.buildNumber);
   if (route.disabled) {
     return; // a disabled route is not revived by a capture at the same app version
   }
@@ -571,7 +683,7 @@ void LoomSnapshotStore::save(const Snapshot& snapshot, const std::string& launch
     stored.maxAgeMs = Snapshot{}.maxAgeMs;
   }
   const LoomSnapshotEnv env{
-      stored.appVersion, stored.scheme, stored.locale, stored.fontScale, stored.width,
+      stored.appVersion, stored.buildNumber, stored.scheme, stored.locale, stored.fontScale, stored.width,
       stored.height};
   const auto name = fileNameFor(stored.routeKey, env);
   if (!writeFileAtomically(filePath(name), folly::toJson(toDynamic(stored)))) {
@@ -583,16 +695,22 @@ void LoomSnapshotStore::save(const Snapshot& snapshot, const std::string& launch
   }
   route.file = name;
   route.lastUsedMs = nowMs();
+  route.bundle = bundle_;
   launchKeys_[launchKey.empty() ? launchKey_ : launchKey] = stored.routeKey;
   trimLocked();
   writeIndexLocked();
 }
 
-void LoomSnapshotStore::reEnableOnNewVersion(RouteInfo& route, const std::string& appVersion) {
-  if (!route.disabled || route.disabledAtVersion.empty() || route.disabledAtVersion == appVersion) {
+void LoomSnapshotStore::reEnableOnNewVersion(
+    RouteInfo& route,
+    const std::string& appVersion,
+    const std::string& buildNumber) {
+  if (!route.disabled || route.disabledAtVersion.empty() ||
+      (route.disabledAtVersion == appVersion && route.disabledAtBuild == buildNumber)) {
     return;
   }
-  LoomMarks::trace("route re-enabled", "appVersion=" + appVersion);
+  LoomMarks::trace("route re-enabled", "appVersion=" + appVersion + " build=" + buildNumber);
+  route.disabledAtBuild.clear();
   route.disabled = false;
   route.mismatches = 0;
   route.disabledAtVersion.clear();
@@ -613,6 +731,7 @@ void LoomSnapshotStore::recordMismatch(const std::string& routeKey) {
         "route disabled", routeKey + " mismatches=" + std::to_string(route.mismatches));
     route.disabled = true;
     route.disabledAtVersion = env_.appVersion;
+    route.disabledAtBuild = env_.buildNumber;
     eraseFileLocked(route.file);
     route.file.clear();
   }
@@ -640,6 +759,7 @@ void LoomSnapshotStore::disable(const std::string& routeKey) {
   auto& route = routes_[routeKey];
   route.disabled = true;
   route.disabledAtVersion = env_.appVersion;
+  route.disabledAtBuild = env_.buildNumber;
   eraseFileLocked(route.file);
   route.file.clear();
   writeIndexLocked();
@@ -655,7 +775,7 @@ bool LoomSnapshotStore::disabled(const std::string& routeKey) {
   if (route == routes_.end()) {
     return false;
   }
-  reEnableOnNewVersion(route->second, env_.appVersion);
+  reEnableOnNewVersion(route->second, env_.appVersion, env_.buildNumber);
   return route->second.disabled;
 }
 
@@ -672,6 +792,11 @@ void LoomSnapshotStore::remove(const std::string& routeKey) {
   eraseFileLocked(route->second.file);
   route->second.file.clear();
   writeIndexLocked();
+}
+
+std::string LoomSnapshotStore::lastOutcome() const {
+  std::lock_guard lock(mutex_);
+  return lastLaunch_.outcome;
 }
 
 folly::dynamic LoomSnapshotStore::describe() {
@@ -699,6 +824,7 @@ folly::dynamic LoomSnapshotStore::describe() {
             if (fromDynamic(folly::parseJson(buffer.str()), snapshot)) {
               entry["nodes"] = static_cast<int64_t>(snapshot.nodes.size());
               entry["appVersion"] = snapshot.appVersion;
+              entry["buildNumber"] = snapshot.buildNumber;
               entry["scheme"] = snapshot.scheme;
               entry["locale"] = snapshot.locale;
               entry["width"] = snapshot.width;

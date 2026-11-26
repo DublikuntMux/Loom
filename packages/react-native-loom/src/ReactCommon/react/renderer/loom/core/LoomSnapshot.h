@@ -68,12 +68,16 @@ struct Snapshot {
   /**
    * 2: the capture before the JS-number merge fix wrote nodes with no types; those files are misses.
    * 3: LoomShell regions (`shellId`, `placeholder`) and Suspense boundary marks (`boundaryOpen/Close`).
+   * 4: `appKey`, the module name of the surface that captured it (a replay must run the same app),
+   * and `buildNumber` in the environment.
    */
-  static constexpr uint32_t kVersion = 3;
+  static constexpr uint32_t kVersion = 4;
 
   uint32_t version{kVersion};
   std::string routeKey;
+  std::string appKey;
   std::string appVersion;
+  std::string buildNumber; // a new native build never replays an older build's snapshot
   std::string scheme; // light / dark
   std::string locale;
   float width{0}; // dp / pt
@@ -108,6 +112,13 @@ struct SnapshotShell {
   folly::dynamic color;
 };
 
+/**
+ * True when the tree is sound: unique non-zero tags, every child reference names a node, each node
+ * has at most one parent, raw text has no children, and every node is reachable from `rootChildren`
+ * (so no cycle). A file that fails is a miss; a replay never builds from one.
+ */
+bool snapshotIsSound(const Snapshot& snapshot);
+
 /** The JSON form; `fromDynamic` returns false on any shape error (a corrupt file is a miss). */
 folly::dynamic toDynamic(const Snapshot& snapshot);
 bool fromDynamic(const folly::dynamic& value, Snapshot& snapshot);
@@ -115,6 +126,7 @@ bool fromDynamic(const folly::dynamic& value, Snapshot& snapshot);
 /** What a snapshot is only valid in: every field must match, sizes within one dp. */
 struct LoomSnapshotEnv {
   std::string appVersion;
+  std::string buildNumber;
   std::string scheme;
   std::string locale;
   float fontScale{1};
@@ -181,12 +193,24 @@ class LoomSnapshotStore {
   bool disabled(const std::string& routeKey);
   /** Deletes the route's file but leaves the route enabled (the next capture writes it again). */
   void remove(const std::string& routeKey);
+  /** Deletes every snapshot file and the index; the store is empty (in memory too). */
+  void clearAll();
+  /** `clearAll` for an app that knows its content changed (the reason is traced). */
+  void invalidate(const std::string& reason);
+  /**
+   * The JS bundle (and build) this process runs, as an identity string. It never invalidates a
+   * snapshot (a snapshot stays valid until the view tree mismatches); it only re-enables a disabled
+   * route whose recorded bundle is another one, so a fixed release gets its snapshot back.
+   */
+  void noteBundle(const std::string& identity);
   /**
    * What the store holds, for development tools: `{launchRoute, lastLaunch: {launchKey, outcome, readMs,
    * parseMs}, routes: [{route, file, bytes, ageMs, nodes, appVersion, scheme, locale, width, height,
    * fontScale, mismatches, disabled}]}`.
    */
   folly::dynamic describe();
+  /** How the last `load` ended (`hit`, `route-disabled`, ...), for the replay trace. */
+  std::string lastOutcome() const;
 
  private:
   LoomSnapshotStore() = default;
@@ -196,10 +220,17 @@ class LoomSnapshotStore {
     bool disabled{false};
     /** The app version the route was disabled under: a different version enables it again. */
     std::string disabledAtVersion;
+    std::string disabledAtBuild;
     int64_t lastUsedMs{0};
+    /** The bundle identity noted when the route was last saved or seen (see `noteBundle`). */
+    std::string bundle;
   };
+  void applyBundleLocked();
   /** A disabled route comes back on a new app version: one bad release must not disable it forever. */
-  static void reEnableOnNewVersion(RouteInfo& route, const std::string& appVersion);
+  static void reEnableOnNewVersion(
+      RouteInfo& route,
+      const std::string& appVersion,
+      const std::string& buildNumber);
 
   /** The file name for (route, env): a stable 32-bit FNV-1a of the environment. */
   static std::string fileNameFor(const std::string& routeKey, const LoomSnapshotEnv& env);
@@ -230,6 +261,7 @@ class LoomSnapshotStore {
   LoomSnapshotEnv preloadedEnv_;
   LoomSnapshotEnv env_;
   bool indexLoaded_{false};
+  std::string bundle_;
   std::unordered_map<std::string, std::string> launchKeys_; // launch key -> route key
   std::unordered_map<std::string, RouteInfo> routes_; // route key -> file + counters
 };

@@ -571,6 +571,19 @@ void LoomRenderer::mergeProps(Node& node, const folly::dynamic& patch) {
     // This is coupled to updates carrying the whole merged map: the null is the
     // only thing that tells the host to clear the previous value, so pruning
     // applied null keys is safe only once updates carry a diff instead.
+    if (nativeWrite_) {
+      // First non-React write of this key: remember what React had (null: it never set it).
+      if (!node.reactBaseline.isObject()) {
+        node.reactBaseline = folly::dynamic::object();
+      }
+      if (node.reactBaseline.find(key) == node.reactBaseline.items().end()) {
+        const auto existing = props.find(key);
+        node.reactBaseline[key] =
+            existing == props.items().end() ? folly::dynamic(nullptr) : existing->second;
+      }
+    } else if (node.reactBaseline.isObject()) {
+      node.reactBaseline.erase(key); // React owns the key again
+    }
     props[key] = item.second;
     if (delta != nullptr) {
       (*delta)[key] = item.second;

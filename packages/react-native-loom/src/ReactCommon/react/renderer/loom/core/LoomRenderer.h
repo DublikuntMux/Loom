@@ -971,6 +971,12 @@ class LoomRenderer final {
      */
     LoomSharedProps props;
     /**
+     * What React last wrote for the keys a non-React writer (an animation frame, a native prop
+     * write) has overwritten since: the key's value before that write, or null when React never
+     * set it. Null until the first such write. A snapshot exports these, not the animated values.
+     */
+    folly::dynamic reactBaseline;
+    /**
      * Bumped whenever `props` changes. Two funnels mutate props — `mergeProps`
      * for a patch and `createNode` for the initial set — so this is a reliable
      * key for anything derived from them.
@@ -1482,6 +1488,22 @@ class LoomRenderer final {
   ShadowView shadowView(Tag tag) const;
 
   void mergeProps(Node& node, const folly::dynamic& patch);
+  /**
+   * True while a non-React writer (animation frame, native props) merges: `mergeProps` then keeps
+   * React's value of each key in `Node::reactBaseline`; any other write is React's and clears it.
+   */
+  bool nativeWrite_{false};
+  struct NativeWriteScope {
+    explicit NativeWriteScope(LoomRenderer& renderer)
+        : renderer_(renderer), previous_(renderer.nativeWrite_) {
+      renderer.nativeWrite_ = true;
+    }
+    ~NativeWriteScope() {
+      renderer_.nativeWrite_ = previous_;
+    }
+    LoomRenderer& renderer_;
+    bool previous_;
+  };
   /** Applies a props patch to a live node and re-derives everything from it. */
   void patchProps(Node& node, const folly::dynamic& propsPatch);
   void refreshStyle(Node& node);

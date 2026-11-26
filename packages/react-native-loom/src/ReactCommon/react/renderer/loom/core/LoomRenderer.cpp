@@ -698,6 +698,7 @@ void LoomRenderer::setNativeProps(
   if (node == nullptr) {
     return;
   }
+  NativeWriteScope nativeWrite(*this); // not React's write: its keys keep React's value for a snapshot
   // Native Animated drives one of these per animated node per frame, so a patch
   // the paint-only path accepts must not pay a full commit. That path merges the
   // props exactly as `patchProps` does and skips re-parsing Yoga style and text,
@@ -825,6 +826,7 @@ bool LoomRenderer::hasSameInstanceHandle(
 
 void LoomRenderer::foldPaintProps(
     const std::vector<std::pair<Tag, folly::dynamic>>& patches) {
+  NativeWriteScope nativeWrite(*this);
   for (const auto& [tag, patch] : patches) {
     auto* node = find(tag);
     if (node == nullptr || !node->hostCreated) {
@@ -861,6 +863,7 @@ void LoomRenderer::foldPaintProps(
 void LoomRenderer::applyAnimationFrame(
     const std::vector<std::pair<Tag, folly::dynamic>>& paintPatches,
     const std::vector<std::pair<Tag, folly::dynamic>>& layoutPatches) {
+  NativeWriteScope nativeWrite(*this);
   foldNeedsCommit_ = false;
   foldPaintProps(paintPatches);
   if (layoutPatches.empty() && !foldNeedsCommit_) {

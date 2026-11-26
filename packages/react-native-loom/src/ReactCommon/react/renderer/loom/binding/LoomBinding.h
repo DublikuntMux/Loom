@@ -31,6 +31,7 @@
 #include <react/renderer/loom/compat/LoomCompat.h>
 #include <react/renderer/loom/host/LoomHost.h>
 #include <react/renderer/loom/core/LoomRenderer.h>
+#include <react/renderer/loom/core/LoomReplayGate.h>
 
 namespace facebook::react::loom::internal {
 struct Instance;
@@ -152,11 +153,12 @@ class LoomBinding final : public UIManagerBinding {
    * as one async worker job. `manager` selects the binding that owns the surface. Called by the
    * Android and iOS surface-start hooks; a surface without a usable snapshot is a normal launch.
    */
-  static void startSnapshotReplay(UIManager& manager, SurfaceId surfaceId);
+  static void startSnapshotReplay(UIManager& manager, SurfaceId surfaceId, std::string appKey);
   /** A surface started before its binding existed (iOS bridgeless): replayed when it is installed. */
   struct PendingSnapshotReplay {
     UIManager* manager{nullptr};
     SurfaceId surfaceId{0};
+    std::string appKey;
   };
   static constexpr size_t kMaxPendingSnapshotReplays = 8;
   static std::mutex pendingReplaysMutex_;
@@ -656,7 +658,7 @@ class LoomBinding final : public UIManagerBinding {
    * it. `manager` selects the binding that owns the surface. A surface with no snapshot, the
    * setting off, or an error is a plain launch.
    */
-  void startSnapshotReplayInternal(SurfaceId surfaceId);
+  void startSnapshotReplayInternal(SurfaceId surfaceId, std::string appKey);
   /**
    * The query JS makes at render: done -> true; nothing/failed -> false; in flight -> waits for the
    * replay job (it only ever runs for the length of one commit).
@@ -672,11 +674,11 @@ class LoomBinding final : public UIManagerBinding {
   std::unordered_map<SurfaceId, std::string> snapshotRoutes_;
   /** Native start kicked the replay off; JS's query either sees the outcome or waits for it. */
   struct SnapshotReplayState {
-    enum class Phase : uint8_t { None, InFlight, Done, Failed };
-    Phase phase{Phase::None};
-    bool replayed{false};
+    LoomReplayGate gate;
     std::shared_future<void> done;
   };
+  /** The module name each started surface runs: a capture stores it, a replay must match it. */
+  std::unordered_map<SurfaceId, std::string> surfaceAppKeys_;
   std::unordered_map<SurfaceId, SnapshotReplayState> snapshotReplays_;
   /**
    * Published-but-not-yet-mounted identities, nested per surface. Every access

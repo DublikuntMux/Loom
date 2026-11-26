@@ -109,7 +109,7 @@ std::optional<SnapshotMirror> LoomBinding::takeHydrationMirror(SurfaceId surface
 std::mutex LoomBinding::pendingReplaysMutex_;
 std::vector<LoomBinding::PendingSnapshotReplay> LoomBinding::pendingReplays_;
 
-void LoomBinding::startSnapshotReplay(UIManager& manager, SurfaceId surfaceId) {
+void LoomBinding::startSnapshotReplay(UIManager& manager, SurfaceId surfaceId, std::string appKey) {
   if (surfaceId == 0) {
     return;
   }
@@ -121,7 +121,7 @@ void LoomBinding::startSnapshotReplay(UIManager& manager, SurfaceId surfaceId) {
       LoomMarks::trace(
           "startSurface hook",
           "surface=" + std::to_string(surfaceId) + " binding=found");
-      binding->startSnapshotReplayInternal(surfaceId);
+      binding->startSnapshotReplayInternal(surfaceId, std::move(appKey));
       return;
     }
     bindings++;
@@ -133,7 +133,7 @@ void LoomBinding::startSnapshotReplay(UIManager& manager, SurfaceId surfaceId) {
     if (pendingReplays_.size() >= kMaxPendingSnapshotReplays) {
       pendingReplays_.erase(pendingReplays_.begin());
     }
-    pendingReplays_.push_back({&manager, surfaceId});
+    pendingReplays_.push_back({&manager, surfaceId, std::move(appKey)});
     char buffer[128];
     std::snprintf(
         buffer,
@@ -202,7 +202,7 @@ void LoomBinding::drainPendingSnapshotReplays() {
   }
   LoomMarks::trace("drain pending", trace);
   for (const auto& entry : mine) {
-    startSnapshotReplayInternal(entry.surfaceId);
+    startSnapshotReplayInternal(entry.surfaceId, entry.appKey);
   }
 }
 
@@ -215,21 +215,32 @@ void LoomBinding::snapshotTrace(std::string message) {
   LoomMarks::trace("js", message);
 }
 
-void LoomBinding::startSnapshotReplayInternal(SurfaceId surfaceId) {
+void LoomBinding::startSnapshotReplayInternal(SurfaceId surfaceId, std::string appKey) {
+  {
+    // Every surface start records its app key (a capture stores it), before any gating.
+    std::lock_guard lock(snapshotMutex_);
+    surfaceAppKeys_[surfaceId] = appKey;
+  }
   if (LoomSettings::get(LoomSettingId::Snapshot) == 0) {
     LoomMarks::trace(
         "replay skipped", "surface=" + std::to_string(surfaceId) + " reason=setting-off");
     return;
   }
+  if (!LoomReplayGate::claimFirstSurface(LoomReplayGate::processClaim(), surfaceId)) {
+    // Activity recreation, a warm start, a dev reload or a second surface: the process already
+    // claimed its first surface, so only a cold start's first screen replays.
+    LoomMarks::trace(
+        "replay skipped", "surface=" + std::to_string(surfaceId) + " reason=not-first-surface");
+    return;
+  }
   {
     std::lock_guard lock(snapshotMutex_);
     auto& state = snapshotReplays_[surfaceId];
-    if (state.phase != SnapshotReplayState::Phase::None) {
+    if (!state.gate.begin()) {
       LoomMarks::trace(
           "replay skipped", "surface=" + std::to_string(surfaceId) + " reason=already-started");
       return; // one replay per surface start; a stop clears the state
     }
-    state.phase = SnapshotReplayState::Phase::InFlight;
   }
   auto& store = LoomSnapshotStore::shared();
   const auto env = store.env();
@@ -246,11 +257,17 @@ void LoomBinding::startSnapshotReplayInternal(SurfaceId surfaceId) {
   LoomMarks::trace(
       "load",
       std::string(snapshot.has_value() ? "hit" : "miss") + " load_ms=" +
-          std::to_string(static_cast<int>(loadMs)) + " route=" +
+          std::to_string(static_cast<int>(loadMs)) + " outcome=" + store.lastOutcome() + " route=" +
           (snapshot.has_value() ? snapshot->routeKey : std::string("none")));
+  if (snapshot.has_value() && !LoomReplayGate::appKeyMatches(snapshot->appKey, appKey)) {
+    // Another app's (module's) snapshot under the same launch key: a miss, and the file stays.
+    LoomMarks::trace(
+        "load", "miss reason=app-key snapshot=" + snapshot->appKey + " surface=" + appKey);
+    snapshot.reset();
+  }
   if (!snapshot.has_value()) {
     std::lock_guard lock(snapshotMutex_);
-    snapshotReplays_[surfaceId].phase = SnapshotReplayState::Phase::Failed;
+    snapshotReplays_[surfaceId].gate.skip();
     return;
   }
   // The replay is the surface's first work: create its renderer now, as the first commit would.
@@ -265,7 +282,7 @@ void LoomBinding::startSnapshotReplayInternal(SurfaceId surfaceId) {
           "surface=" + std::to_string(surfaceId) + " reason=" +
               (owner == nullptr ? "no-renderer" : "no-surface"));
       std::lock_guard lock(snapshotMutex_);
-      snapshotReplays_[surfaceId].phase = SnapshotReplayState::Phase::Failed;
+      snapshotReplays_[surfaceId].gate.skip();
       return;
     }
     token = surface->second;
@@ -279,7 +296,8 @@ void LoomBinding::startSnapshotReplayInternal(SurfaceId surfaceId) {
   job->compute = [this, owner, surfaceId, snapshot = std::move(*snapshot), result] {
     LoomMarks::mark(LoomMarks::kReplayBegin);
     const auto replayStart = std::chrono::steady_clock::now();
-    bool replayed = false;
+    bool hydrated = false;
+    bool threw = false;
     try {
       // The surface id is the root tag (a renderer created for the replay has rootTag() == 0).
       owner->replaySnapshot(
@@ -287,8 +305,7 @@ void LoomBinding::startSnapshotReplayInternal(SurfaceId surfaceId) {
       auto mirror = owner->takeHydrationMirror();
       if (mirror.has_value()) {
         // Hydration compares a JS props digest per node: a node the capture has no record for cannot
-        // be hydrated (its type and digest are unknown). Replaying is still useful, so the tree stays
-        // and only the mirror is dropped: JS renders normally over it.
+        // be hydrated (its type and digest are unknown), so the replay is dropped as a whole.
         bool complete = true;
         const bool tracing = LoomMarks::traceEnabled();
         int reported = 0;
@@ -322,7 +339,8 @@ void LoomBinding::startSnapshotReplayInternal(SurfaceId surfaceId) {
           }
         }
         if (!complete) {
-          LoomMarks::trace("replay without hydration", "");
+          // JS renders a full tree of its own: the replayed one must not stay beside it.
+          LoomMarks::trace("replay dropped", "reason=incomplete-mirror");
         }
         if (complete) {
           LoomMarks::trace(
@@ -330,7 +348,7 @@ void LoomBinding::startSnapshotReplayInternal(SurfaceId surfaceId) {
               "roots=" + std::to_string(mirror->rootChildren.size()) + " nodes=" +
                   std::to_string(mirror->nodes.size()));
           storeHydrationMirror(surfaceId, std::move(*mirror));
-          replayed = true;
+          hydrated = true;
         }
       }
       rememberSnapshotRoute(surfaceId, snapshot.routeKey);
@@ -343,7 +361,7 @@ void LoomBinding::startSnapshotReplayInternal(SurfaceId surfaceId) {
       } catch (...) {
         // The surface is in trouble either way; the JS commit that follows starts from scratch.
       }
-      replayed = false;
+      threw = true;
     } catch (...) {
       LOG(WARNING) << "Loom snapshots: replay failed; a normal launch";
       try {
@@ -351,17 +369,33 @@ void LoomBinding::startSnapshotReplayInternal(SurfaceId surfaceId) {
         owner->reflow();
       } catch (...) {
       }
-      replayed = false;
+      threw = true;
     }
+    auto finish = LoomReplayGate::Finish::Failed;
     {
       std::lock_guard lock(snapshotMutex_);
       const auto state = snapshotReplays_.find(surfaceId);
       if (state != snapshotReplays_.end()) {
-        state->second.replayed = replayed;
-        state->second.phase = replayed ? SnapshotReplayState::Phase::Done
-                                       : SnapshotReplayState::Phase::Failed;
+        if (threw) {
+          state->second.gate.fail();
+        } else {
+          finish = state->second.gate.finish(hydrated);
+        }
+        if (finish == LoomReplayGate::Finish::ClearTree) {
+          hydrationMirrors_.erase(surfaceId);
+        }
       }
     }
+    if (finish == LoomReplayGate::Finish::ClearTree) {
+      // JS stopped waiting, or the tree cannot be hydrated: drop it here, in the same job, so the
+      // clear lands (the worker applies jobs in order) before JS's first commit.
+      try {
+        owner->setChildren(owner->rootTag(), {});
+        owner->reflow();
+      } catch (...) {
+      }
+    }
+    const bool replayed = finish == LoomReplayGate::Finish::Done;
     const auto replayMs = std::chrono::duration<double, std::milli>(
                               std::chrono::steady_clock::now() - replayStart)
                               .count();
@@ -371,8 +405,6 @@ void LoomBinding::startSnapshotReplayInternal(SurfaceId surfaceId) {
             std::to_string(static_cast<int>(replayMs)) + " hydration=" +
             (replayed ? "yes" : "no"));
     LoomMarks::mark(LoomMarks::kReplayEnd);
-    // No present hook reaches this renderer: the replay end stands in for the first frame.
-    LoomMarks::mark(LoomMarks::kFirstFrame);
     result->set_value();
   };
   job->applied = [] {};
@@ -391,10 +423,10 @@ bool LoomBinding::snapshotReplayed(SurfaceId surfaceId) {
     if (state == snapshotReplays_.end()) {
       return false; // the setting is off, or this surface was started without a replay
     }
-    if (state->second.phase == SnapshotReplayState::Phase::InFlight) {
+    if (state->second.gate.phase() == LoomReplayGate::Phase::InFlight) {
       pending = state->second.done;
     } else {
-      return state->second.phase == SnapshotReplayState::Phase::Done && state->second.replayed;
+      return state->second.gate.replayed();
     }
   }
   if (!pending.valid()) {
@@ -403,11 +435,17 @@ bool LoomBinding::snapshotReplayed(SurfaceId surfaceId) {
   // The job only runs one replay; waiting here is bounded by it, never by JS or layout work.
   if (pending.wait_for(std::chrono::seconds(4)) != std::future_status::ready) {
     LOG(WARNING) << "Loom snapshots: the replay did not finish in time; starting without it";
+    // The job clears its tree when it ends, so JS's full render never sits beside it.
+    std::lock_guard lock(snapshotMutex_);
+    const auto state = snapshotReplays_.find(surfaceId);
+    if (state != snapshotReplays_.end()) {
+      state->second.gate.timeout();
+    }
     return false;
   }
   std::lock_guard lock(snapshotMutex_);
   const auto state = snapshotReplays_.find(surfaceId);
-  return state != snapshotReplays_.end() && state->second.replayed;
+  return state != snapshotReplays_.end() && state->second.gate.replayed();
 }
 
 void LoomBinding::clearSnapshotReplay(SurfaceId surfaceId) {
@@ -415,6 +453,7 @@ void LoomBinding::clearSnapshotReplay(SurfaceId surfaceId) {
   snapshotReplays_.erase(surfaceId);
   hydrationMirrors_.erase(surfaceId);
   snapshotRoutes_.erase(surfaceId);
+  surfaceAppKeys_.erase(surfaceId);
 }
 
 bool LoomBinding::hasHydrationMirror(SurfaceId surfaceId) const {
@@ -454,8 +493,17 @@ void LoomBinding::snapshotCapture(
     owner = renderer->second;
     token = surface->second;
   }
+  std::string appKey;
+  {
+    std::lock_guard lock(snapshotMutex_);
+    const auto key = surfaceAppKeys_.find(surfaceId);
+    if (key != surfaceAppKeys_.end()) {
+      appKey = key->second;
+    }
+  }
   auto job = std::make_unique<LoomWorker::Job>();
   job->compute = [owner,
+                  appKey = std::move(appKey),
                   routeKey = std::move(routeKey),
                   records = std::move(records),
                   maxAgeMs] {
@@ -481,8 +529,10 @@ void LoomBinding::snapshotCapture(
     }
     auto snapshot = owner->exportSnapshot(owner->rootTag(), shells);
     snapshot.routeKey = routeKey;
+    snapshot.appKey = appKey;
     const auto env = store.env();
     snapshot.appVersion = env.appVersion;
+    snapshot.buildNumber = env.buildNumber;
     snapshot.scheme = env.scheme;
     snapshot.locale = env.locale;
     snapshot.width = env.width;
@@ -696,6 +746,30 @@ jsi::Value LoomBinding::get(
            size_t count) -> jsi::Value {
           requireArguments(rt, "loomSnapshotDelete", 1, count);
           LoomSnapshotStore::shared().remove(stringFromValue(rt, arguments[0]));
+          return jsi::Value::undefined();
+        });
+  }
+  if (method == "loomSnapshotClearAll") {
+    return jsi::Function::createFromHostFunction(
+        runtime,
+        name,
+        0,
+        [](jsi::Runtime&, const jsi::Value&, const jsi::Value*, size_t) -> jsi::Value {
+          LoomSnapshotStore::shared().clearAll();
+          return jsi::Value::undefined();
+        });
+  }
+  if (method == "loomSnapshotInvalidate") {
+    return jsi::Function::createFromHostFunction(
+        runtime,
+        name,
+        1,
+        [](jsi::Runtime& rt,
+           const jsi::Value&,
+           const jsi::Value* arguments,
+           size_t count) -> jsi::Value {
+          requireArguments(rt, "loomSnapshotInvalidate", 1, count);
+          LoomSnapshotStore::shared().invalidate(stringFromValue(rt, arguments[0]));
           return jsi::Value::undefined();
         });
   }
