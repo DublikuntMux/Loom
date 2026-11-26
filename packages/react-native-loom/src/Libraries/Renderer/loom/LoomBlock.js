@@ -31,12 +31,13 @@ const HOLE = 2;
 
 /** A block description; the structure is built on first use, when the host types are registered. */
 function defineBlock(spec) {
-  return {spec, nodes: null, slots: null};
+  return {spec, nodes: null, slots: null, holeNodes: null};
 }
 
 function build(desc) {
   const nodes = [];
   const slots = [];
+  const holeNodes = [];
   const target = (slotIndex, entry) => {
     (slots[slotIndex] || (slots[slotIndex] = [])).push(entry);
   };
@@ -53,6 +54,7 @@ function build(desc) {
     if (!Array.isArray(child)) {
       const node = {kind: HOLE, index, hole: child.hole, children: null, parent, position};
       nodes.push(node);
+      holeNodes[child.hole] = node;
       return node;
     }
     const props = child[2] === undefined ? child[1] : child[1];
@@ -79,6 +81,7 @@ function build(desc) {
   add(desc.spec, null);
   desc.nodes = nodes;
   desc.slots = slots;
+  desc.holeNodes = holeNodes;
 }
 
 /**
@@ -315,6 +318,91 @@ function slotRemove(slot, child) {
   }
 }
 
+/**
+ * Puts a hole's slot into its place in a block that is already on screen: the slot learns its parent node, and the
+ * host children it already holds are written there, before whatever follows the hole.
+ */
+function attachHole(block, slot, index, placeChild) {
+  const hole = block.block.holeNodes[index];
+  if (hole === undefined) {
+    // More holes than the block describes: the shape is part of the element's key, so this cannot come from the
+    // fold. Nothing is written and nothing throws; the slot's children stay off screen.
+    if (__DEV__) {
+      console.error('LoomBlock: a block has more holes (' + (index + 1) + ') than its description. The extra hole is not shown.');
+    }
+    slot.owner = null;
+    slot.placed = false;
+    return;
+  }
+  const held = slot.children;
+  slot.children = [];
+  slot.owner = block;
+  slot.hole = hole;
+  slot.parentTag = block.nativeTag + 2 * hole.parent.index;
+  slot.placed = true;
+  for (let i = 0; i < held.length; i++) {
+    slotAppend(slot, held[i], placeChild);
+  }
+}
+
+/** Takes a hole's children off screen; the slot keeps them (they are re-placed when it attaches again). */
+function detachHole(slot) {
+  if (slot.placed) {
+    for (let i = 0; i < slot.children.length; i++) {
+      writeOp(OP_REMOVE_TAG, slot.parentTag, slot.children[i].nativeTag);
+    }
+  }
+  slot.placed = false;
+  slot.owner = null;
+}
+
+/** After the hole list changed from `from` on, each hole goes to the place its index describes. */
+function rehomeHoles(block, from, placeChild) {
+  const holes = block.holes;
+  for (let k = from; k < holes.length; k++) {
+    const slot = holes[k];
+    const hole = block.block.holeNodes[k];
+    if (slot.placed && hole !== undefined && slot.hole === hole) {
+      continue;
+    }
+    detachHole(slot);
+    attachHole(block, slot, k, placeChild);
+  }
+}
+
+/** React mounted a hole into a block that exists: it is the next hole in order. */
+function blockAppendHole(block, slot, placeChild) {
+  block.holes.push(slot);
+  if (block.placed) {
+    attachHole(block, slot, block.holes.length - 1, placeChild);
+  }
+}
+
+/** A hole mounted before another: the holes from there on shift one place. */
+function blockInsertHole(block, slot, before, placeChild) {
+  const index = block.holes.indexOf(before);
+  const at = index < 0 ? block.holes.length : index;
+  block.holes.splice(at, 0, slot);
+  if (block.placed) {
+    rehomeHoles(block, at, placeChild);
+  }
+}
+
+/** A hole unmounted: its children leave the screen, and the holes after it shift back one place. */
+function blockRemoveHole(block, slot, placeChild) {
+  const index = block.holes.indexOf(slot);
+  if (index < 0) {
+    return;
+  }
+  if (block.placed) {
+    detachHole(slot);
+  }
+  block.holes.splice(index, 1);
+  if (block.placed) {
+    rehomeHoles(block, index, placeChild);
+  }
+}
+
 /** Writes the whole block (every inner node, and the holes' own subtrees), linked to `parentTag`. */
 function placeBlock(block, placeHole, parentTag) {
   placeNode(block, 0, placeHole, parentTag);
@@ -373,4 +461,4 @@ function updateBlock(block, oldProps, newProps) {
   }
 }
 
-module.exports = {setPublicInstanceGetter, detachBlock, defineBlock, slot, hole, createBlockInstance, placeBlock, updateBlock, createSlotInstance, slotAppend, slotInsert, slotRemove};
+module.exports = {setPublicInstanceGetter, detachBlock, defineBlock, slot, hole, createBlockInstance, placeBlock, updateBlock, createSlotInstance, slotAppend, slotInsert, slotRemove, blockAppendHole, blockInsertHole, blockRemoveHole};

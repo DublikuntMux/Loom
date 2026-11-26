@@ -28,7 +28,7 @@ const {
   commit,
 } = require('./LoomBuffer');
 const {allocateTags, getType, Instance, TextInstance, resolveContainer} = require('./LoomTypes');
-const {setPublicInstanceGetter, detachBlock, createBlockInstance, placeBlock, updateBlock, createSlotInstance, slotAppend, slotInsert, slotRemove} = require('./LoomBlock');
+const {setPublicInstanceGetter, detachBlock, createBlockInstance, placeBlock, updateBlock, createSlotInstance, slotAppend, slotInsert, slotRemove, blockAppendHole, blockInsertHole, blockRemoveHole} = require('./LoomBlock');
 const {descFor} = require('./LoomFold');
 const {resolveProps, disposeBindings, createSignalText, updateSignalText, placedSignalText, hydrateSignalText, foldNativeSets} = require('./LoomBind');
 const Snapshot = require('./LoomSnapshot');
@@ -241,7 +241,8 @@ function appendChild(parent, child) {
     return;
   }
   if (parent.block !== undefined) {
-    throw new Error('LoomBlock: mounting a hole after the block was created is not supported yet.');
+    blockAppendHole(parent, child, place);
+    return;
   }
   if (parent.hydrated === true) {
     dropStaleMirror(parent);
@@ -284,7 +285,8 @@ function insertBefore(parent, child, before) {
     return;
   }
   if (parent.block !== undefined) {
-    throw new Error('LoomBlock: inserting a hole is not supported yet.');
+    blockInsertHole(parent, child, before, place);
+    return;
   }
   if (parent.hydrated === true) {
     dropStaleMirror(parent);
@@ -314,7 +316,11 @@ function removeChild(parent, child) {
     slotRemove(parent, child);
     return;
   }
-  writeOp(OP_REMOVE, parent.block !== undefined ? child.holeParent : parent.nativeTag, child.nativeTag);
+  if (parent.block !== undefined) {
+    blockRemoveHole(parent, child, place);
+    return;
+  }
+  writeOp(OP_REMOVE, parent.nativeTag, child.nativeTag);
 }
 
 function removeChildFromContainer(container, child) {
