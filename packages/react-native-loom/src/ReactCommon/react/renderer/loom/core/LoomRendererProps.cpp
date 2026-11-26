@@ -390,7 +390,8 @@ ViewTerm directViewTerm(const std::string& key, const folly::dynamic& value) {
   }
   if (key == "backgroundColor") {
     // A processed colour: meaningful unless its alpha is 0 (Fabric's isColorMeaningful).
-    return value.isInt()
+    // An int or a double: the commit buffer carries every number as a Float64.
+    return value.isNumber()
         ? (isTransparentColorValue(value) ? ViewTerm::None : ViewTerm::Forms)
         : ViewTerm::Unknown;
   }

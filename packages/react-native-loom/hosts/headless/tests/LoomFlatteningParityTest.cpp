@@ -130,6 +130,8 @@ singleKeyCases() {
       {"experimental_backgroundImage", {"none", "linear-gradient(red, blue)"}},
       // Processed values, as the JS layer sends them (a colour is an ARGB int).
       {"backgroundColor", {0, static_cast<int64_t>(0xFFFF0000), static_cast<int64_t>(0x01000000)}},
+      // The same colours as doubles, the type the JS commit buffer delivers.
+      {"backgroundColor", {0.0, 4294901760.0, 16777216.0, 2164195328.0, -65536.0}},
       {"borderTopWidth", {0.0, 2.0}},
       {"borderStartWidth", {1.0}},
       {"borderVerticalWidth", {0.0}},
