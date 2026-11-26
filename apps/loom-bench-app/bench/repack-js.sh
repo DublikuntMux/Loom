@@ -7,7 +7,7 @@ APP="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$APP"
 TMP=$(mktemp -d); mkdir -p "$TMP/assets"
 npx react-native bundle --platform android --dev false --entry-file "${ENTRY:-index.js}" \
-  --bundle-output "$TMP/index.js.bundle" --minify false > "$TMP/bundle.log"
+  --bundle-output "$TMP/index.js.bundle" --minify false --reset-cache > "$TMP/bundle.log"
 node_modules/hermes-compiler/hermesc/osx-bin/hermesc -emit-binary -O -w \
   -out "$TMP/assets/index.android.bundle" "$TMP/index.js.bundle"
 BT=$(ls -d ~/Library/Android/sdk/build-tools/* | sort -V | tail -1)

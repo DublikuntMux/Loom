@@ -84,6 +84,9 @@ module.exports = function foldFeature(api) {
         return {reason: 'a namespaced prop name'};
       }
       const name = attribute.name.name;
+      if (name === '__self' || name === '__source') {
+        continue; // development metadata the JSX transform adds itself
+      }
       if (REWRITTEN.has(name)) {
         return {reason: 'the prop "' + name + '" is rewritten by View'};
       }
@@ -108,14 +111,14 @@ module.exports = function foldFeature(api) {
       if (value === null) {
         slot = t.booleanLiteral(true);
       } else if (t.isJSXElement(value) || t.isJSXFragment(value)) {
-        ctx.values.push(value);
-        slot = t.callExpression(t.memberExpression(t.identifier(ctx.rt), t.identifier('s')), [t.numericLiteral(ctx.values.length - 1)]);
+        ctx.items.push({kind: 'v', node: value});
+        slot = t.callExpression(t.memberExpression(t.identifier(ctx.rt), t.identifier('s')), [t.numericLiteral(ctx.values++)]);
         bound = true;
       } else if (isStatic(value)) {
         slot = value;
       } else {
-        ctx.values.push(value);
-        slot = t.callExpression(t.memberExpression(t.identifier(ctx.rt), t.identifier('s')), [t.numericLiteral(ctx.values.length - 1)]);
+        ctx.items.push({kind: 'v', node: value});
+        slot = t.callExpression(t.memberExpression(t.identifier(ctx.rt), t.identifier('s')), [t.numericLiteral(ctx.values++)]);
         bound = true;
       }
       props.push(t.objectProperty(t.isValidIdentifier(name, false) ? t.identifier(name) : t.stringLiteral(name), slot));
@@ -149,11 +152,12 @@ module.exports = function foldFeature(api) {
         continue;
       }
       if (t.isJSXElement(node) && isViewElement(child)) {
-        const mark = {values: ctx.values.length, holes: ctx.holes.length, views: ctx.views};
+        const mark = {items: ctx.items.length, values: ctx.values, holes: ctx.holes, views: ctx.views};
         const inner = describe(child, ctx, false);
         if (inner.reason !== undefined) {
-          ctx.values.length = mark.values; // what the failed View collected goes back; the View itself is a hole
-          ctx.holes.length = mark.holes;
+          ctx.items.length = mark.items; // what the failed View collected goes back; the View itself is a hole
+          ctx.values = mark.values;
+          ctx.holes = mark.holes;
           ctx.views = mark.views;
         } else {
           children.push(inner.spec);
@@ -178,8 +182,8 @@ module.exports = function foldFeature(api) {
   }
 
   function addHole(ctx, expression) {
-    ctx.holes.push(expression);
-    return t.callExpression(t.memberExpression(t.identifier(ctx.rt), t.identifier('h')), [t.numericLiteral(ctx.holes.length - 1)]);
+    ctx.items.push({kind: 'h', node: expression}); // source order, for the evaluation order (see hoist below)
+    return t.callExpression(t.memberExpression(t.identifier(ctx.rt), t.identifier('h')), [t.numericLiteral(ctx.holes++)]);
   }
 
   /** Whether the tree has a descendant View (a single View gains nothing from being a block). */
@@ -240,7 +244,7 @@ module.exports = function foldFeature(api) {
         return;
       }
       const fold = state.loomFold;
-      const ctx = {rt: fold.rt, values: [], holes: [], views: 1};
+      const ctx = {rt: fold.rt, items: [], values: 0, holes: 0, views: 1};
       const result = describe(path, ctx, true);
       if (result.reason === undefined && ctx.views < 2) {
         return; // the Views below are inside holes: nothing to absorb here
@@ -253,13 +257,30 @@ module.exports = function foldFeature(api) {
       }
       const id = '_loomD' + (fold.descs.length + 1);
       fold.descs.push({id, spec: result.spec});
+      // Values and holes go in two arrays, but JSX evaluates its expressions in source order. When a value follows a
+      // hole, the expressions that are not plain names or literals are evaluated into temporaries first, in order.
+      const first = ctx.items.findIndex(item => item.kind === 'h');
+      const reordered = first >= 0 && ctx.items.slice(first).some(item => item.kind === 'v');
+      const prelude = [];
+      const hoist = item => {
+        if (!reordered || t.isIdentifier(item.node) || t.isLiteral(item.node) || t.isJSXElement(item.node)) {
+          return item.node;
+        }
+        const temp = path.scope.generateUidIdentifier('v');
+        path.scope.push({id: temp});
+        prelude.push(t.assignmentExpression('=', t.cloneNode(temp), item.node));
+        return t.cloneNode(temp);
+      };
+      const placed = ctx.items.map(item => ({kind: item.kind, node: hoist(item)}));
+      const values = placed.filter(item => item.kind === 'v').map(item => item.node);
+      const holes = placed.filter(item => item.kind === 'h').map(item => item.node);
       const call = t.callExpression(t.memberExpression(t.identifier(fold.rt), t.identifier('block')), [
         t.identifier(id),
         result.key === null ? t.identifier('undefined') : result.key,
-        ctx.values.length === 0 ? t.memberExpression(t.identifier(fold.rt), t.identifier('none')) : t.arrayExpression(ctx.values),
-        ctx.holes.length === 0 ? t.nullLiteral() : t.arrayExpression(ctx.holes),
+        values.length === 0 ? t.memberExpression(t.identifier(fold.rt), t.identifier('none')) : t.arrayExpression(values),
+        holes.length === 0 ? t.nullLiteral() : t.arrayExpression(holes),
       ]);
-      path.replaceWith(call);
+      path.replaceWith(prelude.length === 0 ? call : t.sequenceExpression([...prelude, call]));
     },
   };
 };

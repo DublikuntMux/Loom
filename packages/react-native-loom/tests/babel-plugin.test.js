@@ -66,3 +66,16 @@ test('an inner View the plugin cannot decide is a hole; the rest still folds', (
 test('fold: false leaves everything alone', () => {
   assert.doesNotMatch(compile(HEAD + 'export const A = () => <View><View /></View>;', {fold: false}), /_loom/);
 });
+
+test('values and holes are evaluated in source order, through temporaries when a value follows a hole', () => {
+  const out = compile(HEAD + 'export const A = () => <View a={f()}><View b={g()} />{h()}<View c={i()} />{j()}</View>;');
+  const order = [...out.matchAll(/(_v\d*) = (\w)\(\)/g)].map(m => m[2]);
+  assert.deepStrictEqual(order, ['f', 'g', 'h', 'i', 'j']);
+  const plain = compile(HEAD + 'export const A = () => <View a={f()}><View b={g()} />{h()}</View>;');
+  assert.doesNotMatch(plain, /_v\d* =/); // values first, then holes: already in order
+});
+
+test('__self and __source from the development JSX transform are not props', () => {
+  const out = compile(HEAD + 'export const A = () => <View __self={this} __source={{}}><View /></View>;');
+  assert.doesNotMatch(out, /__self/);
+});
