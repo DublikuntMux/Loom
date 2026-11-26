@@ -97,7 +97,9 @@ class IosDevice {
 
   launch(variant, request, {port, network, host, timeoutSec = 240}) {
     this.stopAll(request.allVariants);
-    if (request.suite && !request.suite.startsWith('tti')) {
+    // BENCH_IOS_CONSOLE=1: a suite that only runs in-app controllers (no touches) needs no XCUITest driver; the app runs it
+    // from `-BenchSuite` and prints its marks to the console, as for tti.
+    if (request.suite && !request.suite.startsWith('tti') && process.env.BENCH_IOS_CONSOLE !== '1') {
       return this.launchDriven(variant, request, {port, network, host, timeoutSec});
     }
     const args = this.simulator
@@ -108,6 +110,7 @@ class IosDevice {
     if (request.suite) args.push('-BenchSuite', request.suite);
     if (request.noCache) args.push('-BenchNoCache', '1');
     if (request.jsRenderer) args.push('-LoomJsRenderer', request.jsRenderer);
+    args.push('-LoomJsFold', request.fold ? 'YES' : 'NO');
     const child = spawn('xcrun', args, {stdio: ['ignore', 'pipe', 'pipe']});
     const session = {child, variant, lines: [], seen: 0, buffer: '', exited: false, launchState: 'COLD', totalTimeMs: NaN, pid: null};
     const onData = chunk => {

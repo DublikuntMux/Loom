@@ -45,6 +45,12 @@ fi
 BASELINE="$OUT/$PLATFORM"
 mkdir -p "$BASELINE"
 ADB=(adb -s "$DEVICE")
+# The Loom app runs the Loom JS renderer with view folding on (JS_FOLD=NO turns folding off). Android reads
+# both as system properties, iOS as launch arguments (see ios_capture).
+if [ "$PLATFORM" = "android" ] && [ "$MODE" = "check" ]; then
+  "${ADB[@]}" shell setprop debug.loom.js_renderer loom
+  "${ADB[@]}" shell setprop debug.loom.js_fold "$([ "${JS_FOLD:-YES}" = "NO" ] && echo 0 || echo 1)"
+fi
 SIM=${SIM:-booted}
 SHOT_MS=${SHOT_MS:-9000}
 if [ "$PLATFORM" = "ios" ]; then
@@ -93,7 +99,7 @@ ios_capture() {
   rm -f "$data"/Library/Caches/shot-*.png "$data"/Library/Caches/shot-*.txt
   xcrun simctl terminate "$SIM" "$pkg" > /dev/null 2>&1
   args=(-BenchScreen "$screen" -BenchServer "$SERVER" -BenchShots "$SHOT_MS")
-  if [ "$pkg" = "$LOOM" ]; then args+=(-LoomJsRenderer loom); fi
+  if [ "$pkg" = "$LOOM" ]; then args+=(-LoomJsRenderer loom -LoomJsFold "${JS_FOLD:-YES}"); fi
   xcrun simctl launch "$SIM" "$pkg" "${args[@]}" > /dev/null || return 1
   local waited=0
   while [ ! -f "$data/Library/Caches/shot-$SHOT_MS.txt" ] && [ "$waited" -lt $((SHOT_MS / 1000 + 20)) ]; do
