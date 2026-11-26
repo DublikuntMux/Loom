@@ -103,7 +103,8 @@ function addHole(st, child) {
   st.kids.push(HOLE_KID);
   st.kidsSig += st.kidsSig === '' ? 'H' : ',H';
   // A hole inside a Text carries the text host context for what it holds (a component, an array of strings).
-  (st.holes || (st.holes = [])).push(real.jsx(st.isText ? 'LoomTextSlot' : 'LoomSlot', {children: child}));
+  // Only a hole inside a Text needs a fiber of its own, for the text host context its children are created in.
+  (st.holes || (st.holes = [])).push(st.isText ? real.jsx('LoomTextSlot', {children: child}) : child);
 }
 
 /** Adds one child to the analysis; false when the element cannot be a block (a string directly in a View). */

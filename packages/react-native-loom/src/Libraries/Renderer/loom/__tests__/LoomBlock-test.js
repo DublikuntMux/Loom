@@ -198,25 +198,20 @@ describe('holes that come after the block exists (host config)', () => {
   let container;
   let context;
   let block;
-  let slots;
+  let views;
 
-  function newView(name) {
-    return config.createInstance('RCTView', {name}, container, context, {});
-  }
-  function newSlot(...children) {
-    const slot = config.createInstance('LoomSlot', {}, container, context, {});
-    for (const child of children) {
-      config.appendInitialChild(slot, child);
-    }
-    return slot;
+  const blockFiber = {type: 'LoomBlock'};
+  // A host child of hole `index`: the fiber chain says which child of the block it is under.
+  function newView(name, index) {
+    return config.createInstance('RCTView', {name}, container, context, {index, return: blockFiber});
   }
   function createBlock(initialHoles) {
     // A View holding a static View, a hole and a hole, and another hole: three holes in two parents.
     const element = h.V({}, h.V({}, h.real.jsx('LoomSlot', {}), h.real.jsx('LoomSlot', {})), h.V({}, h.real.jsx('LoomSlot', {})));
-    // The fold turns the three LoomSlot children into holes of one block (they are not Views or Texts).
     block = config.createInstance('LoomBlock', element.props, container, context, {});
+    blockFiber.stateNode = block;
     for (let i = 0; i < initialHoles; i++) {
-      config.appendInitialChild(block, slots[i]);
+      config.appendInitialChild(block, views[i]);
     }
     config.appendChildToContainer(container, block);
   }
@@ -226,55 +221,50 @@ describe('holes that come after the block exists (host config)', () => {
     config = require('../LoomHostConfig').hostConfig;
     container = {containerTag: 1, publicInstance: null};
     context = config.getRootHostContext();
-    slots = [newSlot(newView('s0')), newSlot(newView('s1')), newSlot(newView('s2'))];
+    views = [newView('s0', 0), newView('s1', 1), newView('s2', 2)];
   });
 
   it('mounts a hole that arrives after the block was placed, where its index says', () => {
     createBlock(1);
-    const created = h.Buffer.writeCreate.mock.calls.length;
-    expect(created).toBe(3 + 1); // root, the two inner Views, and the view of the one hole there is
+    expect(h.Buffer.writeCreate.mock.calls.length).toBe(3 + 1); // root, the two inner Views, and the view of the one hole there is
     h.clear();
-    config.appendChild(block, slots[1]);
+    config.appendChild(block, views[1]);
     expect(h.Buffer.writeCreate).toHaveBeenCalledTimes(1);
     const [tag, , , parent] = h.Buffer.writeCreate.mock.calls[0];
-    expect(tag).toBe(slots[1].children[0].nativeTag);
+    expect(tag).toBe(views[1].nativeTag);
     expect(parent).toBe(block.nativeTag + 2); // the static View, the parent of holes 0 and 1
   });
 
-  it('inserts a hole before another and moves the later ones to the places their indices describe', () => {
+  it('inserts a host child before another one of the same hole', () => {
     createBlock(2);
     h.clear();
-    const inserted = newSlot(newView('new'));
-    config.insertBefore(block, inserted, slots[0]);
-    const created = h.Buffer.writeCreate.mock.calls.map(call => call[0]);
-    expect(created).toEqual([inserted.children[0].nativeTag]);
-    // The old holes 0 and 1 are holes 1 and 2 now: hole 2 sits under the other View.
-    const removed = h.ops(OP_REMOVE).map(call => call[2]);
-    expect(removed).toEqual(expect.arrayContaining([slots[0].children[0].nativeTag, slots[1].children[0].nativeTag]));
-    expect(slots[1].parentTag).toBe(block.nativeTag + 2 * 4);
+    const inserted = newView('new', 0);
+    config.insertBefore(block, inserted, views[0]);
+    expect(h.Buffer.writeCreate.mock.calls.map(call => call[0])).toEqual([inserted.nativeTag]);
+    expect(h.ops(OP_INSERT).map(call => call.slice(1))).toEqual([[block.nativeTag + 2, inserted.nativeTag, views[0].nativeTag]]);
   });
 
-  it('removes a hole: its children leave the screen and later holes shift back', () => {
+  it('removes a host child of a hole: it leaves the screen', () => {
     createBlock(3);
     h.clear();
-    config.removeChild(block, slots[0]);
-    expect(h.ops(OP_REMOVE).map(call => call[2])).toContain(slots[0].children[0].nativeTag);
-    expect(slots[1].hole.hole).toBe(0);
-    expect(slots[2].hole.hole).toBe(1);
+    config.removeChild(block, views[0]);
+    expect(h.ops(OP_REMOVE).map(call => call[2])).toEqual([views[0].nativeTag]);
   });
 
   it('never throws in the mutation phase, even for a hole the description does not have', () => {
     createBlock(3);
-    const extra = newSlot(newView('extra'));
+    const error = jest.spyOn(console, 'error').mockImplementation(() => {});
+    const extra = newView('extra', 7);
     expect(() => config.appendChild(block, extra)).not.toThrow();
-    expect(() => config.insertBefore(block, newSlot(), slots[0])).not.toThrow();
+    expect(() => config.insertBefore(block, newView('x', 7), extra)).not.toThrow();
     expect(() => config.removeChild(block, extra)).not.toThrow();
+    error.mockRestore();
   });
 
   it('keeps holes that mount before the block is placed with the block', () => {
     createBlock(0);
     expect(h.Buffer.writeCreate.mock.calls.length).toBe(3);
-    config.appendChild(block, slots[0]);
+    config.appendChild(block, views[0]);
     expect(h.Buffer.writeCreate).toHaveBeenCalledTimes(4);
   });
 });

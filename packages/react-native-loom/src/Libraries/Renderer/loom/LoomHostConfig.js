@@ -28,7 +28,7 @@ const {
   commit,
 } = require('./LoomBuffer');
 const {allocateTags, getType, Instance, TextInstance, resolveContainer} = require('./LoomTypes');
-const {setPublicInstanceGetter, detachBlock, createBlockInstance, placeBlock, updateBlock, createSlotInstance, slotAppend, slotInsert, slotRemove, blockAppendHole, blockInsertHole, blockRemoveHole} = require('./LoomBlock');
+const {isBlockType, setPublicInstanceGetter, detachBlock, createBlockInstance, placeBlock, updateBlock, createSlotInstance, slotAppend, slotInsert, slotRemove, blockAppendHole, blockInsertHole, blockRemoveHole} = require('./LoomBlock');
 const {descFor} = require('./LoomFold');
 const {resolveProps, disposeBindings, createSignalText, updateSignalText, placedSignalText, hydrateSignalText, foldNativeSets} = require('./LoomBind');
 const Snapshot = require('./LoomSnapshot');
@@ -90,7 +90,7 @@ function createText(props, container, hostContext, fiber) {
 
 function createInstance(type, props, container, hostContext, fiber) {
   if (type === 'LoomSlot' || type === 'LoomTextSlot') {
-    return createSlotInstance();
+    return createSlotInstance(fiber);
   }
   if (type === 'LoomText') {
     return createText(props, container, hostContext, fiber);
@@ -98,7 +98,7 @@ function createInstance(type, props, container, hostContext, fiber) {
   if (type === 'LoomSignalText') {
     return createSignalText(props, container, hostContext, fiber);
   }
-  if (type === 'LoomBlock') {
+  if (isBlockType(type)) {
     const desc = props.desc !== undefined ? props.desc : descFor(props.node, hostContext.isInAParentText);
     return createBlockInstance(desc, props.v, props, container, fiber);
   }
@@ -131,7 +131,7 @@ function appendInitialChild(parent, child) {
     return;
   }
   if (parent.block !== undefined) {
-    parent.holes.push(child);
+    blockAppendHole(parent, child, place);
     return;
   }
   if (parent.children === null) {
@@ -318,7 +318,7 @@ function removeChild(parent, child) {
     return;
   }
   if (parent.block !== undefined) {
-    blockRemoveHole(parent, child, place);
+    blockRemoveHole(parent, child);
     return;
   }
   writeOp(OP_REMOVE, parent.nativeTag, child.nativeTag);
@@ -632,7 +632,7 @@ const EMPTY_PROPS = {};
 
 /** Host types a tail slot can become: the ones `createInstance` makes from a type and props alone. */
 function isTailType(type) {
-  return type !== 'LoomBlock' && type !== 'LoomSlot' && type !== 'LoomTextSlot' && type !== 'LoomSignalText';
+  return !isBlockType(type) && type !== 'LoomSlot' && type !== 'LoomTextSlot' && type !== 'LoomSignalText';
 }
 
 function canHydrateInstance(node, type, props) {

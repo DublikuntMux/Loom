@@ -23,6 +23,9 @@ function Slot(index) {
   this.signal = false;
 }
 
+/** The host types of blocks: 'LoomBlock' (the runtime fold) and 'LoomBlock:<id>' (one per compiled tree). */
+const isBlockType = type => typeof type === 'string' && type.startsWith('LoomBlock');
+const isSlotValue = value => value instanceof Slot;
 const slot = index => new Slot(index);
 /** A text slot whose value is a signal: the raw text it makes is bound to it (a block-owned binding). */
 const signalSlot = index => {
@@ -326,8 +329,8 @@ function placeNode(block, index, placeHole, parentTag) {
 }
 
 /** The host instance of a `LoomSlot`: no native node of its own, only the place in the block where its children go. */
-function createSlotInstance() {
-  return {isSlot: true, children: [], owner: null, hole: null, parentTag: 0, placed: false};
+function createSlotInstance(fiber) {
+  return {isSlot: true, internalInstanceHandle: fiber === undefined ? null : fiber, holeIndex: undefined, children: [], owner: null, hole: null, parentTag: 0, placed: false};
 }
 
 /** The tag of the first native node after a slot in its parent (a later static node, or a later slot's first child); 0 for the end. */
@@ -429,50 +432,87 @@ function detachHole(slot) {
   slot.owner = null;
 }
 
-/** After the hole list changed from `from` on, each hole goes to the place its index describes. */
-function rehomeHoles(block, from, placeChild) {
-  const holes = block.holes;
-  for (let k = from; k < holes.length; k++) {
-    const slot = holes[k];
-    const hole = block.block.holeNodes[k];
-    if (slot.placed && hole !== undefined && slot.hole === hole) {
-      continue;
+/**
+ * The index of the hole a host child of the block belongs to: the `index` of the block's own React child above it.
+ * The holes are the block's direct children, a fixed list, so an index never shifts.
+ */
+function holeIndexOf(block, child) {
+  let fiber = child.internalInstanceHandle;
+  while (fiber !== null && fiber !== undefined) {
+    const parent = fiber.return;
+    if (parent !== null && parent !== undefined && isBlockType(parent.type)) {
+      return fiber.index;
     }
-    detachHole(slot);
-    attachHole(block, slot, k, placeChild);
+    fiber = parent;
   }
+  return -1;
 }
 
-/** React mounted a hole into a block that exists: it is the next hole in order. */
-function blockAppendHole(block, slot, placeChild) {
-  block.holes.push(slot);
-  if (block.placed) {
-    attachHole(block, slot, block.holes.length - 1, placeChild);
+/** The slot of hole `index`, made when React first puts a host child in it; placed at once if the block is on screen. */
+function holeSlotAt(block, index, placeChild) {
+  let slot = block.holes[index];
+  if (slot === undefined) {
+    slot = createSlotInstance();
+    slot.holeIndex = index;
+    block.holes[index] = slot;
+    if (block.placed) {
+      attachHole(block, slot, index, placeChild);
+    }
   }
+  return slot;
 }
 
-/** A hole mounted before another: the holes from there on shift one place. */
-function blockInsertHole(block, slot, before, placeChild) {
-  const index = block.holes.indexOf(before);
-  const at = index < 0 ? block.holes.length : index;
-  block.holes.splice(at, 0, slot);
-  if (block.placed) {
-    rehomeHoles(block, at, placeChild);
+/** React mounted a host child (or a `LoomTextSlot`, which is a hole of its own) directly in a block. */
+function blockAppendHole(block, child, placeChild) {
+  const index = holeIndexOf(block, child);
+  if (index < 0) {
+    return; // not a hole of this block: nothing to place
   }
+  if (child.isSlot === true) {
+    child.holeIndex = index;
+    block.holes[index] = child;
+    if (block.placed) {
+      attachHole(block, child, index, placeChild);
+    }
+    return;
+  }
+  const slot = holeSlotAt(block, index, placeChild);
+  child.holeSlot = slot;
+  slotAppend(slot, child, placeChild);
 }
 
-/** A hole unmounted: its children leave the screen, and the holes after it shift back one place. */
-function blockRemoveHole(block, slot, placeChild) {
-  const index = block.holes.indexOf(slot);
+/** A host child mounted before another one of the block. */
+function blockInsertHole(block, child, before, placeChild) {
+  if (child.isSlot === true) {
+    blockAppendHole(block, child, placeChild);
+    return;
+  }
+  const index = holeIndexOf(block, child);
   if (index < 0) {
     return;
   }
-  if (block.placed) {
-    detachHole(slot);
+  const slot = holeSlotAt(block, index, placeChild);
+  child.holeSlot = slot;
+  if (before.holeSlot === slot) {
+    slotInsert(slot, child, before, placeChild);
+  } else {
+    slotAppend(slot, child, placeChild); // `before` is in a later hole: this one goes at the end of its own
   }
-  block.holes.splice(index, 1);
-  if (block.placed) {
-    rehomeHoles(block, index, placeChild);
+}
+
+/** A host child of the block unmounted: it leaves its hole (a `LoomTextSlot` leaves with all it holds). */
+function blockRemoveHole(block, child) {
+  if (child.isSlot === true) {
+    if (child.holeIndex !== undefined && block.holes[child.holeIndex] === child) {
+      detachHole(child);
+      block.holes[child.holeIndex] = undefined;
+    }
+    return;
+  }
+  const slot = child.holeSlot;
+  if (slot !== undefined) {
+    slotRemove(slot, child);
+    child.holeSlot = undefined;
   }
 }
 
@@ -548,4 +588,4 @@ function updateBlock(block, oldProps, newProps) {
   }
 }
 
-module.exports = {setPublicInstanceGetter, detachBlock, defineBlock, slot, signalSlot, hole, createBlockInstance, placeBlock, updateBlock, createSlotInstance, slotAppend, slotInsert, slotRemove, blockAppendHole, blockInsertHole, blockRemoveHole};
+module.exports = {isBlockType, isSlotValue, setPublicInstanceGetter, detachBlock, defineBlock, slot, signalSlot, hole, createBlockInstance, placeBlock, updateBlock, createSlotInstance, slotAppend, slotInsert, slotRemove, blockAppendHole, blockInsertHole, blockRemoveHole};
