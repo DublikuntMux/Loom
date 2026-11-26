@@ -107,25 +107,40 @@ static void BenchLine(NSString *line)
   os_log_with_type(OS_LOG_DEFAULT, OS_LOG_TYPE_DEFAULT, "LoomBench %{public}s", line.UTF8String);
 }
 
-static UIView *FindViewWithNativeID(UIView *root, NSString *nativeID)
+// The `bench-ready:<id>` views, by nativeID. The probe used to walk every window's whole view tree
+// before each Core Animation commit while armed (two selector lookups per view); the view is now
+// registered once, when RCTViewComponentView receives its nativeId, and looked up by id. Weak, so a
+// recycled or removed view drops out; main thread only (the setter and the run-loop observer).
+static NSMapTable<NSString *, UIView *> *gReadyViews;
+static IMP gOriginalSetNativeId;
+static SEL gNativeIdGetter;
+
+static void BenchSetNativeId(UIView *self, SEL _cmd, NSString *nativeId)
 {
-  for (SEL selector : {NSSelectorFromString(@"nativeId"), NSSelectorFromString(@"nativeID")}) {
-    if ([root respondsToSelector:selector]) {
-      id value = ((id (*)(id, SEL))[root methodForSelector:selector])(root, selector);
-      if ([value isKindOfClass:NSString.class] && [value isEqualToString:nativeID]) {
-        return root;
-      }
-    }
+  ((void (*)(id, SEL, NSString *))gOriginalSetNativeId)(self, _cmd, nativeId);
+  if ([nativeId hasPrefix:@"bench-ready:"]) {
+    [gReadyViews setObject:self forKey:nativeId];
   }
-  if ([root.accessibilityIdentifier isEqualToString:nativeID]) {
-    return root;
+}
+
+static void BenchWatchReadyViews(void)
+{
+  gReadyViews = [NSMapTable strongToWeakObjectsMapTable];
+  gNativeIdGetter = NSSelectorFromString(@"nativeId");
+  if (Method m = class_getInstanceMethod(NSClassFromString(@"RCTViewComponentView"), NSSelectorFromString(@"setNativeId:"))) {
+    gOriginalSetNativeId = method_setImplementation(m, (IMP)BenchSetNativeId);
   }
-  for (UIView *child in root.subviews) {
-    if (UIView *found = FindViewWithNativeID(child, nativeID)) {
-      return found;
-    }
+}
+
+/** The mounted view with this nativeID, or nil (it never mounted, was recycled, or changed id). */
+static UIView *FindReadyView(NSString *nativeID)
+{
+  UIView *view = [gReadyViews objectForKey:nativeID];
+  if (view == nil || ![view respondsToSelector:gNativeIdGetter]) {
+    return nil;
   }
-  return nil;
+  id current = ((id (*)(id, SEL))objc_msgSend)(view, gNativeIdGetter);
+  return [current isEqual:nativeID] ? view : nil;
 }
 
 // ---- CPU ------------------------------------------------------------------------------------
@@ -332,6 +347,7 @@ static void BenchScheduleShots(void)
 - (void)start
 {
   BenchScheduleShots();
+  BenchWatchReadyViews();
   if (Method m = class_getInstanceMethod(UIApplication.class, @selector(sendEvent:))) {
     gOriginalSendEvent = method_setImplementation(m, (IMP)BenchSendEvent);
   }
@@ -374,18 +390,15 @@ static void BenchScheduleShots(void)
   }
   for (NSString *ident in ids) {
     NSString *wanted = [@"bench-ready:" stringByAppendingString:ident];
-    for (UIWindow *window in UIApplication.sharedApplication.windows) {
-      UIView *view = FindViewWithNativeID(window, wanted);
-      if (view != nil && view.window != nil && view.bounds.size.width > 0) {
-        @synchronized(self) {
-          [_armed removeObject:ident];
-          [_awaitingCommit addObject:ident];
-        }
-        double t = Since();
-        BenchLine([NSString stringWithFormat:@"content_in_window id=%@ t=%.1f", ident, t]);
-        BenchLine([NSString stringWithFormat:@"content_drawn id=%@ t=%.1f", ident, t]);
-        break;
+    UIView *view = FindReadyView(wanted);
+    if (view != nil && view.window != nil && view.bounds.size.width > 0) {
+      @synchronized(self) {
+        [_armed removeObject:ident];
+        [_awaitingCommit addObject:ident];
       }
+      double t = Since();
+      BenchLine([NSString stringWithFormat:@"content_in_window id=%@ t=%.1f", ident, t]);
+      BenchLine([NSString stringWithFormat:@"content_drawn id=%@ t=%.1f", ident, t]);
     }
   }
 }
