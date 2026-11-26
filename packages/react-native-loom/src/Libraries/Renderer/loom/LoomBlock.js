@@ -110,7 +110,7 @@ Object.defineProperties(BlockNode.prototype, {
   type: {get() { return this.block.block.nodes[this.index].type; }},
   container: {get() { return this.block.container; }},
   // The committed props: the block's slot values are updated in the commit.
-  currentProps: {get() { return resolveProps(this.block.block.nodes[this.index], this.block.values); }},
+  currentProps: {get() { return this.block.props[this.index]; }},
 });
 
 let publicInstanceOf = null;
@@ -181,6 +181,7 @@ function createBlockInstance(desc, values, props, container, fiber) {
   instance.values = values;
   instance.holes = [];
   instance.propCounts = [];
+  instance.props = []; // the committed props of every element node, by index: what the next update compares against
   instance.pseudo = null;
   instance.instances = []; // inner nodes that have an instance handle (events, refs): the Instance of each
   instance.refs = null;
@@ -203,6 +204,7 @@ function placeNode(block, index, placeHole, parentTag) {
   // preorder, has the tag + 2 that native gives an inline raw text).
   const inline = children.length === 1 && children[0].kind === TEXT && node.type.name !== 'RCTView';
   const props = resolveProps(node, block.values);
+  block.props[index] = props;
   // Every element node gets an instance handle shaped like the parts of a fiber the event and public-instance
   // code reads: the Instance as `stateNode`, the parent node's handle (or the block's own fiber) as `return`.
   // Native reports an event only for a node that has a handle, and a touch lands on the innermost node, so a
@@ -465,8 +467,9 @@ function updateBlock(block, oldProps, newProps) {
       if (pseudo === undefined) {
         pseudo = block.pseudo[index] = {nativeTag: block.nativeTag + 2 * index, type: node.type, propCount: block.propCounts[index]};
       }
-      const before = resolveProps(node, oldValues);
+      const before = block.props[index];
       const after = resolveProps(node, newValues);
+      block.props[index] = after;
       if (index === 0) {
         block.currentProps = after; // the handlers listeners read are the committed ones
       }

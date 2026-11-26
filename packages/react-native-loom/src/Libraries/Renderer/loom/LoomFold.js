@@ -85,6 +85,7 @@ function analyze(hostType, props) {
   const isText = hostType === 'LoomText';
   const keys = [];
   const vals = [];
+  let keysSig = '';
   let handled = false; // a function prop (an event handler) or a ref: the node needs an instance handle
   const signals = isSignalsUsed() === true;
   for (const key in props) {
@@ -104,16 +105,18 @@ function analyze(hostType, props) {
       handled = true;
     }
     keys.push(key);
+    keysSig += keysSig === '' ? key : ',' + key;
     vals.push(value);
   }
   const children = props.children;
   const kids = [];
-  const kidSigs = [];
+  let kidsSig = '';
   let holes = null;
   let folded = 0;
-  const items = Array.isArray(children) ? children : [children];
-  for (let i = 0; i < items.length; i++) {
-    const child = items[i];
+  const many = Array.isArray(children);
+  const count = many ? children.length : 1;
+  for (let i = 0; i < count; i++) {
+    const child = many ? children[i] : children;
     if (child == null || typeof child === 'boolean') {
       continue;
     }
@@ -122,7 +125,7 @@ function analyze(hostType, props) {
         return refuse('a string child of a View', hostType);
       }
       kids.push(TEXT_KID);
-      kidSigs.push('T');
+      kidsSig += kidsSig === '' ? 'T' : ',T';
       vals.push('' + child);
     } else if (Array.isArray(child)) {
       return refuse('array or fragment children', hostType);
@@ -131,7 +134,7 @@ function analyze(hostType, props) {
     } else if (child.type === 'LoomBlock') {
       const inner = child.props.node;
       kids.push(inner);
-      kidSigs.push(inner.sig);
+      kidsSig += kidsSig === '' ? inner.id : ',' + inner.id;
       const innerValues = child.props.v;
       for (let j = 0; j < innerValues.length; j++) {
         vals.push(innerValues[j]);
@@ -147,11 +150,11 @@ function analyze(hostType, props) {
           return refuse('a Text holds a child that cannot be folded', hostType);
         }
         kids.push(HOLE_KID);
-        kidSigs.push('H');
+        kidsSig += kidsSig === '' ? 'H' : ',H';
         (holes || (holes = [])).push(real.jsx('LoomSlot', {children: child}));
       } else {
         kids.push(leaf.node);
-        kidSigs.push(leaf.node.sig);
+        kidsSig += kidsSig === '' ? leaf.node.id : ',' + leaf.node.id;
         for (let j = 0; j < leaf.vals.length; j++) {
           vals.push(leaf.vals[j]);
         }
@@ -165,11 +168,11 @@ function analyze(hostType, props) {
         return refuse('a component inside a Text (its host context is a text)', hostType);
       }
       kids.push(HOLE_KID);
-      kidSigs.push('H');
+      kidsSig += kidsSig === '' ? 'H' : ',H';
       (holes || (holes = [])).push(real.jsx('LoomSlot', {children: child}));
     }
   }
-  const sig = (isText ? 'T' : 'V') + (handled ? '!(' : '(') + keys.join(',') + ')[' + kidSigs.join(',') + ']';
+  const sig = (isText ? 'T' : 'V') + (handled ? '!(' : '(') + keysSig + ')[' + kidsSig + ']';
   let node = nodes.get(sig);
   if (node === undefined) {
     let needsHandle = handled;
@@ -182,11 +185,33 @@ function analyze(hostType, props) {
   return {node, vals, holes, folded};
 }
 
+/** Whether `children` holds a host element or a block: the only children an element can fold. */
+function hasHostChild(children) {
+  if (children === null || typeof children !== 'object') {
+    return false;
+  }
+  if (Array.isArray(children)) {
+    for (let i = 0; i < children.length; i++) {
+      const child = children[i];
+      if (child !== null && typeof child === 'object' && (child.type === NativeView || child.type === 'LoomText' || child.type === 'LoomBlock')) {
+        return true;
+      }
+    }
+    return false;
+  }
+  return children.type === NativeView || children.type === 'LoomText' || children.type === 'LoomBlock';
+}
+
 /**
  * The element to return for a host element: one block when the element has folded children, otherwise the
  * plain host element (a single node gains nothing from being a block).
  */
 function fold(real, hostType, props, key) {
+  // An element with no host child has nothing to fold into: its parent reads its props when (and if) it folds it, so
+  // analysing it here as well would do the same work twice for every leaf.
+  if (!hasHostChild(props.children)) {
+    return real.jsx(hostType, props, key);
+  }
   const result = analyze(hostType, props);
   if (result === null || result.folded === 0) {
     return real.jsx(hostType, props, key);

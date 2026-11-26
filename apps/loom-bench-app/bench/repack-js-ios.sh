@@ -29,7 +29,7 @@ print(hashlib.sha1(plistlib.load(open(sys.argv[1], 'rb'))['DeveloperCertificates
 PY
 )
   codesign -d --entitlements - --xml "$OUT" 2>/dev/null > "$TMP/entitlements.xml" || true
-  codesign -f -s "$SHA" --entitlements "$TMP/entitlements.xml" --timestamp=none "$OUT"
+  codesign -f -s "$SHA" --entitlements "$TMP/entitlements.xml" --generate-entitlement-der --timestamp=none "$OUT"
 else
   codesign -f -s - --deep --timestamp=none "$OUT"
 fi
