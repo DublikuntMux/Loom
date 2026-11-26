@@ -15,7 +15,7 @@ function loadConfigPlugins() {
 const {withSettingsGradle, withAppBuildGradle, withGradleProperties, withPodfile, withPodfileProperties, withDangerousMod, withAndroidManifest, withInfoPlist, AndroidConfig} =
   loadConfigPlugins();
 
-const DEFAULTS = {renderer: true, js: 'background', jsRenderer: 'fabric', jsFold: true, snapshot: false, snapshotTrace: false, compileFromSource: false, releaseProfiling: false};
+const DEFAULTS = {renderer: true, js: 'background', jsRenderer: 'fabric', jsFold: false, snapshot: false, snapshotTrace: false, compileFromSource: false, releaseProfiling: false};
 
 function resolveOptions(props) {
   const options = {...DEFAULTS, ...(props || {})};
@@ -177,7 +177,7 @@ function withLoomMainThreadFix(config) {
  *   js                 'main' | 'background'  where JavaScript runs (default 'background')
  *   jsRenderer         'fabric' | 'loom'  which JS renderer React runs on, read at app startup
  *                               (default 'fabric'; Android also `setprop debug.loom.js_renderer loom`)
- *   jsFold             boolean  fold single-host components in the Loom JS renderer (default true)
+ *   jsFold             boolean  fold single-host components in the Loom JS renderer (default false)
  *   snapshot           boolean  first-screen snapshots on (default false). Name the launch with
  *                               `LoomSnapshotEvents.setLaunchKey` (Android) or
  *                               `+[RCTSurfacePresenter loomSetSnapshotLaunchKey:]` (iOS) in app code
