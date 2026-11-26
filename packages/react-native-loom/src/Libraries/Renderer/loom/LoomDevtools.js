@@ -13,7 +13,6 @@
  *   binding:create    {signal, signalId, tag, path, mode: 'js'|'native', reason?}
  *   binding:dispose   {signal, tag, path}
  *   value:render      {signal, site}                            (a useLoomValue re-render)
- *   fold:eligibility  {component, eligible, reason}
  *   fold:shape        {shape, folded, holes}
  *   fold:refused      {reason, host}
  *   commit            {ops, ms}
@@ -191,10 +190,6 @@ function valueRendered(signal, site) {
   emit('value:render', {signal: signal.name, site});
 }
 
-function foldEligibility(component, eligible, reason) {
-  emit('fold:eligibility', {component, eligible, reason});
-}
-
 const seenShapes = new Set();
 function foldShape(shape, folded, holes) {
   if (seenShapes.has(shape)) {
@@ -360,7 +355,6 @@ module.exports = {
   bindingDisposed,
   nativeFallback,
   valueRendered,
-  foldEligibility,
   foldShape,
   foldRefused,
   committed,

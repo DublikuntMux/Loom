@@ -176,34 +176,21 @@ describe('the Loom devtools event stream', () => {
     again.unmount();
   });
 
-  it('records which components re-render because of useLoomValue, and which could fold', async () => {
+  it('records which components re-render because of useLoomValue', async () => {
     const shared = signal(0, {name: 'shared'});
     function Subscribed() {
       const value = useLoomValue(shared);
       return React.createElement('RCTText', null, String(value));
     }
-    function LoomOnly() {
-      const own = useLoomSignal(1);
-      const doubled = useLoomComputed(() => own.value * 2);
-      void doubled;
+    function Parent() {
       return React.createElement(Subscribed);
     }
-    function Mixed() {
-      const [state] = React.useState(0);
-      const own = useLoomSignal(state);
-      void own;
-      return null;
-    }
-    const root = mount(React.createElement(React.Fragment, null, React.createElement(LoomOnly), React.createElement(Mixed)));
+    const root = mount(React.createElement(Parent));
     await Promise.resolve();
     act(() => {
       shared.value = 3;
     });
     expect(last('value:render')).toMatchObject({signal: 'shared'});
-    const eligibility = Devtools.getEvents().filter(e => e.type === 'fold:eligibility');
-    expect(eligibility.find(e => e.component === 'LoomOnly')).toMatchObject({eligible: true, reason: null});
-    expect(eligibility.find(e => e.component === 'Subscribed')).toMatchObject({eligible: true});
-    expect(eligibility.find(e => e.component === 'Mixed')).toMatchObject({eligible: false, reason: 'uses useState'});
     root.unmount();
   });
 

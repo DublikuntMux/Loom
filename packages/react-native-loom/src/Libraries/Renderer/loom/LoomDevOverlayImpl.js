@@ -95,13 +95,10 @@ function SignalsTab({c}) {
 function RendersTab({c}) {
   const events = Devtools.getEvents();
   const bySite = {};
-  const eligibility = {};
   for (const e of events) {
     if (e.type === 'value:render') {
       const key = e.signal + ' @ ' + e.site;
       bySite[key] = (bySite[key] || 0) + 1;
-    } else if (e.type === 'fold:eligibility') {
-      eligibility[e.component] = e;
     }
   }
   const {Text, View} = rn();
@@ -111,12 +108,9 @@ function RendersTab({c}) {
     h(Text, {style: {color: c.accent, fontSize: 12}}, 'Re-rendered by useLoomValue'),
     Object.keys(bySite).length === 0 ? h(Row, {c}, 'None yet.') : null,
     Object.keys(bySite).map(k => h(Row, {key: k, c}, bySite[k] + 'x  ' + k)),
-    h(Text, {style: {color: c.accent, fontSize: 12, marginTop: 8}}, 'Components using Loom hooks'),
-    Object.keys(eligibility).map(name =>
-      h(Row, {key: name, c}, name + ': ' + (eligibility[name].eligible ? 'can fold' : 'not folded (' + eligibility[name].reason + ')')),
-    ),
     h(Text, {style: {color: c.accent, fontSize: 12, marginTop: 8}}, 'Fold'),
     events.filter(e => e.type === 'fold:shape').slice(-8).map(e => h(Row, {key: e.seq, c}, 'block ' + e.shape + ': ' + e.folded + ' folded, ' + e.holes + ' holes')),
+    Object.keys(Devtools.foldRefusals).length === 0 ? h(Row, {c}, 'No refusals: every host element folds.') : null,
     Object.keys(Devtools.foldRefusals).map(r => h(Row, {key: r, c, style: {color: c.warn}}, Devtools.foldRefusals[r] + 'x not folded: ' + r)),
   );
 }

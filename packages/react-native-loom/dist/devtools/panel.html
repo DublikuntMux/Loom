@@ -179,21 +179,19 @@
   }
 
   function rendersTab(root) {
-    var bySite = {}, elig = {};
+    var bySite = {};
     events.forEach(function (e) {
       if (e.type === 'value:render') { var k = e.signal + ' @ ' + e.site; bySite[k] = (bySite[k] || 0) + 1; }
-      else if (e.type === 'fold:eligibility') elig[e.component] = e;
     });
     root.appendChild(el('h3', {text: 'Re-rendered by useLoomValue'}));
     var keys = Object.keys(bySite).sort(function (a, b) { return bySite[b] - bySite[a]; });
     if (keys.length === 0) root.appendChild(el('div', {class: 'empty', text: 'No component has re-rendered for a signal (a bound signal never renders).'}));
     else root.appendChild(table(['renders', 'signal @ component'], keys.map(function (k) { return {cells: [String(bySite[k]), mono(k)]}; })));
-    root.appendChild(el('h3', {text: 'Components that use Loom hooks'}));
-    var names = Object.keys(elig);
-    if (names.length === 0) root.appendChild(el('div', {class: 'empty', text: 'None rendered yet.'}));
-    else root.appendChild(table(['component', 'fold'], names.map(function (n) {
-      return {cells: [mono(n), elig[n].eligible ? 'can fold' : el('span', {class: 'warn', text: 'not folded: ' + elig[n].reason})]};
-    })));
+    root.appendChild(el('h3', {text: 'Fold refusals'}));
+    var fr = state.foldRefusals || {};
+    var reasons = Object.keys(fr);
+    if (reasons.length === 0) root.appendChild(el('div', {class: 'empty', text: 'None: every host element folds.'}));
+    reasons.forEach(function (r) { root.appendChild(el('div', {class: 'warn', text: fr[r] + 'x not folded: ' + r})); });
     root.appendChild(el('h3', {text: 'Warnings'}));
     var w = events.filter(function (e) { return e.type === 'warning'; });
     if (w.length === 0) root.appendChild(el('div', {class: 'empty', text: 'None.'}));
