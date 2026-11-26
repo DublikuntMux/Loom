@@ -40,6 +40,7 @@
     "!src/**/tests",
     "integration",
     "plugin",
+    "babel",
     "app.plugin.js",
     "overrides.json",
     "dist",
@@ -50,7 +51,8 @@
     "test": "yarn test:js && yarn test:node",
     "test:js": "jest --config jest.config.js",
     "test:node": "node --test tests/*.test.js",
-    "test:cpp": "sh scripts/test-cpp.sh"
+    "test:cpp": "sh scripts/test-cpp.sh",
+    "bench:fold": "node bench/run-fold-bench.js"
   },
   "engines": {
     "node": ">=20"
