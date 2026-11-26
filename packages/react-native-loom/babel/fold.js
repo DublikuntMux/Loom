@@ -11,16 +11,16 @@
  * a string child of a View, a key below the root. In development each such tree is reported with its reason and
  * file:line (LoomBlockRuntime `fallback`).
  *
- * Text: static string children are baked in; a dynamic child of a Text is a text slot (a string or a number; the
- * runtime renders the tree unfolded for the rare value that is an element or a signal), a signal the plugin can see
+ * Text: static string children are baked in; a dynamic child of a Text is a text slot (a string, a number or a
+ * signal, which the block binds; the runtime renders the tree unfolded for the rare value that is an element), a signal the plugin can see
  * (`useLoomSignal`, `useLoomComputed`) is a signal slot, an element, an array or a `children` is a hole. The native
  * props of a Text are mapped by Text.js `loomBlockTextProps`: once for a Text whose props are all static, otherwise
  * when a dynamic prop changes.
  */
 const RUNTIME = 'react-native/Libraries/Renderer/loom/LoomBlockRuntime';
 
-// The props View.js rewrites (its VIEW_OWN_PROPS) and the one with a development wrapper: those Views keep the
-// runtime path, which applies the same mapping.
+// The props View.js rewrites (its VIEW_OWN_PROPS) and the one with a development wrapper: those Views stay unfolded,
+// where the JSX runtime applies the same mapping.
 const REWRITTEN = new Set([
   'accessibilityState', 'accessibilityValue', 'aria-busy', 'aria-checked', 'aria-disabled', 'aria-expanded', 'aria-hidden',
   'aria-label', 'aria-labelledby', 'aria-live', 'aria-modal', 'aria-selected', 'aria-valuemax', 'aria-valuemin',

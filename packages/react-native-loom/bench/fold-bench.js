@@ -1,6 +1,6 @@
 /**
- * Fold microbench: element creation, mount and update of the same trees, plain against runtime-folded (and
- * compile-folded, once the Babel feature exists), in PRODUCTION React with the native commit mocked.
+ * Fold microbench: element creation, mount and update of the same trees, plain against compile-folded
+ * (`react-native-loom/babel`), in PRODUCTION React with the native commit mocked.
  * Run: `yarn bench:fold`. Numbers are ms per operation (median of rounds); lower is better.
  */
 'use strict';

@@ -213,7 +213,7 @@ function foldCompiled(type, place) {
   emit('fold:compiled', {type, place});
 }
 
-/** The plugin left a tree to the runtime fold: why, and where (file:line). Logged once per place. */
+/** The plugin left a tree unfolded: why, and where (file:line). Logged once per place. */
 function foldCompileFallback(reason, place) {
   const key = reason + ' ' + place;
   if (compileFallbacks[key] === undefined) {

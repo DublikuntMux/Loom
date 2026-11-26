@@ -28,7 +28,7 @@ const {
   commit,
 } = require('./LoomBuffer');
 const {allocateTags, getType, Instance, TextInstance, resolveContainer} = require('./LoomTypes');
-const {isBlockType, variantFor, setPublicInstanceGetter, detachBlock, createBlockInstance, placeBlock, updateBlock, createSlotInstance, slotAppend, slotInsert, slotRemove, blockAppendHole, blockInsertHole, blockRemoveHole} = require('./LoomBlock');
+const {matchBlock, hydrateBlock, commitHydratedBlock, isBlockType, variantFor, setPublicInstanceGetter, detachBlock, createBlockInstance, placeBlock, updateBlock, createSlotInstance, slotAppend, slotInsert, slotRemove, blockAppendHole, blockInsertHole, blockRemoveHole} = require('./LoomBlock');
 const {resolveProps, disposeBindings, createSignalText, updateSignalText, placedSignalText, hydrateSignalText, foldNativeSets} = require('./LoomBind');
 const Snapshot = require('./LoomSnapshot');
 
@@ -433,7 +433,10 @@ function createHydratable(tree, container) {
       node.currentProps = null;
       node.propCount = 0;
     }
-    node.hostType = jsType;
+    // A block node's record carries the replayed node counts of its holes after a separator (LoomSnapshot `annotateBlocks`).
+    const separator = typeof jsType === 'string' ? jsType.indexOf(HOLE_COUNTS) : -1;
+    node.hostType = separator < 0 ? jsType : jsType.slice(0, separator);
+    node.holeCounts = separator < 0 ? null : jsType.slice(separator + 1).split(',').map(Number);
     node.propsHash = propsHash;
     node.parentMirror = parent;
     node.placed = true;
@@ -513,7 +516,7 @@ function getFirstHydratableChild(parent) {
   if (parent.firstHydratable != null) {
     return parent.firstHydratable;
   }
-  return parent.parentMirror !== undefined && parent.block === undefined && parent.shellPlaceholders == null ? tailSlot(parent) : null;
+  return parent.parentMirror !== undefined && parent.block === undefined && parent.blockMatch === undefined && parent.isSlot !== true && parent.shellPlaceholders == null ? tailSlot(parent) : null;
 }
 
 function getNextHydratableSibling(node) {
@@ -522,7 +525,8 @@ function getNextHydratableSibling(node) {
   // parent, which reaches them through getNextHydratableInstanceAfterSuspenseInstance).
   let next = null;
   if (node.boundaryClose <= 0) {
-    if (node.nextHydratable == null && node.parentMirror != null && node.parentMirror.shellPlaceholders == null) {
+    // A hole's replayed nodes end where its capture ended: a hole that renders more is a mismatch, not a tail.
+    if (node.nextHydratable == null && node.inBlockHole !== true && node.parentMirror != null && node.parentMirror.shellPlaceholders == null) {
       node.nextHydratable = tailSlot(node.parentMirror);
     }
     next = node.nextHydratable != null ? node.nextHydratable : null;
@@ -628,6 +632,7 @@ function clearBoundary(boundary) {
 }
 
 const EMPTY_PROPS = {};
+const HOLE_COUNTS = '\u001f';
 
 /** Host types a tail slot can become: the ones `createInstance` makes from a type and props alone. */
 function isTailType(type) {
@@ -639,6 +644,25 @@ function canHydrateInstance(node, type, props) {
     node.hostType = type;
     node.propsDiffer = false;
     return node;
+  }
+  if (isBlockType(type)) {
+    // A block adopts its replayed nodes as one unit: the whole description must match (LoomBlock `matchBlock`).
+    const match = node != null && node.isText !== true && node.tail !== true && node.isSlot !== true ? matchBlock(props.desc, node) : null;
+    if (match === null) {
+      hydrateStats.misses++;
+      if (__DEV__) {
+        Devtools.emit('snapshot:miss', {expected: type, found: node == null ? 'none' : node.isText === true ? 'text:' + String(node.text).slice(0, 20) : node.hostType + '#' + node.nativeTag});
+      }
+      if (tracing()) {
+        snapshotTrace('canHydrateInstance block miss ' + type + ' found=' + (node == null ? 'none' : String(node.hostType) + '#' + node.nativeTag));
+      }
+      return null;
+    }
+    node.blockMatch = match;
+    return node;
+  }
+  if (type === 'LoomTextSlot' && node != null && node.isSlot === true && node.hydrating === true) {
+    return node; // the slot a hydrating block made for a hole inside a Text (LoomBlock `matchBlock`)
   }
   if (type === 'LoomSignalText' && node != null && node.isText === true && node.tail !== true) {
     // A signal text is a raw text node: the replay holds it as one.
@@ -707,6 +731,13 @@ function hydrateInstance(node, type, props, hostContext, handle) {
   if (type === 'LoomSignalText') {
     return hydrateSignalText(node, props, handle);
   }
+  if (isBlockType(type)) {
+    return hydrateBlock(node, variantFor(props.desc, hostContext.isInAParentText), props, handle, digestProps);
+  }
+  if (type === 'LoomTextSlot') {
+    node.internalInstanceHandle = handle;
+    return true;
+  }
   if (node.tail === true) {
     if (type === 'RCTVirtualText' && !hostContext.isInAParentText) {
       type = 'RCTText';
@@ -761,6 +792,17 @@ function hydrateInstance(node, type, props, hostContext, handle) {
   node.propCount = countProps(props);
   // React throws on a falsy return, whatever `currentProps` holds: this node was adopted, so true.
   return true;
+}
+
+/** A hydrated block attaches its inner refs in the commit (`commitHydratedInstance`). */
+function finalizeHydratedChildren(instance) {
+  return instance.block !== undefined;
+}
+
+function commitHydratedInstance(instance) {
+  if (instance.block !== undefined) {
+    commitHydratedBlock(instance);
+  }
 }
 
 function hydrateTextInstance(node, text, handle) {
@@ -938,8 +980,8 @@ const hostConfig = {
   },
   hydrateActivityInstance: noop,
   commitHydratedActivityInstance: noop,
-  commitHydratedInstance: noop,
-  finalizeHydratedChildren: returnFalse,
+  commitHydratedInstance,
+  finalizeHydratedChildren,
   getFirstHydratableChildWithinActivityInstance: returnNull,
   getNextHydratableInstanceAfterActivityInstance: returnNull,
   hideDehydratedBoundary: noop,

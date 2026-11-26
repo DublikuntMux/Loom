@@ -276,6 +276,69 @@ function collectBoundaries(rootFiber) {
   return boundaries;
 }
 
+/** The number of native nodes `fiber` puts directly into its host parent (a `LoomTextSlot` counts what it holds). */
+function hostCount(fiber) {
+  if (fiber.tag === FIBER_HOST_COMPONENT || fiber.tag === FIBER_HOST_TEXT) {
+    const instance = fiber.stateNode;
+    if (instance == null || instance.isSlot !== true) {
+      return 1;
+    }
+  }
+  let count = 0;
+  for (let child = fiber.child; child !== null; child = child.sibling) {
+    count += hostCount(child);
+  }
+  return count;
+}
+
+const HOLE_COUNTS = '\u001f';
+const HOLE_KIND = 2; // LoomBlock.js HOLE
+
+/**
+ * A block's holes put a varying number of native nodes into its inner nodes. Hydration must know where each hole's
+ * nodes end, so the record of every inner node with holes carries their counts, in child order, after its type:
+ * `RCTView\u001f2,0`. An unfolded replay reads only the type before the separator.
+ */
+function annotateBlocks(rootFiber) {
+  const walk = fiber => {
+    for (let current = fiber; current !== null; current = current.sibling) {
+      const block = current.tag === FIBER_HOST_COMPONENT && current.stateNode != null ? current.stateNode : null;
+      if (block !== null && block.block !== undefined && block.block.nodes != null) {
+        const counts = [];
+        for (let child = current.child; child !== null; child = child.sibling) {
+          counts[child.index] = hostCount(child);
+        }
+        const nodes = block.block.nodes;
+        for (let i = 0; i < nodes.length; i++) {
+          const kids = nodes[i].children;
+          if (kids == null || nodes[i].kind === HOLE_KIND) {
+            continue;
+          }
+          let held = null;
+          for (let k = 0; k < kids.length; k++) {
+            if (kids[k].kind === HOLE_KIND) {
+              (held || (held = [])).push(counts[kids[k].hole] || 0);
+            }
+          }
+          if (held !== null) {
+            const tag = block.tags === null ? block.nativeTag + 2 * i : block.tags[i];
+            const entry = records.get(tag);
+            if (entry !== undefined && typeof entry.type === 'string' && entry.type.indexOf(HOLE_COUNTS) < 0) {
+              entry.type = entry.type + HOLE_COUNTS + held.join(',');
+            }
+          }
+        }
+      }
+      if (current.child !== null) {
+        walk(current.child);
+      }
+    }
+  };
+  if (rootFiber != null && rootFiber.child != null) {
+    walk(rootFiber.child);
+  }
+}
+
 let unsafeReason = null;
 
 function noteUnsafe(node) {
@@ -400,6 +463,7 @@ function capture(routeKey, options) {
   // A Suspense boundary is marked on its first host node (`sb`, opens before it) and on its last (`se`,
   // closes after it): hydration rebuilds the boundary from those two marks.
   if (rootFiberGetter !== null) {
+    annotateBlocks(rootFiberGetter(activeRootTag));
     const boundaries = collectBoundaries(rootFiberGetter(activeRootTag));
     for (let i = 0; i < boundaries.length; i++) {
       const hosts = boundaries[i];

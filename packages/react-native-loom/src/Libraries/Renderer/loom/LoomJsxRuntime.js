@@ -11,7 +11,6 @@
 const real = require('react/jsx-runtime');
 const LoomSelect = require('./LoomSelect');
 const {isSignal, isSignalsUsed, notePassedTo} = require('./LoomSignals');
-let Snapshot = null;
 
 // The props `View.js` rewrites (its VIEW_OWN_PROPS): a View with any of them keeps its wrapper.
 const VIEW_OWN_PROPS = {
@@ -103,7 +102,6 @@ function load() {
   const TextModule = require('../../Text/Text');
   Text = TextModule.default;
   hostTextProps = TextModule.loomHostTextProps;
-  Snapshot = require('./LoomSnapshot');
 }
 
 function build(create, type, props, key) {
@@ -163,7 +161,7 @@ function jsxDEV(type, props, key, isStaticChildren) {
   return build(isStaticChildren === true ? real.jsxs : real.jsx, type, props, key);
 }
 
-/** Whether host subtrees become blocks now (the Loom JS renderer, `jsFold`, and not a launch that replayed a snapshot). */
+/** Whether host subtrees become blocks now: the Loom JS renderer with `jsFold` (a replayed launch too: blocks hydrate). */
 function isFolding() {
   if (!isEnabled()) {
     return false;
@@ -171,7 +169,7 @@ function isFolding() {
   if (View === null) {
     load();
   }
-  return folding && !Snapshot.isReplayed();
+  return folding;
 }
 
 module.exports = {Fragment: real.Fragment, jsx, jsxs, jsxDEV, isFolding};

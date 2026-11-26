@@ -15,6 +15,7 @@
 const real = require('react/jsx-runtime');
 const {defineBlock, slot, signalSlot, textSlot, hole, isSlotValue, setTextMapper} = require('./LoomBlock');
 const JsxRuntime = require('./LoomJsxRuntime');
+const {isSignal} = require('./LoomSignals');
 const Devtools = __DEV__ ? require('./LoomDevtools') : null;
 
 let nextId = 1;
@@ -64,9 +65,8 @@ function load() {
 }
 
 function bindHost(node) {
-  if (node[6] !== 1) {
-    node[4] = NativeView;
-  }
+  // The host type an unfolded render passes for the node: what its snapshot record carries.
+  node[4] = node[6] === 1 ? 'LoomText' : NativeView;
   const children = node[2];
   for (let i = 0; i < children.length; i++) {
     if (Array.isArray(children[i])) {
@@ -102,20 +102,21 @@ function interpret(node, values, holes, key) {
 
 /**
  * The text slots the plugin could not type hold a string or a number (the block writes it), nothing (written as an
- * empty text), or, rarely, an element, an array or a signal: those render unfolded this time. Returns whether the
- * values can go to the block; numbers and nothing become strings, in place (the plugin's array is fresh).
+ * empty text), a signal (the block binds the text to it), or, rarely, an element or an array: those render unfolded
+ * this time. Returns whether the values can go to the block; numbers and nothing become strings, in place (the
+ * plugin's array is fresh).
  */
 function normalizeText(desc, values) {
   const indices = desc.textValues;
   for (let i = 0; i < indices.length; i++) {
     const value = values[indices[i]];
-    if (typeof value === 'object' && value !== null) {
+    if (typeof value === 'object' && value !== null && !isSignal(value)) {
       return false;
     }
   }
   for (let i = 0; i < indices.length; i++) {
     const value = values[indices[i]];
-    if (typeof value !== 'string') {
+    if (typeof value !== 'string' && !(typeof value === 'object' && value !== null)) {
       values[indices[i]] = value == null || typeof value === 'boolean' ? '' : '' + value;
     }
   }
@@ -161,7 +162,7 @@ function block(desc, key, values, holes) {
   return holes === null ? real.jsx(desc.type, {desc, v: values}, key) : real.jsxs(desc.type, {desc, v: values, children: holes}, key);
 }
 
-/** Development: the plugin could not compile a tree; the runtime fold takes it (reported once, with the place). */
+/** Development: the plugin could not compile a tree, which stays unfolded (reported once, with the place). */
 function fallback(reason, place) {
   if (__DEV__) {
     Devtools.foldCompileFallback(reason, place);

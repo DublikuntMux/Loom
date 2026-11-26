@@ -12,11 +12,11 @@
  */
 'use strict';
 
-const {OP_TEXT, sideIndex, writeProps, writeUpdate, writeOp, writeCreate, writeCreateText, sameProps} = require('./LoomBuffer');
+const {OP_TEXT, OP_ADOPT, sideIndex, writeProps, writeUpdate, writeOp, writeCreate, writeCreateText, sameProps} = require('./LoomBuffer');
 const {allocateTags, getType, Instance} = require('./LoomTypes');
 const Snapshot = require('./LoomSnapshot');
 const Bind = require('./LoomBind');
-const {isSignalsUsed} = require('./LoomSignals');
+const {isSignal, isSignalsUsed} = require('./LoomSignals');
 
 function Slot(index) {
   this.index = index;
@@ -98,7 +98,7 @@ function build(desc) {
       const node = {kind: TEXT, index, text: typeof child === 'string' ? child : null, textSlot: child instanceof Slot ? child.index : -1, signal: child instanceof Slot && child.signal, children: null};
       nodes.push(node);
       if (node.textSlot >= 0) {
-        target(node.textSlot, {node: index, text: true, signal: node.signal});
+        target(node.textSlot, {node: index, text: true});
       }
       return node;
     }
@@ -265,27 +265,41 @@ function createBlockInstance(desc, values, props, container, fiber) {
   instance.instances = []; // inner nodes that have an instance handle (events, refs): the Instance of each
   instance.refs = null;
   instance.texts = null; // the raw text instances that carry a signal binding, by node index
+  instance.tags = null; // a hydrated block: the replayed tag of each node (a mounted block's are contiguous)
   return instance;
 }
 
-/** The text a TEXT node starts with; a signal text node makes its raw text instance (carrying the binding) here. */
+/** The native tag of node `index`: contiguous from the root for a mounted block, the replayed ones for a hydrated block. */
+function tagOf(block, index) {
+  return block.tags === null ? block.nativeTag + 2 * index : block.tags[index];
+}
+
+/**
+ * The text a TEXT node starts with. A text slot that holds a signal (marked by the compiler, or found here) makes its
+ * raw text instance, which carries the binding, here.
+ */
 function startText(block, node) {
   if (node.textSlot < 0) {
     return node.text;
   }
   const value = block.values[node.textSlot];
-  if (!node.signal) {
+  if (!node.signal && !isSignal(value)) {
     return value;
   }
-  const instance = Bind.createBlockText(block.nativeTag + 2 * node.index, value, block.container);
+  const instance = Bind.createBlockText(tagOf(block, node.index), value, block.container);
   (block.texts || (block.texts = []))[node.index] = instance;
   return instance.text;
 }
 
+/** The signal text instance of a TEXT node, if it shows a signal. */
+function signalTextOf(block, index) {
+  return block.texts !== null && block.texts !== undefined ? block.texts[index] : undefined;
+}
+
 /** The text node is in the commit: a native signal can now address it. */
 function textPlaced(block, node) {
-  if (node.signal) {
-    const instance = block.texts[node.index];
+  const instance = signalTextOf(block, node.index);
+  if (instance !== undefined) {
     instance.placed = true;
     Bind.placedSignalText(instance);
   }
@@ -293,7 +307,7 @@ function textPlaced(block, node) {
 
 function placeNode(block, index, placeHole, parentTag) {
   const node = block.block.nodes[index];
-  const tag = block.nativeTag + 2 * index;
+  const tag = tagOf(block, index);
   if (node.kind === TEXT) {
     const text = startText(block, node);
     writeCreateText(tag, sideIndex(text), parentTag);
@@ -391,7 +405,7 @@ function beforeTagOf(slot) {
         return later.children[0].nativeTag;
       }
     } else {
-      return slot.owner.nativeTag + 2 * kid.index;
+      return tagOf(slot.owner, kid.index);
     }
   }
   return 0;
@@ -460,7 +474,7 @@ function attachHole(block, slot, index, placeChild) {
   slot.children = [];
   slot.owner = block;
   slot.hole = hole;
-  slot.parentTag = block.nativeTag + 2 * hole.parent.index;
+  slot.parentTag = tagOf(block, hole.parent.index);
   slot.placed = true;
   for (let i = 0; i < held.length; i++) {
     slotAppend(slot, held[i], placeChild);
@@ -562,6 +576,275 @@ function blockRemoveHole(block, child) {
   }
 }
 
+// ---- snapshot hydration: a replayed screen is adopted one block at a time ----------------------------------------
+
+/** The host type a node's record carries: what an unfolded render passes for it (LoomSnapshot `record`). */
+const recordedType = node => (node.isText ? 'LoomText' : node.hostType);
+
+/**
+ * Matches a block's description against the replayed node `root` (a hydration mirror, LoomHostConfig
+ * `createHydratable`): every element and text of the description must be there, in order, and a hole takes the
+ * number of replayed nodes its capture recorded (`holeCounts`, LoomSnapshot `annotateBlocks`). Returns
+ * `{nodes, holes}` (the mirror node of each description node, and the mirror nodes of each hole) or null.
+ */
+function matchBlock(desc, root) {
+  if (desc.nodes === null) {
+    build(desc);
+  }
+  const nodes = new Array(desc.nodes.length);
+  const holes = new Array(desc.holeNodes.length);
+  const matchNode = (node, mirror) => {
+    if (mirror == null || mirror.isText === true || mirror.tail === true || mirror.hostType !== recordedType(node)) {
+      return false;
+    }
+    if (mirror.boundaryOpen > 0 || mirror.boundaryClose > 0 || mirror.shellPlaceholders != null) {
+      return false; // a Suspense boundary or a shell inside a block's own nodes: not a shape the block makes
+    }
+    nodes[node.index] = mirror;
+    const counts = mirror.holeCounts != null ? mirror.holeCounts : null;
+    let cursor = mirror.firstHydratable;
+    let holeAt = 0;
+    const children = node.children;
+    for (let i = 0; i < children.length; i++) {
+      const child = children[i];
+      if (child.kind === TEXT) {
+        if (cursor == null || cursor.isText !== true) {
+          return false;
+        }
+        nodes[child.index] = cursor;
+        cursor = cursor.nextHydratable;
+      } else if (child.kind === HOLE) {
+        let take;
+        if (counts !== null && holeAt < counts.length) {
+          take = counts[holeAt];
+        } else if (counts === null) {
+          // No record of the holes (an unfolded capture): a parent's only hole takes what its static nodes leave.
+          let after = 0;
+          for (let j = i + 1; j < children.length; j++) {
+            if (children[j].kind === HOLE) {
+              return false;
+            }
+            after++;
+          }
+          let left = 0;
+          for (let n = cursor; n != null; n = n.nextHydratable) {
+            left++;
+          }
+          take = left - after;
+          if (take < 0) {
+            return false;
+          }
+        } else {
+          return false;
+        }
+        holeAt++;
+        const content = [];
+        while (cursor != null && content.length < take) {
+          content.push(cursor);
+          cursor = cursor.nextHydratable;
+        }
+        if (content.length !== take) {
+          return false;
+        }
+        holes[child.hole] = content;
+      } else {
+        if (!matchNode(child, cursor)) {
+          return false;
+        }
+        cursor = cursor.nextHydratable;
+      }
+    }
+    return cursor == null && (counts === null || holeAt === counts.length);
+  };
+  if (!matchNode(desc.nodes[0], root)) {
+    return null;
+  }
+  // React hydrates the holes as the block's own children, one after the other: their replayed nodes become one
+  // chain, the root's first hydratable child. A hole inside a Text is a `LoomTextSlot` fiber: a slot stands for it.
+  let head = null;
+  let last = null;
+  const link = item => {
+    item.inBlockHole = true;
+    if (last === null) {
+      head = item;
+    } else {
+      last.nextHydratable = item;
+    }
+    last = item;
+  };
+  for (let k = 0; k < holes.length; k++) {
+    const content = holes[k] || (holes[k] = []);
+    for (let i = 0; i < content.length; i++) {
+      content[i].nextHydratable = null;
+    }
+    if (desc.holeNodes[k].parent.isText) {
+      const slot = createSlotInstance();
+      slot.hydrating = true;
+      slot.holeIndex = k;
+      slot.nextHydratable = null;
+      slot.boundaryClose = 0;
+      slot.firstHydratable = content.length > 0 ? content[0] : null;
+      for (let i = 0; i < content.length; i++) {
+        content[i].inBlockHole = true;
+        content[i].nextHydratable = i + 1 < content.length ? content[i + 1] : null;
+      }
+      holes[k] = slot;
+      link(slot);
+    } else {
+      for (let i = 0; i < content.length; i++) {
+        link(content[i]);
+      }
+    }
+  }
+  if (last !== null) {
+    last.nextHydratable = null;
+  }
+  root.firstHydratable = head;
+  return {nodes, holes};
+}
+
+/**
+ * The replayed root `instance` becomes the block (its `canHydrateInstance` matched it, `matchBlock`): every inner node
+ * is adopted under its replayed tag and gets this render's props, and each hole's hydrated nodes go into its slot.
+ * Called after React hydrated the holes; false when a hole hydrated other nodes than the capture recorded.
+ */
+function hydrateBlock(instance, desc, props, handle, digestProps) {
+  const match = instance.blockMatch;
+  instance.blockMatch = undefined;
+  if (desc.nodes === null) {
+    build(desc);
+  }
+  const values = props.v;
+  instance.type = desc.nodes[0].type;
+  instance.internalInstanceHandle = handle;
+  instance.block = desc;
+  instance.values = values;
+  instance.holes = [];
+  instance.propCounts = [];
+  instance.props = [];
+  instance.pseudo = null;
+  instance.instances = [];
+  instance.refs = null;
+  instance.texts = null;
+  instance.hydrated = true;
+  const tags = new Array(desc.nodes.length);
+  for (let i = 0; i < tags.length; i++) {
+    const mirror = match.nodes[i];
+    if (mirror !== undefined) {
+      tags[i] = mirror.nativeTag; // a hole has no node of its own: no tag
+      mirror.hydrated = true;
+    }
+  }
+  instance.tags = tags;
+  for (let index = 0; index < desc.nodes.length; index++) {
+    const node = desc.nodes[index];
+    const mirror = match.nodes[index];
+    const tag = tags[index];
+    if (node.kind === HOLE) {
+      continue;
+    }
+    if (node.kind === TEXT) {
+      if (node.textSlot >= 0 && (node.signal || isSignal(values[node.textSlot]))) {
+        const text = Bind.createBlockText(tag, values[node.textSlot], instance.container);
+        (instance.texts || (instance.texts = []))[index] = text;
+        text.placed = true;
+        if (text.text !== mirror.text) {
+          writeOp(OP_TEXT, tag, sideIndex(text.text));
+        }
+        Bind.placedSignalText(text);
+      } else {
+        const text = node.textSlot >= 0 ? values[node.textSlot] : node.text;
+        if (text !== mirror.text) {
+          writeOp(OP_TEXT, tag, sideIndex(text)); // the screen moved on since the capture: this launch's text
+        }
+      }
+      continue;
+    }
+    let owner = instance;
+    let nodeHandle = handle;
+    if (index > 0) {
+      const parentInstance = node.parentIndex === 0 ? instance : instance.instances[node.parentIndex];
+      owner = new BlockNode(instance, index, parentInstance.internalInstanceHandle, tag);
+      instance.instances[index] = owner;
+      nodeHandle = owner;
+    }
+    let nodeProps = resolveNodeProps(node, values);
+    if (node.bound && isSignalsUsed() === true) {
+      nodeProps = Bind.resolveProps(owner, nodeProps);
+    }
+    instance.props[index] = nodeProps;
+    if (index === 0) {
+      instance.currentProps = nodeProps;
+    }
+    // The replayed node gets this node's handle (and with it its event target), and this render's props when the
+    // replayed ones differ.
+    writeOp(OP_ADOPT, tag, sideIndex(nodeHandle));
+    let count = 0;
+    for (const key in nodeProps) {
+      count++;
+    }
+    instance.propCounts[index] = count;
+    if (mirror.propsHash !== digestProps(nodeProps)) {
+      writeUpdate({nativeTag: tag, type: node.type, propCount: 0}, EMPTY, nodeProps);
+    }
+    if (index > 0) {
+      owner.propCount = count;
+    } else {
+      instance.propCount = count;
+    }
+  }
+  for (let k = 0; k < match.holes.length; k++) {
+    const holeNode = desc.holeNodes[k];
+    const held = match.holes[k];
+    let slot;
+    if (held.isSlot === true) {
+      slot = held;
+      slot.hydrating = false;
+      if (slot.internalInstanceHandle == null || slot.internalInstanceHandle.index !== k) {
+        return false;
+      }
+      for (let n = slot.firstHydratable; n != null; n = n.nextHydratable) {
+        if (n.hydrated !== true) {
+          return false;
+        }
+        slot.children.push(n);
+      }
+      slot.firstHydratable = null;
+    } else {
+      slot = createSlotInstance();
+      slot.holeIndex = k;
+      for (let i = 0; i < held.length; i++) {
+        const child = held[i];
+        if (child.hydrated !== true || holeIndexOf(instance, child) !== k) {
+          return false; // the hole rendered other nodes than the capture recorded for it
+        }
+        child.holeSlot = slot;
+        slot.children.push(child);
+      }
+    }
+    slot.owner = instance;
+    slot.hole = holeNode;
+    slot.parentTag = tags[holeNode.parent.index];
+    slot.placed = true;
+    instance.holes[k] = slot;
+  }
+  instance.firstHydratable = null;
+  return true;
+}
+
+/** The commit of a hydrated block: the refs of its inner nodes are attached now, as placing a block attaches them. */
+function commitHydratedBlock(instance) {
+  const nodes = instance.block.nodes;
+  for (let index = 0; index < nodes.length; index++) {
+    const node = nodes[index];
+    if (node.kind === ELEMENT && node.refSlot >= 0) {
+      attachRef(instance, index, index === 0 ? instance : instance.instances[index], instance.values[node.refSlot]);
+    }
+  }
+}
+
+const EMPTY = {};
+
 /** Writes the whole block (every inner node, and the holes' own subtrees), linked to `parentTag`. */
 function placeBlock(block, placeHole, parentTag) {
   placeNode(block, 0, placeHole, parentTag);
@@ -584,13 +867,29 @@ function updateBlock(block, oldProps, newProps) {
     }
     for (let t = 0; t < targets.length; t++) {
       const target = targets[t];
-      if (target.signal) {
-        // A different signal for this text: the binding moves to it and the text is written once.
-        Bind.repointSignalText(block.texts[target.node], newValues[s]);
-      } else if (target.text) {
-        writeOp(OP_TEXT, block.nativeTag + 2 * target.node, sideIndex(newValues[s]));
+      if (target.text) {
+        const bound = signalTextOf(block, target.node);
+        const value = newValues[s];
+        if (bound !== undefined && isSignal(value)) {
+          // A different signal for this text: the binding moves to it and the text is written once.
+          Bind.repointSignalText(bound, value);
+          continue;
+        }
+        let text = value;
+        if (bound !== undefined) {
+          Bind.disposeBindings(bound); // the text stopped showing a signal
+          block.texts[target.node] = undefined;
+        } else if (isSignal(value)) {
+          const instance = Bind.createBlockText(tagOf(block, target.node), value, block.container);
+          block.texts = block.texts || [];
+          block.texts[target.node] = instance;
+          instance.placed = true;
+          text = instance.text;
+          Bind.placedSignalText(instance);
+        }
+        writeOp(OP_TEXT, tagOf(block, target.node), sideIndex(text));
         if (Snapshot.isCapturing()) {
-          Snapshot.refresh({nativeTag: block.nativeTag + 2 * target.node, type: undefined, text: newValues[s]});
+          Snapshot.refresh({nativeTag: tagOf(block, target.node), type: undefined, text});
         }
       } else {
         if (target.ref) {
@@ -612,7 +911,7 @@ function updateBlock(block, oldProps, newProps) {
       const owner = index === 0 ? block : block.instances[index];
       let pseudo = owner !== undefined && owner !== null ? owner : block.pseudo[index];
       if (pseudo === undefined) {
-        pseudo = block.pseudo[index] = {nativeTag: block.nativeTag + 2 * index, type: node.type, propCount: block.propCounts[index]};
+        pseudo = block.pseudo[index] = {nativeTag: tagOf(block, index), type: node.type, propCount: block.propCounts[index]};
       }
       const before = index === 0 ? block.currentProps : block.props[index];
       let after = resolveNodeProps(node, newValues);
@@ -627,11 +926,11 @@ function updateBlock(block, oldProps, newProps) {
       if (!sameProps(before, after, pseudo.propCount)) {
         writeUpdate(pseudo, before, after);
         if (Snapshot.isCapturing()) {
-          Snapshot.refresh({nativeTag: block.nativeTag + 2 * index, type: node.type, hostType: node.hostType, currentProps: after});
+          Snapshot.refresh({nativeTag: tagOf(block, index), type: node.type, hostType: node.hostType, currentProps: after});
         }
       }
     }
   }
 }
 
-module.exports = {isBlockType, isSlotValue, textSlot, setTextMapper, variantFor, setPublicInstanceGetter, detachBlock, defineBlock, slot, signalSlot, hole, createBlockInstance, placeBlock, updateBlock, createSlotInstance, slotAppend, slotInsert, slotRemove, blockAppendHole, blockInsertHole, blockRemoveHole};
+module.exports = {matchBlock, hydrateBlock, commitHydratedBlock, isBlockType, isSlotValue, textSlot, setTextMapper, variantFor, setPublicInstanceGetter, detachBlock, defineBlock, slot, signalSlot, hole, createBlockInstance, placeBlock, updateBlock, createSlotInstance, slotAppend, slotInsert, slotRemove, blockAppendHole, blockInsertHole, blockRemoveHole};
