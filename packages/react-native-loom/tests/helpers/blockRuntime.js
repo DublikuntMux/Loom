@@ -1,0 +1,61 @@
+/**
+ * What compiled test code (`*-test.jsx`, tests/helpers/fold-transform.js) gets for
+ * `react-native/Libraries/Renderer/loom/LoomBlockRuntime`. The descriptors are made once, when the test file loads,
+ * but each test renders through a fresh module registry (`jest.resetModules` in the harness): so `define` keeps the
+ * plugin's description, and `block` turns it into a descriptor of the runtime the current registry holds.
+ */
+'use strict';
+
+const RUNTIME = '../../src/Libraries/Renderer/loom/LoomBlockRuntime';
+
+const marker = kind => index => ({compiled: kind, index});
+const s = marker('s');
+const ss = marker('ss');
+const x = marker('x');
+const h = marker('h');
+const none = Object.freeze([]);
+
+function convert(value, runtime) {
+  if (Array.isArray(value)) {
+    return value.map(item => convert(item, runtime));
+  }
+  if (value !== null && typeof value === 'object' && typeof value.compiled === 'string') {
+    return runtime[value.compiled](value.index);
+  }
+  return value;
+}
+
+/** A node spec `[name, props, children, ...]`: its props' slot markers and its children are converted. */
+function convertNode(node, runtime) {
+  const props = {};
+  for (const key in node[1]) {
+    props[key] = convert(node[1][key], runtime);
+  }
+  const children = node[2].map(child => (Array.isArray(child) ? convertNode(child, runtime) : convert(child, runtime)));
+  return [node[0], props, children, ...node.slice(3)];
+}
+
+function define(spec, place) {
+  return {spec, place, made: new WeakMap()};
+}
+
+function current(raw) {
+  const runtime = require(RUNTIME);
+  let desc = raw.made.get(runtime);
+  if (desc === undefined) {
+    desc = runtime.define(convertNode(raw.spec, runtime), raw.place);
+    raw.made.set(runtime, desc);
+  }
+  return {runtime, desc};
+}
+
+function block(raw, key, values, holes) {
+  const {runtime, desc} = current(raw);
+  return runtime.block(desc, key, values, holes);
+}
+
+function fallback(reason, place) {
+  require(RUNTIME).fallback(reason, place);
+}
+
+module.exports = {define, block, fallback, s, ss, x, h, none};
