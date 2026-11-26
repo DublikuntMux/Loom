@@ -81,6 +81,7 @@ jest.mock('../src/Libraries/Renderer/loom/LoomJsxRuntime', () => {
 });
 jest.mock('../src/Libraries/Components/View/View', () => ({default: 'RCTView'}));
 jest.mock('../src/Libraries/Components/View/ViewNativeComponent', () => ({default: 'RCTView'}), {virtual: true});
+jest.mock('../src/Libraries/Text/Text', () => ({default: 'LoomText', loomBlockTextProps: props => ({...props, accessible: false, allowFontScaling: true, ellipsizeMode: 'tail'})}), {virtual: true});
 
 /** The jsx runtime of the `runtime` mode: what LoomJsxRuntime does for a host element. */
 const runtimeJsx = {
@@ -176,6 +177,7 @@ function measure(mode, tree) {
     reconciler.flushSyncWork();
   };
   const creation = [];
+  const kept = new Array(copies);
   const mount = [];
   const update = [];
   const App = ({n}) => {
@@ -188,10 +190,12 @@ function measure(mode, tree) {
   for (let round = 0; round < (process.env.ROUNDS ? Number(process.env.ROUNDS) : 90); round++) {
     // creation: the elements one render of the tree makes (the components' bodies run: element work only)
     let start = process.hrtime.bigint();
-    for (let i = 0; i < copies; i++) {
-      Component({n: round, i, label: 'a'});
+    for (let rep = 0; rep < 50; rep++) {
+      for (let i = 0; i < copies; i++) {
+        kept[i] = Component({n: round, i, label: 'a'}); // kept: an unused element could be optimised away
+      }
     }
-    creation.push(Number(process.hrtime.bigint() - start) / 1e6);
+    creation.push(Number(process.hrtime.bigint() - start) / 1e6 / 50); // 50 repetitions: above the timer's noise
     const root = newRoot();
     start = process.hrtime.bigint();
     flush(real.jsx(App, {n: 0}), root);

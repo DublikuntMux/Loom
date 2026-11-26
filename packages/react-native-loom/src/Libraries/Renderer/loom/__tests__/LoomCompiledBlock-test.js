@@ -233,3 +233,68 @@ export const inText = n => <View><Text>x<View><Text>{n}</Text></View></Text></Vi
     expect(createdLog.filter(type => type === 'LoomTextSlot').length).toBe(1);
   });
 });
+
+describe('the fiber count of folded trees', () => {
+  const HEAD = "import {View, Text} from 'react-native';\n";
+  // The trees of the microbench (bench/fold-bench.js) and trees with keyed and array holes, Text and nested Text.
+  const TREES = {
+    profile: `
+      function Chip({label, n}) { return <View style={{margin: 4}}><Text numberOfLines={1}>{label + n}</Text></View>; }
+      export function Item({n}) {
+        return (
+          <View style={{flex: 1}}>
+            <View style={{height: 80}}>
+              <View style={{width: 60, height: 60}} />
+              <View style={{flex: 1}}><Text style={{fontSize: 18}}>{'Name ' + n}</Text><Text style={{fontSize: 12}}>handle</Text></View>
+            </View>
+            <View style={{flexDirection: 'row'}}><Chip label="a" n={n} /><Chip label="b" n={n} /></View>
+            <Text style={{fontSize: 14}}>{'Bio ' + n}</Text>
+          </View>
+        );
+      }`,
+    deep: `
+      export function Item({n}) {
+        return <View><View><View><View><View><Text>{'leaf ' + n}</Text></View></View></View></View></View>;
+      }`,
+    row: `
+      export function Item({n}) {
+        return <View style={{flexDirection: 'row'}}><View style={{width: 40}} /><View style={{flex: 1}}><Text>{'Title ' + n}</Text><Text>{'Sub ' + n}</Text></View><Text>{'' + n}</Text></View>;
+      }`,
+    components: `
+      function Cell({n, i}) { return <View style={{margin: 2}}><View style={{padding: 1}}><Text>{'c' + i + ' ' + n}</Text></View></View>; }
+      export function Item({n}) {
+        const cells = [];
+        for (let i = 0; i < 4; i++) cells.push(<Cell key={i} n={n} i={i} />);
+        return <View style={{flex: 1}}><View style={{flex: 1}}>{cells}</View></View>;
+      }`,
+    keyedAndArrayHoles: `
+      export function Item({n}) {
+        const items = [1, 2, 3].map(i => <View key={i} />);
+        return <View key={'k' + n}><View>{items}</View>{[<Text key="a">x</Text>, <Text key="b">y</Text>]}<Text>{n}</Text></View>;
+      }`,
+    textOnly: `
+      export function Item({n}) { return <Text>a <Text>{n}</Text> b <Text>c</Text></Text>; }`,
+  };
+
+  function count(name, fold) {
+    createdLog = [];
+    const h = setup(true, {settings: {jsRenderer: 'loom', jsFold: true}});
+    const Registry = require('react-native/Libraries/Renderer/shims/ReactNativeViewConfigRegistry');
+    Registry.register('RCTText', () => ({uiViewClassName: 'RCTText', validAttributes: {}}));
+    Registry.register('RCTVirtualText', () => ({uiViewClassName: 'RCTVirtualText', validAttributes: {}}));
+    h.real = require('react/jsx-runtime');
+    h.Buffer = require('../LoomBuffer');
+    const exports = evaluate(compile(HEAD + TREES[name], fold), h);
+    h.mount(h.real.jsx(exports.Item, {n: 1}));
+    return {created: createdLog.length, creates: h.Buffer.writeCreate.mock.calls.length};
+  }
+
+  for (const name of Object.keys(TREES)) {
+    it(name + ': fewer host fibers than unfolded, the same native nodes', () => {
+      const folded = count(name, true);
+      const plain = count(name, false);
+      expect(folded.created).toBeLessThan(plain.created);
+      expect(folded.creates).toBe(plain.creates);
+    });
+  }
+});
