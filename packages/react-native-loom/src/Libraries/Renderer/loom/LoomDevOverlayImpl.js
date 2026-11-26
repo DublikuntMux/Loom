@@ -108,6 +108,8 @@ function RendersTab({c}) {
     h(Text, {style: {color: c.accent, fontSize: 12}}, 'Re-rendered by useLoomValue'),
     Object.keys(bySite).length === 0 ? h(Row, {c}, 'None yet.') : null,
     Object.keys(bySite).map(k => h(Row, {key: k, c}, bySite[k] + 'x  ' + k)),
+    h(Text, {style: {color: c.accent, fontSize: 12, marginTop: 8}}, 'loomComponent bodies that ran again'),
+    events.filter(e => e.type === 'component:rerun').map(e => h(Row, {key: e.seq, c}, e.component + ': a hook inside it re-rendered it (React state, context or useLoomValue)')),
     h(Text, {style: {color: c.accent, fontSize: 12, marginTop: 8}}, 'Fold'),
     events.filter(e => e.type === 'fold:shape').slice(-8).map(e => h(Row, {key: e.seq, c}, 'block ' + e.shape + ': ' + e.folded + ' folded, ' + e.holes + ' holes')),
     Object.keys(Devtools.foldRefusals).length === 0 ? h(Row, {c}, 'No refusals: every host element folds.') : null,

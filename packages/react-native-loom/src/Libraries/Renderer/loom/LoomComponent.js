@@ -22,9 +22,23 @@
 const React = require('react');
 const {batch, signal} = require('./LoomSignals');
 
-const {memo, useRef} = React;
+// Development only (LoomDevtools.js); production bundles drop the require.
+const Devtools = __DEV__ ? require('./LoomDevtools') : null;
+
+const {memo, useEffect, useRef} = React;
 
 const Inner = memo(function LoomComponentInner({fn, props$}) {
+  if (__DEV__) {
+    // `Inner` bails out on a parent render, so a body that runs after its mount was re-rendered by one of its own
+    // hooks (React state, a changed context, `useLoomValue`): worth knowing, since the body is meant to run once.
+    const mounted = useRef(false); // eslint-disable-line react-hooks/rules-of-hooks
+    useEffect(() => { // eslint-disable-line react-hooks/rules-of-hooks
+      mounted.current = true;
+    }, []);
+    if (mounted.current) {
+      Devtools.loomComponentRerun(fn.displayName || fn.name || 'LoomComponent');
+    }
+  }
   return fn(props$);
 });
 

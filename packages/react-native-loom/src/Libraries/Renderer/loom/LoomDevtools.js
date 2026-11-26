@@ -15,6 +15,7 @@
  *   value:render      {signal, site}                            (a useLoomValue re-render)
  *   fold:shape        {shape, folded, holes}
  *   fold:refused      {reason, host}
+ *   component:rerun   {component}   a loomComponent body ran again after mount
  *   commit            {ops, ms}
  *   snapshot:*        capture / refused / hydrate / mismatch / list
  *   warning           {key, message}
@@ -190,6 +191,15 @@ function valueRendered(signal, site) {
   emit('value:render', {signal: signal.name, site});
 }
 
+const reran = new Set();
+/** A `loomComponent` body ran again after its mount: one of its own hooks (React state, context, `useLoomValue`) re-rendered it. */
+function loomComponentRerun(name) {
+  if (!reran.has(name)) {
+    reran.add(name);
+    emit('component:rerun', {component: name});
+  }
+}
+
 const seenShapes = new Set();
 function foldShape(shape, folded, holes) {
   if (seenShapes.has(shape)) {
@@ -356,6 +366,7 @@ module.exports = {
   nativeFallback,
   valueRendered,
   foldShape,
+  loomComponentRerun,
   foldRefused,
   committed,
   listSignals,

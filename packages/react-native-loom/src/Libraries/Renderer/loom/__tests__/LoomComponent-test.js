@@ -123,4 +123,28 @@ describe('loomComponent', () => {
     expect(seen.length).toBe(1);
     expect(seen[0].peek()).toBe('b');
   });
+
+  it('notes in development that its body ran again because of React state, and only then', () => {
+    const Devtools = require('../LoomDevtools');
+    let setCount = null;
+    const Counter = loomComponent(function Counter(props$) {
+      const [count, set] = React.useState(0);
+      setCount = set;
+      return React.createElement(Text, null, String(props$.label.peek()) + count);
+    });
+    let root;
+    act(() => {
+      root = create(React.createElement(Counter, {label: 'a'}));
+    });
+    act(() => {
+      root.update(React.createElement(Counter, {label: 'b'})); // a parent render: the body does not run
+    });
+    expect(Devtools.getEvents().filter(e => e.type === 'component:rerun' && e.component === 'Counter')).toHaveLength(0);
+    act(() => {
+      setCount(1); // React state: the body runs again
+    });
+    const events = Devtools.getEvents().filter(e => e.type === 'component:rerun' && e.component === 'Counter');
+    expect(events).toHaveLength(1);
+    expect(events[0].component).toBe('Counter');
+  });
 });

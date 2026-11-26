@@ -192,6 +192,11 @@
     var reasons = Object.keys(fr);
     if (reasons.length === 0) root.appendChild(el('div', {class: 'empty', text: 'None: every host element folds.'}));
     reasons.forEach(function (r) { root.appendChild(el('div', {class: 'warn', text: fr[r] + 'x not folded: ' + r})); });
+    var reruns = events.filter(function (e) { return e.type === 'component:rerun'; });
+    if (reruns.length > 0) {
+      root.appendChild(el('h3', {text: 'loomComponent bodies that ran again'}));
+      reruns.forEach(function (e) { root.appendChild(el('div', {class: 'warn', text: e.component + ': a hook inside it re-rendered it (React state, context or useLoomValue)'})); });
+    }
     root.appendChild(el('h3', {text: 'Warnings'}));
     var w = events.filter(function (e) { return e.type === 'warning'; });
     if (w.length === 0) root.appendChild(el('div', {class: 'empty', text: 'None.'}));
