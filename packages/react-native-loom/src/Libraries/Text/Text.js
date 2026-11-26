@@ -412,7 +412,22 @@ const ELIDE_OWN_PROPS: {+[string]: true} = {
   'allowFontScaling': true,
 };
 export function loomHostTextProps(props: {[string]: unknown}): ?{[string]: unknown} {
-  if (Platform.OS !== 'android') {
+  return hostTextProps(props, false);
+}
+
+/**
+ * The native props of a Text the Babel plugin folded into a block (`react-native-loom/babel`): the same mapping
+ * as `loomHostTextProps` for the props the plugin allows (style, numberOfLines, ellipsizeMode, allowFontScaling, id,
+ * nativeID, role and the props TextImpl passes through). Its children are nodes of the block and its ref is a slot
+ * of the block, so neither is read here. A value TextImpl would rewrite is rewritten the same way (numeric
+ * fontWeight, verticalAlign, a negative numberOfLines); it never returns null. Android and iOS.
+ */
+export function loomBlockTextProps(props: {[string]: unknown}): {[string]: unknown} {
+  return (hostTextProps(props, true): any);
+}
+
+function hostTextProps(props: {[string]: unknown}, forBlock: boolean): ?{[string]: unknown} {
+  if (Platform.OS !== 'android' && !(forBlock && Platform.OS === 'ios')) {
     return null;
   }
   const rest: {[string]: unknown} = {};
@@ -425,7 +440,7 @@ export function loomHostTextProps(props: {[string]: unknown}): ?{[string]: unkno
       rest[key] = props[key];
     }
   }
-  const children = props.children;
+  const children = forBlock ? undefined : props.children;
   if (Array.isArray(children)) {
     // `TextImpl` wraps a long children array in a TextAncestorContext provider without looking; with only
     // strings and numbers nothing under it can read the context, so there is no provider to keep.
@@ -437,14 +452,42 @@ export function loomHostTextProps(props: {[string]: unknown}): ?{[string]: unkno
   } else if (children != null && typeof children === 'object') {
     return null;
   }
-  const numberOfLines = props.numberOfLines;
+  let numberOfLines = props.numberOfLines;
   if (numberOfLines != null && !(numberOfLines >= 0)) {
-    return null;
+    if (!forBlock) {
+      return null;
+    }
+    if (__DEV__) {
+      console.error(
+        `'numberOfLines' in <Text> must be a non-negative number, received: ${numberOfLines}. The value will be set to 0.`,
+      );
+    }
+    numberOfLines = 0;
   }
   let style = props.style;
   const flat = flattenStyle<TextStyleProp>(style);
   if (flat != null && (typeof flat.fontWeight === 'number' || flat.userSelect != null || flat.verticalAlign != null)) {
-    return null;
+    if (!forBlock) {
+      return null;
+    }
+    let overrides: ?{...TextStyle} = null;
+    if (typeof flat.fontWeight === 'number') {
+      overrides = ({fontWeight: String(flat.fontWeight)}: any);
+    }
+    if (flat.userSelect != null) {
+      // A selectable text is another native component (NativeSelectableText); a folded node cannot change its type.
+      if (__DEV__ && userSelectToSelectableMap[flat.userSelect] === true) {
+        console.error('Loom: a folded <Text> cannot use style.userSelect; render it outside a folded tree.');
+      }
+      overrides = overrides || ({}: any);
+      overrides.userSelect = undefined;
+    }
+    if (flat.verticalAlign != null) {
+      overrides = overrides || ({}: any);
+      overrides.textAlignVertical = verticalAlignToTextAlignVerticalMap[flat.verticalAlign];
+      overrides.verticalAlign = undefined;
+    }
+    style = [style, overrides];
   }
   if (ReactNativeFeatureFlags.defaultTextToOverflowHidden()) {
     style = [styles.default, style];
@@ -462,12 +505,15 @@ export function loomHostTextProps(props: {[string]: unknown}): ?{[string]: unkno
   if (style !== undefined) {
     rest.style = style;
   }
-  rest.accessible = false; // Android: `accessible == null ? onPress != null || onLongPress != null : ...`
+  // Android: `accessible == null ? onPress != null || onLongPress != null : ...`; iOS: `accessible !== false`.
+  rest.accessible = Platform.OS === 'ios';
   rest.allowFontScaling = props.allowFontScaling !== false;
   rest.disabled = undefined;
   rest.ellipsizeMode = props.ellipsizeMode ?? 'tail';
-  rest.children = children;
-  rest.ref = props.ref;
+  if (!forBlock) {
+    rest.children = children;
+    rest.ref = props.ref;
+  }
   return rest;
 }
 

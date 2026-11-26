@@ -21,6 +21,7 @@ const {isSignalsUsed} = require('./LoomSignals');
 function Slot(index) {
   this.index = index;
   this.signal = false;
+  this.text = false; // a text child whose value the plugin could not type: LoomBlockRuntime `block` checks it
 }
 
 /** The host types of blocks: 'LoomBlock' (the runtime fold) and 'LoomBlock:<id>' (one per compiled tree). */
@@ -33,7 +34,19 @@ const signalSlot = index => {
   made.signal = true;
   return made;
 };
+/** A text slot the compiler cannot type (a string, a number, nothing, or by mistake an element or a signal). */
+const textSlot = index => {
+  const made = new Slot(index);
+  made.text = true;
+  return made;
+};
 const hole = index => ({hole: index});
+
+let mapTextProps = null;
+/** The native props of a Text node from its resolved props (Text.js `loomBlockTextProps`); set by LoomBlockRuntime. */
+function setTextMapper(mapper) {
+  mapTextProps = mapper;
+}
 
 const OP_APPEND_TAG = 9; // OP_APPEND
 const OP_INSERT_TAG = 10; // OP_INSERT
@@ -44,7 +57,32 @@ const HOLE = 2;
 
 /** A block description; the structure is built on first use, when the host types are registered. */
 function defineBlock(spec) {
-  return {spec, nodes: null, slots: null, holeNodes: null};
+  return {spec, nodes: null, slots: null, holeNodes: null, virtual: null, rootText: Array.isArray(spec) && spec[6] === 1};
+}
+
+/** The description to build for a root Text that sits inside another Text: the same tree, its root a virtual text. */
+function variantFor(desc, inText) {
+  if (!inText || desc.rootText !== true) {
+    return desc;
+  }
+  if (desc.virtual === null) {
+    desc.virtual = defineBlock(desc.spec);
+    desc.virtual.isVirtual = true;
+  }
+  return desc.virtual;
+}
+
+const VIRTUAL_STRIPPED = {accessible: true, allowFontScaling: true, ellipsizeMode: true};
+
+/** The native props of a Text node: mapped once when it has no dynamic prop (build), else on every resolve. */
+function textNodeProps(node, props) {
+  const mapped = mapTextProps(props);
+  if (node.virtual) {
+    for (const key in VIRTUAL_STRIPPED) {
+      delete mapped[key];
+    }
+  }
+  return mapped;
 }
 
 function build(desc) {
@@ -54,7 +92,7 @@ function build(desc) {
   const target = (slotIndex, entry) => {
     (slots[slotIndex] || (slots[slotIndex] = [])).push(entry);
   };
-  const add = (child, parent, position) => {
+  const add = (child, parent, position, inText) => {
     const index = nodes.length;
     if (typeof child === 'string' || child instanceof Slot) {
       const node = {kind: TEXT, index, text: typeof child === 'string' ? child : null, textSlot: child instanceof Slot ? child.index : -1, signal: child instanceof Slot && child.signal, children: null};
@@ -70,8 +108,10 @@ function build(desc) {
       holeNodes[child.hole] = node;
       return node;
     }
-    const props = child[2] === undefined ? child[1] : child[1];
-    const node = {kind: ELEMENT, index, type: getType(child[0]), hostType: child[4], staticProps: {}, dynamic: [], children: [], needsHandle: child[3] === true, bound: child[5] === true, parentIndex: parent === null ? -1 : parent.index, refSlot: -1};
+    const props = child[1];
+    const isText = child[6] === 1;
+    const virtual = isText && (inText || (parent === null && desc.isVirtual === true));
+    const node = {kind: ELEMENT, index, type: getType(virtual ? 'RCTVirtualText' : child[0]), hostType: child[4], isText, virtual, staticProps: {}, dynamic: [], children: [], needsHandle: child[3] === true, bound: child[5] === true, parentIndex: parent === null ? -1 : parent.index, refSlot: -1};
     nodes.push(node);
     for (const key in props) {
       const value = props[key];
@@ -85,13 +125,16 @@ function build(desc) {
         node.staticProps[key] = value;
       }
     }
+    if (isText && node.dynamic.length === 0) {
+      node.staticProps = textNodeProps(node, node.staticProps); // fully static: mapped once
+    }
     const children = child[2] || [];
     for (let i = 0; i < children.length; i++) {
-      node.children.push(add(children[i], node, i));
+      node.children.push(add(children[i], node, i, isText));
     }
     return node;
   };
-  add(desc.spec, null);
+  add(desc.spec, null, 0, false);
   desc.nodes = nodes;
   desc.slots = slots;
   desc.holeNodes = holeNodes;
@@ -195,10 +238,13 @@ function detachBlock(block) {
 function resolveNodeProps(node, values) {
   const props = {...node.staticProps};
   const dynamic = node.dynamic;
+  if (dynamic.length === 0) {
+    return props;
+  }
   for (let i = 0; i < dynamic.length; i += 2) {
     props[dynamic[i]] = values[dynamic[i + 1]];
   }
-  return props;
+  return node.isText ? textNodeProps(node, props) : props;
 }
 
 /**
@@ -588,4 +634,4 @@ function updateBlock(block, oldProps, newProps) {
   }
 }
 
-module.exports = {isBlockType, isSlotValue, setPublicInstanceGetter, detachBlock, defineBlock, slot, signalSlot, hole, createBlockInstance, placeBlock, updateBlock, createSlotInstance, slotAppend, slotInsert, slotRemove, blockAppendHole, blockInsertHole, blockRemoveHole};
+module.exports = {isBlockType, isSlotValue, textSlot, setTextMapper, variantFor, setPublicInstanceGetter, detachBlock, defineBlock, slot, signalSlot, hole, createBlockInstance, placeBlock, updateBlock, createSlotInstance, slotAppend, slotInsert, slotRemove, blockAppendHole, blockInsertHole, blockRemoveHole};

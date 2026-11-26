@@ -20,14 +20,15 @@ const HEAD = "import {View, Text} from 'react-native';\n";
 test('a View tree becomes one hoisted descriptor and one block call with only the dynamic values', () => {
   const out = compile(HEAD + 'export const A = ({n}) => <View style={{flex: 1}}><View opacity={n} /><Text>hi</Text></View>;');
   assert.match(out, /_loom\.define\(\["RCTView", \{\s*style: \{\s*flex: 1\s*\}\s*\}/); // the static style is baked in
-  assert.match(out, /_loom\.block\(_loomD1, undefined, \[n\], \[/); // one dynamic value, the Text is a hole
+  assert.match(out, /_loom\.block\(_loomD1, undefined, \[n\], null\)/); // one dynamic value, no hole: the Text is folded
+  assert.match(out, /\["RCTText", \{\}, \["hi"\], false, "LoomText", false, 1\]/); // its string is baked in
   assert.match(out, /opacity: _loom\.s\(0\)/);
   assert.doesNotMatch(out, /<View/);
 });
 
 test('handlers and refs mark the node and its ancestors as needing a handle', () => {
   const out = compile(HEAD + 'export const A = ({f}) => <View><View onPress={f} /></View>;');
-  assert.match(out, /\}, \[\["RCTView", \{[^]*?\}, \[\], true, 0, true\]\], true, 0, false\]/);
+  assert.match(out, /\}, \[\["RCTView", \{[^]*?\}, \[\], true, 0, false\]\], true, 0, false\]/); // a handler is never a signal
 });
 
 test('the key of the root View is the element key', () => {
@@ -35,13 +36,15 @@ test('the key of the root View is the element key', () => {
   assert.match(out, /_loom\.block\(_loomD1, id, /);
 });
 
-test('components, Text, fragments and expressions are holes in order', () => {
+test('components, fragments and expressions are holes in order', () => {
   const out = compile(HEAD + 'export const A = () => <View><View />{x}<Foo /><></></View>;');
   assert.match(out, /_loom\.h\(0\), _loom\.h\(1\), _loom\.h\(2\)/);
 });
 
-test('a single View, and Views from another module, are left alone', () => {
-  assert.doesNotMatch(compile(HEAD + 'export const A = () => <View><Text /></View>;'), /_loom/);
+test('a single host element, and Views from another module, are left alone', () => {
+  assert.doesNotMatch(compile(HEAD + 'export const A = () => <View><Foo /></View>;'), /_loom/);
+  assert.doesNotMatch(compile(HEAD + 'export const A = () => <Text>hi</Text>;'), /_loom/);
+  assert.match(compile(HEAD + 'export const A = () => <View><Text /></View>;'), /_loom\.block/); // a View with a Text folds
   assert.doesNotMatch(compile("import {View} from './mine';\nexport const A = () => <View><View /></View>;"), /_loom/);
 });
 
@@ -78,4 +81,36 @@ test('values and holes are evaluated in source order, through temporaries when a
 test('__self and __source from the development JSX transform are not props', () => {
   const out = compile(HEAD + 'export const A = () => <View __self={this} __source={{}}><View /></View>;');
   assert.doesNotMatch(out, /__self/);
+});
+
+test('Text: static strings are baked in, a dynamic child is a text slot, a known signal is a signal slot', () => {
+  const out = compile(
+    HEAD + "import {useLoomSignal} from 'react-native-loom';\nexport function A({title}) { const n = useLoomSignal(0); return <View><Text numberOfLines={1}>Hi {title}: {n}</Text></View>; }",
+  );
+  assert.match(out, /\["RCTText", \{\s*numberOfLines: 1\s*\}, \["Hi ", _loom\.x\(0\), ": ", _loom\.ss\(1\)\], false, "LoomText", false, 1\]/);
+  assert.match(out, /_loom\.block\(_loomD1, undefined, \[title, n\], null\)/);
+});
+
+test('Text: a nested Text is a node, an element or list child is a hole, a View inside a Text is a hole', () => {
+  const out = compile(HEAD + 'export const A = ({items}) => <View><Text>a<Text style={s}>b</Text>{items.map(f)}{c}<View /></Text></View>;');
+  assert.match(out, /\["RCTText", \{\}, \["a", \["RCTText", \{\s*style: _loom\.s\(0\)\s*\}, \["b"\], false, "LoomText", true, 1\], _loom\.h\(0\), _loom\.x\(1\), _loom\.h\(1\)\]/);
+});
+
+test('Text: a prop Text handles itself keeps it a real Text (a hole)', () => {
+  const out = compile(HEAD + 'export const A = ({f}) => <View><View /><Text onPress={f}>x</Text></View>;');
+  assert.match(out, /_loom\.h\(0\)/);
+  assert.doesNotMatch(out, /RCTText/);
+  const selectable = compile(HEAD + "export const A = () => <View><Text style={{userSelect: 'text'}}>x</Text></View>;");
+  assert.doesNotMatch(selectable, /RCTText/);
+});
+
+test('Text at the root folds with a nested Text', () => {
+  const out = compile(HEAD + 'export const A = ({n}) => <Text>a<Text>{n}</Text></Text>;');
+  assert.match(out, /_loom\.block\(_loomD1, undefined, \[n\], null\)/);
+});
+
+test('a prop that can be a signal makes the node bound; a handler, a ref and a literal do not', () => {
+  const out = compile(HEAD + 'export const A = ({o, f}) => <View><View onPress={f} /><View opacity={o} /></View>;');
+  assert.match(out, /onPress: _loom\.s\(0\)\s*\}, \[\], true, 0, false\]/);
+  assert.match(out, /opacity: _loom\.s\(1\)\s*\}, \[\], false, 0, true\]/);
 });

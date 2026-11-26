@@ -28,7 +28,7 @@ const {
   commit,
 } = require('./LoomBuffer');
 const {allocateTags, getType, Instance, TextInstance, resolveContainer} = require('./LoomTypes');
-const {isBlockType, setPublicInstanceGetter, detachBlock, createBlockInstance, placeBlock, updateBlock, createSlotInstance, slotAppend, slotInsert, slotRemove, blockAppendHole, blockInsertHole, blockRemoveHole} = require('./LoomBlock');
+const {isBlockType, variantFor, setPublicInstanceGetter, detachBlock, createBlockInstance, placeBlock, updateBlock, createSlotInstance, slotAppend, slotInsert, slotRemove, blockAppendHole, blockInsertHole, blockRemoveHole} = require('./LoomBlock');
 const {descFor} = require('./LoomFold');
 const {resolveProps, disposeBindings, createSignalText, updateSignalText, placedSignalText, hydrateSignalText, foldNativeSets} = require('./LoomBind');
 const Snapshot = require('./LoomSnapshot');
@@ -99,7 +99,7 @@ function createInstance(type, props, container, hostContext, fiber) {
     return createSignalText(props, container, hostContext, fiber);
   }
   if (isBlockType(type)) {
-    const desc = props.desc !== undefined ? props.desc : descFor(props.node, hostContext.isInAParentText);
+    const desc = props.desc !== undefined ? variantFor(props.desc, hostContext.isInAParentText) : descFor(props.node, hostContext.isInAParentText);
     return createBlockInstance(desc, props.v, props, container, fiber);
   }
   if (__DEV__) {
