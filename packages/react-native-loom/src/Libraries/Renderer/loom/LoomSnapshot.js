@@ -496,6 +496,28 @@ function disable(routeKey) {
   }
 }
 
+/** Deletes every stored snapshot (a logout, or a content reset the app knows about). */
+function clearAll() {
+  const ui = host();
+  if (ui != null && typeof ui.loomSnapshotClearAll === 'function') {
+    ui.loomSnapshotClearAll();
+  }
+}
+
+/** `clearAll` for a content change: the reason shows in the trace. */
+function invalidate(reason) {
+  const ui = host();
+  if (ui != null && typeof ui.loomSnapshotInvalidate === 'function') {
+    ui.loomSnapshotInvalidate(String(reason));
+  }
+}
+
+/** What the store holds: `{launchRoute, lastLaunch, routes: [...]}`, or null when snapshots are unavailable. */
+function status() {
+  const ui = host();
+  return ui != null && typeof ui.loomSnapshotList === 'function' ? ui.loomSnapshotList() : null;
+}
+
 /**
  * True when this launch's first surface was replayed from a snapshot (the native tree is already on
  * screen before React runs). Apps with their own JS splash read this to skip showing it over the
@@ -549,6 +571,9 @@ module.exports = {
   refresh,
   capture,
   disable,
+  clearAll,
+  invalidate,
+  status,
   isHydrating,
   boundaryClaimed,
   boundaryResolved,

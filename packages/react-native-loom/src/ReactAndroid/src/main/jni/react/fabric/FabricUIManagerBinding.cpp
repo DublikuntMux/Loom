@@ -51,7 +51,9 @@
 #include <algorithm>
 
 #if LOOM_RENDERER
+#include <react/renderer/loom/core/LoomMarks.h>
 #include <react/renderer/loom/core/LoomRenderer.h>
+#include <react/renderer/loom/core/LoomSnapshot.h>
 #include <react/renderer/loom/host/LoomHost.h>
 #include <cstring>
 #include <mutex>
@@ -301,7 +303,10 @@ void FabricUIManagerBinding::startSurfaceWithSurfaceHandler(
   // First-screen snapshots: replay before the surface starts, so the captured tree is on screen
   // while the bundle loads. A miss is a normal launch.
   if (scheduler && scheduler->getUIManager() != nullptr) {
-    LoomBinding::startSnapshotReplay(*scheduler->getUIManager(), static_cast<SurfaceId>(surfaceId));
+    LoomBinding::startSnapshotReplay(
+        *scheduler->getUIManager(),
+        static_cast<SurfaceId>(surfaceId),
+        surfaceHandler.getModuleName());
   }
 #endif
   surfaceHandler.start();
@@ -369,7 +374,10 @@ void FabricUIManagerBinding::startSurface(
 #if LOOM_RENDERER
   // First-screen snapshots: replay before the surface starts (see startSurfaceWithSurfaceHandler).
   if (scheduler->getUIManager() != nullptr) {
-    LoomBinding::startSnapshotReplay(*scheduler->getUIManager(), static_cast<SurfaceId>(surfaceId));
+    LoomBinding::startSnapshotReplay(
+        *scheduler->getUIManager(),
+        static_cast<SurfaceId>(surfaceId),
+        surfaceHandler->getModuleName());
   }
 #endif
   surfaceHandler->start();
@@ -1637,6 +1645,21 @@ void loomPrefetchSnapshotNative(
     jint manifestSnapshot) {
   LoomAndroidHost::prefetchSnapshot(config->toStdString(), manifestSnapshot);
 }
+
+// `LoomSnapshotEvents.clearAll`: the files are already gone; the store forgets its index.
+void loomSnapshotClearAllNative(jni::alias_ref<jclass>) {
+  LoomSnapshotStore::shared().clearAll();
+}
+
+// The JS bundle this process loads (before its script runs): re-enables a disabled route.
+void loomSnapshotNoteBundleNative(jni::alias_ref<jclass>, jni::alias_ref<jstring> identity) {
+  LoomSnapshotStore::shared().noteBundle(identity->toStdString());
+}
+
+// The first replayed frame is drawn (called from the mounting layer's frame callback).
+void loomMarkFirstFrameNative(jni::alias_ref<jclass>) {
+  LoomMarks::mark(LoomMarks::kFirstFrame);
+}
 } // namespace
 #endif
 
@@ -1649,7 +1672,10 @@ void FabricUIManagerBinding::registerNatives() {
   jni::findClassStatic("com/facebook/react/fabric/FabricUIManager")
       ->registerNatives({makeNativeMethod(
           "loomPrefetchSnapshotNative",
-          loomPrefetchSnapshotNative)});
+          loomPrefetchSnapshotNative),
+      makeNativeMethod("loomSnapshotClearAllNative", loomSnapshotClearAllNative),
+      makeNativeMethod("loomSnapshotNoteBundleNative", loomSnapshotNoteBundleNative),
+      makeNativeMethod("loomMarkFirstFrameNative", loomMarkFirstFrameNative)});
 #endif
   registerHybrid({
       makeNativeMethod("initHybrid", FabricUIManagerBinding::initHybrid),

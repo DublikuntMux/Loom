@@ -195,11 +195,12 @@ static int LoomSettingNumber(id value, facebook::react::LoomSettingType type, bo
 }
 
 static NSString *gLoomSnapshotLaunchKey = nil;
+static NSString *gLoomSnapshotLaunchURL = nil;
 
 /**
  * First-screen snapshots: the store's directory, the launch environment and the launch key. The
- * key comes from `loomSetSnapshotLaunchKey:` or the `LoomSnapshotLaunchKey` user default, else
- * "default"; with no key every launch shares one route, which is the intended single-launch-screen
+ * key comes from `loomSetSnapshotLaunchKey:`, the `LoomSnapshotLaunchKey` user default, the launching
+ * deep link (`loomSetSnapshotLaunchURL:`), else "default"; with no key every launch shares one route, which is the intended single-launch-screen
  * behaviour.
  */
 
@@ -217,6 +218,8 @@ static void LoomIOSConfigureSnapshots()
   LoomSnapshotEnv env;
   NSString *version = [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"];
   env.appVersion = version != nil ? std::string(version.UTF8String) : std::string();
+  NSString *build = [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleVersion"];
+  env.buildNumber = build != nil ? std::string(build.UTF8String) : std::string();
   if (@available(iOS 12.0, *)) {
     env.scheme =
         UITraitCollection.currentTraitCollection.userInterfaceStyle == UIUserInterfaceStyleDark ? "dark" : "light";
@@ -226,7 +229,20 @@ static void LoomIOSConfigureSnapshots()
   env.locale = std::string(NSLocale.currentLocale.localeIdentifier.UTF8String);
   const UIFont *body = [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
   env.fontScale = body != nil ? static_cast<float>(body.pointSize / 17.0) : 1.0f;
+  // The window's scene, not the screen: an iPad window can be smaller than the display.
   CGSize screen = UIScreen.mainScreen.bounds.size;
+  UIWindowScene *windowScene = nil;
+  for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+    if (![scene isKindOfClass:UIWindowScene.class]) {
+      continue;
+    }
+    if (windowScene == nil || scene.activationState == UISceneActivationStateForegroundActive) {
+      windowScene = (UIWindowScene *)scene;
+    }
+  }
+  if (windowScene != nil) {
+    screen = windowScene.coordinateSpace.bounds.size;
+  }
   env.width = static_cast<float>(screen.width);
   env.height = static_cast<float>(screen.height);
   store.setEnv(std::move(env));
@@ -237,6 +253,9 @@ static void LoomIOSConfigureSnapshots()
   NSString *launchKey = gLoomSnapshotLaunchKey;
   if (launchKey == nil) {
     launchKey = [NSUserDefaults.standardUserDefaults stringForKey:@"LoomSnapshotLaunchKey"];
+  }
+  if (launchKey == nil) {
+    launchKey = gLoomSnapshotLaunchURL; // explicit key, then the deep link, then "default"
   }
   store.setLaunchKey(launchKey != nil ? std::string(launchKey.UTF8String) : std::string("default"));
 }
@@ -613,11 +632,32 @@ class LoomIOSHost final : public LoomHost {
 
 extern "C" void LoomTextSetApplyingAnimationFrame(bool animationFrame);
 
+extern "C" void LoomSnapshotNoteBundle(const char *identity)
+{
+  facebook::react::LoomSnapshotStore::shared().noteBundle(identity);
+}
+
 @implementation RCTSurfacePresenter (Loom)
 
 + (void)loomSetSnapshotLaunchKey:(NSString *)launchKey
 {
   gLoomSnapshotLaunchKey = [launchKey copy];
+}
+
++ (void)loomSetSnapshotLaunchURL:(NSURL *)url
+{
+  gLoomSnapshotLaunchURL = [url.absoluteString copy];
+  // The store may be configured already (a scene's URL arrives after the presenter started).
+  if (gLoomSnapshotLaunchKey == nil && gLoomSnapshotLaunchURL != nil &&
+      [NSUserDefaults.standardUserDefaults stringForKey:@"LoomSnapshotLaunchKey"] == nil) {
+    facebook::react::LoomSnapshotStore::shared().setLaunchKey(std::string(gLoomSnapshotLaunchURL.UTF8String));
+  }
+}
+
++ (void)loomClearSnapshots
+{
+  LoomIOSConfigureSnapshots(); // the directory must be set
+  facebook::react::LoomSnapshotStore::shared().clearAll();
 }
 
 @end
@@ -827,7 +867,8 @@ extern "C" void LoomTextSetApplyingAnimationFrame(bool animationFrame);
     // First-screen snapshots: a surface registered after startup begins with its tree replayed,
     // before it starts and before JS runs.
     if (scheduler.uiManager != nullptr) {
-      LoomBinding::startSnapshotReplay(*scheduler.uiManager, surface.surfaceHandler.getSurfaceId());
+      LoomBinding::startSnapshotReplay(
+          *scheduler.uiManager, surface.surfaceHandler.getSurfaceId(), surface.surfaceHandler.getModuleName());
     }
 #endif
   }
@@ -2019,7 +2060,8 @@ extern "C" void LoomTextSetApplyingAnimationFrame(bool animationFrame);
       // First-screen snapshots: replay before the surface starts, so the captured tree is on
       // screen while the bundle loads. A miss is a normal launch.
       if (scheduler.uiManager != nullptr) {
-        LoomBinding::startSnapshotReplay(*scheduler.uiManager, surface.surfaceHandler.getSurfaceId());
+        LoomBinding::startSnapshotReplay(
+          *scheduler.uiManager, surface.surfaceHandler.getSurfaceId(), surface.surfaceHandler.getModuleName());
       }
 #endif
       [surface start];
@@ -2241,6 +2283,7 @@ extern "C" void LoomTextSetApplyingAnimationFrame(bool animationFrame);
     // tree on screen (a completion block would run a frame later, after the tree is already shown).
     [CATransaction begin];
     [CATransaction setCompletionBlock:^{
+      LoomMarks::mark(LoomMarks::kFirstFrame);
       [[NSNotificationCenter defaultCenter] postNotificationName:@"LoomSnapshotFirstFrame" object:nil];
     }];
     [CATransaction commit];

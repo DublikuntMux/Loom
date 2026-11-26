@@ -231,11 +231,37 @@ export interface LoomSnapshotCaptureOptions {
   maxAgeMs?: number;
 }
 
+export interface LoomSnapshotStatus {
+  launchRoute: string | null;
+  lastLaunch: {launchKey: string; outcome: string; readMs: number; parseMs: number};
+  routes: Array<{
+    route: string;
+    file: string;
+    mismatches: number;
+    disabled: boolean;
+    ageMs: number;
+    bytes?: number;
+    nodes?: number;
+    appVersion?: string;
+    scheme?: string;
+    locale?: string;
+    width?: number;
+    height?: number;
+    fontScale?: number;
+  }>;
+}
+
 export interface LoomSnapshotApi {
   /** Captures the current screen under `routeKey`. Does nothing when snapshots are off. */
   capture(routeKey: string, options?: LoomSnapshotCaptureOptions): void;
   /** Forgets the route's snapshot now. */
   disable(routeKey: string): void;
+  /** Deletes every stored snapshot (the next launch is a normal one and captures again). */
+  clearAll(): void;
+  /** `clearAll` for a content change the app knows about; the reason shows in the snapshot trace. */
+  invalidate(reason: string): void;
+  /** What the store holds (routes, environment, last launch outcome); null when snapshots are unavailable. */
+  status(): LoomSnapshotStatus | null;
   /** True while a replayed screen is being hydrated. */
   isHydrating(): boolean;
   /** True when this launch's first screen was replayed from a snapshot. Constant after the first render. */

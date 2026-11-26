@@ -531,6 +531,7 @@ internal class LoomViewApplier(
       // splash may hide there instead of waiting for JavaScript (LoomSnapshotEvents).
       replayBatchApplied = false
       android.view.Choreographer.getInstance().postFrameCallback {
+        com.facebook.react.fabric.FabricUIManager.loomMarkFirstFrame()
         com.facebook.react.fabric.LoomSnapshotEvents.fireFirstReplayedFrame()
       }
     }

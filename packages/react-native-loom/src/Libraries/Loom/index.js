@@ -55,6 +55,9 @@ module.exports = {
   LoomSnapshot: {
     capture: Snapshot.capture,
     disable: Snapshot.disable,
+    clearAll: Snapshot.clearAll,
+    invalidate: Snapshot.invalidate,
+    status: Snapshot.status,
     isHydrating: Snapshot.isHydrating,
     /** True when this launch's first screen was replayed from a snapshot (read at app start). */
     isReplayed: Snapshot.isReplayed,

@@ -92,6 +92,10 @@ void row;
 // Snapshots and settings.
 LoomSnapshot.capture('home', {sensitive: false, maxAgeMs: 1000});
 LoomSnapshot.disable('home');
+LoomSnapshot.clearAll();
+LoomSnapshot.invalidate('logout');
+const snapshotStatus = LoomSnapshot.status();
+const snapshotRoutes: number = snapshotStatus ? snapshotStatus.routes.length : 0;
 const replayed: boolean = LoomSnapshot.isReplayed() || LoomSnapshot.isHydrating();
 Loom.snapshot = replayed;
 void Counter;

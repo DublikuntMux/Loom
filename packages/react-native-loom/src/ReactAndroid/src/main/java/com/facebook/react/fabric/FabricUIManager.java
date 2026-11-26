@@ -396,6 +396,40 @@ public class FabricUIManager
   @DoNotStrip
   private static native void loomPrefetchSnapshotNative(String config, int manifestSnapshot);
 
+  @DoNotStrip
+  private static native void loomSnapshotClearAllNative();
+
+  @DoNotStrip
+  private static native void loomSnapshotNoteBundleNative(String identity);
+
+  @DoNotStrip
+  private static native void loomMarkFirstFrameNative();
+
+  /** The store forgets its index after `LoomSnapshotEvents.clearAll` deleted the files. */
+  public static void loomSnapshotClearAll() {
+    try {
+      loomSnapshotClearAllNative();
+    } catch (UnsatisfiedLinkError ignored) {
+      // No native library yet: the next launch reads an empty directory.
+    }
+  }
+
+  /** The JS bundle about to load: a disabled route recorded under another bundle comes back. */
+  public static void loomNoteBundle(String identity) {
+    try {
+      loomSnapshotNoteBundleNative(identity);
+    } catch (UnsatisfiedLinkError ignored) {
+    }
+  }
+
+  /** The first replayed frame is drawn: the first-frame mark. */
+  public static void loomMarkFirstFrame() {
+    try {
+      loomMarkFirstFrameNative();
+    } catch (UnsatisfiedLinkError ignored) {
+    }
+  }
+
   private static android.app.Activity loomActivityOf(android.content.Context context) {
     while (context instanceof android.content.ContextWrapper) {
       if (context instanceof android.app.Activity) {
@@ -420,14 +454,19 @@ public class FabricUIManager
               ? "dark"
               : "light";
       String version;
+      String buildNumber;
       try {
-        version =
+        android.content.pm.PackageInfo info =
             mReactApplicationContext
                 .getPackageManager()
-                .getPackageInfo(mReactApplicationContext.getPackageName(), 0)
-                .versionName;
+                .getPackageInfo(mReactApplicationContext.getPackageName(), 0);
+        version = info.versionName;
+        buildNumber =
+            String.valueOf(
+                android.os.Build.VERSION.SDK_INT >= 28 ? info.getLongVersionCode() : info.versionCode);
       } catch (Exception e) {
         version = "";
+        buildNumber = "";
       }
       String launchKey = "default";
       try {
@@ -448,11 +487,30 @@ public class FabricUIManager
           "directory",
           mReactApplicationContext.getFilesDir().getAbsolutePath() + "/loom-snapshots");
       out.put("appVersion", version == null ? "" : version);
+      out.put("buildNumber", buildNumber);
       out.put("scheme", scheme);
       out.put("locale", java.util.Locale.getDefault().toLanguageTag());
       out.put("fontScale", (double) cfg.fontScale);
-      out.put("width", metrics.widthPixels / (double) metrics.density);
-      out.put("height", metrics.heightPixels / (double) metrics.density);
+      // The window, not the screen: split-screen and freeform windows change what the layout sees.
+      int widthPx = metrics.widthPixels;
+      int heightPx = metrics.heightPixels;
+      try {
+        android.app.Activity windowActivity = loomActivityOf(mReactApplicationContext);
+        if (windowActivity != null) {
+          android.graphics.Rect bounds =
+              androidx.window.layout.WindowMetricsCalculator.getOrCreate()
+                  .computeCurrentWindowMetrics(windowActivity)
+                  .getBounds();
+          if (bounds.width() > 0 && bounds.height() > 0) {
+            widthPx = bounds.width();
+            heightPx = bounds.height();
+          }
+        }
+      } catch (Throwable ignored) {
+        // The display metrics stand.
+      }
+      out.put("width", widthPx / (double) metrics.density);
+      out.put("height", heightPx / (double) metrics.density);
       out.put("launchKey", launchKey);
       return out.toString();
     } catch (Exception e) {

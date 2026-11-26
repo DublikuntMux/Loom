@@ -258,6 +258,9 @@ void LoomAndroidHost::applySnapshotConfig(const std::string& json) {
   if (const auto* value = parsed.get_ptr("appVersion"); value != nullptr && value->isString()) {
     env.appVersion = value->getString();
   }
+  if (const auto* value = parsed.get_ptr("buildNumber"); value != nullptr && value->isString()) {
+    env.buildNumber = value->getString();
+  }
   if (const auto* value = parsed.get_ptr("scheme"); value != nullptr && value->isString()) {
     env.scheme = value->getString();
   }

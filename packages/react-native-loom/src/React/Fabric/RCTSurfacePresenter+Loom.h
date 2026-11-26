@@ -16,6 +16,16 @@ NS_ASSUME_NONNULL_BEGIN
  */
 + (void)loomSetSnapshotLaunchKey:(nullable NSString *)launchKey;
 
+/**
+ * The deep link that launched the app: the launch key when no explicit key is set. RCTInstance reads
+ * `UIApplicationLaunchOptionsURLKey`; scene-based apps call this from
+ * `scene:willConnectToSession:options:` with `connectionOptions.URLContexts.anyObject.URL`.
+ */
++ (void)loomSetSnapshotLaunchURL:(nullable NSURL *)url;
+
+/** Deletes every stored snapshot (a logout, or content the app knows changed). */
++ (void)loomClearSnapshots;
+
 @end
 
 NS_ASSUME_NONNULL_END

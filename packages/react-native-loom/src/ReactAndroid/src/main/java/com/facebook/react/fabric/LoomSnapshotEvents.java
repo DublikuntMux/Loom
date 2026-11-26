@@ -44,6 +44,18 @@ public final class LoomSnapshotEvents {
     return sLaunchKey;
   }
 
+  /** Deletes every stored snapshot (a logout, or content the app knows changed). */
+  public static void clearAll(android.content.Context context) {
+    java.io.File[] files =
+        new java.io.File(context.getFilesDir(), "loom-snapshots").listFiles();
+    if (files != null) {
+      for (java.io.File file : files) {
+        file.delete();
+      }
+    }
+    FabricUIManager.loomSnapshotClearAll();
+  }
+
   /** Registers the listener; if the first replayed frame already happened, it is called at once. */
   @UiThread
   public static void addFirstFrameListener(FirstFrameListener listener) {
