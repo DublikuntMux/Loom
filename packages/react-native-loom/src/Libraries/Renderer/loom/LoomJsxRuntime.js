@@ -128,13 +128,13 @@ function build(create, type, props, key) {
           break;
         }
       }
-      return folding && !Snapshot.isReplayed() ? Fold.fold(real, NativeView, hostProps, key) : create(NativeView, hostProps, key);
+      return folding && !Snapshot.isReplayed() ? Fold.fold(real, NativeView, hostProps, key, create) : create(NativeView, hostProps, key);
     }
     if (type === Text) {
       const host = hostTextProps(props);
       if (host !== null) {
         // Not 'RCTText': the host config decides between RCTText and RCTVirtualText from the host context.
-        return folding && !Snapshot.isReplayed() ? Fold.fold(real, 'LoomText', host, key) : create('LoomText', host, key);
+        return folding && !Snapshot.isReplayed() ? Fold.fold(real, 'LoomText', host, key, create) : create('LoomText', host, key);
       }
     }
   }

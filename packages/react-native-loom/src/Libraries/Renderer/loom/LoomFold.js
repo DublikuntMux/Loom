@@ -206,15 +206,17 @@ function hasHostChild(children) {
  * The element to return for a host element: one block when the element has folded children, otherwise the
  * plain host element (a single node gains nothing from being a block).
  */
-function fold(real, hostType, props, key) {
+function fold(real, hostType, props, key, create) {
+  // A plain element is made by the call the app made: `jsxs` marks its static children as validated.
+  const plain = create === undefined ? real.jsx : create;
   // An element with no host child has nothing to fold into: its parent reads its props when (and if) it folds it, so
   // analysing it here as well would do the same work twice for every leaf.
   if (!hasHostChild(props.children)) {
-    return real.jsx(hostType, props, key);
+    return plain(hostType, props, key);
   }
   const result = analyze(hostType, props);
   if (result === null || result.folded === 0) {
-    return real.jsx(hostType, props, key);
+    return plain(hostType, props, key);
   }
   const shape = result.node.id;
   if (__DEV__) {
