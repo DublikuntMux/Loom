@@ -15,6 +15,7 @@
 #include <react/utils/ContextContainer.h>
 #include <yoga/enums/YogaEnums.h>
 
+#include <cmath>
 #include <cstdlib>
 
 #if LOOM_RENDERER
@@ -355,6 +356,66 @@ bool isPaintKeyWithoutView(const std::string& key) {
   return key.rfind("border", 0) == 0 && (endsWith("Color") || endsWith("Radius"));
 }
 
+/** What one prop does to `FormsView`, read straight from its value (no `ViewProps` parse). */
+enum class ViewTerm { None, Forms, Unknown };
+
+/**
+ * Fabric's FormsView term for the props that are common on views, for values of the type the JS
+ * layer sends (processed numbers and strings). Anything else is `Unknown` and costs one full parse,
+ * so a key never has to be right about a value it does not understand. Mirrors `formsView` below;
+ * `LoomFlatteningParityTest` checks the two against Fabric.
+ */
+ViewTerm directViewTerm(const std::string& key, const folly::dynamic& value) {
+  if (key == "testID" || key == "nativeID") {
+    return value.isString()
+        ? (value.getString().empty() ? ViewTerm::None : ViewTerm::Forms)
+        : ViewTerm::Unknown;
+  }
+  if (key == "opacity") {
+    return value.isNumber()
+        ? (value.asDouble() == 1.0 ? ViewTerm::None : ViewTerm::Forms)
+        : ViewTerm::Unknown;
+  }
+  if (key == "accessible") {
+    return value.isBool() ? (value.asBool() ? ViewTerm::Forms : ViewTerm::None)
+                          : ViewTerm::Unknown;
+  }
+  if (key == "pointerEvents" && value.isString()) {
+    const auto& mode = value.getString();
+    if (mode == "auto" || mode == "box-none") {
+      return ViewTerm::None;
+    }
+    return mode == "box-only" || mode == "none" ? ViewTerm::Forms
+                                                : ViewTerm::Unknown;
+  }
+  if (key == "backgroundColor") {
+    // A processed colour: meaningful unless its alpha is 0 (Fabric's isColorMeaningful).
+    return value.isInt()
+        ? (isTransparentColorValue(value) ? ViewTerm::None : ViewTerm::Forms)
+        : ViewTerm::Unknown;
+  }
+  if (key == "overflow") {
+    return value.isString() && value.getString() == "visible" ? ViewTerm::None
+                                                              : ViewTerm::Unknown;
+  }
+  if (key == "display" && value.isString()) {
+    const auto& mode = value.getString();
+    return mode == "flex" ? ViewTerm::None
+                          : (mode == "none" ? ViewTerm::Forms : ViewTerm::Unknown);
+  }
+  if (key == "flexDirection" || key == "flexWrap" || key == "alignItems" ||
+      key == "alignSelf" || key == "alignContent" || key == "justifyContent" ||
+      key == "position") {
+    return ViewTerm::None; // Yoga inputs that no view term reads (zIndex is its own key).
+  }
+  // Any defined border width keeps a view (`hasBorder`).
+  if (key != "border" && key.rfind("border", 0) == 0 && isStylePropName(key) &&
+      value.isNumber() && std::isfinite(value.asDouble())) {
+    return ViewTerm::Forms;
+  }
+  return ViewTerm::Unknown;
+}
+
 } // namespace
 
 namespace loom_detail {
@@ -385,6 +446,7 @@ bool isLayoutOnlyView(bool isBox, const folly::dynamic& props) {
     return false;
   }
   // Fast path: a props map with only layout and paint keys that can never form a view needs no parse.
+  bool needsParse = false;
   for (const auto& item : props.items()) {
     if (!item.first.isString()) {
       return false;
@@ -402,10 +464,19 @@ bool isLayoutOnlyView(bool isBox, const folly::dynamic& props) {
     }
     // A key that can form a view or a stacking context: Fabric's rule, value by value
     // (`pointerEvents: "auto"`, `accessible: false`, `importantForAccessibility: "auto"` and the
-    // other defaults keep no view).
-    return !formsView(parseViewProps(props));
+    // other defaults keep no view). The common keys are read directly; the terms are an OR, so
+    // one that forms a view decides at once, and only an unknown key needs the full parse.
+    switch (directViewTerm(key, item.second)) {
+      case ViewTerm::Forms:
+        return false;
+      case ViewTerm::None:
+        break;
+      case ViewTerm::Unknown:
+        needsParse = true;
+        break;
+    }
   }
-  return true;
+  return needsParse ? !formsView(parseViewProps(props)) : true;
 }
 
 /**
@@ -551,10 +622,20 @@ void LoomRenderer::mergeProps(Node& node, const folly::dynamic& patch) {
       *delta = folly::dynamic::object();
     }
   }
+  bool keepRoleFlags = node.roleFlagsValid && !node.roleIsLayoutOnlyView;
   for (const auto& item : patch.items()) {
     const auto& key = item.first;
     if (!key.isString()) {
       continue;
+    }
+    // A colour that arrives unprocessed (a string) has not been read for transparency here.
+    if (keepRoleFlags &&
+        (LoomSignalTable::paintKeys().count(key.getString()) == 0 ||
+         patchValueMayDropView(key, item.second) ||
+         (item.second.isString() &&
+          (key.getString() == "backgroundColor" ||
+           key.getString() == "shadowColor")))) {
+      keepRoleFlags = false;
     }
     if (key.getString() == "style") {
       mergeStyleInto(props, item.second);
@@ -591,14 +672,15 @@ void LoomRenderer::mergeProps(Node& node, const folly::dynamic& patch) {
     ++node.propsGeneration;
   }
   node.propsDirty = true;
-  // `roleFlagsValid` is cleared on every merge, including the paint-only path,
-  // rather than reasoning about which keys can change layout-only-ness. The
-  // recomputation is per changed node per frame; treating it as per commit for
-  // every node is what made it expensive.
-  //
-  // This is load-bearing and the suite proves it: with this line removed,
-  // `PaintPatchCannotLeaveLayoutOnlyNodeUnmaterialized` fails.
-  node.roleFlagsValid = false;
+  // The role flags stay valid when every merged key is a paint key that cannot change the answer:
+  // a view (not layout-only) stays one when a paint value is set to something that does not reset
+  // it (`paintPatchMayFlatten`'s rule). Anything else, including a style merge, recomputes them.
+  // The stacking role reads the paint keys themselves, so it always goes stale.
+  // `PaintPatchCannotLeaveLayoutOnlyNodeUnmaterialized` proves the invalidation that remains.
+  if (!keepRoleFlags) {
+    node.roleFlagsValid = false;
+  }
+  node.roleStackingValid = false;
   markNeedsPrepare(node);
 }
 
