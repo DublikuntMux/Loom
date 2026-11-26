@@ -37,6 +37,8 @@ export type LaunchConfig = {
   /** Bench-only: render the chats list without LoomShell, to compare a plain snapshot with a shell one. */
   noShell?: boolean;
   freezePresence?: boolean;
+  /** Bench-only (snapshot-check.sh): 1 changes one label of the notes screen so its snapshot no longer hydrates; 2 clears all snapshots. */
+  snapshotVariant?: number;
   round?: number;
   jsOnMain?: boolean;
   loom?: boolean;

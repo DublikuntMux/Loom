@@ -277,6 +277,7 @@ static double gDidFinishMs = 0;
     out[@"nocache"] = @([args containsObject:@"-BenchNoCache"]);
     out[@"plainImages"] = @([args containsObject:@"-BenchPlainImages"]);
     if (NSString *hold = arg(@"-BenchHoldMs")) out[@"holdMs"] = @(hold.intValue);
+    if (NSString *variant = arg(@"-BenchSnapshotVariant")) out[@"snapshotVariant"] = @(variant.intValue);
     // Bench-only: how long a LoomShell keeps its placeholders after JS has hydrated (JS reads it).
     out[@"noShell"] = @([args containsObject:@"-BenchNoShell"]);
     if (NSString *shellHold = arg(@"-BenchShellHoldMs")) out[@"shellHoldMs"] = @(shellHold.intValue);

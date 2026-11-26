@@ -11,6 +11,7 @@ import {api} from '../api';
 import {queryNotes, syncNotes} from '../db';
 import {Body, ErrorScreen, ReadyMark, Screen, Separator, Sub, Title, timeAgo, useReadyAfter, useScreenReady} from '../components/common';
 import {registerController} from '../bench/bridge';
+import {launchConfig} from '../bench/probe';
 import {emit} from '../bench/events';
 import {useApp} from '../store';
 import {useTheme} from '../theme';
@@ -79,7 +80,7 @@ export function Notes() {
       <View style={[styles.tabs, {backgroundColor: colors.card}]} onLayout={e => setWidth(e.nativeEvent.layout.width)}>
         {PANES.map((p, i) => (
           <Pressable key={p} testID={`pane-${i}`} onPress={() => setPane(i)} style={styles.tab}>
-            <Text style={{color: pane === i ? colors.primary : colors.sub, fontWeight: '600'}}>{p}</Text>
+            <Text style={{color: pane === i ? colors.primary : colors.sub, fontWeight: '600'}}>{launchConfig.snapshotVariant === 1 && i === 0 ? `${p}!` : p}</Text>
           </Pressable>
         ))}
         <Animated.View style={[styles.indicator, {width: width / PANES.length, backgroundColor: colors.primary}, barStyle]} />

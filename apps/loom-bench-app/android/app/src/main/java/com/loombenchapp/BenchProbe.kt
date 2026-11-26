@@ -92,6 +92,7 @@ object BenchProbe {
     out.put("nocache", i?.getBooleanExtra("nocache", false) ?: false)
     out.put("plainImages", i?.getBooleanExtra("plainImages", false) ?: false)
     out.put("holdMs", i?.getIntExtra("holdMs", 0) ?: 0)
+    out.put("snapshotVariant", i?.getIntExtra("snapshotVariant", 0) ?: 0)
     // Bench-only, as on iOS: render the chats list without LoomShell / keep a LoomShell not ready.
     out.put("noShell", i?.getBooleanExtra("noShell", false) ?: false)
     out.put("shellHoldMs", i?.getIntExtra("shellHoldMs", 0) ?: 0)
