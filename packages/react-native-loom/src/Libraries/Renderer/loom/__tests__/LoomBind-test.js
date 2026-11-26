@@ -79,7 +79,7 @@ const LoomBuffer = require('../LoomBuffer');
 const {Instance} = require('../LoomTypes');
 LoomBuffer.styleTable.process.backgroundColor = require('../LoomRNContract').processColor;
 const {signal, computed, observerCount} = require('../LoomSignals');
-const {resolveProps, createSignalText, disposeBindings, clearContainer, foldNativeSets} = require('../LoomBind');
+const {resolveProps, createSignalText, placedSignalText, disposeBindings, clearContainer, foldNativeSets} = require('../LoomBind');
 
 function makeView(tag) {
   const type = {id: 1, name: 'RCTView', attrs: {opacity: 1, backgroundColor: 2}, process: null, diffs: null};
@@ -147,16 +147,16 @@ describe('LoomBind', () => {
     expect(after.style[1]).toEqual({opacity: 0.5, margin: 2});
   });
 
-  it('writes a signal text child as one OP_TEXT on the reserved child tag', () => {
+  it('writes a signal text child as one OP_TEXT on its own raw text node', () => {
     const title = signal('a');
-    const instance = createSignalText({signal: title}, {containerTag: 1}, {isInAParentText: false}, null);
-    instance.placed = true; // `place` already created the view with its raw text child
-    expect(instance.type.name).toBe('RCTText');
-    expect(instance.children[0].text).toBe('a');
-    expect(instance.children[0].nativeTag).toBe(instance.nativeTag + 2);
+    const instance = createSignalText({signal: title}, {containerTag: 1}, {isInAParentText: true}, null);
+    instance.placed = true; // `place` already created the raw text
+    expect(instance.type).toBeUndefined(); // one node: the raw text itself carries the binding
+    expect(instance.children).toBeUndefined();
+    expect(instance.text).toBe('a');
     title.value = 'b';
     expect(LoomBuffer.writeOp).toHaveBeenCalledTimes(1);
-    expect(LoomBuffer.writeOp.mock.calls[0]).toEqual([8, instance.nativeTag + 2, 'b']);
+    expect(LoomBuffer.writeOp.mock.calls[0]).toEqual([8, instance.nativeTag, 'b']);
     disposeBindings(instance);
     title.value = 'c';
     expect(LoomBuffer.writeOp).toHaveBeenCalledTimes(1);
@@ -174,11 +174,11 @@ describe('LoomBind', () => {
 
   it('updates the pending raw text of a signal text that is not placed yet', () => {
     const title = signal('a');
-    const instance = createSignalText({signal: title}, {containerTag: 1}, {isInAParentText: false}, null);
+    const instance = createSignalText({signal: title}, {containerTag: 1}, {isInAParentText: true}, null);
     expect(instance.placed).toBe(false);
     title.value = 'b';
     expect(LoomBuffer.writeOp).not.toHaveBeenCalled();
-    expect(instance.children[0].text).toBe('b'); // folded into the CREATE by `place`
+    expect(instance.text).toBe('b'); // folded into the CREATE by `place`
   });
 
   it('disposes every binding on unmount', () => {
@@ -297,12 +297,12 @@ describe('LoomBind', () => {
 
     it('folds a native text signal into the React commit the same way', async () => {
       const title = signal('a', {native: true});
-      const instance = createSignalText({signal: title}, {containerTag: 1}, {isInAParentText: false}, null);
+      const instance = createSignalText({signal: title}, {containerTag: 1}, {isInAParentText: true}, null);
       instance.placed = true;
       title.value = 'b';
       foldNativeSets(instance.container);
       expect(LoomBuffer.writeOp).toHaveBeenCalledTimes(1);
-      expect(LoomBuffer.writeOp.mock.calls[0]).toEqual([8, instance.nativeTag + 2, 'b']);
+      expect(LoomBuffer.writeOp.mock.calls[0]).toEqual([8, instance.nativeTag, 'b']);
       await settle();
       expect(nativeSetMany).not.toHaveBeenCalled();
     });
@@ -351,22 +351,22 @@ describe('LoomBind', () => {
 
     it('binds a native signal text child to the raw text leaf and updates it natively', async () => {
       const title = signal('a', {native: true});
-      const instance = createSignalText({signal: title}, {containerTag: 1}, {isInAParentText: false}, null);
+      const instance = createSignalText({signal: title}, {containerTag: 1}, {isInAParentText: true}, null);
       instance.placed = true;
-      expect(nativeBind).toHaveBeenCalledWith(1, instance.nativeTag + 2, 'text', title.signalId);
+      placedSignalText(instance); // `place` calls this once the tag is final
+      expect(nativeBind).toHaveBeenCalledWith(1, instance.nativeTag, 'text', title.signalId);
       title.value = 'b';
       await settle();
       expect(nativeSetMany).toHaveBeenLastCalledWith(1, [title.signalId, 'b']);
       expect(LoomBuffer.writeOp).not.toHaveBeenCalled();
-      expect(instance.children[0].text).toBe('b');
+      expect(instance.text).toBe('b');
       disposeBindings(instance);
       expect(nativeUnbind).toHaveBeenCalledWith(1, instance.nativeTag);
-      expect(nativeUnbind).toHaveBeenCalledWith(1, instance.nativeTag + 2);
     });
 
     it('turns a number into its JavaScript string for a native text child', async () => {
       const count = signal(0.1 + 0.2, {native: true});
-      const instance = createSignalText({signal: count}, {containerTag: 1}, {isInAParentText: false}, null);
+      const instance = createSignalText({signal: count}, {containerTag: 1}, {isInAParentText: true}, null);
       instance.placed = true;
       count.value = 5;
       await settle();

@@ -30,7 +30,7 @@ const {
 const {allocateTags, getType, Instance, TextInstance, resolveContainer} = require('./LoomTypes');
 const {setPublicInstanceGetter, detachBlock, createBlockInstance, placeBlock, updateBlock, createSlotInstance, slotAppend, slotInsert, slotRemove} = require('./LoomBlock');
 const {descFor} = require('./LoomFold');
-const {resolveProps, disposeBindings, createSignalText, updateSignalText, foldNativeSets} = require('./LoomBind');
+const {resolveProps, disposeBindings, createSignalText, updateSignalText, placedSignalText, hydrateSignalText, foldNativeSets} = require('./LoomBind');
 const Snapshot = require('./LoomSnapshot');
 
 // Development only (LoomDevtools.js); production bundles drop the require.
@@ -157,6 +157,9 @@ function place(node, parentTag) {
       writeOp(OP_HIDE, tag);
     }
     node.placed = true;
+    if (node.signalText === true) {
+      placedSignalText(node);
+    }
     Snapshot.record(node);
     return;
   }
@@ -168,6 +171,9 @@ function place(node, parentTag) {
     inlineText = sideIndex(text.text);
     text.nativeTag = tag + 2;
     text.placed = true;
+    if (text.signalText === true) {
+      placedSignalText(text);
+    }
     node.children = null;
     Snapshot.record(text);
   }
@@ -628,6 +634,11 @@ function canHydrateInstance(node, type, props) {
     node.propsDiffer = false;
     return node;
   }
+  if (type === 'LoomSignalText' && node != null && node.isText === true && node.tail !== true) {
+    // A signal text is a raw text node: the replay holds it as one.
+    node.propsDiffer = false;
+    return node;
+  }
   if (node == null || node.isText === true || node.hostType !== type) {
     hydrateStats.misses++;
     if (__DEV__) {
@@ -687,6 +698,9 @@ function attachTail(node) {
 
 function hydrateInstance(node, type, props, hostContext, handle) {
   hydrateStats.instances++;
+  if (type === 'LoomSignalText') {
+    return hydrateSignalText(node, props, handle);
+  }
   if (node.tail === true) {
     if (type === 'RCTVirtualText' && !hostContext.isInAParentText) {
       type = 'RCTText';

@@ -21,15 +21,16 @@
  * A signal nested in a style value (`transform: [{scale: sig}]`, `shadowOffset: {width: sig}`) binds
  * the style key: on a change JS rebuilds that one array or object and writes the key.
  *
- * `LoomSignalText` is the host element a signal child becomes. It is a normal text view with one
- * raw-text child (the reserved `tag + 2`), so a value change is one `OP_TEXT` op.
+ * `LoomSignalText` is the host element a signal child becomes. Its instance is the raw text node itself
+ * (a `TextInstance` that carries the binding), so a value change is one `OP_TEXT` op and a bound text costs
+ * one node, not a view plus a text.
  */
 'use strict';
 
 const {OP_TEXT, sideIndex, writeUpdate, writeOp, hasOps, commit, styleTable, processValue} = require('./LoomBuffer');
 const {allocateTags, getType, Instance, TextInstance} = require('./LoomTypes');
 const {processColor} = require('./LoomRNContract');
-const {isSignal, isSignalsUsed, subscribeBound} = require('./LoomSignals');
+const {isSignal, isSignalsUsed, subscribeBound, observeWith, unobserve} = require('./LoomSignals');
 
 // Development only (LoomDevtools.js); production bundles drop the require.
 const Devtools = __DEV__ ? require('./LoomDevtools') : null;
@@ -611,9 +612,6 @@ function disposeBindings(instance) {
     if (nativeUnbind !== null) {
       const container = containerTagOf(instance.container);
       nativeUnbind(container, instance.nativeTag);
-      if (instance.signalText === true) {
-        nativeUnbind(container, instance.nativeTag + 2); // the raw text child
-      }
     }
   }
   for (let i = 0; i < bindings.length; i++) {
@@ -637,12 +635,9 @@ function clearContainer(containerTag) {
 
 function writeBoundText(instance, binding, value) {
   const text = String(plainValue(value));
-  const children = instance.children;
-  if (children != null && children.length === 1) {
-    children[0].text = text;
-  }
+  instance.text = text;
   if (instance.placed !== true) {
-    return; // not created natively yet: `place` folds the raw-text child into the CREATE
+    return; // not created natively yet: `place` writes the text from `text`
   }
   if (binding.native === true) {
     queueNativeSet(instance.container, binding.signal.signalId, text, instance, binding);
@@ -652,65 +647,102 @@ function writeBoundText(instance, binding, value) {
 }
 
 function writeTextOp(instance, text) {
-  writeOp(OP_TEXT, instance.nativeTag + 2, sideIndex(text));
+  writeOp(OP_TEXT, instance.nativeTag, sideIndex(text));
   scheduleBoundCommit(instance.container);
 }
 
+/**
+ * A text child's binding, which is also its observer record in the signal: one object, no closures. It carries
+ * what `foldNativeSets` and the devtools read of any binding (`path`, `key`, `signal`, `native`, `pinned`).
+ */
+class TextBinding {
+  constructor(instance, signal, native, pinned) {
+    this.signal = signal;
+    this.native = native;
+    this.pinned = pinned;
+    this.instance = instance;
+    this.state = 0; // the observer fields (LoomSignals `observeWith`)
+    this.disposed = false;
+    this.node = null;
+  }
+
+  fire(value) {
+    writeBoundText(this.instance, this, value);
+  }
+
+  dispose() {
+    if (__DEV__) {
+      Devtools.bindingDisposed(this.signal, this.instance, 'text');
+    }
+    unobserve(this);
+  }
+}
+
+// Constant for every text binding: on the prototype, not in each one.
+Object.assign(TextBinding.prototype, {path: 'signal', key: 'text', isStyle: false, isEffect: true, isListener: true, listener: undefined});
+
 /** A text child bound to `signal`: a native signal updates the raw text natively, others write an `OP_TEXT`. */
 function bindText(instance, signal, text) {
-  const binding = {path: 'signal', key: 'text', isStyle: false, signal, dispose: null, native: false, pinned: undefined, base: null, original: undefined};
-  if (signal.native === true && typeof signal.signalId === 'number' && nativeCapabilities() === true) {
-    binding.native = true;
-    binding.pinned = text;
-    nativeBind(containerTagOf(instance.container), instance.nativeTag + 2, 'text', signal.signalId);
-    instance.nativeSignalBound = true;
-  }
-  const unsubscribe = subscribeBound(signal, value => writeBoundText(instance, binding, value));
-  binding.dispose = unsubscribe;
+  const native = signal.native === true && typeof signal.signalId === 'number' && nativeCapabilities() === true;
+  const binding = new TextBinding(instance, signal, native, native ? text : undefined);
+  observeWith(signal, binding); // `isSignal` is true only for Loom's own signals, which are all registered
   if (__DEV__) {
     Devtools.bindingCreated(signal, instance, 'text', binding.native ? 'native' : 'js', null);
-    binding.dispose = () => {
-      Devtools.bindingDisposed(signal, instance, 'text');
-      unsubscribe();
-    };
   }
   return binding;
 }
 
 /**
- * The host of a signal child: a text view whose single raw-text child is the signal's value. The
- * value updates with one `OP_TEXT` on the reserved child tag, exactly like a block's text slot, or
- * natively for a native signal.
+ * The host of a signal child: the raw text node itself, carrying the binding. The value updates with one
+ * `OP_TEXT` on its tag, or natively for a native signal. Its tag is final only when it is placed (a text
+ * view's only child is folded into the view's CREATE with a reserved tag), so the native binding is made
+ * there (`placedSignalText`).
  */
-const NO_PROPS = Object.freeze({});
-
 function createSignalText(props, container, hostContext, fiber) {
+  if (__DEV__ && !hostContext.isInAParentText) {
+    console.error('Text strings must be rendered within a <Text> component.');
+  }
   const signal = props.signal;
   const text = String(plainValue(signal != null && isSignal(signal) ? signal.peek() : signal));
-  // The element is `{signal}` alone in practice: share one empty props object instead of copying into a new one.
-  let hostProps = NO_PROPS;
-  for (const key in props) {
-    if (key !== 'signal') {
-      if (hostProps === NO_PROPS) {
-        hostProps = {};
-      }
-      hostProps[key] = props[key];
-    }
-  }
-  const type = hostContext.isInAParentText === true ? 'RCTVirtualText' : 'RCTText';
-  const instance = new Instance(allocateTags(2), getType(type), hostProps, fiber, container);
+  const instance = new TextInstance(allocateTags(1), text, fiber, container);
+  adoptSignalText(instance, signal, text);
+  return instance;
+}
+
+function adoptSignalText(instance, signal, text) {
   instance.hostType = 'LoomSignalText';
   instance.signalText = true;
-  instance.children = [new TextInstance(instance.nativeTag + 2, text, fiber, container)];
   if (isSignal(signal)) {
     instance.bindings = [bindText(instance, signal, text)];
   }
-  return instance;
+}
+
+/** The text node has its final tag and is in the commit: a native signal can now address it. */
+function placedSignalText(instance) {
+  const bindings = instance.bindings;
+  if (bindings != null && bindings[0].native === true && instance.nativeSignalBound !== true) {
+    instance.nativeSignalBound = true;
+    nativeBind(containerTagOf(instance.container), instance.nativeTag, 'text', bindings[0].signal.signalId);
+  }
+}
+
+/** A replayed raw text node adopted by a signal text element (snapshot hydration). */
+function hydrateSignalText(node, props, handle) {
+  const signal = props.signal;
+  const text = String(plainValue(signal != null && isSignal(signal) ? signal.peek() : signal));
+  node.internalInstanceHandle = handle;
+  node.hydrated = true;
+  adoptSignalText(node, signal, text);
+  if (node.text !== text) {
+    node.text = text;
+    writeTextOp(node, text);
+  }
+  placedSignalText(node);
+  return true;
 }
 
 /** A `LoomSignalText` element received a different `signal` prop. */
 function updateSignalText(instance, oldProps, newProps) {
-  instance.currentProps = newProps;
   const signal = newProps.signal;
   const binding = instance.bindings != null ? instance.bindings[0] : null;
   if (binding != null && binding.signal === signal) {
@@ -722,6 +754,7 @@ function updateSignalText(instance, oldProps, newProps) {
   if (isSignal(signal)) {
     const next = bindText(instance, signal, String(plainValue(signal.peek())));
     instance.bindings = [next];
+    placedSignalText(instance);
     // The new signal's value goes through the same route a later change takes.
     writeBoundText(instance, next, signal.peek());
   }
@@ -732,6 +765,8 @@ module.exports = {
   applyBound,
   disposeBindings,
   createSignalText,
+  placedSignalText,
+  hydrateSignalText,
   updateSignalText,
   scheduleBoundCommit,
   clearContainer,

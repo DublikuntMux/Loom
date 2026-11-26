@@ -464,7 +464,14 @@ function subscribeBound(source, listener) {
   // A binding observes exactly one signal and never changes what it observes, so it needs none of an
   // effect's machinery (a function, a sources list and link records, a cleanup, two closures). It is one small
   // record in the signal's observers; a write queues it like an effect and `runListener` calls `listener`.
-  const observer = {state: CLEAN, isEffect: true, isListener: true, disposed: false, node, listener};
+  const observer = {state: CLEAN, isEffect: true, isListener: true, disposed: false, node, listener, fire: undefined};
+  register(node, observer);
+  return function dispose() {
+    unobserve(observer);
+  };
+}
+
+function register(node, observer) {
   if (node.observers === null) {
     node.observers = new Set();
   }
@@ -478,14 +485,30 @@ function subscribeBound(source, listener) {
       reportBoundError(node, error);
     }
   }
-  return function dispose() {
-    if (observer.disposed === true) {
-      return;
-    }
-    observer.disposed = true;
-    pendingEffects.delete(observer);
-    node.observers.delete(observer);
-  };
+}
+
+/**
+ * Observes `source` with `record` itself (an object the caller made with `state` (CLEAN), `disposed` (false) and `node`, whose
+ * prototype has `isEffect` and `isListener` true, `listener` undefined and a `fire(value)` method): no closure, no separate record. False when
+ * `source` is not a Loom signal. Stop with `unobserve(record)`.
+ */
+function observeWith(source, record) {
+  const node = nodes.get(source);
+  if (node === undefined) {
+    return false;
+  }
+  record.node = node;
+  register(node, record);
+  return true;
+}
+
+function unobserve(observer) {
+  if (observer.disposed === true) {
+    return;
+  }
+  observer.disposed = true;
+  pendingEffects.delete(observer);
+  observer.node.observers.delete(observer);
 }
 
 function reportBoundError(node, error) {
@@ -513,7 +536,11 @@ function runListener(observer) {
   const previousObserver = activeObserver;
   activeObserver = null;
   try {
-    observer.listener(value);
+    if (observer.listener !== undefined) {
+      observer.listener(value);
+    } else {
+      observer.fire(value);
+    }
   } finally {
     activeObserver = previousObserver;
   }
@@ -595,6 +622,8 @@ module.exports = {
   isSignal,
   bind,
   subscribeBound,
+  observeWith,
+  unobserve,
   isSignalsUsed,
   observerCount,
   describeSignal,
