@@ -95,8 +95,21 @@ class IosDevice {
     return session;
   }
 
+  // `--host usb`: the phone reaches the Mac over the CoreDevice USB tunnel instead of Wi-Fi. The tunnel's
+  // addresses change whenever it is reopened, so the Mac's end is looked up at each launch (the phone is
+  // `<prefix>::1`, the Mac `<prefix>::2`). The data server must also listen on IPv6 there (a proxy on `::`).
+  usbHost() {
+    const read = () => /tunnelIPAddress:\s*(\S+)::1\b/.exec(this.devicectl(30_000, 'device', 'info', 'details', '--device', this.device));
+    let m = read();
+    // An idle tunnel is closed; a command that needs it (the process list) opens it again.
+    if (!m) { this.devicectl(30_000, 'device', 'info', 'processes', '--device', this.device); m = read(); }
+    if (!m) throw new Error('no USB tunnel to the device');
+    return `[${m[1]}::2]`;
+  }
+
   launch(variant, request, {port, network, host, timeoutSec = 240}) {
     this.stopAll(request.allVariants);
+    if (host === 'usb' && !this.simulator) host = this.usbHost();
     // BENCH_IOS_CONSOLE=1: a suite that only runs in-app controllers (no touches) needs no XCUITest driver; the app runs it
     // from `-BenchSuite` and prints its marks to the console, as for tti.
     if (request.suite && !request.suite.startsWith('tti') && process.env.BENCH_IOS_CONSOLE !== '1') {
