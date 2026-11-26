@@ -279,6 +279,49 @@ describe('holes that come after the block exists (host config)', () => {
   });
 });
 
+describe('signals and folding', () => {
+  let h;
+  let signal;
+  beforeEach(() => {
+    jest.useFakeTimers();
+    h = build();
+    signal = require('../LoomSignals').signal;
+  });
+  afterEach(() => jest.useRealTimers());
+
+  it('leaves an element with a signal prop as an ordinary host element, so its binding works', () => {
+    const fade = signal(1);
+    const element = h.V({}, h.V({style: {opacity: fade}}), h.V({name: 'plain'}));
+    expect(element.type).toBe('LoomBlock');
+    expect(element.props.holes.length).toBe(1); // the bound View is a hole of the block, the plain one is folded
+    h.mount(element);
+    h.clear();
+    fade.value = 0.25;
+    expect(h.Buffer.writeUpdate).toHaveBeenCalledTimes(1);
+    expect(h.Buffer.writeUpdate.mock.calls[0][2].style.opacity).toBe(0.25);
+  });
+
+  it('finds a signal inside a style layer and a nested transform', () => {
+    const scale = signal(1);
+    const layered = h.V({}, h.V({style: [{width: 1}, {transform: [{scale}]}]}), h.V({}));
+    expect(layered.props.holes.length).toBe(1);
+    const direct = h.V({}, h.V({opacity: signal(1)}), h.V({}));
+    expect(direct.props.holes.length).toBe(1);
+  });
+
+  it('keeps folding the siblings of a bound element', () => {
+    const element = h.V({}, h.V({opacity: signal(1)}), h.V({}), h.V({}));
+    expect(element.props.node.kids.length).toBe(3);
+    expect(element.props.holes.length).toBe(1);
+  });
+
+  it('does not fold a Text that holds a signal child', () => {
+    const count = signal(1);
+    const text = h.T({}, h.real.jsx('LoomSignalText', {signal: count}));
+    expect(text.type).toBe('LoomText');
+  });
+});
+
 describe('refs on folded nodes', () => {
   let h;
   beforeEach(() => {

@@ -15,6 +15,7 @@
 'use strict';
 
 const {defineBlock, slot, hole} = require('./LoomBlock');
+const {isSignal, isSignalsUsed} = require('./LoomSignals');
 
 // Development only (LoomDevtools.js); production bundles drop the require.
 const Devtools = __DEV__ ? require('./LoomDevtools') : null;
@@ -41,6 +42,37 @@ function init(nativeView, jsx) {
   real = jsx;
 }
 
+/**
+ * Whether a prop value is a signal or holds one (a style layer, a nested style value such as a transform). A
+ * signal prop is bound to its host view (LoomBind.js), which needs that view to be a host instance of its own,
+ * so an element with one is not folded: it stays an ordinary host element, a hole of the block around it.
+ */
+function holdsSignal(value, depth) {
+  if (value === null || typeof value !== 'object') {
+    return false;
+  }
+  if (isSignal(value)) {
+    return true;
+  }
+  if (depth === 0) {
+    return false;
+  }
+  if (Array.isArray(value)) {
+    for (let i = 0; i < value.length; i++) {
+      if (holdsSignal(value[i], depth - 1)) {
+        return true;
+      }
+    }
+    return false;
+  }
+  for (const key in value) {
+    if (holdsSignal(value[key], depth - 1)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function isElement(value) {
   return value !== null && typeof value === 'object' && value.$$typeof !== undefined;
 }
@@ -54,11 +86,15 @@ function analyze(hostType, props) {
   const keys = [];
   const vals = [];
   let handled = false; // a function prop (an event handler) or a ref: the node needs an instance handle
+  const signals = isSignalsUsed() === true;
   for (const key in props) {
     if (key === 'children') {
       continue;
     }
     const value = props[key];
+    if (signals && holdsSignal(value, key === 'style' ? 4 : 1)) {
+      return refuse('a signal prop', hostType);
+    }
     if (key === 'ref') {
       if (value === undefined) {
         continue;
