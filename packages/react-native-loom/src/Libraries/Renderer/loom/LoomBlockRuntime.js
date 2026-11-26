@@ -8,7 +8,9 @@
  * a prop value is `s(n)` for the n-th dynamic value, a child is a node, `h(k)` for the k-th hole or a string.
  *
  * Without the Loom JS renderer, or with `jsFold` off, `block` builds the host elements the JSX would have made,
- * so the same compiled code runs under every renderer.
+ * so the same compiled code runs under every renderer. It does the same for good when the module's `View` or `Text`
+ * is not React Native's: another Babel plugin replaced it with its own component (Unistyles links styled views
+ * through its View), which must render.
  */
 'use strict';
 
@@ -28,8 +30,12 @@ let NativeView = null;
  * description it records the indices of the text slots whose value the plugin could not type (`textValues`) and the
  * holes that sit inside a Text (`textHoles`: they get the text host context).
  */
-function define(spec, place) {
+function define(spec, types, place) {
   const desc = defineBlock(spec);
+  desc.types = types; // `() => [View, Text]` as the module names them; undefined when nothing is checked
+  desc.view = null; // the components an unfolded render uses, set at the first render
+  desc.text = null;
+  desc.unfold = false; // a component is not React Native's: the tree always renders unfolded
   desc.place = place; // development: file:line of the tree
   desc.type = 'LoomBlock:' + nextId++;
   desc.ready = false;
@@ -75,14 +81,28 @@ function bindHost(node) {
   }
 }
 
+/** Once per tree: the components the module names, and whether both are React Native's. */
+function bindTypes(desc) {
+  if (View === null) {
+    load();
+  }
+  const named = desc.types === undefined ? undefined : desc.types();
+  desc.view = named === undefined || named[0] === undefined ? View : named[0];
+  desc.text = named === undefined || named[1] === undefined ? Text : named[1];
+  desc.unfold = desc.view !== View || desc.text !== Text;
+  if (__DEV__ && desc.unfold) {
+    Devtools.foldCompileFallback('View or Text is replaced by another module', desc.place);
+  }
+}
+
 /** The element of a hole-less or holey tree, as the JSX would have made it: `jsx` for one child, `jsxs` for a list. */
-function interpret(node, values, holes, key) {
+function interpret(desc, node, values, holes, key) {
   const props = {};
   const own = node[1];
   for (const name in own) {
     props[name] = isSlotValue(own[name]) ? values[own[name].index] : own[name];
   }
-  const type = node[6] === 1 ? Text : View;
+  const type = node[6] === 1 ? desc.text : desc.view;
   const kids = node[2];
   if (kids.length === 0) {
     return JsxRuntime.jsx(type, props, key);
@@ -90,7 +110,7 @@ function interpret(node, values, holes, key) {
   const children = new Array(kids.length);
   for (let i = 0; i < kids.length; i++) {
     const kid = kids[i];
-    children[i] = Array.isArray(kid) ? interpret(kid, values, holes, undefined) : typeof kid === 'string' ? kid : isSlotValue(kid) ? values[kid.index] : holes[kid.hole];
+    children[i] = Array.isArray(kid) ? interpret(desc, kid, values, holes, undefined) : typeof kid === 'string' ? kid : isSlotValue(kid) ? values[kid.index] : holes[kid.hole];
   }
   if (children.length === 1) {
     props.children = children[0];
@@ -127,19 +147,16 @@ const none = Object.freeze([]);
 
 /** The element for one render of a compiled tree. `holes` is null when the tree has none. */
 function block(desc, key, values, holes) {
-  if (!JsxRuntime.isFolding()) {
-    if (View === null) {
-      load();
-    }
+  if (desc.view === null) {
+    bindTypes(desc);
+  }
+  if (desc.unfold || !JsxRuntime.isFolding()) {
     if (__DEV__) {
       Devtools.foldUnfolded();
     }
-    return interpret(desc.spec, values, holes, key);
+    return interpret(desc, desc.spec, values, holes, key);
   }
   if (!desc.ready) {
-    if (NativeView === null) {
-      load();
-    }
     if (desc.hasText) {
       setTextMapper(require('../../Text/Text').loomBlockTextProps);
     }
@@ -153,7 +170,7 @@ function block(desc, key, values, holes) {
     if (__DEV__) {
       Devtools.foldUnfolded();
     }
-    return interpret(desc.spec, values, holes, key);
+    return interpret(desc, desc.spec, values, holes, key);
   }
   for (let i = 0; i < desc.textHoles.length; i++) {
     const at = desc.textHoles[i];

@@ -26,6 +26,19 @@ test('a View tree becomes one hoisted descriptor and one block call with only th
   assert.doesNotMatch(out, /<View/);
 });
 
+test("define names the module's own View and Text, read at the first render", () => {
+  const out = compile("import {View as V, Text} from 'react-native';\nexport const A = () => <V><V /><Text>hi</Text></V>;");
+  assert.match(out, /, \(\) => \[V, Text\], "src\/Screen\.js:2"\)/);
+  assert.match(compile(HEAD + 'export const A = () => <View><View /></View>;'), /, \(\) => \[View, undefined\], /);
+  assert.match(compile(HEAD + 'export const A = () => <View><View /></View>;', {}, 'production'), /\]\], false, 0, false\], \(\) => \[View, undefined\]\)/);
+});
+
+test('a second name for View in one tree makes that node a hole', () => {
+  const out = compile("import {View, View as V} from 'react-native';\nexport const A = () => <View><View /><V /></View>;");
+  assert.match(out, /\[\["RCTView", \{\}, \[\], false, 0, false\], _loom\.h\(0\)\]/);
+  assert.match(out, /_jsx\(V, \{\}\)\]\)/);
+});
+
 test('handlers and refs mark the node and its ancestors as needing a handle', () => {
   const out = compile(HEAD + 'export const A = ({f}) => <View><View onPress={f} /></View>;');
   assert.match(out, /\}, \[\["RCTView", \{[^]*?\}, \[\], true, 0, false\]\], true, 0, false\]/); // a handler is never a signal

@@ -32,11 +32,12 @@ jest.mock('../../../../../../../node_modules/react-native/src/private/webapis/do
   default: require('../../../../../tests/helpers/fakeNativeDOM'),
 }));
 
-// The JSX runtime loads RN's own `View` and `Text` from the materialized tree; they are stand-ins here.
-jest.mock('../../../Components/View/View', () => ({__esModule: true, default: function View() {}, loomHostViewProps: props => props}));
+// The JSX runtime loads RN's own `View` and `Text` from the materialized tree; they are stand-ins here that render
+// their host type. The compiled source imports the same ones from 'react-native' (`evaluate`), as an app does.
+jest.mock('../../../Components/View/View', () => ({__esModule: true, default: function View(props) { return require('react/jsx-runtime').jsx('RCTView', props); }, loomHostViewProps: props => props}));
 jest.mock('../../../Components/View/ViewNativeComponent', () => ({__esModule: true, default: 'RCTView'}), {virtual: true});
 jest.mock('../../../Text/TextNativeComponent', () => ({NativeText: 'RCTText', NativeVirtualText: 'RCTVirtualText'}), {virtual: true});
-jest.mock('../../../Text/Text', () => ({__esModule: true, default: function Text() {}, loomHostTextProps: props => props, loomBlockTextProps: props => ({...props})}), {virtual: true});
+jest.mock('../../../Text/Text', () => ({__esModule: true, default: function Text(props) { return require('react/jsx-runtime').jsx('LoomText', props); }, loomHostTextProps: props => props, loomBlockTextProps: props => ({...props})}), {virtual: true});
 
 const babel = require('@babel/core');
 const {setup} = require('../../../../../tests/helpers/eventsHarness');
@@ -52,7 +53,7 @@ function compile(source, fold) {
 
 function evaluate(code, h) {
   const module = {exports: {}};
-  const RN = {View: 'RCTView', Text: 'LoomText'};
+  const RN = {View: require('../../../Components/View/View').default, Text: require('../../../Text/Text').default};
   const needs = name => {
     if (name === 'react-native') {
       return RN;

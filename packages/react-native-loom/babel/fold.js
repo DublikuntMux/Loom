@@ -3,7 +3,8 @@
 /**
  * The `fold` feature. A host tree is JSX whose elements are `View` or `Text` imported from 'react-native', nested in
  * each other. For each outermost one with at least two host elements in it, the plugin
- *   - hoists one descriptor to module scope: `const _loomD1 = _loom.define([...])`, with the static props baked in;
+ *   - hoists one descriptor to module scope: `const _loomD1 = _loom.define([...], () => [View, Text])`, with the static
+ *     props baked in and the module's own names for the two components (checked once at runtime, see `types`);
  *   - replaces the JSX with `_loom.block(_loomD1, key, [dynamic values], [holes])`.
  * Children that are not a View or a Text (a component, a fragment, any expression) are holes: they stay as they were
  * and become the block's direct React children. Anything the plugin cannot decide leaves the JSX untouched:
@@ -183,6 +184,14 @@ module.exports = function foldFeature(api) {
   function describe(path, ctx, isRoot) {
     const element = path.node;
     const isText = hostKind(path) === 'Text';
+    // The module's own name for the component: `define` checks at runtime that it is still React Native's.
+    const kind = isText ? 'Text' : 'View';
+    const local = element.openingElement.name.name;
+    if (ctx.locals[kind] === undefined) {
+      ctx.locals[kind] = local;
+    } else if (ctx.locals[kind] !== local) {
+      return {reason: 'two names for ' + kind};
+    }
     const props = [];
     let handled = false;
     let bound = false;
@@ -338,6 +347,17 @@ module.exports = function foldFeature(api) {
     return found;
   }
 
+  /**
+   * `() => [View, Text]` with the module's names for the two components (`undefined` for one the tree does not use).
+   * Read at the first render, after every import of the module resolved: another Babel plugin may have pointed the
+   * names at its own components (Unistyles' Program exit rewrites the 'react-native' import), and the runtime then
+   * renders the tree unfolded with them.
+   */
+  function types(locals) {
+    const name = kind => (locals[kind] === undefined ? t.identifier('undefined') : t.identifier(locals[kind]));
+    return t.arrowFunctionExpression([], t.arrayExpression([name('View'), name('Text')]));
+  }
+
   function place(path, state) {
     const loc = path.node.loc;
     const file = (state.file.opts.filename || 'unknown').split('/').slice(-2).join('/');
@@ -363,7 +383,10 @@ module.exports = function foldFeature(api) {
           t.variableDeclaration('const', [
             t.variableDeclarator(
               t.identifier(entry.id),
-              t.callExpression(t.memberExpression(t.identifier(fold.rt), t.identifier('define')), development ? [entry.spec, t.stringLiteral(entry.place)] : [entry.spec]),
+              t.callExpression(
+                t.memberExpression(t.identifier(fold.rt), t.identifier('define')),
+                development ? [entry.spec, types(entry.locals), t.stringLiteral(entry.place)] : [entry.spec, types(entry.locals)],
+              ),
             ),
           ]),
         );
@@ -382,7 +405,7 @@ module.exports = function foldFeature(api) {
         return;
       }
       const fold = state.loomFold;
-      const ctx = {rt: fold.rt, items: [], values: 0, holes: 0, views: 1};
+      const ctx = {rt: fold.rt, items: [], values: 0, holes: 0, views: 1, locals: {}};
       const result = describe(path, ctx, true);
       if (result.reason === undefined && ctx.views < 2) {
         return; // the Views below are inside holes: nothing to absorb here
@@ -394,7 +417,7 @@ module.exports = function foldFeature(api) {
         return;
       }
       const id = '_loomD' + (fold.descs.length + 1);
-      fold.descs.push({id, spec: result.spec, place: place(path, state)});
+      fold.descs.push({id, spec: result.spec, locals: ctx.locals, place: place(path, state)});
       // Values and holes go in two arrays, but JSX evaluates its expressions in source order. When a value follows a
       // hole, the expressions that are not plain names or literals are evaluated into temporaries first, in order.
       const first = ctx.items.findIndex(item => item.kind === 'h');

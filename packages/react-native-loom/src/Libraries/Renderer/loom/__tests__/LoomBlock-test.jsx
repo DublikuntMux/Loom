@@ -91,6 +91,34 @@ describe('a folded block', () => {
     expect(element.props.desc.spec[2].length).toBe(2);
   });
 
+  it("renders unfolded through the module's View when another module replaced it (Unistyles), on every render", () => {
+    const Runtime = require('../LoomBlockRuntime'); // the real runtime: the compiled-test shim checks no names
+    const styles = [];
+    function Replaced({style, children}) {
+      styles.push(style);
+      return h.real.jsx('RCTView', {style, children});
+    }
+    const desc = Runtime.define(['RCTView', {style: Runtime.s(0)}, [['RCTView', {}, [], false, 0, false]], false, 0, false], () => [Replaced, undefined]);
+    const first = Runtime.block(desc, undefined, [{width: 100}], null);
+    expect(isBlock(first)).toBe(false);
+    h.mount(first);
+    expect(styles).toEqual([{width: 100}, undefined]); // both nodes went through it
+    expect(h.Buffer.writeCreate.mock.calls.length).toBe(2);
+    h.clear();
+    const second = Runtime.block(desc, undefined, [{width: 200}], null);
+    expect(isBlock(second)).toBe(false);
+    h.update(second);
+    expect(styles.slice(2)).toEqual([{width: 200}, undefined]);
+    expect(h.Buffer.writeUpdate).toHaveBeenCalled();
+  });
+
+  it("folds when the module's View and Text are React Native's", () => {
+    const Runtime = require('../LoomBlockRuntime');
+    const View = require('../../../Components/View/View').default;
+    const desc = Runtime.define(['RCTView', {}, [['RCTView', {}, [], false, 0, false]], false, 0, false], () => [View, undefined]);
+    expect(isBlock(Runtime.block(desc, undefined, Runtime.none, null))).toBe(true);
+  });
+
   it('writes every inner node once on mount, each linked to its parent', () => {
     h.mount(
       <View>
