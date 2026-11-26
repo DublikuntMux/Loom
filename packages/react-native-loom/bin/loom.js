@@ -11,6 +11,7 @@ const {upgrade} = require('../lib/upgrade');
 const {importFork} = require('../lib/importFork');
 const {status, diff, divergence} = require('../lib/inspect');
 const {overlay} = require('../lib/overlay');
+const snapshotCli = require('../lib/snapshot');
 const {findInstalledReactNative, fetchUpstream} = require('../lib/upstream');
 
 const USAGE = `loom <command> [options]
@@ -20,6 +21,13 @@ App commands (run from the app root):
   validate                              check overrides against installed react-native
   validate --listing                    only check every file in src/ is in overrides.json
                                         (no react-native needed)
+  snapshot pull --platform android|ios --out <dir> [--device <id>] [--app-id <id>] [--sizes WxH,WxH]
+                                        copy the snapshots a debug build captured (adb run-as, or
+                                        the simulator's app container) and write manifest.json;
+                                        --sizes (Android) captures at each window size first and
+                                        warns about props that depend on the window
+  snapshot diff <dirA> [<dirB>]         props that differ between two captures of one screen at
+                                        different window sizes
 
 Maintainer commands (run inside the react-native-loom repo):
   status [--files]                      overrides by area, lines carried
@@ -139,6 +147,18 @@ function main() {
         version: args.version || loadManifest().upstream.version,
       });
       break;
+    case 'snapshot': {
+      const [sub, a, b] = args._;
+      if (sub === 'pull') {
+        snapshotCli.pull(args, process.cwd(), line => console.log(line));
+      } else if (sub === 'diff' && a) {
+        snapshotCli.formatDiff(snapshotCli.diffDirectories(path.resolve(a), b ? path.resolve(b) : undefined)).forEach(line => console.log(line));
+      } else {
+        process.stdout.write(USAGE);
+        process.exit(1);
+      }
+      break;
+    }
     default:
       process.stdout.write(USAGE);
       process.exit(cmd ? 1 : 0);

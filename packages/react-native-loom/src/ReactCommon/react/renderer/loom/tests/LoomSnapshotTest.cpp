@@ -12,6 +12,8 @@
 #include <filesystem>
 #include <memory>
 #include <string>
+#include <thread>
+#include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
@@ -103,6 +105,9 @@ std::filesystem::path freshDirectory(const char* name) {
        std::to_string(static_cast<long long>(snapshotNowMs())));
   std::filesystem::remove_all(directory);
   LoomSnapshotStore::shared().setDirectory(directory.string());
+  LoomSnapshotStore::shared().setNativeVariant("");
+  LoomSnapshotStore::shared().setBundledManifest("{}", nullptr);
+  LoomSnapshotStore::shared().setEnv(LoomSnapshotEnv{});
   return directory;
 }
 
@@ -190,8 +195,9 @@ TEST(LoomSnapshotTest, DescribeListsTheFilesAndTheLastLaunchOutcome) {
   ASSERT_EQ(described["routes"].size(), 1u);
   const auto& route = described["routes"][0];
   EXPECT_EQ(route["route"].asString(), "home");
-  EXPECT_EQ(route["nodes"].asInt(), 2);
-  EXPECT_GT(route["bytes"].asInt(), 0);
+  ASSERT_EQ(route["variants"].size(), 1u);
+  EXPECT_EQ(route["variants"][0]["nodes"].asInt(), 2);
+  EXPECT_GT(route["variants"][0]["bytes"].asInt(), 0);
   EXPECT_FALSE(route["disabled"].asBool());
 
   auto wider = sampleEnv();
@@ -211,7 +217,7 @@ TEST(LoomSnapshotTest, RemoveDeletesTheFileButKeepsTheRouteEnabled) {
   EXPECT_FALSE(store.disabled("home"));
   store.save(sampleSnapshot("home"), "home"); // a later capture writes it again
   EXPECT_TRUE(store.load("home", sampleEnv()).has_value());
-  EXPECT_EQ(store.describe()["routes"][0]["file"].isString(), true);
+  EXPECT_EQ(store.describe()["routes"][0]["variants"][0]["file"].isString(), true);
 }
 
 TEST(LoomSnapshotTest, AnOlderSnapshotVersionIsAMiss) {
@@ -233,10 +239,10 @@ TEST(LoomSnapshotTest, StoreMissesAStaleSnapshot) {
   EXPECT_FALSE(store.load("notes", sampleEnv()).has_value());
 }
 
-TEST(LoomSnapshotTest, StoreKeepsAtMostEightSnapshots) {
+TEST(LoomSnapshotTest, StoreKeepsAtMostSixteenSnapshots) {
   const auto directory = freshDirectory("lru");
   auto& store = LoomSnapshotStore::shared();
-  for (int i = 0; i < 9; i++) {
+  for (int i = 0; i < 17; i++) {
     auto snapshot = sampleSnapshot("route-" + std::to_string(i));
     store.save(snapshot, "route-" + std::to_string(i));
   }
@@ -246,12 +252,13 @@ TEST(LoomSnapshotTest, StoreKeepsAtMostEightSnapshots) {
       files++;
     }
   }
-  EXPECT_EQ(files, 8);
+  EXPECT_EQ(files, 16);
 }
 
 TEST(LoomSnapshotTest, TwoMismatchesDisableTheRouteAndHydrationResetsTheStreak) {
   freshDirectory("mismatch");
   auto& store = LoomSnapshotStore::shared();
+  store.setEnv(sampleEnv());
   store.save(sampleSnapshot("shop"), "shop");
   store.recordMismatch("shop");
   EXPECT_TRUE(store.load("shop", sampleEnv()).has_value());
@@ -278,8 +285,9 @@ TEST(LoomSnapshotTest, ANewAppVersionReEnablesADisabledRoute) {
 
   auto next = env;
   next.appVersion = "2.0";
-  // The route is enabled again, but its file was deleted when it was disabled: a normal launch.
+  // The disabled environment is the old version's: the new version has none, a normal launch.
   EXPECT_FALSE(store.load("home", next).has_value());
+  store.setEnv(next);
   EXPECT_FALSE(store.disabled("home"));
 
   // A capture under the new version stores a snapshot that loads.
@@ -592,6 +600,7 @@ std::filesystem::path snapshotFileOf(const std::filesystem::path& directory) {
 TEST(LoomSnapshotTest, AMismatchThenAHydratedLaunchResetsTheStreak) {
   freshDirectory("streak");
   auto& store = LoomSnapshotStore::shared();
+  store.setEnv(sampleEnv());
   store.save(sampleSnapshot("a"), "a");
   store.recordMismatch("a");
   store.recordHydrated("a");
@@ -798,6 +807,318 @@ TEST(LoomSnapshotTest, AnimationValuesAreNotCapturedButReactsAre) {
   renderer.applyAnimationFrame({{2, folly::dynamic::object("opacity", 0.2)}}, {});
   exported = renderer.exportSnapshot(1);
   EXPECT_EQ(exported.nodes[0].props["opacity"].asDouble(), 0.5);
+}
+
+// ---- variants, bundled files, dynamic colors ------------------------------------------------------
+
+namespace {
+LoomSnapshotEnv darkEnv() {
+  auto env = sampleEnv();
+  env.scheme = "dark";
+  return env;
+}
+Snapshot snapshotIn(const LoomSnapshotEnv& env, const std::string& route = "home") {
+  auto snapshot = sampleSnapshot(route);
+  snapshot.scheme = env.scheme;
+  snapshot.variant = env.variant;
+  snapshot.locale = env.locale;
+  snapshot.width = env.width;
+  snapshot.height = env.height;
+  snapshot.fontScale = env.fontScale;
+  snapshot.appVersion = env.appVersion;
+  snapshot.buildNumber = env.buildNumber;
+  return snapshot;
+}
+int snapshotFiles(const std::filesystem::path& directory) {
+  int files = 0;
+  for (const auto& entry : std::filesystem::directory_iterator(directory)) {
+    if (entry.path().extension() == ".json" && entry.path().filename() != "index.json") {
+      files++;
+    }
+  }
+  return files;
+}
+} // namespace
+
+TEST(LoomSnapshotTest, LightAndDarkCapturesCoexistAndEachLoadsInItsEnvironment) {
+  const auto directory = freshDirectory("light-dark");
+  auto& store = LoomSnapshotStore::shared();
+  store.save(snapshotIn(sampleEnv()), "home");
+  store.save(snapshotIn(darkEnv()), "home");
+  EXPECT_EQ(snapshotFiles(directory), 2);
+  EXPECT_EQ(store.load("home", sampleEnv())->scheme, "light");
+  EXPECT_EQ(store.load("home", darkEnv())->scheme, "dark");
+  EXPECT_EQ(store.describe()["routes"][0]["variants"].size(), 2u);
+}
+
+TEST(LoomSnapshotTest, ADarkMismatchStreakDoesNotDisableLight) {
+  freshDirectory("dark-streak");
+  auto& store = LoomSnapshotStore::shared();
+  store.save(snapshotIn(sampleEnv()), "home");
+  store.save(snapshotIn(darkEnv()), "home");
+  store.setEnv(darkEnv());
+  store.recordMismatch("home");
+  store.recordMismatch("home");
+  EXPECT_TRUE(store.disabled("home"));
+  EXPECT_FALSE(store.load("home", darkEnv()).has_value());
+  store.setEnv(sampleEnv());
+  EXPECT_FALSE(store.disabled("home"));
+  EXPECT_TRUE(store.load("home", sampleEnv()).has_value());
+  // A capture does not revive the disabled dark environment.
+  store.save(snapshotIn(darkEnv()), "home");
+  EXPECT_FALSE(store.load("home", darkEnv()).has_value());
+}
+
+TEST(LoomSnapshotTest, AtMostFourVariantsPerRouteAndTheLeastRecentlyUsedGoes) {
+  const auto directory = freshDirectory("four");
+  auto& store = LoomSnapshotStore::shared();
+  for (int i = 0; i < 5; i++) {
+    auto env = sampleEnv();
+    env.variant = "v" + std::to_string(i);
+    store.save(snapshotIn(env), "home");
+    std::this_thread::sleep_for(std::chrono::milliseconds(2)); // distinct last-used times
+  }
+  EXPECT_EQ(snapshotFiles(directory), 4);
+  auto first = sampleEnv();
+  first.variant = "v0";
+  EXPECT_FALSE(store.load("home", first).has_value());
+  auto last = sampleEnv();
+  last.variant = "v4";
+  EXPECT_TRUE(store.load("home", last).has_value());
+}
+
+TEST(LoomSnapshotTest, TheVariantKeySeparatesFilesAndThePersistedOneAppliesAtTheNextLaunch) {
+  const auto directory = freshDirectory("variant");
+  auto& store = LoomSnapshotStore::shared();
+  store.save(snapshotIn(sampleEnv()), "home"); // no variant
+  store.setVariant("pro");
+  auto pro = sampleEnv();
+  pro.variant = "pro";
+  store.save(snapshotIn(pro), "home");
+  EXPECT_EQ(snapshotFiles(directory), 2);
+  EXPECT_EQ(store.load("home", sampleEnv())->variant, "pro"); // the app's variant fills the env in
+  // The next launch: a fresh store over the same directory reads the persisted variant.
+  store.setDirectory(directory.string());
+  EXPECT_EQ(store.effectiveVariant(), "pro");
+  EXPECT_EQ(store.load("home", sampleEnv())->variant, "pro");
+  store.setVariant("");
+  EXPECT_EQ(store.load("home", sampleEnv())->variant, "");
+}
+
+TEST(LoomSnapshotTest, TheNativeVariantWinsOverThePersistedOne) {
+  freshDirectory("native-variant");
+  auto& store = LoomSnapshotStore::shared();
+  store.setVariant("pro");
+  store.setNativeVariant("team");
+  EXPECT_EQ(store.effectiveVariant(), "team");
+  auto team = sampleEnv();
+  team.variant = "team";
+  store.save(snapshotIn(team), "home");
+  EXPECT_EQ(store.load("home", sampleEnv())->variant, "team");
+  store.setNativeVariant("");
+  EXPECT_EQ(store.effectiveVariant(), "pro");
+}
+
+TEST(LoomSnapshotTest, IgnoringTheSystemSchemeLetsLightAndDarkShareOneFile) {
+  const auto directory = freshDirectory("ignore-scheme");
+  auto& store = LoomSnapshotStore::shared();
+  auto env = sampleEnv();
+  env.scheme = ""; // what the platform configures when the app ignores the system scheme
+  store.save(snapshotIn(env), "home");
+  store.save(snapshotIn(env), "home");
+  EXPECT_EQ(snapshotFiles(directory), 1);
+  EXPECT_TRUE(store.load("home", env).has_value());
+}
+
+TEST(LoomSnapshotTest, AnIndexOfTheOldShapeIsDiscardedWithItsFiles) {
+  const auto directory = freshDirectory("old-index");
+  auto& store = LoomSnapshotStore::shared();
+  store.save(snapshotIn(sampleEnv()), "home");
+  auto index = folly::parseJson(readAll(directory / "index.json"));
+  index.erase("version");
+  writeAll(directory / "index.json", folly::toJson(index));
+  store.setDirectory(directory.string());
+  EXPECT_FALSE(store.load("home", sampleEnv()).has_value());
+  EXPECT_EQ(snapshotFiles(directory), 0);
+  store.save(snapshotIn(sampleEnv()), "home");
+  EXPECT_TRUE(store.load("home", sampleEnv()).has_value());
+}
+
+namespace {
+struct BundledFixture {
+  std::unordered_map<std::string, std::string> files;
+  folly::dynamic entries = folly::dynamic::array();
+  void add(
+      const std::string& file,
+      const LoomSnapshotEnv& env,
+      const std::string& route = "home",
+      const std::string& launchKey = "home") {
+    files[file] = folly::toJson(toDynamic(snapshotIn(env, route)));
+    entries.push_back(folly::dynamic::object("file", file)("route", route)("launchKey", launchKey)(
+        "scheme", env.scheme)("locale", env.locale)("fontScale", env.fontScale)("width", env.width)(
+        "height", env.height)("variant", env.variant));
+  }
+  void install() {
+    auto shared = std::make_shared<std::unordered_map<std::string, std::string>>(files);
+    LoomSnapshotStore::shared().setBundledManifest(
+        folly::toJson(folly::dynamic::object("version", 1)("files", entries)),
+        [shared](const std::string& file) -> std::optional<std::string> {
+          const auto found = shared->find(file);
+          return found == shared->end() ? std::nullopt : std::optional<std::string>(found->second);
+        });
+  }
+};
+} // namespace
+
+TEST(LoomSnapshotTest, ARuntimeSnapshotBeatsABundledOneAndABundledOneFillsTheGap) {
+  freshDirectory("bundled-order");
+  auto& store = LoomSnapshotStore::shared();
+  BundledFixture bundled;
+  bundled.add("a.json", sampleEnv());
+  bundled.install();
+  const auto first = store.load("home", sampleEnv());
+  ASSERT_TRUE(first.has_value());
+  EXPECT_EQ(store.lastOutcome(), "bundled-hit");
+  store.save(snapshotIn(sampleEnv()), "home"); // this device's own capture
+  ASSERT_TRUE(store.load("home", sampleEnv()).has_value());
+  EXPECT_EQ(store.lastOutcome(), "hit");
+}
+
+TEST(LoomSnapshotTest, BundledMatchingIsTolerantWhereItShouldBeAndStrictWhereItMust) {
+  freshDirectory("bundled-tolerance");
+  auto& store = LoomSnapshotStore::shared();
+  BundledFixture bundled;
+  auto captured = sampleEnv();
+  captured.appVersion = "0.1"; // the file's own app version never matters
+  captured.buildNumber = "99";
+  captured.width = 360; // any width
+  captured.height = 800;
+  captured.locale = "en-GB"; // the region is ignored
+  captured.fontScale = 1.1f; // within 0.15
+  bundled.add("a.json", captured);
+  bundled.install();
+  auto replay = sampleEnv(); // 390x844, en-US, 1.0, app version 1.0
+  EXPECT_TRUE(store.load("home", replay).has_value());
+  EXPECT_EQ(store.lastOutcome(), "bundled-hit");
+
+  auto dark = replay;
+  dark.scheme = "dark";
+  EXPECT_FALSE(store.load("home", dark).has_value()); // the scheme must be equal
+  auto otherVariant = replay;
+  otherVariant.variant = "pro";
+  EXPECT_FALSE(store.load("home", otherVariant).has_value()); // so must the variant
+  auto german = replay;
+  german.locale = "de-DE";
+  EXPECT_FALSE(store.load("home", german).has_value());
+  auto big = replay;
+  big.fontScale = 1.3f;
+  EXPECT_FALSE(store.load("home", big).has_value());
+  auto tall = replay;
+  tall.height = 1700; // the captured tail (800 + one margin screen) does not reach it
+  EXPECT_FALSE(store.load("home", tall).has_value());
+  EXPECT_FALSE(store.load("other-launch", replay).has_value());
+}
+
+TEST(LoomSnapshotTest, SeveralBundledMatchesPickTheClosestSize) {
+  freshDirectory("bundled-closest");
+  auto& store = LoomSnapshotStore::shared();
+  BundledFixture bundled;
+  auto small = sampleEnv();
+  small.width = 320;
+  small.height = 700;
+  auto near = sampleEnv();
+  near.width = 400;
+  near.height = 850;
+  bundled.add("small.json", small, "small-route");
+  bundled.add("near.json", near, "near-route");
+  bundled.install();
+  const auto hit = store.load("home", sampleEnv());
+  ASSERT_TRUE(hit.has_value());
+  EXPECT_EQ(hit->routeKey, "near-route");
+}
+
+TEST(LoomSnapshotTest, ABundledMismatchDisablesBundledLookupUntilANewBuild) {
+  const auto directory = freshDirectory("bundled-disable");
+  auto& store = LoomSnapshotStore::shared();
+  store.setEnv(sampleEnv());
+  BundledFixture bundled;
+  bundled.add("a.json", sampleEnv());
+  bundled.install();
+  ASSERT_TRUE(store.load("home", sampleEnv()).has_value());
+  store.recordMismatch("home");
+  EXPECT_FALSE(store.load("home", sampleEnv()).has_value());
+  EXPECT_EQ(store.lastOutcome(), "bundled-disabled");
+  // It survives a restart (the index holds it) ...
+  store.setDirectory(directory.string());
+  store.setEnv(sampleEnv());
+  EXPECT_FALSE(store.load("home", sampleEnv()).has_value());
+  // ... until the build number changes.
+  auto next = sampleEnv();
+  next.buildNumber = "2";
+  store.setEnv(next);
+  EXPECT_TRUE(store.load("home", next).has_value());
+  EXPECT_EQ(store.lastOutcome(), "bundled-hit");
+  // A runtime capture for the environment then wins from now on.
+  store.save(snapshotIn(next), "home");
+  EXPECT_TRUE(store.load("home", next).has_value());
+  EXPECT_EQ(store.lastOutcome(), "hit");
+}
+
+TEST(LoomSnapshotTest, AMissingOrCorruptBundledManifestIsANormalLaunch) {
+  freshDirectory("bundled-corrupt");
+  auto& store = LoomSnapshotStore::shared();
+  store.setBundledManifest("not json {{{", [](const std::string&) { return std::optional<std::string>("x"); });
+  EXPECT_FALSE(store.load("home", sampleEnv()).has_value());
+  store.setBundledManifest("{\"files\": 3}", [](const std::string&) { return std::optional<std::string>("x"); });
+  EXPECT_FALSE(store.load("home", sampleEnv()).has_value());
+  // A listed file that is missing or not a snapshot is a miss, never a crash.
+  BundledFixture bundled;
+  bundled.add("a.json", sampleEnv());
+  bundled.files["a.json"] = "garbage";
+  bundled.install();
+  EXPECT_FALSE(store.load("home", sampleEnv()).has_value());
+  EXPECT_EQ(store.lastOutcome(), "bundled-unreadable");
+  bundled.files.erase("a.json");
+  bundled.install();
+  EXPECT_FALSE(store.load("home", sampleEnv()).has_value());
+}
+
+TEST(LoomSnapshotTest, DynamicColorsStayObjectsThroughExportAndReplay) {
+  const folly::dynamic ios = folly::dynamic::object("dynamic", folly::dynamic::object("light", static_cast<int64_t>(0xFFFFFFFF))("dark", static_cast<int64_t>(0xFF000000)));
+  const folly::dynamic android = folly::dynamic::object("resource_paths", folly::dynamic::array("@android:color/system_neutral1_900"));
+  LoomRenderer source(1, testOperations());
+  makeRoot(source);
+  source.createNode(2, "RCTView", folly::dynamic::object("width", 100.0)("height", 20.0)("backgroundColor", ios));
+  source.createNode(4, "RCTView", folly::dynamic::object("width", 100.0)("height", 20.0)("backgroundColor", android));
+  source.createNode(6, "RCTView", sizedProps(100)); // a shell region whose placeholder color is dynamic
+  source.createNode(8, "RCTView", folly::dynamic::object("width", 100.0)("height", 20.0)("backgroundColor", ios));
+  source.setChildren(6, {8});
+  source.setChildren(1, {2, 4, 6});
+  source.completeRoot(1, {2, 4, 6});
+  SnapshotShell shell;
+  shell.tag = 6;
+  shell.id = "list";
+  shell.color = ios;
+  const auto snapshot = source.exportSnapshot(1, {shell});
+
+  EXPECT_EQ(snapshot.nodes[0].props["backgroundColor"], ios);
+  EXPECT_EQ(snapshot.nodes[1].props["backgroundColor"], android);
+  bool placeholder = false;
+  for (const auto& node : snapshot.nodes) {
+    if (node.placeholder && node.props.count("backgroundColor") != 0) {
+      EXPECT_EQ(node.props["backgroundColor"], ios); // the object, not a flattened number
+      placeholder = true;
+    }
+  }
+  EXPECT_TRUE(placeholder);
+  // Through the JSON file and a replay: the same objects.
+  Snapshot parsed;
+  ASSERT_TRUE(fromDynamic(folly::parseJson(folly::toJson(toDynamic(snapshot))), parsed));
+  LoomRenderer replayed(2, testOperations());
+  makeRoot(replayed);
+  replayed.replaySnapshot(parsed, LoomRenderer::kReplayTagOffset, 1);
+  EXPECT_EQ(parsed.nodes[0].props["backgroundColor"], ios);
+  EXPECT_EQ(parsed.nodes[1].props["backgroundColor"], android);
 }
 
 } // namespace facebook::react

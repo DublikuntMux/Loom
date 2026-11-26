@@ -1651,6 +1651,13 @@ void loomSnapshotClearAllNative(jni::alias_ref<jclass>) {
   LoomSnapshotStore::shared().clearAll();
 }
 
+// `LoomSnapshotEvents.setVariant` while the app runs: persisted for the next launch, and in effect
+// now for a capture.
+void loomSnapshotSetVariantNative(jni::alias_ref<jclass>, jni::alias_ref<jstring> variant) {
+  LoomSnapshotStore::shared().setVariant(variant->toStdString());
+  LoomSnapshotStore::shared().setNativeVariant(variant->toStdString());
+}
+
 // The JS bundle this process loads (before its script runs): re-enables a disabled route.
 void loomSnapshotNoteBundleNative(jni::alias_ref<jclass>, jni::alias_ref<jstring> identity) {
   LoomSnapshotStore::shared().noteBundle(identity->toStdString());
@@ -1674,6 +1681,7 @@ void FabricUIManagerBinding::registerNatives() {
           "loomPrefetchSnapshotNative",
           loomPrefetchSnapshotNative),
       makeNativeMethod("loomSnapshotClearAllNative", loomSnapshotClearAllNative),
+      makeNativeMethod("loomSnapshotSetVariantNative", loomSnapshotSetVariantNative),
       makeNativeMethod("loomSnapshotNoteBundleNative", loomSnapshotNoteBundleNative),
       makeNativeMethod("loomMarkFirstFrameNative", loomMarkFirstFrameNative)});
 #endif

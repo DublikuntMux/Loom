@@ -10,6 +10,7 @@
 #include <cmath>
 #include <cstdio>
 #include <fstream>
+#include <cctype>
 #include <sstream>
 #include <unordered_set>
 
@@ -172,7 +173,7 @@ folly::dynamic toDynamic(const Snapshot& snapshot) {
   }
   return folly::dynamic::object(
       "version", static_cast<int64_t>(snapshot.version))("routeKey", snapshot.routeKey)(
-      "appKey", snapshot.appKey)("appVersion", snapshot.appVersion)("buildNumber", snapshot.buildNumber)("scheme", snapshot.scheme)("locale", snapshot.locale)(
+      "appKey", snapshot.appKey)("appVersion", snapshot.appVersion)("buildNumber", snapshot.buildNumber)("scheme", snapshot.scheme)("variant", snapshot.variant)("locale", snapshot.locale)(
       "width", snapshot.width)("height", snapshot.height)("fontScale", snapshot.fontScale)(
       "capturedAtMs", snapshot.capturedAtMs)("maxAgeMs", snapshot.maxAgeMs)(
       "rootChildren", std::move(rootChildren))("nodes", std::move(nodes));
@@ -202,6 +203,7 @@ bool fromDynamic(const folly::dynamic& value, Snapshot& snapshot) {
       !tagArray(value, "rootChildren", parsed.rootChildren)) {
     return false;
   }
+  stringField(value, "variant", parsed.variant); // v5; older files are misses by version anyway
   const auto* nodes = fieldOf(value, "nodes");
   if (nodes == nullptr || !nodes->isArray()) {
     return false;
@@ -254,7 +256,25 @@ bool fromDynamic(const folly::dynamic& value, Snapshot& snapshot) {
   return true;
 }
 
+
 // ---- the store ------------------------------------------------------------------------------------
+
+namespace {
+
+constexpr int64_t kIndexVersion = 2;
+constexpr float kBundledFontScaleTolerance = 0.15f;
+
+/** "en" of "en-US" / "en_US": a bundled snapshot ignores the region. */
+std::string languageOf(const std::string& locale) {
+  const auto end = locale.find_first_of("-_");
+  auto language = locale.substr(0, end);
+  for (auto& c : language) {
+    c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+  }
+  return language;
+}
+
+} // namespace
 
 LoomSnapshotStore& LoomSnapshotStore::shared() {
   static LoomSnapshotStore store;
@@ -267,6 +287,10 @@ void LoomSnapshotStore::setDirectory(std::string directory) {
   indexLoaded_ = false;
   launchKeys_.clear();
   routes_.clear();
+  bundledDisabled_.clear();
+  bundledLoaded_.clear();
+  variant_.clear(); // the index of this directory supplies it
+  variantSet_ = false;
 }
 
 void LoomSnapshotStore::setLaunchKey(std::string launchKey) {
@@ -289,24 +313,48 @@ LoomSnapshotEnv LoomSnapshotStore::env() const {
   return env_;
 }
 
+void LoomSnapshotStore::setVariant(std::string variant) {
+  std::lock_guard lock(mutex_);
+  readIndexLocked();
+  variantSet_ = true;
+  if (variant_ == variant) {
+    return;
+  }
+  variant_ = std::move(variant);
+  writeIndexLocked();
+}
+
+void LoomSnapshotStore::setNativeVariant(std::string variant) {
+  std::lock_guard lock(mutex_);
+  nativeVariant_ = std::move(variant);
+}
+
+std::string LoomSnapshotStore::effectiveVariantLocked() const {
+  return nativeVariant_.empty() ? variant_ : nativeVariant_;
+}
+
+std::string LoomSnapshotStore::effectiveVariant() {
+  std::lock_guard lock(mutex_);
+  readIndexLocked();
+  return effectiveVariantLocked();
+}
+
+LoomSnapshotEnv LoomSnapshotStore::withVariantLocked(LoomSnapshotEnv env) {
+  if (env.variant.empty()) {
+    readIndexLocked();
+    env.variant = effectiveVariantLocked();
+  }
+  return env;
+}
+
+std::string LoomSnapshotStore::envKeyOf(const LoomSnapshotEnv& env) {
+  return env.appVersion + "|" + env.buildNumber + "|" + env.scheme + "|" + env.variant + "|" +
+      env.locale + "|" + std::to_string(static_cast<int>(std::lround(env.fontScale * 100))) + "|" +
+      std::to_string(roundedSize(env.width)) + "x" + std::to_string(roundedSize(env.height));
+}
+
 uint32_t LoomSnapshotStore::envHash(const std::string& routeKey, const LoomSnapshotEnv& env) {
-  uint32_t hash = 2166136261u;
-  hash = hashAppend(hash, routeKey);
-  hash = hashAppend(hash, "|");
-  hash = hashAppend(hash, env.appVersion);
-  hash = hashAppend(hash, "|");
-  hash = hashAppend(hash, env.buildNumber);
-  hash = hashAppend(hash, "|");
-  hash = hashAppend(hash, env.scheme);
-  hash = hashAppend(hash, "|");
-  hash = hashAppend(hash, env.locale);
-  hash = hashAppend(hash, "|");
-  hash = hashAppend(hash, std::to_string(static_cast<int>(std::lround(env.fontScale * 100))));
-  hash = hashAppend(hash, "|");
-  hash = hashAppend(hash, std::to_string(roundedSize(env.width)));
-  hash = hashAppend(hash, "x");
-  hash = hashAppend(hash, std::to_string(roundedSize(env.height)));
-  return hash;
+  return hashAppend(hashAppend(2166136261u, routeKey + "|"), envKeyOf(env));
 }
 
 std::string LoomSnapshotStore::fileNameFor(
@@ -317,10 +365,21 @@ std::string LoomSnapshotStore::fileNameFor(
 
 bool LoomSnapshotStore::envMatches(const Snapshot& snapshot, const LoomSnapshotEnv& env) {
   return snapshot.appVersion == env.appVersion && snapshot.buildNumber == env.buildNumber &&
-      snapshot.scheme == env.scheme &&
+      snapshot.scheme == env.scheme && snapshot.variant == env.variant &&
       snapshot.locale == env.locale && std::abs(snapshot.fontScale - env.fontScale) < 0.01f &&
       std::abs(snapshot.width - env.width) <= 1.0f &&
       std::abs(snapshot.height - env.height) <= 1.0f;
+}
+
+LoomSnapshotStore::VariantInfo* LoomSnapshotStore::findVariant(
+    RouteInfo& route,
+    const std::string& envKey) {
+  for (auto& variant : route.variants) {
+    if (variant.envKey == envKey) {
+      return &variant;
+    }
+  }
+  return nullptr;
 }
 
 std::filesystem::path LoomSnapshotStore::filePath(const std::string& name) const {
@@ -344,6 +403,24 @@ void LoomSnapshotStore::readIndexLocked() {
   }
   try {
     const auto parsed = folly::parseJson(text);
+    int64_t version = 0;
+    if (!intField(parsed, "version", version) || version != kIndexVersion) {
+      // An index of another shape (an older build's): the snapshots are a cache, so start empty and
+      // drop the files nothing points at any more.
+      LOG(INFO) << "Loom snapshots: old index shape; starting empty";
+      std::error_code error;
+      for (const auto& entry : std::filesystem::directory_iterator(directory_, error)) {
+        const auto extension = entry.path().extension();
+        if (extension == ".json" || extension == ".tmp") {
+          std::filesystem::remove(entry.path(), error);
+        }
+      }
+      return;
+    }
+    std::string variant;
+    if (stringField(parsed, "variant", variant) && !variantSet_) {
+      variant_ = std::move(variant);
+    }
     if (const auto* launchKeys = fieldOf(parsed, "launchKeys");
         launchKeys != nullptr && launchKeys->isObject()) {
       for (const auto& entry : launchKeys->items()) {
@@ -352,24 +429,45 @@ void LoomSnapshotStore::readIndexLocked() {
         }
       }
     }
-    if (const auto* routes = fieldOf(parsed, "routes");
-        routes != nullptr && routes->isObject()) {
+    if (const auto* disabled = fieldOf(parsed, "bundledDisabled");
+        disabled != nullptr && disabled->isObject()) {
+      for (const auto& entry : disabled->items()) {
+        if (entry.first.isString() && entry.second.isString()) {
+          bundledDisabled_[entry.first.getString()] = entry.second.getString();
+        }
+      }
+    }
+    const auto readState = [](const folly::dynamic& object, DisableState& state) {
+      int64_t disabled = 0;
+      intField(object, "disabled", disabled);
+      state.disabled = disabled != 0;
+      stringField(object, "disabledAtVersion", state.disabledAtVersion);
+      stringField(object, "disabledAtBuild", state.disabledAtBuild);
+    };
+    if (const auto* routes = fieldOf(parsed, "routes"); routes != nullptr && routes->isObject()) {
       for (const auto& entry : routes->items()) {
         if (!entry.first.isString() || !entry.second.isObject()) {
           continue;
         }
         RouteInfo info;
-        int64_t mismatches = 0;
-        int64_t disabled = 0;
-        stringField(entry.second, "file", info.file);
-        intField(entry.second, "mismatches", mismatches);
-        intField(entry.second, "disabled", disabled);
-        stringField(entry.second, "disabledAtVersion", info.disabledAtVersion);
-        stringField(entry.second, "disabledAtBuild", info.disabledAtBuild);
-        stringField(entry.second, "bundle", info.bundle);
-        intField(entry.second, "lastUsedMs", info.lastUsedMs);
-        info.mismatches = static_cast<int>(mismatches);
-        info.disabled = disabled != 0;
+        readState(entry.second, info);
+        if (const auto* variants = fieldOf(entry.second, "variants");
+            variants != nullptr && variants->isArray()) {
+          for (const auto& item : *variants) {
+            VariantInfo variantInfo;
+            int64_t mismatches = 0;
+            readState(item, variantInfo);
+            stringField(item, "file", variantInfo.file);
+            stringField(item, "envKey", variantInfo.envKey);
+            stringField(item, "appVersion", variantInfo.appVersion);
+            stringField(item, "buildNumber", variantInfo.buildNumber);
+            stringField(item, "bundle", variantInfo.bundle);
+            intField(item, "mismatches", mismatches);
+            intField(item, "lastUsedMs", variantInfo.lastUsedMs);
+            variantInfo.mismatches = static_cast<int>(mismatches);
+            info.variants.push_back(std::move(variantInfo));
+          }
+        }
         routes_[entry.first.getString()] = std::move(info);
       }
     }
@@ -377,6 +475,7 @@ void LoomSnapshotStore::readIndexLocked() {
     LOG(WARNING) << "Loom snapshots: unreadable index (" << error.what() << "); starting empty";
     launchKeys_.clear();
     routes_.clear();
+    bundledDisabled_.clear();
   }
   applyBundleLocked();
 }
@@ -386,20 +485,31 @@ void LoomSnapshotStore::applyBundleLocked() {
     return;
   }
   bool changed = false;
+  const auto reEnable = [&](DisableState& state) {
+    if (!state.disabled) {
+      return;
+    }
+    LoomMarks::trace("route re-enabled", "bundle=" + bundle_);
+    state.disabled = false;
+    state.disabledAtVersion.clear();
+    state.disabledAtBuild.clear();
+  };
   for (auto& entry : routes_) {
-    auto& route = entry.second;
-    if (route.bundle == bundle_) {
-      continue;
+    for (auto& variant : entry.second.variants) {
+      if (variant.bundle == bundle_) {
+        continue;
+      }
+      if (variant.disabled) {
+        variant.mismatches = 0;
+      }
+      reEnable(variant);
+      variant.bundle = bundle_;
+      changed = true;
     }
-    if (route.disabled) {
-      LoomMarks::trace("route re-enabled", "bundle=" + bundle_);
-      route.disabled = false;
-      route.mismatches = 0;
-      route.disabledAtVersion.clear();
-      route.disabledAtBuild.clear();
+    if (entry.second.disabled) {
+      reEnable(entry.second);
+      changed = true;
     }
-    route.bundle = bundle_;
-    changed = true;
   }
   if (changed) {
     writeIndexLocked();
@@ -422,6 +532,8 @@ void LoomSnapshotStore::clearAll() {
   std::lock_guard lock(mutex_);
   launchKeys_.clear();
   routes_.clear();
+  bundledDisabled_.clear();
+  bundledLoaded_.clear();
   preloaded_ = {};
   indexLoaded_ = true; // empty in memory: nothing to read back
   if (directory_.empty()) {
@@ -433,6 +545,9 @@ void LoomSnapshotStore::clearAll() {
     if (extension == ".json" || extension == ".tmp") {
       std::filesystem::remove(entry.path(), error);
     }
+  }
+  if (!variant_.empty()) {
+    writeIndexLocked(); // the app's variant is a setting, not content: it survives a logout
   }
 }
 
@@ -449,15 +564,28 @@ void LoomSnapshotStore::writeIndexLocked() {
   for (const auto& entry : launchKeys_) {
     launchKeys[entry.first] = entry.second;
   }
+  folly::dynamic bundledDisabled = folly::dynamic::object();
+  for (const auto& entry : bundledDisabled_) {
+    bundledDisabled[entry.first] = entry.second;
+  }
   folly::dynamic routes = folly::dynamic::object();
   for (const auto& entry : routes_) {
-    routes[entry.first] = folly::dynamic::object(
-        "file", entry.second.file)("mismatches", entry.second.mismatches)(
-        "disabled", entry.second.disabled)("disabledAtVersion", entry.second.disabledAtVersion)("disabledAtBuild", entry.second.disabledAtBuild)(
-        "lastUsedMs", entry.second.lastUsedMs)("bundle", entry.second.bundle);
+    folly::dynamic variants = folly::dynamic::array();
+    for (const auto& variant : entry.second.variants) {
+      variants.push_back(folly::dynamic::object("file", variant.file)("envKey", variant.envKey)(
+          "appVersion", variant.appVersion)("buildNumber", variant.buildNumber)(
+          "mismatches", variant.mismatches)("disabled", variant.disabled)(
+          "disabledAtVersion", variant.disabledAtVersion)(
+          "disabledAtBuild", variant.disabledAtBuild)("lastUsedMs", variant.lastUsedMs)(
+          "bundle", variant.bundle));
+    }
+    routes[entry.first] = folly::dynamic::object("disabled", entry.second.disabled)(
+        "disabledAtVersion", entry.second.disabledAtVersion)(
+        "disabledAtBuild", entry.second.disabledAtBuild)("variants", std::move(variants));
   }
-  const auto text = folly::toJson(
-      folly::dynamic::object("launchKeys", std::move(launchKeys))("routes", std::move(routes)));
+  const auto text = folly::toJson(folly::dynamic::object("version", kIndexVersion)(
+      "variant", variant_)("launchKeys", std::move(launchKeys))(
+      "bundledDisabled", std::move(bundledDisabled))("routes", std::move(routes)));
   writeFileAtomically(filePath("index.json"), text);
 }
 
@@ -498,29 +626,71 @@ void LoomSnapshotStore::eraseFileLocked(const std::string& file) {
 }
 
 void LoomSnapshotStore::trimLocked() {
-  while (routes_.size() > kMaxSnapshots) {
-    auto oldest = routes_.end();
-    for (auto it = routes_.begin(); it != routes_.end(); ++it) {
-      if (it->second.disabled) {
-        continue;
-      }
-      if (oldest == routes_.end() || it->second.lastUsedMs < oldest->second.lastUsedMs) {
-        oldest = it;
+  while (true) {
+    size_t files = 0;
+    RouteInfo* oldestRoute = nullptr;
+    std::string oldestRouteKey;
+    size_t oldestIndex = 0;
+    for (auto& entry : routes_) {
+      for (size_t i = 0; i < entry.second.variants.size(); i++) {
+        const auto& variant = entry.second.variants[i];
+        if (variant.file.empty()) {
+          continue;
+        }
+        files++;
+        if (oldestRoute == nullptr ||
+            variant.lastUsedMs < oldestRoute->variants[oldestIndex].lastUsedMs) {
+          oldestRoute = &entry.second;
+          oldestRouteKey = entry.first;
+          oldestIndex = i;
+        }
       }
     }
-    if (oldest == routes_.end()) {
-      return; // everything is disabled; nothing to trim
+    if (files <= kMaxSnapshots || oldestRoute == nullptr) {
+      return;
     }
-    eraseFileLocked(oldest->second.file);
-    for (auto it = launchKeys_.begin(); it != launchKeys_.end();) {
-      if (it->second == oldest->first) {
-        it = launchKeys_.erase(it);
-      } else {
-        ++it;
+    eraseFileLocked(oldestRoute->variants[oldestIndex].file);
+    oldestRoute->variants.erase(oldestRoute->variants.begin() + static_cast<long>(oldestIndex));
+    if (oldestRoute->variants.empty() && !oldestRoute->disabled) {
+      for (auto it = launchKeys_.begin(); it != launchKeys_.end();) {
+        if (it->second == oldestRouteKey) {
+          it = launchKeys_.erase(it);
+        } else {
+          ++it;
+        }
       }
+      routes_.erase(oldestRouteKey);
     }
-    routes_.erase(oldest);
   }
+}
+
+void LoomSnapshotStore::setBundledManifest(const std::string& manifestJson, BundledLoader loader) {
+  std::vector<BundledSnapshot> files;
+  try {
+    const auto manifest = folly::parseJson(manifestJson);
+    const auto* list = fieldOf(manifest, "files");
+    if (list != nullptr && list->isArray()) {
+      for (const auto& item : *list) {
+        BundledSnapshot entry;
+        if (!stringField(item, "file", entry.file) || !stringField(item, "route", entry.route) ||
+            !stringField(item, "launchKey", entry.launchKey) ||
+            !stringField(item, "scheme", entry.scheme) ||
+            !stringField(item, "locale", entry.locale) ||
+            !floatField(item, "fontScale", entry.fontScale) ||
+            !floatField(item, "width", entry.width) || !floatField(item, "height", entry.height)) {
+          continue; // one bad entry never disables the others
+        }
+        stringField(item, "variant", entry.variant);
+        files.push_back(std::move(entry));
+      }
+    }
+  } catch (const std::exception& error) {
+    LOG(WARNING) << "Loom snapshots: unreadable bundled manifest (" << error.what() << ")";
+    files.clear();
+  }
+  std::lock_guard lock(mutex_);
+  bundledFiles_ = std::move(files);
+  bundledLoader_ = std::move(loader);
 }
 
 void LoomSnapshotStore::preload(const std::string& launchKey) {
@@ -580,9 +750,24 @@ std::optional<Snapshot> LoomSnapshotStore::takePreloaded(
 
 std::optional<Snapshot> LoomSnapshotStore::load(
     const std::string& launchKey,
-    const LoomSnapshotEnv& env) {
+    const LoomSnapshotEnv& requested) {
   std::lock_guard lock(mutex_);
   lastLaunch_ = LaunchOutcome{launchKey, "no-directory", 0, 0};
+  const auto env = withVariantLocked(requested);
+  // The runtime store first (this device's own capture); a bundled file only when it has nothing.
+  if (auto hit = loadRuntimeLocked(launchKey, env)) {
+    bundledLoaded_.erase(hit->routeKey + "|" + envKeyOf(env)); // a runtime hit is not a bundled one
+    return hit;
+  }
+  if (lastLaunch_.outcome == "route-disabled") {
+    return std::nullopt; // the app or a mismatch switched this off: not even a bundled file
+  }
+  return loadBundledLocked(launchKey, env);
+}
+
+std::optional<Snapshot> LoomSnapshotStore::loadRuntimeLocked(
+    const std::string& launchKey,
+    const LoomSnapshotEnv& env) {
   if (directory_.empty()) {
     return std::nullopt;
   }
@@ -603,11 +788,21 @@ std::optional<Snapshot> LoomSnapshotStore::load(
   if (route->second.disabled) {
     return std::nullopt;
   }
+  lastLaunch_.outcome = "no-file-for-this-environment";
+  auto* variant = findVariant(route->second, envKeyOf(env));
+  if (variant == nullptr) {
+    return std::nullopt;
+  }
+  reEnableOnNewVersion(*variant, env.appVersion, env.buildNumber);
+  lastLaunch_.outcome = "route-disabled";
+  if (variant->disabled) {
+    return std::nullopt;
+  }
+  lastLaunch_.outcome = "no-file-for-this-environment";
   const auto name = fileNameFor(routeKey, env);
   const auto path = filePath(name);
   std::error_code error;
   const auto readStart = std::chrono::steady_clock::now();
-  lastLaunch_.outcome = "no-file-for-this-environment";
   if (!std::filesystem::exists(path, error)) {
     return std::nullopt;
   }
@@ -643,21 +838,98 @@ std::optional<Snapshot> LoomSnapshotStore::load(
   if (!ok || snapshot.version != Snapshot::kVersion || snapshot.routeKey != routeKey ||
       !envMatches(snapshot, env)) {
     eraseFileLocked(name);
-    route->second.file.clear();
+    variant->file.clear();
     writeIndexLocked();
     return std::nullopt;
   }
   if (snapshot.capturedAtMs + snapshot.maxAgeMs < nowMs()) {
     lastLaunch_.outcome = "stale";
     eraseFileLocked(name); // stale: a miss, and the file is not kept
-    route->second.file.clear();
+    variant->file.clear();
     writeIndexLocked();
     return std::nullopt;
   }
   // The hit path does no write at all: an index write here (atomic rename) was most of the load
   // time. `recordHydrated` and the next capture keep `lastUsed` current for the LRU.
-  route->second.file = name;
+  variant->file = name;
   lastLaunch_.outcome = "hit";
+  return snapshot;
+}
+
+std::optional<Snapshot> LoomSnapshotStore::loadBundledLocked(
+    const std::string& launchKey,
+    const LoomSnapshotEnv& env) {
+  if (bundledFiles_.empty() || !bundledLoader_) {
+    return std::nullopt;
+  }
+  readIndexLocked();
+  // Tolerant match: the build ships these files, so the app version and build never matter. The
+  // window may differ: any width, and a taller replay window is covered while the capture's kept
+  // tail (the prune margin) reaches it.
+  const auto language = languageOf(env.locale);
+  const BundledSnapshot* best = nullptr;
+  float bestDistance = 0;
+  bool skippedDisabled = false;
+  for (const auto& entry : bundledFiles_) {
+    if (entry.launchKey != launchKey || entry.scheme != env.scheme || entry.variant != env.variant ||
+        languageOf(entry.locale) != language ||
+        std::abs(entry.fontScale - env.fontScale) > kBundledFontScaleTolerance ||
+        entry.height * (1.0f + kSnapshotPruneMarginScreens) < env.height) {
+      continue;
+    }
+    const auto route = routes_.find(entry.route);
+    const auto key = entry.route + "|" + envKeyOf(env);
+    const auto off = bundledDisabled_.find(key);
+    if ((route != routes_.end() && route->second.disabled) ||
+        (off != bundledDisabled_.end() && off->second == env.buildNumber)) {
+      skippedDisabled = true;
+      continue;
+    }
+    const auto distance = std::abs(entry.width - env.width) + std::abs(entry.height - env.height);
+    if (best == nullptr || distance < bestDistance) {
+      best = &entry;
+      bestDistance = distance;
+    }
+  }
+  if (best == nullptr) {
+    lastLaunch_.outcome = skippedDisabled ? "bundled-disabled" : lastLaunch_.outcome;
+    return std::nullopt;
+  }
+  const auto readStart = std::chrono::steady_clock::now();
+  lastLaunch_.outcome = "bundled-unreadable";
+  std::optional<std::string> text;
+  try {
+    text = bundledLoader_(best->file);
+  } catch (...) {
+  }
+  if (!text.has_value()) {
+    return std::nullopt;
+  }
+  const auto readMs =
+      std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - readStart).count();
+  LoomMarks::mark(LoomMarks::kReadDone);
+  Snapshot snapshot;
+  bool ok = false;
+  const auto parseStart = std::chrono::steady_clock::now();
+  try {
+    ok = fromDynamic(folly::parseJson(*text), snapshot);
+  } catch (const std::exception& error) {
+    LOG(WARNING) << "Loom snapshots: unreadable bundled snapshot " << best->file << " ("
+                 << error.what() << ")";
+  }
+  const auto parseMs =
+      std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - parseStart).count();
+  LoomMarks::mark(LoomMarks::kParseDone);
+  LoomMarks::trace(
+      "load timings", "bundled read_ms=" + std::to_string(static_cast<int>(readMs)) + " parse_ms=" +
+          std::to_string(static_cast<int>(parseMs)) + " bytes=" + std::to_string(text->size()));
+  lastLaunch_.readMs = readMs;
+  lastLaunch_.parseMs = parseMs;
+  if (!ok || snapshot.version != Snapshot::kVersion || snapshot.routeKey != best->route) {
+    return std::nullopt;
+  }
+  bundledLoaded_.insert(best->route + "|" + envKeyOf(env));
+  lastLaunch_.outcome = "bundled-hit";
   return snapshot;
 }
 
@@ -683,57 +955,110 @@ void LoomSnapshotStore::save(const Snapshot& snapshot, const std::string& launch
     stored.maxAgeMs = Snapshot{}.maxAgeMs;
   }
   const LoomSnapshotEnv env{
-      stored.appVersion, stored.buildNumber, stored.scheme, stored.locale, stored.fontScale, stored.width,
-      stored.height};
+      stored.appVersion, stored.buildNumber, stored.scheme, stored.variant, stored.locale,
+      stored.fontScale, stored.width, stored.height};
+  const auto envKey = envKeyOf(env);
+  auto* existing = findVariant(route, envKey);
+  if (existing != nullptr) {
+    reEnableOnNewVersion(*existing, stored.appVersion, stored.buildNumber);
+    if (existing->disabled) {
+      return; // a mismatch switched this environment off: a capture does not revive it
+    }
+  }
   const auto name = fileNameFor(stored.routeKey, env);
   if (!writeFileAtomically(filePath(name), folly::toJson(toDynamic(stored)))) {
     LOG(WARNING) << "Loom snapshots: could not write " << name;
     return;
   }
-  if (!route.file.empty() && route.file != name) {
-    eraseFileLocked(route.file);
+  // Another app version or build never replays these: they are not kept next to the new capture.
+  for (auto it = route.variants.begin(); it != route.variants.end();) {
+    if (it->envKey != envKey &&
+        (it->appVersion != stored.appVersion || it->buildNumber != stored.buildNumber)) {
+      eraseFileLocked(it->file);
+      it = route.variants.erase(it);
+    } else {
+      ++it;
+    }
   }
-  route.file = name;
-  route.lastUsedMs = nowMs();
-  route.bundle = bundle_;
+  existing = findVariant(route, envKey);
+  if (existing == nullptr) {
+    // At most four environments per route: the least recently used one makes room.
+    while (route.variants.size() >= kMaxVariantsPerRoute) {
+      auto oldest = route.variants.begin();
+      for (auto it = route.variants.begin(); it != route.variants.end(); ++it) {
+        if (it->lastUsedMs < oldest->lastUsedMs) {
+          oldest = it;
+        }
+      }
+      eraseFileLocked(oldest->file);
+      route.variants.erase(oldest);
+    }
+    route.variants.emplace_back();
+    existing = &route.variants.back();
+    existing->envKey = envKey;
+    existing->appVersion = stored.appVersion;
+    existing->buildNumber = stored.buildNumber;
+  }
+  bundledLoaded_.erase(stored.routeKey + "|" + envKey);
+  existing->file = name;
+  existing->lastUsedMs = nowMs();
+  existing->bundle = bundle_;
   launchKeys_[launchKey.empty() ? launchKey_ : launchKey] = stored.routeKey;
   trimLocked();
   writeIndexLocked();
 }
 
 void LoomSnapshotStore::reEnableOnNewVersion(
-    RouteInfo& route,
+    DisableState& state,
     const std::string& appVersion,
     const std::string& buildNumber) {
-  if (!route.disabled || route.disabledAtVersion.empty() ||
-      (route.disabledAtVersion == appVersion && route.disabledAtBuild == buildNumber)) {
+  if (!state.disabled || state.disabledAtVersion.empty() ||
+      (state.disabledAtVersion == appVersion && state.disabledAtBuild == buildNumber)) {
     return;
   }
   LoomMarks::trace("route re-enabled", "appVersion=" + appVersion + " build=" + buildNumber);
-  route.disabledAtBuild.clear();
-  route.disabled = false;
-  route.mismatches = 0;
-  route.disabledAtVersion.clear();
+  state.disabledAtBuild.clear();
+  state.disabled = false;
+  state.disabledAtVersion.clear();
 }
 
 void LoomSnapshotStore::recordMismatch(const std::string& routeKey) {
   std::lock_guard lock(mutex_);
+  readIndexLocked();
+  const auto env = withVariantLocked(env_);
+  const auto envKey = envKeyOf(env);
+  const auto key = routeKey + "|" + envKey;
+  if (bundledLoaded_.erase(key) > 0) {
+    // The bundled file did not hydrate: no bundled lookup for this route and environment until the
+    // next build. The first runtime capture for the environment replaces it from then on.
+    LoomMarks::trace("bundled disabled", routeKey + " build=" + env.buildNumber);
+    bundledDisabled_[key] = env.buildNumber;
+    writeIndexLocked();
+    return;
+  }
   if (directory_.empty()) {
     return;
   }
-  readIndexLocked();
-  auto& route = routes_[routeKey];
-  route.mismatches++;
-  if (route.mismatches >= 2) {
-    // Two failed hydrations in a row: this route's snapshot is wrong for the current JS, so it is
-    // dropped and the route goes back to a normal launch for good (a capture cannot revive it).
+  const auto route = routes_.find(routeKey);
+  if (route == routes_.end()) {
+    return;
+  }
+  auto* variant = findVariant(route->second, envKey);
+  if (variant == nullptr) {
+    return;
+  }
+  variant->mismatches++;
+  if (variant->mismatches >= 2) {
+    // Two failed hydrations in a row: this environment's snapshot is wrong for the current JS, so
+    // it is dropped and the environment goes back to a normal launch for good (a capture cannot
+    // revive it). The route's other environments keep theirs.
     LoomMarks::trace(
-        "route disabled", routeKey + " mismatches=" + std::to_string(route.mismatches));
-    route.disabled = true;
-    route.disabledAtVersion = env_.appVersion;
-    route.disabledAtBuild = env_.buildNumber;
-    eraseFileLocked(route.file);
-    route.file.clear();
+        "route disabled", routeKey + " mismatches=" + std::to_string(variant->mismatches));
+    variant->disabled = true;
+    variant->disabledAtVersion = env.appVersion;
+    variant->disabledAtBuild = env.buildNumber;
+    eraseFileLocked(variant->file);
+    variant->file.clear();
   }
   writeIndexLocked();
 }
@@ -744,9 +1069,16 @@ void LoomSnapshotStore::recordHydrated(const std::string& routeKey) {
     return;
   }
   readIndexLocked();
-  auto& route = routes_[routeKey];
-  route.mismatches = 0; // a successful hydration ends the streak
-  route.lastUsedMs = nowMs();
+  const auto route = routes_.find(routeKey);
+  if (route == routes_.end()) {
+    return;
+  }
+  auto* variant = findVariant(route->second, envKeyOf(withVariantLocked(env_)));
+  if (variant == nullptr) {
+    return; // a bundled replay: nothing of its own to keep
+  }
+  variant->mismatches = 0; // a successful hydration ends the streak
+  variant->lastUsedMs = nowMs();
   writeIndexLocked();
 }
 
@@ -760,8 +1092,10 @@ void LoomSnapshotStore::disable(const std::string& routeKey) {
   route.disabled = true;
   route.disabledAtVersion = env_.appVersion;
   route.disabledAtBuild = env_.buildNumber;
-  eraseFileLocked(route.file);
-  route.file.clear();
+  for (const auto& variant : route.variants) {
+    eraseFileLocked(variant.file);
+  }
+  route.variants.clear();
   writeIndexLocked();
 }
 
@@ -776,7 +1110,11 @@ bool LoomSnapshotStore::disabled(const std::string& routeKey) {
     return false;
   }
   reEnableOnNewVersion(route->second, env_.appVersion, env_.buildNumber);
-  return route->second.disabled;
+  if (route->second.disabled) {
+    return true;
+  }
+  const auto* variant = findVariant(route->second, envKeyOf(withVariantLocked(env_)));
+  return variant != nullptr && variant->disabled;
 }
 
 void LoomSnapshotStore::remove(const std::string& routeKey) {
@@ -789,8 +1127,15 @@ void LoomSnapshotStore::remove(const std::string& routeKey) {
   if (route == routes_.end()) {
     return;
   }
-  eraseFileLocked(route->second.file);
-  route->second.file.clear();
+  for (auto& variant : route->second.variants) {
+    eraseFileLocked(variant.file);
+    variant.file.clear();
+  }
+  // Disabled variants keep their state; the rest are forgotten with their files.
+  auto& variants = route->second.variants;
+  variants.erase(
+      std::remove_if(variants.begin(), variants.end(), [](const VariantInfo& v) { return !v.disabled; }),
+      variants.end());
   writeIndexLocked();
 }
 
@@ -803,40 +1148,49 @@ folly::dynamic LoomSnapshotStore::describe() {
   std::lock_guard lock(mutex_);
   folly::dynamic result = folly::dynamic::object();
   auto routes = folly::dynamic::array();
+  result["variant"] = effectiveVariantLocked();
+  result["bundled"] = static_cast<int64_t>(bundledFiles_.size());
   if (!directory_.empty()) {
     readIndexLocked();
+    result["variant"] = effectiveVariantLocked();
     const auto launch = launchKeys_.find(launchKey_);
     result["launchRoute"] = launch != launchKeys_.end() ? folly::dynamic(launch->second) : folly::dynamic(nullptr);
     for (const auto& [routeKey, info] : routes_) {
-      folly::dynamic entry = folly::dynamic::object("route", routeKey)("file", info.file)(
-          "mismatches", info.mismatches)("disabled", info.disabled)(
-          "ageMs", info.lastUsedMs > 0 ? nowMs() - info.lastUsedMs : 0);
-      if (!info.file.empty()) {
-        std::error_code error;
-        const auto bytes = std::filesystem::file_size(filePath(info.file), error);
-        entry["bytes"] = error ? 0 : static_cast<int64_t>(bytes);
-        std::ifstream in(filePath(info.file), std::ios::binary);
-        if (in) {
-          std::stringstream buffer;
-          buffer << in.rdbuf();
-          Snapshot snapshot;
-          try {
-            if (fromDynamic(folly::parseJson(buffer.str()), snapshot)) {
-              entry["nodes"] = static_cast<int64_t>(snapshot.nodes.size());
-              entry["appVersion"] = snapshot.appVersion;
-              entry["buildNumber"] = snapshot.buildNumber;
-              entry["scheme"] = snapshot.scheme;
-              entry["locale"] = snapshot.locale;
-              entry["width"] = snapshot.width;
-              entry["height"] = snapshot.height;
-              entry["fontScale"] = snapshot.fontScale;
-              entry["capturedAgeMs"] = nowMs() - snapshot.capturedAtMs;
+      auto variants = folly::dynamic::array();
+      for (const auto& variant : info.variants) {
+        folly::dynamic entry = folly::dynamic::object("file", variant.file)("envKey", variant.envKey)(
+            "mismatches", variant.mismatches)("disabled", variant.disabled)(
+            "ageMs", variant.lastUsedMs > 0 ? nowMs() - variant.lastUsedMs : 0);
+        if (!variant.file.empty()) {
+          std::error_code error;
+          const auto bytes = std::filesystem::file_size(filePath(variant.file), error);
+          entry["bytes"] = error ? 0 : static_cast<int64_t>(bytes);
+          std::ifstream in(filePath(variant.file), std::ios::binary);
+          if (in) {
+            std::stringstream buffer;
+            buffer << in.rdbuf();
+            Snapshot snapshot;
+            try {
+              if (fromDynamic(folly::parseJson(buffer.str()), snapshot)) {
+                entry["nodes"] = static_cast<int64_t>(snapshot.nodes.size());
+                entry["appVersion"] = snapshot.appVersion;
+                entry["buildNumber"] = snapshot.buildNumber;
+                entry["scheme"] = snapshot.scheme;
+                entry["variant"] = snapshot.variant;
+                entry["locale"] = snapshot.locale;
+                entry["width"] = snapshot.width;
+                entry["height"] = snapshot.height;
+                entry["fontScale"] = snapshot.fontScale;
+                entry["capturedAgeMs"] = nowMs() - snapshot.capturedAtMs;
+              }
+            } catch (const std::exception&) {
             }
-          } catch (const std::exception&) {
           }
         }
+        variants.push_back(std::move(entry));
       }
-      routes.push_back(std::move(entry));
+      routes.push_back(folly::dynamic::object("route", routeKey)("disabled", info.disabled)(
+          "variants", std::move(variants)));
     }
   }
   result["routes"] = std::move(routes);

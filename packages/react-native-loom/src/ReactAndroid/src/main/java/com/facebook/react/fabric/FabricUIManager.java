@@ -400,6 +400,9 @@ public class FabricUIManager
   private static native void loomSnapshotClearAllNative();
 
   @DoNotStrip
+  private static native void loomSnapshotSetVariantNative(String variant);
+
+  @DoNotStrip
   private static native void loomSnapshotNoteBundleNative(String identity);
 
   @DoNotStrip
@@ -411,6 +414,15 @@ public class FabricUIManager
       loomSnapshotClearAllNative();
     } catch (UnsatisfiedLinkError ignored) {
       // No native library yet: the next launch reads an empty directory.
+    }
+  }
+
+  /** `LoomSnapshotEvents.setVariant` after the native library loaded: the store persists it. */
+  public static void loomSnapshotSetVariant(String variant) {
+    try {
+      loomSnapshotSetVariantNative(variant);
+    } catch (UnsatisfiedLinkError ignored) {
+      // Before the library loads: the config at launch carries it.
     }
   }
 
@@ -489,6 +501,12 @@ public class FabricUIManager
       out.put("appVersion", version == null ? "" : version);
       out.put("buildNumber", buildNumber);
       out.put("scheme", scheme);
+      out.put("ignoreSystemScheme", loomMetaDataIntFor(mReactApplicationContext, "loom.snapshotIgnoreSystemScheme", 0) != 0);
+      String variant = LoomSnapshotEvents.getVariant();
+      if (variant != null && !variant.isEmpty()) {
+        out.put("variant", variant);
+      }
+      LoomSnapshotEvents.setAssets(mReactApplicationContext.getAssets());
       out.put("locale", java.util.Locale.getDefault().toLanguageTag());
       out.put("fontScale", (double) cfg.fontScale);
       // The window, not the screen: split-screen and freeform windows change what the layout sees.

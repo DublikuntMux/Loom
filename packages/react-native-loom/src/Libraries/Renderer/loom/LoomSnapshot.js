@@ -504,6 +504,18 @@ function clearAll() {
   }
 }
 
+/**
+ * Names the app's variant (a theme, a plan): snapshots are kept per variant. The key is saved and
+ * applies from the next launch's replay; a capture records the variant set when it runs. Keep the
+ * set of keys small (each is a file, at most four per screen).
+ */
+function setVariant(key) {
+  const ui = host();
+  if (ui != null && typeof ui.loomSnapshotSetVariant === 'function') {
+    ui.loomSnapshotSetVariant(key == null ? '' : String(key));
+  }
+}
+
 /** `clearAll` for a content change: the reason shows in the trace. */
 function invalidate(reason) {
   const ui = host();
@@ -512,7 +524,7 @@ function invalidate(reason) {
   }
 }
 
-/** What the store holds: `{launchRoute, lastLaunch, routes: [...]}`, or null when snapshots are unavailable. */
+/** What the store holds: `{launchRoute, variant, bundled, lastLaunch, routes: [{route, disabled, variants: [...]}]}`, or null when snapshots are unavailable. */
 function status() {
   const ui = host();
   return ui != null && typeof ui.loomSnapshotList === 'function' ? ui.loomSnapshotList() : null;
@@ -572,6 +584,7 @@ module.exports = {
   capture,
   disable,
   clearAll,
+  setVariant,
   invalidate,
   status,
   isHydrating,

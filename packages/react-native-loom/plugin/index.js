@@ -12,16 +12,22 @@ function loadConfigPlugins() {
   }
 }
 
-const {withSettingsGradle, withAppBuildGradle, withGradleProperties, withPodfile, withPodfileProperties, withDangerousMod, withAndroidManifest, withInfoPlist, AndroidConfig} =
+const {withSettingsGradle, withAppBuildGradle, withGradleProperties, withPodfile, withPodfileProperties, withDangerousMod, withAndroidManifest, withInfoPlist, withXcodeProject, AndroidConfig} =
   loadConfigPlugins();
 
-const DEFAULTS = {renderer: true, js: 'background', jsRenderer: 'fabric', jsFold: true, snapshot: false, snapshotTrace: false, compileFromSource: false, releaseProfiling: false};
+const DEFAULTS = {renderer: true, js: 'background', jsRenderer: 'fabric', jsFold: true, snapshot: false, snapshotTrace: false, snapshotIgnoreSystemScheme: false, snapshots: null, compileFromSource: false, releaseProfiling: false};
 
 function resolveOptions(props) {
   const options = {...DEFAULTS, ...(props || {})};
-  for (const key of ['renderer', 'jsFold', 'snapshot', 'snapshotTrace', 'compileFromSource', 'releaseProfiling']) {
+  for (const key of ['renderer', 'jsFold', 'snapshot', 'snapshotTrace', 'snapshotIgnoreSystemScheme', 'compileFromSource', 'releaseProfiling']) {
     if (typeof options[key] !== 'boolean') {
       throw new Error(`react-native-loom: "${key}" must be true or false, got ${JSON.stringify(options[key])}`);
+    }
+  }
+  if (options.snapshots != null) {
+    const dir = options.snapshots.bundledDir;
+    if (typeof options.snapshots !== 'object' || typeof dir !== 'string' || dir === '') {
+      throw new Error(`react-native-loom: "snapshots" must be {bundledDir: "<directory>"}, got ${JSON.stringify(options.snapshots)}`);
     }
   }
   if (options.js !== 'main' && options.js !== 'background') {
@@ -59,6 +65,7 @@ function runtimeSettings(options) {
     jsFold: options.jsFold,
     snapshot: options.snapshot,
     snapshotTrace: options.snapshotTrace,
+    snapshotIgnoreSystemScheme: options.snapshotIgnoreSystemScheme,
   };
 }
 
@@ -75,6 +82,58 @@ function withLoomRuntimeSettings(config, options) {
   });
   return withInfoPlist(config, c => {
     c.modResults.Loom = {...(c.modResults.Loom || {}), ...values};
+    return c;
+  });
+}
+
+// Snapshots a build ships (`loom snapshot pull` output): the same directory goes into the Android assets
+// and into the iOS app bundle as a folder reference named loom-snapshots.
+const BUNDLED_NAME = 'loom-snapshots';
+
+function copyBundledSnapshots(source, destination) {
+  if (!fs.existsSync(source)) {
+    throw new Error(`react-native-loom: snapshots.bundledDir "${source}" does not exist`);
+  }
+  fs.rmSync(destination, {recursive: true, force: true});
+  fs.mkdirSync(path.dirname(destination), {recursive: true});
+  fs.cpSync(source, destination, {recursive: true});
+}
+
+function addSnapshotFolderReference(project, appName) {
+  const file = `${appName}/${BUNDLED_NAME}`;
+  if (!project.hasFile(file)) {
+    const group = project.findPBXGroupKey({name: appName}) || project.findPBXGroupKey({path: appName});
+    project.addResourceFile(file, {lastKnownFileType: 'folder', sourceTree: '"<group>"'}, group);
+  }
+  return project;
+}
+
+function withLoomBundledSnapshots(config, options) {
+  if (options.snapshots == null) {
+    return config;
+  }
+  config = withDangerousMod(config, [
+    'android',
+    async c => {
+      copyBundledSnapshots(
+        path.resolve(c.modRequest.projectRoot, options.snapshots.bundledDir),
+        path.join(c.modRequest.platformProjectRoot, 'app/src/main/assets', BUNDLED_NAME),
+      );
+      return c;
+    },
+  ]);
+  config = withDangerousMod(config, [
+    'ios',
+    async c => {
+      copyBundledSnapshots(
+        path.resolve(c.modRequest.projectRoot, options.snapshots.bundledDir),
+        path.join(c.modRequest.platformProjectRoot, c.modRequest.projectName, BUNDLED_NAME),
+      );
+      return c;
+    },
+  ]);
+  return withXcodeProject(config, c => {
+    addSnapshotFolderReference(c.modResults, c.modRequest.projectName);
     return c;
   });
 }
@@ -182,6 +241,9 @@ function withLoomMainThreadFix(config) {
  *                               `LoomSnapshotEvents.setLaunchKey` (Android) or
  *                               `+[RCTSurfacePresenter loomSetSnapshotLaunchKey:]` (iOS) in app code
  *   snapshotTrace      boolean  snapshot diagnostics in the device log (default false)
+ *   snapshotIgnoreSystemScheme boolean  one snapshot for light and dark (default false)
+ *   snapshots          {bundledDir: string}  a directory of `loom snapshot pull` output, copied into the
+ *                               Android assets and the iOS app bundle (loom-snapshots) at prebuild
  *   compileFromSource  boolean  build Loom from source instead of the prebuilt (default false)
  *   releaseProfiling   boolean  Release builds keep DevTools and tracing (default false)
  *
@@ -197,6 +259,7 @@ function withLoom(config, props) {
   config = withLoomAndroid(config, options);
   config = withLoomIos(config, options);
   config = withLoomRuntimeSettings(config, options);
+  config = withLoomBundledSnapshots(config, options);
   if (options.js === 'main') {
     config = withLoomMainThreadFix(config);
   }
@@ -208,3 +271,5 @@ module.exports.resolveOptions = resolveOptions;
 module.exports.switches = switches;
 module.exports.runtimeSettings = runtimeSettings;
 module.exports.withLoomRuntimeSettings = withLoomRuntimeSettings;
+module.exports.copyBundledSnapshots = copyBundledSnapshots;
+module.exports.addSnapshotFolderReference = addSnapshotFolderReference;

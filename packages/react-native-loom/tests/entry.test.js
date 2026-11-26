@@ -42,6 +42,8 @@ test('signals work as plain JS without the Loom renderer', () => {
 test('LoomSnapshot methods are no-ops and Loom reports the stock renderer', () => {
   assert.equal(loom.LoomSnapshot.capture('home', {sensitive: true}), undefined);
   assert.equal(loom.LoomSnapshot.disable('home'), undefined);
+  assert.equal(loom.LoomSnapshot.setVariant('dark'), undefined);
+  assert.equal(loom.LoomSnapshot.status(), null);
   assert.equal(loom.LoomSnapshot.isReplayed(), false);
   assert.equal(loom.LoomSnapshot.isHydrating(), false);
   assert.equal(loom.Loom.renderer, 'fabric');

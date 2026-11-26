@@ -520,8 +520,12 @@ void LoomBinding::snapshotCapture(
           if (const auto* id = record[5].get_ptr("id"); id != nullptr && id->isString()) {
             shell.id = id->getString();
           }
-          if (const auto* color = record[5].get_ptr("color"); color != nullptr && color->isNumber()) {
-            shell.color = static_cast<int64_t>(color->asInt());
+          if (const auto* color = record[5].get_ptr("color"); color != nullptr) {
+            if (color->isNumber()) {
+              shell.color = static_cast<int64_t>(color->asInt());
+            } else if (color->isObject()) {
+              shell.color = *color; // PlatformColor / DynamicColorIOS: native resolves it per theme
+            }
           }
           shells.push_back(std::move(shell));
         }
@@ -534,6 +538,7 @@ void LoomBinding::snapshotCapture(
     snapshot.appVersion = env.appVersion;
     snapshot.buildNumber = env.buildNumber;
     snapshot.scheme = env.scheme;
+    snapshot.variant = store.effectiveVariant();
     snapshot.locale = env.locale;
     snapshot.width = env.width;
     snapshot.height = env.height;
@@ -756,6 +761,20 @@ jsi::Value LoomBinding::get(
         0,
         [](jsi::Runtime&, const jsi::Value&, const jsi::Value*, size_t) -> jsi::Value {
           LoomSnapshotStore::shared().clearAll();
+          return jsi::Value::undefined();
+        });
+  }
+  if (method == "loomSnapshotSetVariant") {
+    return jsi::Function::createFromHostFunction(
+        runtime,
+        name,
+        1,
+        [](jsi::Runtime& rt,
+           const jsi::Value&,
+           const jsi::Value* arguments,
+           size_t count) -> jsi::Value {
+          requireArguments(rt, "loomSnapshotSetVariant", 1, count);
+          LoomSnapshotStore::shared().setVariant(stringFromValue(rt, arguments[0]));
           return jsi::Value::undefined();
         });
   }

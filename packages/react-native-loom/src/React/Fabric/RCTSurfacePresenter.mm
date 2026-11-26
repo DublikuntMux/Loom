@@ -196,6 +196,7 @@ static int LoomSettingNumber(id value, facebook::react::LoomSettingType type, bo
 
 static NSString *gLoomSnapshotLaunchKey = nil;
 static NSString *gLoomSnapshotLaunchURL = nil;
+static NSString *gLoomSnapshotVariant = nil;
 
 /**
  * First-screen snapshots: the store's directory, the launch environment and the launch key. The
@@ -226,6 +227,9 @@ static void LoomIOSConfigureSnapshots()
   } else {
     env.scheme = "light";
   }
+  if (LoomSettings::get(LoomSettingId::SnapshotIgnoreSystemScheme) != 0) {
+    env.scheme.clear(); // an app that draws its own theme: one snapshot for light and dark
+  }
   env.locale = std::string(NSLocale.currentLocale.localeIdentifier.UTF8String);
   const UIFont *body = [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
   env.fontScale = body != nil ? static_cast<float>(body.pointSize / 17.0) : 1.0f;
@@ -246,6 +250,28 @@ static void LoomIOSConfigureSnapshots()
   env.width = static_cast<float>(screen.width);
   env.height = static_cast<float>(screen.height);
   store.setEnv(std::move(env));
+  if (gLoomSnapshotVariant != nil) {
+    store.setVariant(std::string(gLoomSnapshotVariant.UTF8String)); // saved for the next launch too
+    store.setNativeVariant(std::string(gLoomSnapshotVariant.UTF8String));
+  }
+  // Snapshots the build ships (the `loom-snapshots` folder reference): the store selects one, this
+  // reads it. Looked up only when snapshots are on.
+  NSString *bundled = LoomSettings::get(LoomSettingId::Snapshot) != 0
+      ? [NSBundle.mainBundle pathForResource:@"loom-snapshots" ofType:nil]
+      : nil;
+  if (bundled != nil) {
+    std::string directory(bundled.UTF8String);
+    auto read = [directory](const std::string &file) -> std::optional<std::string> {
+      NSData *data = [NSData dataWithContentsOfFile:[NSString stringWithUTF8String:(directory + "/" + file).c_str()]];
+      if (data == nil) {
+        return std::nullopt;
+      }
+      return std::string(static_cast<const char *>(data.bytes), data.length);
+    };
+    if (auto manifest = read("manifest.json")) {
+      store.setBundledManifest(*manifest, read);
+    }
+  }
 
   // An app that knows its launch route names it with `+[RCTSurfacePresenter loomSetSnapshotLaunchKey:]`
   // (before the first surface starts); otherwise the `LoomSnapshotLaunchKey` user default (a launch
@@ -652,6 +678,17 @@ extern "C" void LoomSnapshotNoteBundle(const char *identity)
       [NSUserDefaults.standardUserDefaults stringForKey:@"LoomSnapshotLaunchKey"] == nil) {
     facebook::react::LoomSnapshotStore::shared().setLaunchKey(std::string(gLoomSnapshotLaunchURL.UTF8String));
   }
+}
+
++ (void)loomSetSnapshotVariant:(NSString *)variant
+{
+  gLoomSnapshotVariant = [variant copy] ?: @"";
+  // Before the first surface it applies to this launch; later it is saved for the next launch and a
+  // capture records it.
+  auto &store = facebook::react::LoomSnapshotStore::shared();
+  std::string key(gLoomSnapshotVariant.UTF8String);
+  store.setVariant(key);
+  store.setNativeVariant(key);
 }
 
 + (void)loomClearSnapshots

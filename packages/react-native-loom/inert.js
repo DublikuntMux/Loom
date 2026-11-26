@@ -29,6 +29,10 @@ const noop = () => {};
 const LoomSnapshot = {
   capture: noop,
   disable: noop,
+  clearAll: noop,
+  invalidate: noop,
+  setVariant: noop,
+  status: () => null,
   isHydrating: () => false,
   isReplayed: () => false,
 };

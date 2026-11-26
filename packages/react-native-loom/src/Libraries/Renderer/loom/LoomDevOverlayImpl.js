@@ -139,12 +139,14 @@ function SnapshotsTab({c}) {
             View,
             {key: r.route, style: {borderBottomWidth: 1, borderColor: c.line, paddingVertical: 4}},
             h(Text, {style: {color: c.fg, fontSize: 12, fontWeight: '600'}}, r.route + (r.disabled ? '  (disabled)' : '')),
-            h(
-              Row,
-              {c},
-              (r.nodes != null ? r.nodes + ' nodes, ' : '') + (r.bytes != null ? Math.round(r.bytes / 1024) + ' KB, ' : '') +
-                (r.scheme ? r.scheme + ', ' + r.locale + ', ' + r.width + 'x' + r.height + ', ' : '') + 'age ' + Math.round((r.capturedAgeMs != null ? r.capturedAgeMs : r.ageMs) / 60000) + ' min, ' +
-                r.mismatches + ' mismatches',
+            r.variants.map((v, i) =>
+              h(
+                Row,
+                {key: i, c},
+                (v.nodes != null ? v.nodes + ' nodes, ' : '') + (v.bytes != null ? Math.round(v.bytes / 1024) + ' KB, ' : '') +
+                  (v.scheme != null ? (v.scheme || 'any scheme') + (v.variant ? ' / ' + v.variant : '') + ', ' + v.locale + ', ' + v.width + 'x' + v.height + ', ' : '') + 'age ' + Math.round((v.capturedAgeMs != null ? v.capturedAgeMs : v.ageMs) / 60000) + ' min, ' +
+                  v.mismatches + ' mismatches' + (v.disabled ? ' (disabled)' : ''),
+              ),
             ),
             h(
               View,

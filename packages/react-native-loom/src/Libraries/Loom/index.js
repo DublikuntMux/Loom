@@ -56,6 +56,7 @@ module.exports = {
     capture: Snapshot.capture,
     disable: Snapshot.disable,
     clearAll: Snapshot.clearAll,
+    setVariant: Snapshot.setVariant,
     invalidate: Snapshot.invalidate,
     status: Snapshot.status,
     isHydrating: Snapshot.isHydrating,

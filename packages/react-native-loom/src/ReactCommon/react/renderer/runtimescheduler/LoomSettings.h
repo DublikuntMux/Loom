@@ -119,6 +119,11 @@ enum class LoomSettingId : uint8_t {
    * logger. Off by default; it only narrows what `snapshot` already enables.
    */
   SnapshotTrace,
+  /**
+   * Snapshots ignore the system light/dark scheme: one file serves both, for an app that draws its own
+   * theme. Off by default (each scheme keeps its own snapshot). A startup setting.
+   */
+  SnapshotIgnoreSystemScheme,
   /** Read-only build info. */
   JsOnMainThread,
   Worker,
@@ -191,6 +196,7 @@ class LoomSettings {
       {"jsFold", LoomSettingType::Bool, kAll, true, 0, 0, 0, 0, 0, "LoomJsFold", "debug.loom.js_fold"},
       {"snapshot", LoomSettingType::Bool, kAll, false, 0, 0, 0, 0, 0, "LoomSnapshot", "debug.loom.snapshot"},
       {"snapshotTrace", LoomSettingType::Bool, kAll, false, 0, 0, 0, 0, 0, "LoomSnapshotTrace", "debug.loom.snapshot_trace"},
+      {"snapshotIgnoreSystemScheme", LoomSettingType::Bool, kAll, false, 0, 0, 0, 0, 0, "LoomSnapshotIgnoreSystemScheme", "debug.loom.snapshot_ignore_system_scheme"},
       {"jsOnMainThread", LoomSettingType::Bool, kAll, true, 1, 1, 1, 1, 0, nullptr, nullptr},
       {"worker", LoomSettingType::Bool, kAll, true, 0, 0, 0, 0, 0, nullptr, nullptr},
   };

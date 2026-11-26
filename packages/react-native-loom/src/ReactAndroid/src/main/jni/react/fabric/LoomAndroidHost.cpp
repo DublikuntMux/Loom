@@ -22,6 +22,7 @@
 #include <sys/system_properties.h>
 #include <unistd.h>
 #include <climits>
+#include <optional>
 #include <condition_variable>
 #include <cstdlib>
 #include <mutex>
@@ -241,14 +242,15 @@ void LoomAndroidHost::loadSettings(facebook::jni::alias_ref<jobject> javaUIManag
     static auto snapshotConfig = javaUIManager->getClass()->getMethod<jstring()>("loomSnapshotConfig");
     auto config = snapshotConfig(javaUIManager);
     if (config != nullptr) {
-      applySnapshotConfig(config->toStdString());
+      // Bundled snapshots are looked up only when the app turned snapshots on.
+      applySnapshotConfig(config->toStdString(), LoomSettings::get(LoomSettingId::Snapshot) != 0);
     }
   } catch (...) {
     // No store: every load is a miss and a launch is normal.
   }
 }
 
-void LoomAndroidHost::applySnapshotConfig(const std::string& json) {
+void LoomAndroidHost::applySnapshotConfig(const std::string& json, bool readBundled) {
   const auto parsed = folly::parseJson(json);
   auto& store = LoomSnapshotStore::shared();
   if (const auto* directory = parsed.get_ptr("directory"); directory != nullptr && directory->isString()) {
@@ -264,6 +266,19 @@ void LoomAndroidHost::applySnapshotConfig(const std::string& json) {
   if (const auto* value = parsed.get_ptr("scheme"); value != nullptr && value->isString()) {
     env.scheme = value->getString();
   }
+  // An app that draws its own theme: one snapshot for light and dark. The manifest value arrives in
+  // the config; the debug property overrides it (as for every setting).
+  bool ignoreScheme = false;
+  if (const auto* value = parsed.get_ptr("ignoreSystemScheme"); value != nullptr && value->isBool()) {
+    ignoreScheme = value->getBool();
+  }
+  int property = 0;
+  if (loomReadProperty("debug.loom.snapshot_ignore_system_scheme", LoomSettingType::Bool, property)) {
+    ignoreScheme = property != 0;
+  }
+  if (ignoreScheme) {
+    env.scheme.clear();
+  }
   if (const auto* value = parsed.get_ptr("locale"); value != nullptr && value->isString()) {
     env.locale = value->getString();
   }
@@ -277,11 +292,46 @@ void LoomAndroidHost::applySnapshotConfig(const std::string& json) {
     env.height = static_cast<float>(value->asDouble());
   }
   store.setEnv(std::move(env));
+  if (const auto* value = parsed.get_ptr("variant"); value != nullptr && value->isString()) {
+    store.setVariant(value->getString()); // saved for the next launch too
+    store.setNativeVariant(value->getString());
+  }
+  if (readBundled) {
+    applyBundledSnapshots();
+  }
   if (const auto* value = parsed.get_ptr("launchKey"); value != nullptr && value->isString()) {
     store.setLaunchKey(value->getString());
   }
   // Read+parse off the critical path: the replay takes this instead of loading synchronously.
   store.preload(store.launchKey());
+}
+
+// The snapshots the build ships live in the APK's assets (`loom-snapshots/`); the store selects one
+// and asks Java to read it, so the selection rules stay in one place (the store).
+void LoomAndroidHost::applyBundledSnapshots() {
+  try {
+    // Resolved here, on a Java-created thread: the store reads files from its own preload thread, and a
+    // plain native thread cannot find an app class by name.
+    static auto cls = facebook::jni::findClassStatic("com/facebook/react/fabric/LoomSnapshotEvents");
+    static auto method = cls->getStaticMethod<jstring(jstring)>("readBundledSnapshot");
+    const auto read = [](const std::string& file) -> std::optional<std::string> {
+      try {
+        facebook::jni::ThreadScope scope; // the preload runs on a plain thread
+        auto text = method(cls, facebook::jni::make_jstring(file).get());
+        if (text == nullptr) {
+          return std::nullopt;
+        }
+        return text->toStdString();
+      } catch (...) {
+        return std::nullopt;
+      }
+    };
+    if (const auto manifest = read("manifest.json")) {
+      LoomSnapshotStore::shared().setBundledManifest(*manifest, read);
+    }
+  } catch (...) {
+    // No bundled snapshots: a normal launch.
+  }
 }
 
 void LoomAndroidHost::prefetchSnapshot(const std::string& json, int manifestSnapshot) {
@@ -296,7 +346,7 @@ void LoomAndroidHost::prefetchSnapshot(const std::string& json, int manifestSnap
     return;
   }
   try {
-    applySnapshotConfig(json);
+    applySnapshotConfig(json, true);
   } catch (...) {
     // A launch without a prefetch loads normally.
   }

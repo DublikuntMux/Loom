@@ -56,6 +56,8 @@ export interface LoomBuildInfo {
   snapshot: boolean;
   /** Snapshot diagnostics: one trace line per capture/replay/hydration step on the platform log. */
   snapshotTrace: boolean;
+  /** Snapshots ignore the system light/dark scheme, so one file serves both (startup setting). */
+  snapshotIgnoreSystemScheme: boolean;
   /** JavaScript runs on the thread that owns native views (the app's `loom.js` startup setting is `main`). */
   readonly jsOnMainThread: boolean;
   /** Layout runs on a worker thread (LOOM_WORKER). */
@@ -234,20 +236,31 @@ export interface LoomSnapshotCaptureOptions {
 export interface LoomSnapshotStatus {
   launchRoute: string | null;
   lastLaunch: {launchKey: string; outcome: string; readMs: number; parseMs: number};
+  /** The app's variant key in effect ("" when none). */
+  variant: string;
+  /** How many snapshot files the build ships. */
+  bundled: number;
   routes: Array<{
     route: string;
-    file: string;
-    mismatches: number;
+    /** True when the app disabled the route (`LoomSnapshot.disable`). */
     disabled: boolean;
-    ageMs: number;
-    bytes?: number;
-    nodes?: number;
-    appVersion?: string;
-    scheme?: string;
-    locale?: string;
-    width?: number;
-    height?: number;
-    fontScale?: number;
+    /** One entry per environment (scheme, variant, size, locale, font scale, app build), at most four. */
+    variants: Array<{
+      file: string;
+      mismatches: number;
+      disabled: boolean;
+      ageMs: number;
+      bytes?: number;
+      nodes?: number;
+      appVersion?: string;
+      buildNumber?: string;
+      scheme?: string;
+      variant?: string;
+      locale?: string;
+      width?: number;
+      height?: number;
+      fontScale?: number;
+    }>;
   }>;
 }
 
@@ -258,6 +271,12 @@ export interface LoomSnapshotApi {
   disable(routeKey: string): void;
   /** Deletes every stored snapshot (the next launch is a normal one and captures again). */
   clearAll(): void;
+  /**
+   * Names the app's variant (a theme, a plan). Snapshots are kept per variant: the key is saved and
+   * applies to the next launch's replay, and a capture records the variant set when it runs.
+   * Keep the number of distinct keys small.
+   */
+  setVariant(key: string): void;
   /** `clearAll` for a content change the app knows about; the reason shows in the snapshot trace. */
   invalidate(reason: string): void;
   /** What the store holds (routes, environment, last launch outcome); null when snapshots are unavailable. */

@@ -23,6 +23,14 @@ NS_ASSUME_NONNULL_BEGIN
  */
 + (void)loomSetSnapshotLaunchURL:(nullable NSURL *)url;
 
+/**
+ * Names the app's variant (a theme, a plan): snapshots are kept per variant. Called before the first
+ * surface it applies to this launch; called later it is saved for the next launch's replay and a
+ * capture records it. It wins over `LoomSnapshot.setVariant` from JavaScript. Keep the number of
+ * distinct keys small.
+ */
++ (void)loomSetSnapshotVariant:(NSString *)variant;
+
 /** Deletes every stored snapshot (a logout, or content the app knows changed). */
 + (void)loomClearSnapshots;
 

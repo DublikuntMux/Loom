@@ -35,6 +35,7 @@ const WRITABLE = {
   presentFirst: false,
   snapshot: false,
   snapshotTrace: false,
+  snapshotIgnoreSystemScheme: false,
 };
 const READ_ONLY = ['renderer', 'jsRenderer', 'jsFold', 'jsOnMainThread', 'worker', 'version'];
 

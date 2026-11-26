@@ -144,7 +144,7 @@ Snapshot LoomRenderer::exportSnapshot(Tag rootTag, const std::vector<SnapshotShe
   // slightly taller window or a bigger inset still has replayed rows where the window now ends.
   // Tunable without a rebuild: `adb shell setprop debug.loom.prune_margin 1.25` and
   // `debug.loom.prune_min_rows 3` (iOS: LOOM_PRUNE_MARGIN / LOOM_PRUNE_MIN_ROWS in the environment).
-  float kPruneMarginScreens = 1.0f;
+  float kPruneMarginScreens = kSnapshotPruneMarginScreens;
   size_t kMinKeptPastFold = 2;
 #if defined(__ANDROID__)
   {

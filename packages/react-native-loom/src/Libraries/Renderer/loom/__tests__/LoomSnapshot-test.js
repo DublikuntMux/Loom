@@ -165,6 +165,16 @@ describe('LoomSnapshot', () => {
     delete global.nativeFabricUIManager;
   });
 
+  it('setVariant passes the key to the host (an empty string for null) and is safe without one', () => {
+    const setVariant = jest.fn();
+    global.nativeFabricUIManager = {loomSettings: {snapshot: true}, loomSnapshotSetVariant: setVariant};
+    SnapshotModule.setVariant('pro');
+    SnapshotModule.setVariant(null);
+    expect(setVariant.mock.calls).toEqual([['pro'], ['']]);
+    delete global.nativeFabricUIManager;
+    expect(() => SnapshotModule.setVariant('pro')).not.toThrow();
+  });
+
   it('takes no snapshot of a screen holding a prop a JSON snapshot cannot carry', () => {
     const container = {containerTag: 1, publicInstance: null};
     const place = props => {

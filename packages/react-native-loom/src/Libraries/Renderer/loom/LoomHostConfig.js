@@ -584,11 +584,11 @@ function reportHydrationMismatch(container, where) {
       const list = Devtools.nativeSnapshots();
       const launch = list != null ? list.launchRoute : null;
       const route = launch != null && list.routes != null ? list.routes.find(r => r.route === launch) : null;
-      if (route != null && route.disabled === true) {
+      if (route != null && (route.disabled === true || (route.variants || []).some(v => v.disabled === true))) {
         Devtools.warnOnce(
           'snapshot-disabled:' + launch,
           'Loom: the snapshot route "' + launch + '" was disabled after repeated hydration mismatches (' + where + '). ' +
-            'It launches normally until the app version changes; find the mismatch in the Snapshots tab, or call ' +
+            'It launches normally until the app version or build changes; find the mismatch in the Snapshots tab, or call ' +
             '`LoomSnapshot.disable` deliberately.',
         );
       }
