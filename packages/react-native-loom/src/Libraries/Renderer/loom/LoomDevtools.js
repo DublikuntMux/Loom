@@ -212,6 +212,7 @@ function foldShape(shape, folded, holes) {
 function foldRefused(reason, host) {
   foldRefusals[reason] = (foldRefusals[reason] || 0) + 1;
   if (foldRefusals[reason] === 1) {
+    console.info('[loom-fold] refused: ' + reason + ' (' + host + ')'); // greppable in logcat and the Metro log
     emit('fold:refused', {reason, host});
   }
 }
