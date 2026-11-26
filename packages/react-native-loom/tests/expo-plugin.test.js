@@ -67,12 +67,12 @@ function loadPlugin() {
   }
 }
 
-test('plugin options: snapshot, snapshotTrace and jsFold are booleans; default off', () => {
+test('plugin options: snapshot, snapshotTrace and jsFold are booleans; snapshot and snapshotTrace default off, jsFold on', () => {
   const plugin = loadPlugin();
   const options = plugin.resolveOptions({});
   assert.equal(options.snapshot, false);
   assert.equal(options.snapshotTrace, false);
-  assert.equal(options.jsFold, false);
+  assert.equal(options.jsFold, true);
   for (const key of ['snapshot', 'snapshotTrace', 'jsFold']) {
     assert.throws(() => plugin.resolveOptions({[key]: 'yes'}), new RegExp(`"${key}" must be true or false`));
   }
