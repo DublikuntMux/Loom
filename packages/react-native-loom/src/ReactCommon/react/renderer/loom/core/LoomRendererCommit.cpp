@@ -83,9 +83,9 @@ void LoomRenderer::prepare(
   if (!node.roleFlagsValid) {
     refreshRoleFlags(node);
   }
-  // The children's layout-only decision reads this node's ChildrenFormStackingContext trait, so it
-  // has to be current before the walk descends.
-  refreshStackingRoles(node);
+  // The children's layout-only decision reads this node's ChildrenFormStackingContext trait
+  // (`roleCollapsableChildrenFalse`), which `refreshRoleFlags` has just made current. The stacking
+  // role is refreshed lazily by `hoistsChildrenUnder`.
   const bool text = node.roleIsText;
   const bool paragraph = node.roleIsParagraph;
   const bool textInput = node.roleIsTextInput;
