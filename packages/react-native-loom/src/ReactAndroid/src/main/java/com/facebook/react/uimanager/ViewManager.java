@@ -309,10 +309,10 @@ public abstract class ViewManager<T extends View, C extends ReactShadowNode<?>>
     ThemedReactContext themedReactContext = (ThemedReactContext) viewContext;
     int surfaceId = themedReactContext.getSurfaceId();
     @Nullable Stack<T> recyclableViews = getRecyclableViewStack(surfaceId, false);
-    if (recyclableViews != null) {
+    // Check the pool limit first: resetting a view that will be dropped is wasted work.
+    if (recyclableViews != null && shouldRetainRecycledView(recyclableViews.size())) {
       T recyclableView = prepareToRecycleView(themedReactContext, view);
-      if (recyclableView != null
-          && shouldRetainRecycledView(recyclableViews.size())) {
+      if (recyclableView != null) {
         recyclableViews.push(recyclableView);
       }
     }
