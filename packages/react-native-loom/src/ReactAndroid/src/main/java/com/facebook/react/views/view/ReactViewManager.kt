@@ -19,6 +19,7 @@ import com.facebook.react.bridge.ReadableArray
 import com.facebook.react.bridge.ReadableMap
 import com.facebook.react.bridge.ReadableType
 import com.facebook.react.common.ReactConstants
+import com.facebook.react.fabric.mounting.LoomTypedViewProps
 import com.facebook.react.internal.featureflags.ReactNativeFeatureFlags
 import com.facebook.react.module.annotations.ReactModule
 import com.facebook.react.uimanager.BackgroundStyleApplicator
@@ -450,6 +451,24 @@ public open class ReactViewManager : ReactClippingViewManager<ReactViewGroup>() 
   @ReactProp(name = "backfaceVisibility")
   public open fun setBackfaceVisibility(view: ReactViewGroup, backfaceVisibility: String) {
     view.setBackfaceVisibility(backfaceVisibility)
+  }
+
+  /**
+   * Loom: the create-time props of a plain `RCTView`, applied through the same setters the
+   * property cache would call, without the props map or the reflective dispatch.
+   * `onAfterUpdateTransaction` only reads the transform, filter, hardware-layer and accessibility
+   * tags; of these keys only `testID` can change the result (it installs the accessibility
+   * delegate), so the transaction runs only then.
+   */
+  internal fun applyLoomCreateProps(view: ReactViewGroup, props: LoomTypedViewProps) {
+    if (props.hasBackgroundColor) setBackgroundColor(view, props.backgroundColor)
+    if (props.hasOpacity) setOpacity(view, props.opacity)
+    if (props.hasBorderRadius) setBorderRadius(view, 0, DynamicFromObject(props.borderRadius))
+    val testId = props.testId
+    if (testId != null) {
+      setTestId(view, testId)
+      onAfterUpdateTransaction(view)
+    }
   }
 
   override fun setOpacity(view: ReactViewGroup, opacity: Float) {

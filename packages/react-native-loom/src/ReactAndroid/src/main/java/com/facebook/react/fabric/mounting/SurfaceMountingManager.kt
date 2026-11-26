@@ -54,7 +54,9 @@ import com.facebook.react.uimanager.StateWrapper
 import com.facebook.react.uimanager.ReactStylesDiffMap
 import com.facebook.react.uimanager.ThemedReactContext
 import com.facebook.react.uimanager.ViewManager
+import com.facebook.react.uimanager.ViewManagerPropertyUpdater
 import com.facebook.react.uimanager.ViewManagerRegistry
+import com.facebook.react.views.view.ReactViewManager
 import com.facebook.react.uimanager.events.EventCategoryDef
 import com.facebook.systrace.Systrace
 import java.util.ArrayDeque
@@ -594,6 +596,50 @@ internal constructor(
         eventEmitterWrapper,
         isLayoutable,
     )
+  }
+
+  /**
+   * Loom: creates a plain `RCTView` from typed props, with no props map (see
+   * `ReactViewManager.applyLoomCreateProps`). Returns false when `RCTView` is served by another
+   * manager (a plugin replaced it); the caller then takes the map path. `currentProps` stays null:
+   * the next `updateProps` replaces it, and `ReactViewManager` never reads it in between.
+   */
+  /** The prop names `RCTView`'s plain manager has setters for, or null when a plugin replaced it. */
+  internal val rctViewNativeProps: Set<String>? by lazy {
+    val manager = viewManagerRegistry?.get("RCTView")
+    if (manager != null && manager.javaClass == ReactViewManager::class.java) @Suppress("UNCHECKED_CAST")
+      ViewManagerPropertyUpdater.getNativeProps(
+              ReactViewManager::class.java as Class<out ViewManager<Nothing, *>>, null)
+          .keys
+    else null
+  }
+
+  internal fun createViewTyped(
+      reactTag: Int,
+      props: LoomTypedViewProps,
+      stateWrapper: StateWrapper?,
+  ): Boolean {
+    if (isStopped) {
+      return true
+    }
+    val viewManager = viewManagerRegistry?.get("RCTView") as? ViewManager<*, *>
+    if (viewManager == null || viewManager.javaClass != ReactViewManager::class.java) {
+      return false
+    }
+    if (getNullableViewState(reactTag)?.view != null) {
+      return true
+    }
+    val viewState =
+        ViewState(reactTag).apply { this.stateWrapper = stateWrapper }
+    registryLock.write { tagToViewState[reactTag] = viewState }
+    val reactViewManager = viewManager as ReactViewManager
+    val view =
+        reactViewManager.createView(reactTag, checkNotNull(context), null, stateWrapper, jsResponderHandler)
+    reactViewManager.applyLoomCreateProps(view, props)
+    viewState.view = view
+    @Suppress("UNCHECKED_CAST")
+    viewState.viewManager = viewManager as ViewManager<View, *>
+    return true
   }
 
   /**

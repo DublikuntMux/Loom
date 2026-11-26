@@ -413,6 +413,9 @@ internal class LoomViewApplier(
     drainPendingImperative(surfaceId, manager)
   }
 
+  /** Scratch for the typed RCTView create path; the applier runs on the UI thread only. */
+  private val typedViewProps = LoomTypedViewProps()
+
   private fun drainPendingImperative(
       surfaceId: Int,
       manager: SurfaceMountingManager,
@@ -627,7 +630,10 @@ internal class LoomViewApplier(
           val isLayoutable = instructions[index++] != 0
           val componentName = objects[objectIndex++] as String
           val propsSlot = objectIndex++
-          val props = objects[propsSlot] as ReadableMap? ?: propsTable?.mapAt(propsSlot)
+          // A plain RCTView with only the typed keys skips the props map (see createViewTyped).
+          val typed = isLayoutable && componentName == "RCTView" && objects[propsSlot] == null &&
+              propsTable != null && manager.rctViewNativeProps?.let { propsTable.typedViewProps(propsSlot, it, typedViewProps) } == true
+          val props = if (typed) null else objects[propsSlot] as ReadableMap? ?: propsTable?.mapAt(propsSlot)
               ?: error("Direct create $tag has no props")
           // State travels in the same JNI batch as its create/update operations.
           // Pass it through the normal ViewManager creation contract for newly
@@ -651,7 +657,13 @@ internal class LoomViewApplier(
           // not get a view. Such tags are never inserted into a parent.
           traced({ "loom.create:$componentName" }) {
             profileTimed(profile, "createView") {
-              manager.createView(componentName, tag, props, initialState, null, isLayoutable)
+              if (typed) {
+                if (!manager.createViewTyped(tag, typedViewProps, initialState)) {
+                  manager.createView(componentName, tag, propsTable!!.mapAt(propsSlot)!!, initialState, null, isLayoutable)
+                }
+              } else {
+                manager.createView(componentName, tag, props!!, initialState, null, isLayoutable)
+              }
             }
           }
         }

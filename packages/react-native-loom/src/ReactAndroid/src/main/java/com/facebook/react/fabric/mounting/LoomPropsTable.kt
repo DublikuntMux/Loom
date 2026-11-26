@@ -40,6 +40,55 @@ constructor(
     return readMap()
   }
 
+  /**
+   * Fills [out] from props slot [slot] and returns true when the slot holds only the keys
+   * [LoomTypedViewProps] knows, with plain values, plus keys the view manager has no setter for
+   * (`known` is its native prop names; layout keys such as `flexDirection` are in the map but
+   * ignored by the stock path too). Anything else returns false and the caller
+   * decodes the slot with [mapAt] as before. Allocates nothing.
+   */
+  fun typedViewProps(slot: Int, known: Set<String>, out: LoomTypedViewProps): Boolean {
+    val offset = offsets.getOrNull(slot) ?: return false
+    if (offset < 0 || data[offset] != TYPE_MAP) return false
+    out.clear()
+    var cursor = offset + 1
+    repeat(data[cursor++]) {
+      val key = strings[data[cursor++]]
+      val type = data[cursor++]
+      if (key != "backgroundColor" && key != "opacity" && key != "borderRadius" && key != "testID") {
+        if (key in known) return false
+        cursor += when (type) {
+          TYPE_FALSE, TYPE_TRUE, TYPE_NULL -> 0
+          TYPE_INT, TYPE_STRING -> 1
+          TYPE_DOUBLE -> 2
+          else -> return false
+        }
+        return@repeat
+      }
+      when (type) {
+        TYPE_INT, TYPE_DOUBLE -> {
+          val value = if (type == TYPE_INT) data[cursor++].toDouble() else {
+            val high = data[cursor++].toLong() shl 32
+            val low = data[cursor++].toLong() and 0xffffffffL
+            java.lang.Double.longBitsToDouble(high or low)
+          }
+          when (key) {
+            "backgroundColor" -> { out.hasBackgroundColor = true; out.backgroundColor = value.toInt() }
+            "opacity" -> { out.hasOpacity = true; out.opacity = value.toFloat() }
+            "borderRadius" -> { out.hasBorderRadius = true; out.borderRadius = value }
+            else -> return false
+          }
+        }
+        TYPE_STRING -> {
+          if (key != "testID") return false
+          out.testId = strings[data[cursor++]]
+        }
+        else -> return false
+      }
+    }
+    return true
+  }
+
   private fun readMap(): JavaOnlyMap {
     val count = data[cursor++]
     val map = JavaOnlyMap()
@@ -94,5 +143,26 @@ constructor(
     const val TYPE_STRING = 5
     const val TYPE_MAP = 6
     const val TYPE_ARRAY = 7
+  }
+}
+
+/**
+ * Loom: the few `RCTView` props the typed create path applies without building a props map.
+ * Reused across creates (UI thread only).
+ */
+internal class LoomTypedViewProps {
+  var hasBackgroundColor = false
+  var backgroundColor = 0
+  var hasOpacity = false
+  var opacity = 1f
+  var hasBorderRadius = false
+  var borderRadius = 0.0
+  var testId: String? = null
+
+  fun clear() {
+    hasBackgroundColor = false
+    hasOpacity = false
+    hasBorderRadius = false
+    testId = null
   }
 }
