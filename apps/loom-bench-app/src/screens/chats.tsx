@@ -168,7 +168,7 @@ export function ChatThread() {
   const q = useInfiniteQuery({
     queryKey: ['messages', chatId],
     initialPageParam: undefined as number | undefined,
-    queryFn: ({pageParam}) => api<{items: Message[]; nextBefore: number | null}>(`/chats/${chatId}/messages?limit=30${pageParam !== undefined ? `&before=${pageParam}` : ''}`),
+    queryFn: ({pageParam}) => api<{items: Message[]; nextBefore: number | null}>(`/chats/${chatId}/messages?limit=30${pageParam != null ? `&before=${pageParam}` : ''}`),
     getNextPageParam: last => last.nextBefore ?? undefined,
   });
   const history = useMemo(() => q.data?.pages.flatMap(p => p.items) ?? [], [q.data]);
