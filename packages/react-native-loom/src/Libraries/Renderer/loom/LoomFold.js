@@ -233,7 +233,7 @@ function descFor(node, rootInText) {
           children.push(specOf(kid, n.isText));
         }
       }
-      return [name, props, children, n.needsHandle];
+      return [name, props, children, n.needsHandle, n.type];
     };
     desc = node.descs[index] = defineBlock(specOf(node, rootInText));
   }

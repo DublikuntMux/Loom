@@ -21,15 +21,16 @@ const VIEW_CONFIG = {
 let touchId = 0;
 
 /** A harness over a fresh module registry with the flag set: render, then send native events. */
-function setup(flagOn) {
+function setup(flagOn, {settings = {}, extra = {}} = {}) {
   jest.resetModules();
   const fabricUI = {
-    loomSettings: {},
+    loomSettings: settings,
     registerEventHandler: handler => {
       fabricUI.handler = handler;
     },
     setIsJSResponder: jest.fn(),
     loomNode: (tag, name, handle) => ({tag, name, handle}),
+    ...extra,
   };
   global.nativeFabricUIManager = fabricUI;
   const Registry = require('react-native/Libraries/Renderer/shims/ReactNativeViewConfigRegistry');

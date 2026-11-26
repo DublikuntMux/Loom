@@ -11,6 +11,7 @@
 const real = require('react/jsx-runtime');
 const LoomSelect = require('./LoomSelect');
 const {isSignal, isSignalsUsed, notePassedTo} = require('./LoomSignals');
+let Snapshot = null;
 let Fold = null; // loaded when the elision is on: the renderer's modules stay out of the Fabric arm
 
 // The props `View.js` rewrites (its VIEW_OWN_PROPS): a View with any of them keeps its wrapper.
@@ -43,7 +44,10 @@ let hostViewProps = null;
 // Valid only with the Loom JS renderer (a host type the Fabric renderer does not know must never reach it).
 // Decided once the native binding exists, then cached.
 let enabled = null;
-let folding = false; // `jsFold`: host-only subtrees become one block fiber (LoomFold.js)
+// `jsFold`: host-only subtrees become one block fiber (LoomFold.js). A launch that replayed a snapshot does not
+// fold: React hydrates the replayed views one for one, and a block is not one of them. A re-render of a hydrated
+// component must not change its fibers' types, so this holds for the whole process, not only the hydrating pass.
+let folding = false;
 function isEnabled() {
   if (enabled === null) {
     const native = global.nativeFabricUIManager;
@@ -104,6 +108,7 @@ function build(create, type, props, key) {
       hostTextProps = TextModule.loomHostTextProps;
       Fold = require('./LoomFold');
       Fold.init(NativeView, real);
+      Snapshot = require('./LoomSnapshot');
     }
     if (isSignalsUsed() === true && props != null && props.children !== undefined) {
       const children = bindChildren(props.children);
@@ -123,13 +128,13 @@ function build(create, type, props, key) {
           break;
         }
       }
-      return folding ? Fold.fold(real, NativeView, hostProps, key) : create(NativeView, hostProps, key);
+      return folding && !Snapshot.isReplayed() ? Fold.fold(real, NativeView, hostProps, key) : create(NativeView, hostProps, key);
     }
     if (type === Text) {
       const host = hostTextProps(props);
       if (host !== null) {
         // Not 'RCTText': the host config decides between RCTText and RCTVirtualText from the host context.
-        return folding ? Fold.fold(real, 'LoomText', host, key) : create('LoomText', host, key);
+        return folding && !Snapshot.isReplayed() ? Fold.fold(real, 'LoomText', host, key) : create('LoomText', host, key);
       }
     }
   }

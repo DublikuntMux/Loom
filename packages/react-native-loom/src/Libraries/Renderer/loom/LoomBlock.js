@@ -14,6 +14,7 @@
 
 const {OP_TEXT, sideIndex, writeProps, writeUpdate, writeOp, writeCreate, writeCreateText, sameProps} = require('./LoomBuffer');
 const {allocateTags, getType, Instance} = require('./LoomTypes');
+const Snapshot = require('./LoomSnapshot');
 
 function Slot(index) {
   this.index = index;
@@ -58,7 +59,7 @@ function build(desc) {
       return node;
     }
     const props = child[2] === undefined ? child[1] : child[1];
-    const node = {kind: ELEMENT, index, type: getType(child[0]), staticProps: {}, dynamic: [], children: [], needsHandle: child[3] === true, parentIndex: parent === null ? -1 : parent.index, refSlot: -1};
+    const node = {kind: ELEMENT, index, type: getType(child[0]), hostType: child[4], staticProps: {}, dynamic: [], children: [], needsHandle: child[3] === true, parentIndex: parent === null ? -1 : parent.index, refSlot: -1};
     nodes.push(node);
     for (const key in props) {
       const value = props[key];
@@ -190,7 +191,11 @@ function placeNode(block, index, placeHole, parentTag) {
   const node = block.block.nodes[index];
   const tag = block.nativeTag + 2 * index;
   if (node.kind === TEXT) {
-    writeCreateText(tag, sideIndex(node.textSlot >= 0 ? block.values[node.textSlot] : node.text), parentTag);
+    const text = node.textSlot >= 0 ? block.values[node.textSlot] : node.text;
+    writeCreateText(tag, sideIndex(text), parentTag);
+    if (Snapshot.isCapturing()) {
+      Snapshot.record({nativeTag: tag, type: undefined, text});
+    }
     return;
   }
   const children = node.children;
@@ -220,6 +225,14 @@ function placeNode(block, index, placeHole, parentTag) {
     inline ? sideIndex(children[0].textSlot >= 0 ? block.values[children[0].textSlot] : children[0].text) : -1,
   );
   block.propCounts[index] = writeProps(node.type, props);
+  if (Snapshot.isCapturing()) {
+    // Capture records what an unfolded render would have: the same host type, native type and props, and the
+    // inline text as a node of its own, so a replay of this screen hydrates an unfolded render with the same hits.
+    Snapshot.record({nativeTag: tag, type: node.type, hostType: node.hostType, currentProps: props});
+    if (inline) {
+      Snapshot.record({nativeTag: tag + 2, type: undefined, text: children[0].textSlot >= 0 ? block.values[children[0].textSlot] : children[0].text});
+    }
+  }
   if (instance !== null) {
     instance.propCount = block.propCounts[index];
     if (node.refSlot >= 0) {
@@ -427,6 +440,9 @@ function updateBlock(block, oldProps, newProps) {
       const target = targets[t];
       if (target.text) {
         writeOp(OP_TEXT, block.nativeTag + 2 * target.node, sideIndex(newValues[s]));
+        if (Snapshot.isCapturing()) {
+          Snapshot.refresh({nativeTag: block.nativeTag + 2 * target.node, type: undefined, text: newValues[s]});
+        }
       } else {
         if (target.ref) {
           // A new ref: the old one is detached, the new one attached (as React does on an update).
@@ -456,6 +472,9 @@ function updateBlock(block, oldProps, newProps) {
       }
       if (!sameProps(before, after, pseudo.propCount)) {
         writeUpdate(pseudo, before, after);
+        if (Snapshot.isCapturing()) {
+          Snapshot.refresh({nativeTag: block.nativeTag + 2 * index, type: node.type, hostType: node.hostType, currentProps: after});
+        }
       }
     }
   }
