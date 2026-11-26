@@ -149,12 +149,11 @@ describe('a launch that replayed a snapshot', () => {
   it('does not fold, so React hydrates the replayed views one for one', () => {
     const h = build({jsRenderer: 'loom', jsFold: true});
     const Runtime = require('../LoomJsxRuntime');
-    const View = require('../../../Components/View/View').default;
-    const tree = () => Runtime.jsxs(View, {children: [Runtime.jsx(View, {opacity: 1}), Runtime.jsx(View, {opacity: 0.5})]});
-    expect(tree().type).toBe('LoomBlock');
+    // The compiled blocks (LoomBlockRuntime) fold only while this is true; the runtime fold is off.
+    expect(Runtime.isFolding()).toBe(true);
     h.Snapshot.setReplayed(true);
-    expect(tree().type).toBe('RCTView');
+    expect(Runtime.isFolding()).toBe(false);
     h.Snapshot.setReplayed(false);
-    expect(tree().type).toBe('LoomBlock');
+    expect(Runtime.isFolding()).toBe(true);
   });
 });

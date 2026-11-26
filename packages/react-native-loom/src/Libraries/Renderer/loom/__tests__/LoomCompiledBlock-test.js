@@ -1,0 +1,146 @@
+/**
+ * The compile-time fold end to end: the Babel plugin (babel/fold.js) compiles a source, LoomBlockRuntime builds the
+ * block elements, and the host config writes them. A folded tree makes fewer host instances than the plain one,
+ * never a slot wrapper for a hole under a View, and an update writes only the dynamic values that changed.
+ */
+'use strict';
+
+global.__DEV__ = false;
+global.RN$Bridgeless = true;
+global.__fbBatchedBridgeConfig = {remoteModuleConfig: [], localModulesConfig: []};
+
+jest.mock('../LoomBuffer', () => ({
+  OP_CREATE: 5, OP_CREATE_TEXT: 6, OP_TEXT: 8, OP_APPEND: 9, OP_INSERT: 10, OP_REMOVE: 11, OP_HIDE: 12, OP_UNHIDE: 13, OP_ADOPT: 14,
+  sideIndex: value => value, writeProps: jest.fn(() => 0), writeUpdate: jest.fn(), writeOp: jest.fn(), writeCreate: jest.fn(),
+  writeCreateText: jest.fn(), sameProps: (a, b) => Object.keys(a).length === Object.keys(b).length && Object.keys(a).every(key => a[key] === b[key]),
+  hasOps: () => false, commit: jest.fn(), takeProfile: () => null,
+  defineKey: name => name, defineType: name => name, styleTable: {attrs: {}, process: {}},
+}));
+jest.mock('../LoomRNContract', () => require('../../../../../tests/helpers/rnContract'));
+jest.mock('react-native/Libraries/Renderer/shims/ReactFabric', () => ({
+  __esModule: true,
+  default: new Proxy({}, {get: (_, key) => (...args) => require('../LoomRenderer')[key](...args)}),
+}));
+jest.mock('react-native/Libraries/Utilities/NativePlatformConstantsIOS', () => ({
+  __esModule: true,
+  default: {getConstants: () => ({isTesting: true, reactNativeVersion: {major: 0, minor: 89, patch: 0}, osVersion: '1', interfaceIdiom: 'phone', forceTouchAvailable: false, systemName: 'iOS'})},
+}));
+jest.mock('react-native/Libraries/Components/TextInput/TextInputState', () => ({__esModule: true, default: {}}));
+jest.mock('react-native/Libraries/Components/View/ViewNativeComponent', () => ({__esModule: true, default: 'RCTView'}));
+jest.mock('../../../../../../../node_modules/react-native/src/private/webapis/dom/nodes/specs/NativeDOM', () => ({
+  __esModule: true,
+  default: require('../../../../../tests/helpers/fakeNativeDOM'),
+}));
+
+// The JSX runtime loads RN's own `View` and `Text` from the materialized tree; they are stand-ins here.
+jest.mock('../../../Components/View/View', () => ({__esModule: true, default: function View() {}, loomHostViewProps: props => props}));
+jest.mock('../../../Components/View/ViewNativeComponent', () => ({__esModule: true, default: 'RCTView'}), {virtual: true});
+jest.mock('../../../Text/TextNativeComponent', () => ({NativeText: 'RCTText', NativeVirtualText: 'RCTVirtualText'}), {virtual: true});
+jest.mock('../../../Text/Text', () => ({__esModule: true, default: function Text() {}, loomHostTextProps: props => props}), {virtual: true});
+
+const babel = require('@babel/core');
+const {setup} = require('../../../../../tests/helpers/eventsHarness');
+
+function compile(source, fold) {
+  const plugins = [];
+  if (fold) {
+    plugins.push([require.resolve('../../../../../babel'), {signals: false}]);
+  }
+  plugins.push(['@babel/plugin-transform-react-jsx', {runtime: 'automatic'}], '@babel/plugin-transform-modules-commonjs');
+  return babel.transformSync(source, {filename: '/t/App.js', babelrc: false, configFile: false, plugins}).code;
+}
+
+function evaluate(code, h) {
+  const module = {exports: {}};
+  const RN = {View: 'RCTView', Text: 'LoomText'};
+  const needs = name => {
+    if (name === 'react-native') {
+      return RN;
+    }
+    if (name === 'react/jsx-runtime') {
+      return h.real;
+    }
+    return require('../LoomBlockRuntime');
+  };
+  new Function('module', 'exports', 'require', code)(module, module.exports, needs);
+  return module.exports;
+}
+
+const SOURCE = `
+import {View, Text} from 'react-native';
+export function Part({id}) { return <View name={id} />; }
+export const tree = (n, extra) => (
+  <View style={{flex: 1}}>
+    <View opacity={n} />
+    <View><Part id="a" />{extra ? <Part id="b" /> : null}</View>
+    <Text>{'t' + n}</Text>
+  </View>
+);`;
+
+let createdLog = [];
+jest.doMock('../LoomHostConfig', () => {
+  const actual = jest.requireActual('../LoomHostConfig');
+  return {...actual, hostConfig: {...actual.hostConfig, createInstance: (type, ...rest) => (createdLog.push(type), actual.hostConfig.createInstance(type, ...rest))}};
+});
+
+function make(fold) {
+  createdLog = [];
+  const h = setup(true, {settings: {jsRenderer: 'loom', jsFold: true}});
+  const Registry = require('react-native/Libraries/Renderer/shims/ReactNativeViewConfigRegistry');
+  Registry.register('RCTText', () => ({uiViewClassName: 'RCTText', validAttributes: {}}));
+  h.real = require('react/jsx-runtime');
+  h.Buffer = require('../LoomBuffer');
+  h.config = require('../LoomHostConfig').hostConfig;
+  h.exports = evaluate(compile(SOURCE, fold), h);
+  return h;
+}
+
+describe('a compiled block', () => {
+  it('is one host instance for the Views it absorbs, with no slot wrapper for a hole under a View', () => {
+    const folded = make(true);
+    folded.mount(folded.exports.tree(1, false));
+    const created = createdLog;
+    expect(created.filter(type => type.startsWith('LoomBlock')).length).toBe(1);
+    expect(created).not.toContain('LoomSlot');
+    const plain = make(false);
+    plain.mount(plain.exports.tree(1, false));
+    expect(created.length).toBeLessThan(createdLog.length);
+  });
+
+  it('writes the same views as the plain tree', () => {
+    const folded = make(true);
+    folded.mount(folded.exports.tree(1, true));
+    const plain = make(false);
+    plain.mount(plain.exports.tree(1, true));
+    expect(folded.Buffer.writeCreate.mock.calls.length).toBe(plain.Buffer.writeCreate.mock.calls.length);
+  });
+
+  it('updates only the dynamic value that changed, and adds and removes a hole in place', () => {
+    const h = make(true);
+    const {tree} = h.exports;
+    h.mount(tree(1, false));
+    h.Buffer.writeUpdate.mockClear();
+    h.Buffer.writeCreate.mockClear();
+    h.update(tree(1, false));
+    expect(h.Buffer.writeUpdate.mock.calls.length).toBe(0);
+    h.update(tree(0.5, false));
+    // The block writes the one changed prop of its inner View; the Text (a hole) writes its own text.
+    const written = h.Buffer.writeUpdate.mock.calls.map(call => call[2]);
+    expect(written.filter(props => props.opacity === 0.5).length).toBe(1);
+    expect(written.length).toBe(2);
+    h.update(tree(0.5, true));
+    expect(h.Buffer.writeCreate).toHaveBeenCalledTimes(1);
+    h.Buffer.writeOp.mockClear();
+    h.update(tree(0.5, false));
+    expect(h.Buffer.writeOp.mock.calls.filter(call => call[0] === 11).length).toBe(1);
+  });
+
+  it('builds the plain elements when the Loom renderer is not folding', () => {
+    const h = make(true);
+    const runtime = require('../LoomJsxRuntime');
+    jest.spyOn(runtime, 'isFolding').mockReturnValue(false);
+    const element = h.exports.tree(1, false);
+    expect(element.type).toBe('RCTView');
+    expect(element.props.children.length).toBe(3);
+  });
+});

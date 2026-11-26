@@ -209,6 +209,26 @@ function foldShape(shape, folded, holes) {
   emit('fold:shape', {shape, folded, holes});
 }
 
+const foldCounts = {compiled: 0, runtime: 0};
+const compileFallbacks = {};
+
+/** A compiled tree (`react-native-loom/babel`, LoomBlockRuntime.js) was used for the first time. */
+function foldCompiled(type) {
+  foldCounts.compiled++;
+  emit('fold:compiled', {type});
+}
+
+/** The plugin left a tree to the runtime fold: why, and where (file:line). Logged once per place. */
+function foldCompileFallback(reason, place) {
+  const key = reason + ' ' + place;
+  if (compileFallbacks[key] === undefined) {
+    compileFallbacks[key] = true;
+    foldCounts.runtime++;
+    console.info('[loom-fold] compile fallback: ' + reason + ' (' + place + ')');
+    emit('fold:fallback', {reason, place});
+  }
+}
+
 function foldRefused(reason, host) {
   foldRefusals[reason] = (foldRefusals[reason] || 0) + 1;
   if (foldRefusals[reason] === 1) {
@@ -369,6 +389,9 @@ module.exports = {
   foldShape,
   loomComponentRerun,
   foldRefused,
+  foldCompiled,
+  foldCompileFallback,
+  foldCounts,
   committed,
   listSignals,
   nativeSnapshots,

@@ -3,6 +3,30 @@
 const path = require('path');
 
 /**
+ * Development: folding needs the Babel plugin (`react-native-loom/babel`). Without it nothing folds, which is
+ * correct but slower, so say so once. Reads the project's babel config as text; it cannot run it.
+ */
+function warnIfPluginMissing(projectRoot) {
+  if (process.env.NODE_ENV === 'production' || process.env.LOOM_SKIP_PLUGIN_CHECK === '1') {
+    return;
+  }
+  const fs = require('fs');
+  for (const name of ['babel.config.js', 'babel.config.cjs', '.babelrc', '.babelrc.js', 'package.json']) {
+    try {
+      if (fs.readFileSync(path.join(projectRoot, name), 'utf8').includes('react-native-loom/babel')) {
+        return;
+      }
+    } catch {
+      // not there
+    }
+  }
+  console.warn(
+    "react-native-loom: the Babel plugin is not in this project's babel config, so views are not folded. " +
+      "Add `plugins: ['react-native-loom/babel']` to babel.config.js.",
+  );
+}
+
+/**
  * Point every `react-native` / `react-native/...` import at the materialized
  * tree so JS overrides (e.g. LayoutAnimation.js) are what gets bundled.
  *
@@ -11,6 +35,7 @@ const path = require('path');
  *   module.exports = withLoom(mergeConfig(getDefaultConfig(__dirname), {...}), __dirname);
  */
 function withLoom(config, projectRoot) {
+  warnIfPluginMissing(projectRoot);
   const {materialize, materializedDir} = require('../lib/materialize');
   if (process.env.LOOM_SKIP_MATERIALIZE !== '1') {
     materialize({projectRoot, log: () => {}});
