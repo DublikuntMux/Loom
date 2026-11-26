@@ -121,17 +121,21 @@ function isSignalsUsed() {
 const nodes = new WeakMap();
 
 function link(observer, source) {
-  if (source.observers.has(observer)) {
+  // The set exists once something observes the node: most signals and computed values are never observed.
+  let observers = source.observers;
+  if (observers === null) {
+    observers = source.observers = new Set();
+  } else if (observers.has(observer)) {
     return; // the same signal read again in one run: already linked
   }
   observer.sources.push({node: source, version: source.version});
-  source.observers.add(observer);
+  observers.add(observer);
 }
 
 function unlink(observer) {
   const sources = observer.sources;
   for (let i = 0; i < sources.length; i++) {
-    sources[i].node.observers.delete(observer);
+    sources[i].node.observers.delete(observer); // linked, so the set exists
   }
   sources.length = 0;
 }
@@ -152,6 +156,9 @@ function markDirty(node) {
     return;
   }
   const observers = node.observers;
+  if (observers === null) {
+    return;
+  }
   for (const observer of observers) {
     markDirty(observer);
   }
@@ -205,6 +212,10 @@ function flush() {
 }
 
 function runEffect(node) {
+  if (node.isListener === true) {
+    runListener(node);
+    return;
+  }
   if (__DEV__) {
     Devtools.effectRan(node);
   }
@@ -232,7 +243,7 @@ function signal(initial, options) {
   const node = {
     value: initial,
     version: 0,
-    observers: new Set(),
+    observers: null,
     state: CLEAN,
   };
   const source = {
@@ -256,7 +267,7 @@ function signal(initial, options) {
       if (flushing === true && node.name !== undefined) {
         writtenWhileFlushing.add(node.name);
       }
-      if (node.observers.size !== 0) {
+      if (node.observers !== null && node.observers.size !== 0) {
         for (const observer of node.observers) {
           markDirty(observer);
         }
@@ -358,7 +369,7 @@ function computed(fn, options) {
     value: undefined,
     error: null,
     version: 0,
-    observers: new Set(),
+    observers: null,
     sources: [],
     state: DIRTY,
     isEffect: false,
@@ -450,29 +461,62 @@ function subscribeBound(source, listener) {
   if (node === undefined) {
     return source.subscribe(listener);
   }
-  const read = node.fn !== undefined ? readComputed : readSource;
-  let primed = false;
-  return effect(() => {
-    let value;
+  // A binding observes exactly one signal and never changes what it observes, so it needs none of an
+  // effect's machinery (a function, a sources list and link records, a cleanup, two closures). It is one small
+  // record in the signal's observers; a write queues it like an effect and `runListener` calls `listener`.
+  const observer = {state: CLEAN, isEffect: true, isListener: true, disposed: false, node, listener};
+  if (node.observers === null) {
+    node.observers = new Set();
+  }
+  node.observers.add(observer);
+  if (node.fn !== undefined) {
+    // A computed value is computed (and linked to what it reads) on first use; an error is reported the
+    // same way a later one is.
     try {
-      value = read(node);
+      peekComputed(node);
     } catch (error) {
-      if (node.reportedError !== true) {
-        node.reportedError = true;
-        console.error(
-          'Loom: the computed value "' + (node.name || 'unnamed') + '" threw while updating a binding; the view keeps ' +
-            'its last value. ' + (error != null && error.message != null ? error.message : String(error)),
-        );
-      }
-      primed = true;
+      reportBoundError(node, error);
+    }
+  }
+  return function dispose() {
+    if (observer.disposed === true) {
       return;
     }
-    node.reportedError = false;
-    if (primed === true) {
-      untracked(() => listener(value));
-    }
-    primed = true;
-  });
+    observer.disposed = true;
+    pendingEffects.delete(observer);
+    node.observers.delete(observer);
+  };
+}
+
+function reportBoundError(node, error) {
+  if (node.reportedError !== true) {
+    node.reportedError = true;
+    console.error(
+      'Loom: the computed value "' + (node.name || 'unnamed') + '" threw while updating a binding; the view keeps ' +
+        'its last value. ' + (error != null && error.message != null ? error.message : String(error)),
+    );
+  }
+}
+
+function runListener(observer) {
+  observer.state = CLEAN;
+  const node = observer.node;
+  let value;
+  try {
+    value = node.fn !== undefined ? peekComputed(node) : node.value;
+  } catch (error) {
+    reportBoundError(node, error);
+    return;
+  }
+  node.reportedError = false;
+  // The listener is not a dependency of anything: what it reads must not link to the running observer.
+  const previousObserver = activeObserver;
+  activeObserver = null;
+  try {
+    observer.listener(value);
+  } finally {
+    activeObserver = previousObserver;
+  }
 }
 
 /** Writes inside `fn` notify once, at the outermost exit. */
@@ -526,7 +570,7 @@ function describeSignal(source) {
 /** The number of nodes (bindings, effects, computed values) observing `sig`; 0 for anything else. */
 function observerCount(sig) {
   const node = nodes.get(sig);
-  return node === undefined || node.observers === undefined ? 0 : node.observers.size;
+  return node === undefined || node.observers == null ? 0 : node.observers.size;
 }
 
 /**

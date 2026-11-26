@@ -682,12 +682,18 @@ function bindText(instance, signal, text) {
  * value updates with one `OP_TEXT` on the reserved child tag, exactly like a block's text slot, or
  * natively for a native signal.
  */
+const NO_PROPS = Object.freeze({});
+
 function createSignalText(props, container, hostContext, fiber) {
   const signal = props.signal;
   const text = String(plainValue(signal != null && isSignal(signal) ? signal.peek() : signal));
-  const hostProps = {};
+  // The element is `{signal}` alone in practice: share one empty props object instead of copying into a new one.
+  let hostProps = NO_PROPS;
   for (const key in props) {
     if (key !== 'signal') {
+      if (hostProps === NO_PROPS) {
+        hostProps = {};
+      }
       hostProps[key] = props[key];
     }
   }
