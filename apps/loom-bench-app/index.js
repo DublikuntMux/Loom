@@ -13,4 +13,5 @@ if (holdMs > 0) {
   while (Date.now() < until) {}
 }
 
-AppRegistry.registerComponent(appName, () => App);
+// `loombench://screen/micro` (or `micro-warm`): the renderer microbench replaces the whole app (src/micro/Micro.tsx).
+AppRegistry.registerComponent(appName, () => ((launchConfig.screen === 'micro' || launchConfig.screen === 'micro-warm') ? require('./src/micro/Micro').Micro : App));
