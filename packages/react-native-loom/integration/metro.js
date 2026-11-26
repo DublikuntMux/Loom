@@ -106,10 +106,10 @@ function withDevtoolsPanel(config, projectRoot) {
   if (
     process.env.LOOM_DEVTOOLS === '0' ||
     process.env.NODE_ENV === 'production' ||
-    command === 'bundle' ||
-    command === 'export' ||
-    command === 'export:embed'
+    command !== 'start'
   ) {
+    // Only `react-native start` serves the panel; a bundling command, a test or another tool gets the plain
+    // (synchronous) config, because Rozenite's wrapper returns a promise.
     return config;
   }
   let rozenite;
