@@ -607,11 +607,51 @@ internal constructor(
   /** The prop names `RCTView`'s plain manager has setters for, or null when a plugin replaced it. */
   internal val rctViewNativeProps: Set<String>? by lazy {
     val manager = viewManagerRegistry?.get("RCTView")
-    if (manager != null && manager.javaClass == ReactViewManager::class.java) @Suppress("UNCHECKED_CAST")
+    if (typedViewPropsDisabled()) null
+    else if (manager != null && manager.javaClass == ReactViewManager::class.java) @Suppress("UNCHECKED_CAST")
       ViewManagerPropertyUpdater.getNativeProps(
               ReactViewManager::class.java as Class<out ViewManager<Nothing, *>>, null)
           .keys
     else null
+  }
+
+  /**
+   * Profiling builds only: `debug.loom.typed_view_props=0` forces the map path, to compare the two
+   * paths view by view with [dumpViewsForEquivalence].
+   */
+  private fun typedViewPropsDisabled(): Boolean {
+    if (!BuildConfig.LOOM_PROFILE) return false
+    return try {
+      val get = Class.forName("android.os.SystemProperties").getMethod("get", String::class.java, String::class.java)
+      get.invoke(null, "debug.loom.typed_view_props", "1") == "0"
+    } catch (e: Exception) {
+      false
+    }
+  }
+
+  /** Profiling builds only: one log line per view with what the typed path sets, sorted by tag. */
+  internal fun dumpViewsForEquivalence() {
+    if (!BuildConfig.LOOM_PROFILE) return
+    val states = registryLock.read { ArrayList<ViewState>().also { list -> tagToViewState.forEachValue { list.add(it) } } }
+    for (state in states.sortedBy { it.reactTag }) {
+      val view = state.view ?: continue
+      if (state.isRoot || view.javaClass != com.facebook.react.views.view.ReactViewGroup::class.java) continue
+      val group = view as com.facebook.react.views.view.ReactViewGroup
+      val b = com.facebook.react.uimanager.BackgroundStyleApplicator
+      val widths = com.facebook.react.uimanager.style.LogicalEdge.values().joinToString(",") { "${b.getBorderWidth(view, it)}" }
+      val colors = com.facebook.react.uimanager.style.LogicalEdge.values().joinToString(",") { "${b.getBorderColor(view, it)}" }
+      val radii = com.facebook.react.uimanager.style.BorderRadiusProp.values().joinToString(",") { "${b.getBorderRadius(view, it)}" }
+      android.util.Log.i(
+          "LoomEquiv",
+          "tag=${state.reactTag} bg=${b.getBackgroundColor(view)} alpha=${view.alpha} radii=$radii widths=$widths colors=$colors " +
+              "testID=${view.getTag(com.facebook.react.R.id.react_test_id)} tagObj=${view.getTag()} nativeID=${view.getTag(com.facebook.react.R.id.view_tag_native_id)} " +
+              "pe=${group.pointerEvents} overflow=${group.overflow} clipChildren=${view.clipChildren} " +
+              "ifa=${view.importantForAccessibility} focusable=${view.isFocusable} clickable=${view.isClickable} " +
+              "ptrTag=${view.getTag(com.facebook.react.R.id.pointer_events)} selected=${view.isSelected} enabled=${view.isEnabled} " +
+              "axState=${view.getTag(com.facebook.react.R.id.accessibility_state)} axValue=${view.getTag(com.facebook.react.R.id.accessibility_value)} " +
+              "delegate=${androidx.core.view.ViewCompat.hasAccessibilityDelegate(view)} " +
+              "desc=${view.contentDescription}")
+    }
   }
 
   internal fun createViewTyped(

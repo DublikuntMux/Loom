@@ -413,6 +413,34 @@ internal class LoomViewApplier(
     drainPendingImperative(surfaceId, manager)
   }
 
+  // Profiling builds only: how often the typed RCTView create path applies, and which keys stop it.
+  // `any` charges a missed view to every key that stops it; `only` counts the views with one such key.
+  private var typedHits = 0
+  private var typedMisses = 0
+  private val typedAnyKeys = HashMap<String, Int>()
+  private val typedOnlyKeys = HashMap<String, Int>()
+  private var typedLogged = 0
+  private var equivDumpScheduled = false
+
+  private fun recordTypedAttempt(hit: Boolean, noTable: String?) {
+    if (hit) {
+      typedHits++
+      return
+    }
+    typedMisses++
+    val keys = if (noTable != null) listOf(noTable) else typedViewProps.missKeys.distinct()
+    for (key in keys) typedAnyKeys[key] = (typedAnyKeys[key] ?: 0) + 1
+    if (keys.size == 1) typedOnlyKeys[keys[0]] = (typedOnlyKeys[keys[0]] ?: 0) + 1
+  }
+
+  /** Logged once per batch that created RCTViews; the last line of a run is the total. */
+  private fun logTypedStats() {
+    if (typedHits + typedMisses == typedLogged) return
+    typedLogged = typedHits + typedMisses
+    val top = { m: HashMap<String, Int> -> m.entries.sortedByDescending { it.value }.take(10).joinToString(",") { "${it.key}:${it.value}" } }
+    Log.i("LoomTypedStats", "hits=$typedHits misses=$typedMisses any=${top(typedAnyKeys)} only=${top(typedOnlyKeys)}")
+  }
+
   /** Scratch for the typed RCTView create path; the applier runs on the UI thread only. */
   private val typedViewProps = LoomTypedViewProps()
 
@@ -631,8 +659,13 @@ internal class LoomViewApplier(
           val componentName = objects[objectIndex++] as String
           val propsSlot = objectIndex++
           // A plain RCTView with only the typed keys skips the props map (see createViewTyped).
-          val typed = isLayoutable && componentName == "RCTView" && objects[propsSlot] == null &&
+          val typedCandidate = isLayoutable && componentName == "RCTView"
+          typedViewProps.missKey = null
+          val typed = typedCandidate && objects[propsSlot] == null &&
               propsTable != null && manager.rctViewNativeProps?.let { propsTable.typedViewProps(propsSlot, it, typedViewProps) } == true
+          if (BuildConfig.LOOM_PROFILE && typedCandidate) {
+            recordTypedAttempt(typed, if (objects[propsSlot] != null) "javaObjectSlot" else if (typedViewProps.missKey == null) "replacedManager" else null)
+          }
           val props = if (typed) null else objects[propsSlot] as ReadableMap? ?: propsTable?.mapAt(propsSlot)
               ?: error("Direct create $tag has no props")
           // State travels in the same JNI batch as its create/update operations.
@@ -850,6 +883,12 @@ internal class LoomViewApplier(
     } finally {
       if (profile != null) {
         profile.totalNanos = SystemClock.elapsedRealtimeNanos() - batchStartNanos
+        logTypedStats()
+        if (!equivDumpScheduled && typedHits + typedMisses > 0) {
+          // One dump per process, after the screen has settled; compare runs with the typed path on/off.
+          equivDumpScheduled = true
+          android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ surfaceManager?.dumpViewsForEquivalence() }, 7000)
+        }
         surfaceManager?.endDirectBatchProfile(profile)
         val toMs: (Long) -> String = { nanos -> "%.3f".format(nanos / 1_000_000.0) }
         Log.i(

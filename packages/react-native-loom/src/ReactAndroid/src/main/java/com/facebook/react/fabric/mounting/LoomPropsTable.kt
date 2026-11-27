@@ -8,6 +8,7 @@
 package com.facebook.react.fabric.mounting
 
 import com.facebook.proguard.annotations.DoNotStrip
+import com.facebook.react.BuildConfig
 import com.facebook.react.bridge.JavaOnlyArray
 import com.facebook.react.bridge.JavaOnlyMap
 import com.facebook.react.bridge.ReadableMap
@@ -41,50 +42,94 @@ constructor(
   }
 
   /**
-   * Fills [out] from props slot [slot] and returns true when the slot holds only the keys
-   * [LoomTypedViewProps] knows, with plain values, plus keys the view manager has no setter for
-   * (`known` is its native prop names; layout keys such as `flexDirection` are in the map but
-   * ignored by the stock path too). Anything else returns false and the caller
-   * decodes the slot with [mapAt] as before. Allocates nothing.
+   * Fills [out] from props slot [slot] and returns true when every key is one [LoomTypedViewProps]
+   * holds with a plain value, a no-op setter key (`collapsable`), or a key `RCTView`'s manager has no
+   * setter for (`known` is its native prop names; layout keys such as `flexDirection` are in the map
+   * but ignored by the stock path too). Anything else returns false with [LoomTypedViewProps.missKey]
+   * set, and the caller decodes the slot with [mapAt] as before.
    */
   fun typedViewProps(slot: Int, known: Set<String>, out: LoomTypedViewProps): Boolean {
-    val offset = offsets.getOrNull(slot) ?: return false
-    if (offset < 0 || data[offset] != TYPE_MAP) return false
     out.clear()
-    var cursor = offset + 1
+    val offset = offsets.getOrNull(slot) ?: return out.fail("noSlot")
+    if (offset < 0 || data[offset] != TYPE_MAP) return out.fail("noSlot")
+    cursor = offset
+    cursor++
     repeat(data[cursor++]) {
-      val key = strings[data[cursor++]]
+      val key = strings[data[cursor++]]!!
       val type = data[cursor++]
-      if (key != "backgroundColor" && key != "opacity" && key != "borderRadius" && key != "testID") {
-        if (key in known) return false
-        cursor += when (type) {
-          TYPE_FALSE, TYPE_TRUE, TYPE_NULL -> 0
-          TYPE_INT, TYPE_STRING -> 1
-          TYPE_DOUBLE -> 2
-          else -> return false
+      val ok = when (key) {
+        "backgroundColor" -> number(type)?.let { out.hasBackgroundColor = true; out.backgroundColor = it.toInt() } != null
+        "opacity" -> number(type)?.let { out.hasOpacity = true; out.opacity = it.toFloat() } != null
+        "testID" -> string(type)?.let { out.testId = it } != null
+        "nativeID" -> string(type)?.let { out.nativeId = it } != null
+        "pointerEvents" -> string(type)?.let { out.pointerEvents = it } != null
+        "overflow" -> string(type)?.let { out.overflow = it } != null
+        "accessible" -> (type == TYPE_TRUE || type == TYPE_FALSE).also { if (it) { out.hasAccessible = true; out.accessible = type == TYPE_TRUE } }
+        "focusable" -> (type == TYPE_TRUE || type == TYPE_FALSE).also { if (it) { out.hasFocusable = true; out.focusable = type == TYPE_TRUE } }
+        "accessibilityState" -> (type == TYPE_MAP).also { if (it) out.accessibilityState = readMap() }
+        "accessibilityValue" -> (type == TYPE_MAP).also { if (it) out.accessibilityValue = readMap() }
+        // Their setters are no-ops, so the value is only skipped.
+        "collapsable", "collapsableChildren" -> skip(type)
+        "onClick" -> (type == TYPE_TRUE || type == TYPE_FALSE).also { if (it) { out.hasClick = true; out.click = type == TYPE_TRUE } }
+        else -> {
+          val border = out.borderIndex(key)
+          if (border != null) border(type, out, border)
+          else if (key in LoomTypedViewProps.NO_OP_KEYS) skip(type)
+          else key !in known && skip(type)
         }
-        return@repeat
       }
-      when (type) {
-        TYPE_INT, TYPE_DOUBLE -> {
-          val value = if (type == TYPE_INT) data[cursor++].toDouble() else {
-            val high = data[cursor++].toLong() shl 32
-            val low = data[cursor++].toLong() and 0xffffffffL
-            java.lang.Double.longBitsToDouble(high or low)
-          }
-          when (key) {
-            "backgroundColor" -> { out.hasBackgroundColor = true; out.backgroundColor = value.toInt() }
-            "opacity" -> { out.hasOpacity = true; out.opacity = value.toFloat() }
-            "borderRadius" -> { out.hasBorderRadius = true; out.borderRadius = value }
-            else -> return false
-          }
-        }
-        TYPE_STRING -> {
-          if (key != "testID") return false
-          out.testId = strings[data[cursor++]]
-        }
-        else -> return false
+      if (!ok) {
+        out.record(key)
+        // A profiling build keeps scanning to name every key that stops the typed path.
+        if (!BuildConfig.LOOM_PROFILE) return false
+        skip(type)
       }
+    }
+    return out.missKey == null
+  }
+
+  private fun number(type: Int): Double? = when (type) {
+    TYPE_INT -> data[cursor++].toDouble()
+    TYPE_DOUBLE -> readDouble()
+    else -> null
+  }
+
+  private fun string(type: Int): String? = if (type == TYPE_STRING) strings[data[cursor++]] else null
+
+  /** Consumes a value the typed path ignores. */
+  private fun skip(type: Int): Boolean {
+    when (type) {
+      TYPE_NULL, TYPE_FALSE, TYPE_TRUE -> {}
+      TYPE_INT, TYPE_STRING -> cursor++
+      TYPE_DOUBLE -> cursor += 2
+      TYPE_MAP -> readMap()
+      TYPE_ARRAY -> readArray()
+      else -> return false
+    }
+    return true
+  }
+
+  /** One value of a border width, colour or radius key; [slotIndex] says which family and entry. */
+  private fun border(type: Int, out: LoomTypedViewProps, slotIndex: Int): Boolean {
+    if (slotIndex < LoomTypedViewProps.COLOR_BASE) {
+      val value = number(type) ?: return false
+      out.borderWidths[slotIndex] = value.toFloat()
+      out.borderWidthSet = out.borderWidthSet or (1 shl slotIndex)
+    } else if (slotIndex < LoomTypedViewProps.RADIUS_BASE) {
+      val value = number(type) ?: return false
+      val index = slotIndex - LoomTypedViewProps.COLOR_BASE
+      out.borderColors[index] = value.toInt()
+      out.borderColorSet = out.borderColorSet or (1 shl index)
+    } else {
+      val index = slotIndex - LoomTypedViewProps.RADIUS_BASE
+      val numeric = number(type)
+      if (numeric != null) {
+        out.borderRadii[index] = numeric
+        out.borderRadiusText[index] = null
+      } else {
+        out.borderRadiusText[index] = string(type) ?: return false
+      }
+      out.borderRadiusSet = out.borderRadiusSet or (1 shl index)
     }
     return true
   }
@@ -147,22 +192,99 @@ constructor(
 }
 
 /**
- * Loom: the few `RCTView` props the typed create path applies without building a props map.
- * Reused across creates (UI thread only).
+ * Loom: the `RCTView` props the typed create path applies without building a props map. Each field
+ * is the value the property cache would hand to the same setter. Reused across creates (UI thread
+ * only).
  */
 internal class LoomTypedViewProps {
   var hasBackgroundColor = false
   var backgroundColor = 0
   var hasOpacity = false
   var opacity = 1f
-  var hasBorderRadius = false
-  var borderRadius = 0.0
   var testId: String? = null
+  var nativeId: String? = null
+  var pointerEvents: String? = null
+  var overflow: String? = null
+  var hasAccessible = false
+  var accessible = false
+  var hasClick = false
+  var click = false
+  var hasFocusable = false
+  var focusable = false
+  var accessibilityState: ReadableMap? = null
+  var accessibilityValue: ReadableMap? = null
+
+  // Index = the position in the manager's @ReactPropGroup names (width, colour, radius).
+  val borderWidths = FloatArray(BORDER_WIDTH_NAMES.size)
+  var borderWidthSet = 0
+  val borderColors = IntArray(BORDER_COLOR_NAMES.size)
+  var borderColorSet = 0
+  val borderRadii = DoubleArray(BORDER_RADIUS_NAMES.size)
+  val borderRadiusText = arrayOfNulls<String>(BORDER_RADIUS_NAMES.size)
+  var borderRadiusSet = 0
+
+  /** Why the last scan failed (profiling builds read it); set by [miss]. */
+  var missKey: String? = null
+
+  /** Profiling builds read every key that stopped the scan. */
+  val missKeys = ArrayList<String>()
+
+  fun record(key: String) {
+    if (missKey == null) missKey = key
+    if (BuildConfig.LOOM_PROFILE) missKeys.add(key)
+  }
+
+  fun fail(key: String): Boolean {
+    record(key)
+    return false
+  }
 
   fun clear() {
     hasBackgroundColor = false
     hasOpacity = false
-    hasBorderRadius = false
     testId = null
+    nativeId = null
+    pointerEvents = null
+    overflow = null
+    hasAccessible = false
+    hasFocusable = false
+    hasClick = false
+    accessibilityState = null
+    accessibilityValue = null
+    borderWidthSet = 0
+    borderColorSet = 0
+    borderRadiusSet = 0
+    missKey = null
+    if (BuildConfig.LOOM_PROFILE) missKeys.clear()
+  }
+
+  /** The slot of a border key: widths first, then colours at [COLOR_BASE], radii at [RADIUS_BASE]. */
+  fun borderIndex(key: String): Int? {
+    var i = BORDER_WIDTH_NAMES.indexOf(key)
+    if (i >= 0) return i
+    i = BORDER_COLOR_NAMES.indexOf(key)
+    if (i >= 0) return COLOR_BASE + i
+    i = BORDER_RADIUS_NAMES.indexOf(key)
+    return if (i >= 0) RADIUS_BASE + i else null
+  }
+
+  /** Whether `onAfterUpdateTransaction` has anything to do for these props (tags it reads). */
+  val needsAfterUpdate: Boolean
+    get() = testId != null || accessibilityState != null || accessibilityValue != null
+
+  companion object {
+    /** `BaseViewManager` setters with empty bodies ("handled by JSResponder"): the value is skipped. */
+    val NO_OP_KEYS = hashSetOf(
+        "onMoveShouldSetResponder", "onMoveShouldSetResponderCapture", "onStartShouldSetResponder",
+        "onStartShouldSetResponderCapture", "onResponderGrant", "onResponderReject", "onResponderStart",
+        "onResponderEnd", "onResponderRelease", "onResponderMove", "onResponderTerminate",
+        "onResponderTerminationRequest", "onShouldBlockNativeResponder", "onTouchStart", "onTouchMove",
+        "onTouchEnd", "onTouchCancel")
+    // Same order as the @ReactPropGroup names in ReactViewManager.
+    val BORDER_WIDTH_NAMES = arrayOf("borderWidth", "borderLeftWidth", "borderRightWidth", "borderTopWidth", "borderBottomWidth", "borderStartWidth", "borderEndWidth")
+    val BORDER_COLOR_NAMES = arrayOf("borderColor", "borderLeftColor", "borderRightColor", "borderTopColor", "borderBottomColor", "borderStartColor", "borderEndColor", "borderBlockColor", "borderBlockEndColor", "borderBlockStartColor")
+    val BORDER_RADIUS_NAMES = arrayOf("borderRadius", "borderTopLeftRadius", "borderTopRightRadius", "borderBottomRightRadius", "borderBottomLeftRadius", "borderTopStartRadius", "borderTopEndRadius", "borderBottomStartRadius", "borderBottomEndRadius", "borderEndEndRadius", "borderEndStartRadius", "borderStartEndRadius", "borderStartStartRadius")
+    const val COLOR_BASE = 16
+    const val RADIUS_BASE = 32
   }
 }

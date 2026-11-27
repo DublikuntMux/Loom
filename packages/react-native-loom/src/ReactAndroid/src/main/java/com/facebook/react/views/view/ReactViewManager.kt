@@ -455,18 +455,43 @@ public open class ReactViewManager : ReactClippingViewManager<ReactViewGroup>() 
 
   /**
    * Loom: the create-time props of a plain `RCTView`, applied through the same setters the
-   * property cache would call, without the props map or the reflective dispatch.
-   * `onAfterUpdateTransaction` only reads the transform, filter, hardware-layer and accessibility
-   * tags; of these keys only `testID` can change the result (it installs the accessibility
-   * delegate), so the transaction runs only then.
+   * property cache would call (same value conversions), without the props map or the reflective
+   * dispatch. `onAfterUpdateTransaction` only reads the transform, filter, hardware-layer and
+   * accessibility tags; of the keys handled here only `testID` and the accessibility state and
+   * value set such tags, so the transaction runs only then (after all setters, as in the map path).
    */
   internal fun applyLoomCreateProps(view: ReactViewGroup, props: LoomTypedViewProps) {
     if (props.hasBackgroundColor) setBackgroundColor(view, props.backgroundColor)
     if (props.hasOpacity) setOpacity(view, props.opacity)
-    if (props.hasBorderRadius) setBorderRadius(view, 0, DynamicFromObject(props.borderRadius))
-    val testId = props.testId
-    if (testId != null) {
-      setTestId(view, testId)
+    props.testId?.let { setTestId(view, it) }
+    props.nativeId?.let { setNativeId(view, it) }
+    props.pointerEvents?.let { setPointerEvents(view, it) }
+    props.overflow?.let { setOverflow(view, it) }
+    if (props.hasAccessible) setAccessible(view, props.accessible)
+    if (props.hasFocusable) setFocusable(view, props.focusable)
+    if (props.hasClick) setClick(view, props.click)
+    props.accessibilityState?.let { setViewState(view, it) }
+    props.accessibilityValue?.let { setAccessibilityValue(view, it) }
+    var set = props.borderWidthSet
+    while (set != 0) {
+      val index = Integer.numberOfTrailingZeros(set)
+      set = set and (set - 1)
+      setBorderWidth(view, index, props.borderWidths[index])
+    }
+    set = props.borderColorSet
+    while (set != 0) {
+      val index = Integer.numberOfTrailingZeros(set)
+      set = set and (set - 1)
+      setBorderColor(view, index, props.borderColors[index])
+    }
+    set = props.borderRadiusSet
+    while (set != 0) {
+      val index = Integer.numberOfTrailingZeros(set)
+      set = set and (set - 1)
+      val text = props.borderRadiusText[index]
+      setBorderRadius(view, index, DynamicFromObject(text ?: props.borderRadii[index]))
+    }
+    if (props.needsAfterUpdate) {
       onAfterUpdateTransaction(view)
     }
   }
