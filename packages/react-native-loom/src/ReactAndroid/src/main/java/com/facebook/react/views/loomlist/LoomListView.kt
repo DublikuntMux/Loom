@@ -20,6 +20,7 @@ import android.widget.EdgeEffect
 import android.widget.OverScroller
 import androidx.core.view.NestedScrollingChild3
 import androidx.core.view.NestedScrollingChildHelper
+import androidx.core.view.NestedScrollingParent3
 import androidx.core.view.ViewCompat
 import com.facebook.react.bridge.ReactContext
 import com.facebook.react.bridge.ReadableArray
@@ -41,7 +42,7 @@ import kotlin.math.roundToInt
  * Scrolling is `View.scrollTo` on this view, so children are drawn translated and a frame costs O(1) here. A fling is
  * applied by delta, as RecyclerView's ViewFlinger does, so an edge correction (`loomShift`) never disturbs it.
  */
-internal class LoomListView(context: Context) : ReactViewGroup(context), NestedScrollingChild3 {
+internal class LoomListView(context: Context) : ReactViewGroup(context), NestedScrollingChild3, NestedScrollingParent3 {
   var horizontal = false
   var scrollEnabled = true
   var showsIndicator = true
@@ -758,6 +759,87 @@ internal class LoomListView(context: Context) : ReactViewGroup(context), NestedS
       nested.dispatchNestedScroll(dxConsumed, dyConsumed, dxUnconsumed, dyUnconsumed, offsetInWindow, type, consumed)
   override fun dispatchNestedPreScroll(dx: Int, dy: Int, consumed: IntArray?, offsetInWindow: IntArray?, type: Int): Boolean =
       nested.dispatchNestedPreScroll(dx, dy, consumed, offsetInWindow, type)
+
+  // ---- NestedScrollingParent3: a list inside a row scrolls the row's list only along the parent's axis
+  // (plan 18.6). An inner list's horizontal drag starts a horizontal nested scroll, which a vertical parent
+  // refuses; a vertical drag never starts one, so the outer list's normal interception takes it. This is the
+  // direction lock, expressed by the axes contract rather than by a gesture heuristic.
+
+  private val parentMainAxis: Int
+    get() = if (horizontal) ViewCompat.SCROLL_AXIS_HORIZONTAL else ViewCompat.SCROLL_AXIS_VERTICAL
+
+  override fun onStartNestedScroll(child: View, target: View, axes: Int, type: Int): Boolean =
+      (axes and parentMainAxis) != 0
+
+  override fun onNestedScrollAccepted(child: View, target: View, axes: Int, type: Int) {}
+
+  override fun onStopNestedScroll(target: View, type: Int) {}
+
+  private fun consumeNested(delta: Int, consumed: IntArray) {
+    if (delta == 0) {
+      return
+    }
+    val before = scrollPos()
+    scrollByInternal(delta)
+    consumed[if (horizontal) 0 else 1] += scrollPos() - before
+  }
+
+  override fun onNestedPreScroll(target: View, dx: Int, dy: Int, consumed: IntArray, type: Int) {
+    consumeNested(if (horizontal) dx else dy, consumed)
+  }
+
+  override fun onNestedScroll(
+      target: View,
+      dxConsumed: Int,
+      dyConsumed: Int,
+      dxUnconsumed: Int,
+      dyUnconsumed: Int,
+      type: Int,
+      consumed: IntArray,
+  ) {
+    consumeNested(if (horizontal) dxUnconsumed else dyUnconsumed, consumed)
+  }
+
+  override fun onNestedScroll(
+      target: View,
+      dxConsumed: Int,
+      dyConsumed: Int,
+      dxUnconsumed: Int,
+      dyUnconsumed: Int,
+      type: Int,
+  ) {
+    onNestedScroll(target, dxConsumed, dyConsumed, dxUnconsumed, dyUnconsumed, type, IntArray(2))
+  }
+
+  override fun onNestedFling(target: View, velocityX: Float, velocityY: Float, consumed: Boolean): Boolean = false
+
+  override fun onNestedPreFling(target: View, velocityX: Float, velocityY: Float): Boolean = false
+
+  // Un-typed variants (NestedScrollingParent).
+  override fun onStartNestedScroll(child: View, target: View, axes: Int): Boolean =
+      onStartNestedScroll(child, target, axes, ViewCompat.TYPE_TOUCH)
+
+  override fun onNestedScrollAccepted(child: View, target: View, axes: Int) {
+    onNestedScrollAccepted(child, target, axes, ViewCompat.TYPE_TOUCH)
+  }
+
+  override fun onStopNestedScroll(target: View) {
+    onStopNestedScroll(target, ViewCompat.TYPE_TOUCH)
+  }
+
+  override fun onNestedScroll(
+      target: View,
+      dxConsumed: Int,
+      dyConsumed: Int,
+      dxUnconsumed: Int,
+      dyUnconsumed: Int,
+  ) {
+    onNestedScroll(target, dxConsumed, dyConsumed, dxUnconsumed, dyUnconsumed, ViewCompat.TYPE_TOUCH, IntArray(2))
+  }
+
+  override fun onNestedPreScroll(target: View, dx: Int, dy: Int, consumed: IntArray) {
+    onNestedPreScroll(target, dx, dy, consumed, ViewCompat.TYPE_TOUCH)
+  }
 
   companion object {
     /** The lists mounted on this process: apply costs are published to each after a batch (plan 8.1). */

@@ -591,6 +591,42 @@ describe('the LoomList component', () => {
     tree.unmount();
   });
 
+  it('mounts a horizontal LoomList inside a vertical row (nested React-row lists)', () => {
+    const {rows} = fresh();
+    const LoomList = require('../LoomList');
+    const TestRenderer = require('react-test-renderer');
+    const outer = ['r0', 'r1', 'r2'].map(id => ({id, cards: [{id: id + '-a'}, {id: id + '-b'}]}));
+    const card = ({item}) => React.createElement(rows.Row, {item: {h: 20, o: 1, title: item.id}});
+    let tree;
+    TestRenderer.act(() => {
+      tree = TestRenderer.create(
+        React.createElement(LoomList, {
+          data: outer,
+          keyExtractor: item => item.id,
+          nativeRows: false,
+          renderItem: ({item}) =>
+            React.createElement(LoomList, {
+              data: item.cards,
+              horizontal: true,
+              nativeRows: false,
+              keyExtractor: cardItem => cardItem.id,
+              renderItem: card,
+            }),
+        }),
+      );
+    });
+    const hosts = tree.root.findAllByType('LoomListView');
+    expect(hosts.length).toBeGreaterThanOrEqual(1 + outer.length);
+    const inner = tree.root.findAll(node => node.type === 'LoomListView' && node.props.horizontal === true);
+    expect(inner.length).toBeGreaterThanOrEqual(outer.length);
+    // The inner list's own cells are laid out as cells inside it (its own keys).
+    const innerCells = tree.root.findAll(
+      node => typeof node.props.nativeID === 'string' && node.props.nativeID.startsWith('loomcell:'),
+    );
+    expect(innerCells.length).toBeGreaterThan(0);
+    tree.unmount();
+  });
+
   it('mounts its host with the controller state and renders React-row cells keyed by the item key', () => {
     const {rows} = fresh();
     const LoomList = require('../LoomList');
