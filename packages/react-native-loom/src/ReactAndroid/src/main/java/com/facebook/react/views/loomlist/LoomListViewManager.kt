@@ -81,6 +81,11 @@ internal class LoomListViewManager : ReactViewManager() {
     list(view)?.setHold(value)
   }
 
+  @ReactProp(name = "loomRows")
+  fun setRows(view: ReactViewGroup, value: ReadableArray?) {
+    list(view)?.setRowChecks(value)
+  }
+
   @ReactProp(name = "loomSticky") fun setSticky(view: ReactViewGroup, value: ReadableArray?) {
     if (value == null) {
       list(view)?.setSticky(null)

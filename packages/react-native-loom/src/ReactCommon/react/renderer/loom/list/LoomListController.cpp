@@ -234,6 +234,7 @@ void ListController::configure(const std::vector<double>& words) {
   listId_ = words.size() > 19 ? static_cast<uint32_t>(words[19]) : 0;
   maintainThreshold_ = words.size() > 20 ? static_cast<float>(words[20]) : -1.0f;
   hold_ = words.size() > 21 && words[21] != 0;
+  testHooks_ = words.size() > 22 && words[22] != 0;
   if (listId_ != 0 && !configured_) {
     std::lock_guard lock(gRememberedMutex);
     const auto found = gRemembered.find(listId_);
@@ -441,6 +442,7 @@ std::unique_ptr<ListController::Instance> ListController::createInstance(
 }
 
 void ListController::rebind(LoomRenderer& renderer, Instance& instance, const std::shared_ptr<const NativeRowData>& data) {
+  ++instance.contentVersion;
   const auto& nodes = instance.data->tmpl->nodes;
   for (size_t i = 0; i < nodes.size() && i < data->nodes.size(); ++i) {
     const auto& tnode = nodes[i];
@@ -722,6 +724,24 @@ void ListController::publishHostProps(LoomRenderer& renderer, const Frame& frame
   if (!released_ && !frame.staged) {
     released_ = true;
     patch["loomHold"] = false;
+  }
+  if (testHooks_) {
+    // Bench-only: the core's placement and content version per bound row, so the host can verify at draw time that
+    // nothing visible is drawn at a stale position or with content that changed while it was on screen.
+    folly::dynamic rows = folly::dynamic::array();
+    for (const auto& entry : bound_) {
+      const Placement* placement = core_.attachedPlacement(entry.first);
+      if (placement == nullptr) {
+        continue;
+      }
+      rows.push_back(folly::dynamic::array(
+          static_cast<double>(entry.second->base),
+          static_cast<double>(entry.first),
+          placement->start,
+          placement->size,
+          static_cast<double>(entry.second->contentVersion)));
+    }
+    patch["loomRows"] = std::move(rows);
   }
   if (!patch.empty()) {
     renderer.cloneNodeWithNewProps(tag_, patch);

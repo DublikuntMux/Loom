@@ -110,6 +110,8 @@ class ListController {
     folly::dynamic placement;
     Key key{kNoKey};
     bool visible{false};
+    /** Bumped on every rebind; published to the host only when `testHooks_` is on (the stale-frame check). */
+    uint32_t contentVersion{0};
   };
 
   // setup
@@ -150,6 +152,8 @@ class ListController {
   float maintainThreshold_{-1};
   uint32_t listId_{0};
   bool hold_{false};
+  /** Bench-only (LoomList `loomTestHooks`): publish each bound row's placement and content version to the host. */
+  bool testHooks_{false};
   bool dirty_{false};
   bool configured_{false};
 

@@ -929,5 +929,55 @@ TEST_F(LoomListControllerTest, InitialIndexCentersItsRowWithMixedHeights) {
       << "the anchor row must be centered in the first complete frame (top " << rowTop << ", offset " << target << ")";
 }
 
+// ---------------------------------------------------------------------------------------------------------------
+// The bench-only stale-frame check data: placements and content versions, and nothing without the flag.
+
+TEST_F(LoomListControllerTest, TestHooksPublishPlacementsAndContentVersions) {
+  auto cfg = words();
+  cfg.push_back(1); // word 22: test hooks
+  process({
+      configOp(cfg),
+      spliceOp(0, 0, {1, 2, 3}),
+      recordsOp({record(1, 50), record(2, 50), record(3, 50)}),
+  });
+  const auto* rows = listUpdateProps("loomRows");
+  ASSERT_NE(rows, nullptr) << "the flag must publish the rows";
+  ASSERT_GT((*rows)["loomRows"].size(), 0);
+  auto entryFor = [&](uint64_t key) -> const folly::dynamic* {
+    for (const auto& entry : (*rows)["loomRows"]) {
+      if (entry.size() >= 5 && entry[1].asDouble() == static_cast<double>(key)) {
+        return &entry;
+      }
+    }
+    return nullptr;
+  };
+  const auto* first = entryFor(1);
+  ASSERT_NE(first, nullptr);
+  EXPECT_EQ((*first)[4].asInt(), 0) << "a freshly bound row has version 0";
+
+  // A record change rebinds the row: its content version goes up.
+  clearCaptures();
+  process({recordsOp({record(1, 70)})});
+  const auto* after = listUpdateProps("loomRows");
+  ASSERT_NE(after, nullptr);
+  bool bumped = false;
+  for (const auto& entry : (*after)["loomRows"]) {
+    if (entry.size() >= 5 && entry[1].asDouble() == 1 && entry[4].asInt() == 1) {
+      bumped = true;
+    }
+  }
+  EXPECT_TRUE(bumped) << "a rebind must bump the row's content version";
+
+  // Without the flag nothing is published.
+  LoomListControllerTest::TearDown();
+  SetUp();
+  process({
+      configOp(words()),
+      spliceOp(0, 0, {1, 2, 3}),
+      recordsOp({record(1, 50), record(2, 50), record(3, 50)}),
+  });
+  EXPECT_EQ(listUpdateProps("loomRows"), nullptr);
+}
+
 } // namespace
 } // namespace facebook::react

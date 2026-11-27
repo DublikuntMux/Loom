@@ -22,6 +22,7 @@ import androidx.core.view.NestedScrollingChild3
 import androidx.core.view.NestedScrollingChildHelper
 import androidx.core.view.ViewCompat
 import com.facebook.react.bridge.ReactContext
+import com.facebook.react.bridge.ReadableArray
 import com.facebook.react.uimanager.PixelUtil
 import com.facebook.react.uimanager.UIManagerHelper
 import com.facebook.react.views.scroll.ScrollEvent
@@ -83,6 +84,15 @@ internal class LoomListView(context: Context) : ReactViewGroup(context), NestedS
   private val nested = NestedScrollingChildHelper(this)
   private val nestedOffset = IntArray(2)
   private val nestedConsumed = IntArray(2)
+
+  // Bench-only stale-frame check (LoomList `loomTestHooks`): the core publishes each bound row's placement and content
+  // version in the same batch as its edits; at draw time every child must sit at that placement and no visible row's
+  // content may change while it stays on screen (plan 9.1's invariant). Inert unless the prop is set.
+  private var rowChecks: HashMap<Int, Pair<Float, Int>>? = null
+  private var lastVersions: HashMap<Int, Int> = HashMap()
+  private var checkFrames = 0
+  private var posMismatch = 0
+  private var staleContent = 0
 
   // Sticky row (plan 18.4): translated here every frame, no worker round trip.
   private var stickyTag = 0
@@ -243,6 +253,50 @@ internal class LoomListView(context: Context) : ReactViewGroup(context), NestedS
     hold = value
     // The list's content is held (attached, not shown) until the first frame is complete (plan 9.2).
     alpha = if (value) 0f else 1f
+  }
+
+  fun setRowChecks(values: ReadableArray?) {
+    if (values == null) {
+      rowChecks = null
+      return
+    }
+    val next = HashMap<Int, Pair<Float, Int>>(values.size())
+    for (i in 0 until values.size()) {
+      val entry = values.getArray(i) ?: continue
+      if (entry.size() < 5) continue
+      next[entry.getInt(0)] = Pair((entry.getDouble(2) * density).toFloat(), entry.getInt(4))
+    }
+    rowChecks = next
+  }
+
+  private fun logCheck() {
+    android.util.Log.i("LoomListCheck", "frames=$checkFrames posMismatch=$posMismatch staleContent=$staleContent")
+  }
+
+  private fun checkRows() {
+    val checks = rowChecks ?: return
+    checkFrames++
+    val viewport = viewportPx()
+    val pos = scrollPos()
+    val visibleNow = HashMap<Int, Int>()
+    for (i in 0 until childCount) {
+      val child = getChildAt(i)
+      val check = checks[child.id] ?: continue
+      if (kotlin.math.abs(child.top - check.first) > 2f) {
+        posMismatch++
+      }
+      if (child.top + child.height > pos && child.top < pos + viewport) {
+        visibleNow[child.id] = check.second
+        val before = lastVersions[child.id]
+        if (before != null && before != check.second) {
+          staleContent++
+        }
+      }
+    }
+    lastVersions = visibleNow
+    if (checkFrames % 120 == 0) {
+      logCheck()
+    }
   }
 
   fun setSticky(values: DoubleArray?) {
@@ -568,6 +622,7 @@ internal class LoomListView(context: Context) : ReactViewGroup(context), NestedS
 
   override fun draw(canvas: android.graphics.Canvas) {
     super.draw(canvas)
+    if (rowChecks != null) checkRows()
     if (!bounces) return
     var invalidate = false
     if (!startGlow.isFinished) {
@@ -614,6 +669,7 @@ internal class LoomListView(context: Context) : ReactViewGroup(context), NestedS
   override fun onDetachedFromWindow() {
     stopFling()
     removeCallbacks(longPress)
+    if (rowChecks != null) logCheck()
     super.onDetachedFromWindow()
   }
 
