@@ -10,7 +10,10 @@
 #include <atomic>
 #include <memory>
 
+#include <limits>
+#include <react/renderer/attributedstring/conversions.h>
 #include <react/renderer/componentregistry/componentNameByReactViewName.h>
+#include <react/renderer/components/text/BaseTextProps.h>
 #include <react/renderer/components/text/ParagraphProps.h>
 #include <react/renderer/components/text/TextProps.h>
 #include <react/renderer/core/LayoutConstraints.h>
@@ -146,19 +149,56 @@ class LoomTextLayoutManagerServices : public LoomTextServices {
     PropsParserContext context{surfaceId, *contextContainer_};
     RawProps rawProps{props};
     if (unifiedName == "Paragraph") {
-      rawProps.parse(parser<ParagraphProps>());
-      ParagraphProps parsed{context, ParagraphProps{}, rawProps};
+      rawProps.parse(parser<ParagraphTextProps>());
+      ParagraphTextProps parsed{context, ParagraphTextProps{}, rawProps};
       attributes.apply(parsed.textAttributes);
       outParagraphAttributes = parsed.paragraphAttributes;
     } else {
-      rawProps.parse(parser<TextProps>());
-      TextProps parsed{context, TextProps{}, rawProps};
+      rawProps.parse(parser<SpanTextProps>());
+      SpanTextProps parsed{context, SpanTextProps{}, rawProps};
       attributes.apply(parsed.textAttributes);
     }
     return attributes;
   }
 
  private:
+  /*
+   * Only the text part of `TextProps`: the same `BaseTextProps` conversion,
+   * without `Props` (nothing here reads it).
+   */
+  struct SpanTextProps : Props, BaseTextProps {
+    SpanTextProps() = default;
+    SpanTextProps(
+        const PropsParserContext& context,
+        const SpanTextProps& sourceProps,
+        const RawProps& rawProps)
+        : BaseTextProps(context, sourceProps, rawProps) {}
+  };
+
+  /*
+   * Only the text part of `ParagraphProps`: the same `BaseTextProps` and
+   * `ParagraphAttributes` conversions, without the view props, which the text
+   * never reads and which were most of the parse.
+   */
+  struct ParagraphTextProps : Props, BaseTextProps {
+    ParagraphAttributes paragraphAttributes;
+    ParagraphTextProps() = default;
+    ParagraphTextProps(
+        const PropsParserContext& context,
+        const ParagraphTextProps& sourceProps,
+        const RawProps& rawProps)
+        : BaseTextProps(context, sourceProps, rawProps),
+          paragraphAttributes(convertRawProp(
+              context,
+              rawProps,
+              sourceProps.paragraphAttributes,
+              {})) {
+      // As `BaseParagraphProps`: these apply to the view, not the text.
+      textAttributes.opacity = std::numeric_limits<Float>::quiet_NaN();
+      textAttributes.backgroundColor = {};
+    }
+  };
+
   template <typename PropsT>
   static const RawPropsParser& parser() {
     struct Prepared {
