@@ -231,6 +231,66 @@ void defineStyle(Reader& r) {
   }
 }
 
+/**
+ * `[15, id, nodeCount, node...]`, each node in preorder: its kind, then
+ *  - an element: `typeId, parentIndex, handleSource, flags, propCount, entries..., styleCount, entries..., text`
+ *    (text: a side index for a static inline text, or -1);
+ *  - a raw text: `parentIndex, flags, text` (a side index, or -1 when each instance sends it);
+ *  - a skipped node (a hole, or the inline text child of an element): nothing.
+ * Entries are converted here, once: a template outlives the commit whose side array defined it.
+ */
+void defineTemplate(Reader& r) {
+  r.need(2);
+  const auto id = static_cast<size_t>(r.next());
+  const auto count = static_cast<size_t>(r.next());
+  auto made = std::make_unique<Template>();
+  made->nodes.resize(count);
+  for (size_t i = 0; i < count; i++) {
+    auto& node = made->nodes[i];
+    r.need(1);
+    node.kind = static_cast<TemplateNode::Kind>(r.nextInteger());
+    if (node.kind == TemplateNode::Element) {
+      r.need(5);
+      node.typeId = static_cast<uint32_t>(r.nextInteger());
+      node.parentIndex = static_cast<int32_t>(r.nextInteger());
+      node.handleSource = static_cast<int32_t>(r.nextInteger());
+      node.flags = static_cast<uint32_t>(r.nextInteger());
+      if (node.typeId == 0 || node.typeId >= r.tables.types.size()) {
+        r.fail("a template uses a type before it is defined");
+      }
+      if (node.handleSource < 0 || static_cast<size_t>(node.handleSource) > i) {
+        r.fail("a template node takes its handle from a later node");
+      }
+      r.readEntries(static_cast<size_t>(r.nextInteger()), node.props);
+      r.need(1);
+      r.readEntries(static_cast<size_t>(r.nextInteger()), node.style);
+      r.need(1);
+      const double text = r.next();
+      if (text >= 0) {
+        node.text = r.sideString(text);
+      }
+    } else if (node.kind == TemplateNode::RawText) {
+      r.need(3);
+      node.parentIndex = static_cast<int32_t>(r.nextInteger());
+      node.flags = static_cast<uint32_t>(r.nextInteger());
+      const double text = r.next();
+      if (text >= 0) {
+        node.text = r.sideString(text);
+      }
+    } else if (node.kind != TemplateNode::Skip) {
+      r.fail("a template node has an unknown kind");
+    }
+    if (node.kind != TemplateNode::Skip && (node.parentIndex >= static_cast<int32_t>(i) || (i > 0 && node.parentIndex < 0))) {
+      r.fail("a template node's parent does not come before it");
+    }
+  }
+  if (id == r.tables.templates.size()) {
+    r.tables.templates.push_back(std::move(made));
+  } else if (id > r.tables.templates.size()) {
+    r.fail("a template is defined out of order");
+  }
+}
+
 // --- Ops -------------------------------------------------------------------
 
 Op& newOp(Reader& r, Opcode code) {
@@ -238,6 +298,24 @@ Op& newOp(Reader& r, Opcode code) {
   auto& op = r.commit.ops.back();
   op.code = code;
   return op;
+}
+
+/** What every `Create` gets once its tag, type, handle, text and props are read: identities, type, compat props. */
+void finishCreate(Reader& r, Op& op) {
+  op.identity = ++r.nextIdentity;
+  if (op.inlineText) {
+    op.textIdentity = ++r.nextIdentity;
+    r.commit.hasText = true;
+  }
+  op.typeName = r.tables.types[op.typeId].name;
+  const auto& roles = r.tables.types[op.typeId].roles;
+  r.commit.hasText = r.commit.hasText || roles.carriesText();
+  if (r.compatContext != nullptr && r.compatContext->compat != nullptr) {
+    if (const auto* descriptor = r.compatContext->descriptorFor(r.tables.types[op.typeId].name)) {
+      op.compatProps = r.parseCompatProps(op, *descriptor, nullptr);
+      (*r.compatContext->nodes)[op.tag] = {descriptor, op.compatProps};
+    }
+  }
 }
 
 void createOp(Reader& r) {
@@ -266,21 +344,8 @@ void createOp(Reader& r) {
   if (!fiber.isNull() && !fiber.isUndefined()) {
     op.handle = std::make_shared<InstanceHandle>(r.runtime, fiber, op.tag);
   }
-  op.identity = ++r.nextIdentity;
-  if (op.inlineText) {
-    op.textIdentity = ++r.nextIdentity;
-    r.commit.hasText = true;
-  }
-  op.typeName = r.tables.types[op.typeId].name;
-  const auto& roles = r.tables.types[op.typeId].roles;
-  r.commit.hasText = r.commit.hasText || roles.carriesText();
   r.readPropsBlock(op);
-  if (r.compatContext != nullptr && r.compatContext->compat != nullptr) {
-    if (const auto* descriptor = r.compatContext->descriptorFor(r.tables.types[op.typeId].name)) {
-      op.compatProps = r.parseCompatProps(op, *descriptor, nullptr);
-      (*r.compatContext->nodes)[op.tag] = {descriptor, op.compatProps};
-    }
-  }
+  finishCreate(r, op);
 }
 
 void createTextOp(Reader& r) {
@@ -352,6 +417,92 @@ void unhideOp(Reader& r) {
   newOp(r, Opcode::Unhide).tag = static_cast<Tag>(r.nextInteger());
 }
 
+/**
+ * `[16, templateId, baseTag, parentTag, rootHandle, ...]`: one instance of a template, expanded here into the
+ * `Create` / `CreateText` ops of its nodes (node `i` has the tag `baseTag + 2 * i`, linked to its parent; the root is
+ * linked to `parentTag` unless it is 0). Then, per node in preorder, only what the instance sends: an element's own
+ * handle, its props (the whole block, or entries added to the static ones and the style section), its inline text;
+ * a raw text's text. The static rest comes from the template.
+ */
+void instantiateOp(Reader& r) {
+  r.need(4);
+  const auto id = static_cast<size_t>(r.next());
+  const auto base = static_cast<Tag>(r.nextInteger());
+  const auto parentTag = static_cast<Tag>(r.nextInteger());
+  const double rootHandle = r.next();
+  if (id == 0 || id >= r.tables.templates.size() || r.tables.templates[id] == nullptr) {
+    r.fail("an instance of a template that is not defined");
+  }
+  const auto& nodes = r.tables.templates[id]->nodes;
+  // The handle values the instance sent: the root's, then those of nodes with their own.
+  std::vector<jsi::Value> handles(nodes.size());
+  handles[0] = r.sideValue(rootHandle);
+  auto& entries = r.commit.entries;
+  for (size_t i = 0; i < nodes.size(); i++) {
+    const auto& node = nodes[i];
+    const Tag tag = base + 2 * static_cast<Tag>(i);
+    const Tag parent = i == 0 ? parentTag : base + 2 * static_cast<Tag>(node.parentIndex);
+    if (node.kind == TemplateNode::Skip) {
+      continue;
+    }
+    if (node.kind == TemplateNode::RawText) {
+      std::string text = (node.flags & TemplateDynamicText) != 0 ? (r.need(1), r.sideString(r.next())) : node.text;
+      auto& op = newOp(r, Opcode::CreateText);
+      op.tag = tag;
+      op.a = parent;
+      op.text = std::move(text);
+      op.identity = ++r.nextIdentity;
+      r.commit.hasText = true;
+      continue;
+    }
+    if (i > 0 && (node.flags & TemplateOwnHandle) != 0) {
+      r.need(1);
+      handles[i] = r.sideValue(r.next());
+    }
+    auto& op = newOp(r, Opcode::Create);
+    op.tag = tag;
+    op.typeId = node.typeId;
+    op.a = parent;
+    const auto& fiber = handles[static_cast<size_t>(node.handleSource)];
+    if (!fiber.isNull() && !fiber.isUndefined()) {
+      op.handle = std::make_shared<InstanceHandle>(r.runtime, fiber, tag);
+    }
+    if ((node.flags & TemplateFullProps) != 0) {
+      r.readPropsBlock(op);
+    } else {
+      op.propsBegin = static_cast<uint32_t>(entries.size());
+      entries.insert(entries.end(), node.props.begin(), node.props.end());
+      if ((node.flags & TemplateDynamicProps) != 0) {
+        r.need(1);
+        r.readEntries(static_cast<size_t>(r.nextInteger()), entries);
+      }
+      op.propsCount = static_cast<uint32_t>(entries.size() - op.propsBegin);
+      op.styleBegin = static_cast<uint32_t>(entries.size());
+      if ((node.flags & TemplateStyleDynamic) != 0) {
+        r.need(1);
+        const auto styleCount = r.nextInteger();
+        if (styleCount < 0) {
+          r.fail("an instance's style section has no count");
+        }
+        r.readEntries(static_cast<size_t>(styleCount), entries);
+      } else {
+        entries.insert(entries.end(), node.style.begin(), node.style.end());
+      }
+      op.styleCount = static_cast<int32_t>(entries.size() - op.styleBegin);
+    }
+    if ((node.flags & TemplateInline) != 0) {
+      op.inlineText = true;
+      if ((node.flags & TemplateDynamicText) != 0) {
+        r.need(1);
+        op.text = r.sideString(r.next());
+      } else {
+        op.text = node.text;
+      }
+    }
+    finishCreate(r, op);
+  }
+}
+
 /** `[op, tag, handle side index]`: hydration adopts a replayed node. */
 void adoptOp(Reader& r) {
   r.need(2);
@@ -366,8 +517,7 @@ void adoptOp(Reader& r) {
   }
 }
 
-// One table for every opcode. A definition op in the ops region, a reserved
-// opcode (14 and above, templates) and an unknown one are all rejected.
+// One table for every opcode. A definition op in the ops region and an unknown one are rejected.
 constexpr Handler kOpHandlers[OpcodeCount] = {
     nullptr, // 0
     nullptr, // DefineKey: only in `defs`
@@ -384,6 +534,8 @@ constexpr Handler kOpHandlers[OpcodeCount] = {
     hideOp,
     unhideOp,
     adoptOp,
+    nullptr, // DefineTemplate: only in `defs`
+    instantiateOp,
 };
 
 constexpr Handler kDefinitionHandlers[OpcodeCount] = {
@@ -392,6 +544,9 @@ constexpr Handler kDefinitionHandlers[OpcodeCount] = {
     defineType,
     defineString,
     defineStyle,
+    nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, // 5 to 14: ops
+    defineTemplate,
+    nullptr, // Instantiate: an op
 };
 
 } // namespace

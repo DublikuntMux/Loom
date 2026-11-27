@@ -29,6 +29,9 @@ const OP_HIDE = 12;
 const OP_UNHIDE = 13;
 /** Hydration: the replayed node `tag` takes the instance `handle` (see LoomSnapshot / LoomHostConfig). */
 const OP_ADOPT = 14;
+// Templates (LoomCommitFormat.h): the static part of a folded tree, defined once and expanded natively per instance.
+const OP_DEFINE_TEMPLATE = 15;
+const OP_INSTANTIATE = 16;
 
 // Entry kinds, in the low 3 bits of an entry's first slot.
 const K_NUMBER = 0;
@@ -56,6 +59,7 @@ const side = [];
 const keyIds = new Map();
 const stringIds = new Map();
 let typeCount = 0;
+let templateCount = 0;
 const styleDefined = new Uint8Array(4097);
 let inStyleDefinition = false;
 
@@ -254,6 +258,91 @@ function writeStyle(style) {
   // The count first: writing the layers can grow `buf`, and `buf[slot] = f()` would store into the old array.
   const count = writeStyleLayers(style);
   buf[countSlot] = count;
+}
+
+/** One prop's entry, as `writeProps` writes it; 1 when written, 0 for a key the type does not take or a null value. */
+function writePropEntry(type, key, value) {
+  const keyId = type.attrs[key];
+  if (value == null || keyId === undefined || key === 'children' || key === 'style') {
+    return 0;
+  }
+  const process = type.process !== null ? type.process[key] : undefined;
+  writeEntry(keyId, process !== undefined && typeof value !== 'function' ? processValue(process, value) : value);
+  return 1;
+}
+
+/** The entries of `props` (not its style), with their count first. */
+function writePropEntries(type, props) {
+  const countSlot = len;
+  put(0);
+  let written = 0;
+  for (const key in props) {
+    written += writePropEntry(type, key, props[key]);
+  }
+  buf[countSlot] = written;
+}
+
+/** An element's dynamic entries in an instance: `dynamic` is `[key, slot, ...]`, its style is sent apart. */
+function writeDynamicEntries(type, dynamic, values) {
+  const countSlot = len;
+  put(0);
+  let written = 0;
+  for (let i = 0; i < dynamic.length; i += 2) {
+    written += writePropEntry(type, dynamic[i], values[dynamic[i + 1]]);
+  }
+  buf[countSlot] = written;
+}
+
+/**
+ * Defines a template from `nodes` (LoomBlock.js `templateOf`), in preorder, and returns its ID. Each is
+ * `{kind, type, parentIndex, handleSource, flags, props, style, text}`: an element (kind 0) with its static props
+ * (entries; `style` is its static style, or undefined when it has none or sends its own), a raw text (kind 1) with its
+ * static text, or a skipped node (kind 2). Written like a style definition: into `buf`, then moved to `defs`, so the
+ * strings and styles it uses are defined before it.
+ */
+function defineTemplate(nodes) {
+  const id = ++templateCount;
+  const start = len;
+  put(OP_DEFINE_TEMPLATE);
+  put(id);
+  put(nodes.length);
+  for (let i = 0; i < nodes.length; i++) {
+    const node = nodes[i];
+    put(node.kind);
+    if (node.kind === 0) {
+      put(node.type.id);
+      put(node.parentIndex);
+      put(node.handleSource);
+      put(node.flags);
+      writePropEntries(node.type, node.props);
+      writeStyle(node.style);
+      put(node.text != null ? sideIndex(node.text) : -1);
+    } else if (node.kind === 1) {
+      put(node.parentIndex);
+      put(node.flags);
+      put(node.text != null ? sideIndex(node.text) : -1);
+    }
+  }
+  const words = len - start;
+  if (defsLen + words > defs.length) {
+    defs = grow(defs, defsLen + words);
+  }
+  defs.set(buf.subarray(start, len), defsLen);
+  defsLen += words;
+  len = start;
+  return id;
+}
+
+/** The head of an `INSTANTIATE`; the instance's own words follow (LoomBlock.js `placeTemplate`). */
+function writeInstantiate(templateId, baseTag, parentTag, rootHandle) {
+  if (len + 5 > cap) {
+    reserve(5);
+  }
+  buf[len++] = OP_INSTANTIATE;
+  buf[len++] = templateId;
+  buf[len++] = baseTag;
+  buf[len++] = parentTag;
+  buf[len++] = rootHandle;
 }
 
 /** The props block of a `CREATE`. Returns the number of keys in `props`. */
@@ -636,6 +725,12 @@ module.exports = {
   writeOp,
   writeCreate,
   writeCreateText,
+  writeWord: put,
+  writePropEntry,
+  writePropEntries,
+  writeDynamicEntries,
+  defineTemplate,
+  writeInstantiate,
   sameProps,
   hasOps,
   commit,

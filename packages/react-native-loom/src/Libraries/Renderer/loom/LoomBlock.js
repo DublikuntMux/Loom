@@ -12,11 +12,12 @@
  */
 'use strict';
 
-const {OP_TEXT, OP_ADOPT, sideIndex, writeProps, writeUpdate, writeOp, writeCreate, writeCreateText, sameProps} = require('./LoomBuffer');
+const {OP_TEXT, OP_ADOPT, sideIndex, writeProps, writeUpdate, writeOp, writeCreate, writeCreateText, sameProps, writeWord, writeStyle, writeDynamicEntries, defineTemplate, writeInstantiate} = require('./LoomBuffer');
 const {allocateTags, getType, Instance} = require('./LoomTypes');
 const Snapshot = require('./LoomSnapshot');
 const Bind = require('./LoomBind');
 const {isSignal, isSignalsUsed} = require('./LoomSignals');
+const {STYLE_ID_KEY} = require('./LoomStyleIds');
 
 function Slot(index) {
   this.index = index;
@@ -862,7 +863,320 @@ const EMPTY = {};
 
 /** Writes the whole block (every inner node, and the holes' own subtrees), linked to `parentTag`. */
 function placeBlock(block, placeHole, parentTag) {
-  placeNode(block, 0, placeHole, parentTag, Snapshot.isCapturing());
+  const capturing = Snapshot.isCapturing();
+  if (capturing || !placeTemplate(block, placeHole, parentTag)) {
+    placeNode(block, 0, placeHole, parentTag, capturing);
+  }
+}
+
+// Template node flags (LoomCommitFormat.h `TemplateFlag`).
+const T_INLINE = 1;
+const T_FULL_PROPS = 2;
+const T_STYLE_DYNAMIC = 4;
+const T_DYNAMIC_PROPS = 8;
+const T_OWN_HANDLE = 16;
+const T_DYNAMIC_TEXT = 32;
+// Template node kinds.
+const T_ELEMENT = 0;
+const T_RAW_TEXT = 1;
+const T_SKIP = 2;
+
+const HANDLER = /^on[A-Z]/;
+
+/** An element node with a handler or a ref: it gets an instance handle of its own (`BlockNode`). */
+function ownsHandle(node) {
+  if (node.refSlot >= 0) {
+    return true;
+  }
+  for (const key in node.staticProps) {
+    if (HANDLER.test(key)) {
+      return true;
+    }
+  }
+  const dynamic = node.dynamic;
+  for (let i = 0; i < dynamic.length; i += 2) {
+    if (HANDLER.test(dynamic[i])) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * The block's template: its static part, defined natively once (LoomBuffer `defineTemplate`), so a mount sends only
+ * the slot values and native creates the nodes (LoomCommitReader `instantiateOp`). 0 when the block takes the
+ * per-node path: it binds signal props or texts, or a hole is not the last child of its node (a hole's children are
+ * appended after the template's nodes).
+ *
+ * Nodes without a handler or ref get no `BlockNode`: native gives them the instance handle of their nearest such
+ * ancestor (the block's own at the root), which is where an event they receive starts its walk up the tree.
+ */
+function templateOf(desc) {
+  desc.templateId = 0;
+  const nodes = desc.nodes;
+  // A writer without templates (a test's stand-in), or turned off (`global.__LOOM_TEMPLATES = false`, for A/B runs).
+  if (typeof defineTemplate !== 'function' || global.__LOOM_TEMPLATES === false) {
+    return 0;
+  }
+  const plans = [];
+  const records = [];
+  const textSlots = [];
+  const boundSlots = []; // the values of nodes that may bind a signal (the compiler could not rule it out)
+  for (let i = 0; i < nodes.length; i++) {
+    plans.push({kind: T_SKIP, flags: 0, parentIndex: -1, handleSource: 0, styleSlot: -1});
+  }
+  for (let i = 0; i < nodes.length; i++) {
+    const node = nodes[i];
+    if (node.kind !== ELEMENT) {
+      continue;
+    }
+    const children = node.children;
+    for (let c = 0; c < children.length; c++) {
+      const child = children[c];
+      plans[child.index].parentIndex = i;
+      if (child.kind === HOLE && c !== children.length - 1) {
+        return 0;
+      }
+    }
+  }
+  for (let i = 0; i < nodes.length; i++) {
+    const node = nodes[i];
+    const plan = plans[i];
+    if (node.kind === TEXT) {
+      if (node.signal) {
+        return 0;
+      }
+      if (node.textSlot >= 0) {
+        textSlots.push(node.textSlot);
+      }
+      const inlined = plan.parentIndex >= 0 && nodes[plan.parentIndex].inline === true;
+      if (!inlined) {
+        plan.kind = T_RAW_TEXT;
+        plan.flags = node.textSlot >= 0 ? T_DYNAMIC_TEXT : 0;
+      }
+      records.push({kind: plan.kind, parentIndex: plan.parentIndex, flags: plan.flags, text: node.textSlot >= 0 ? null : node.text});
+      continue;
+    }
+    if (node.kind !== ELEMENT) {
+      records.push({kind: T_SKIP});
+      continue;
+    }
+    plan.kind = T_ELEMENT;
+    if (node.bound) {
+      for (let d = 0; d < node.dynamic.length; d += 2) {
+        if (node.dynamic[d] !== 'ref') {
+          boundSlots.push(node.dynamic[d + 1]);
+        }
+      }
+    }
+    const own = i > 0 && ownsHandle(node);
+    plan.handleSource = i === 0 || own ? i : plans[plan.parentIndex].handleSource;
+    let flags = own ? T_OWN_HANDLE : 0;
+    let staticStyle = node.staticProps.style;
+    if (node.isText && node.dynamic.length > 0) {
+      flags |= T_FULL_PROPS; // its props are mapped in JS (Text.js) from the whole set
+      staticStyle = undefined;
+    } else {
+      for (let d = 0; d < node.dynamic.length; d += 2) {
+        if (node.dynamic[d] === 'style') {
+          flags |= T_STYLE_DYNAMIC;
+          plan.styleSlot = node.dynamic[d + 1];
+          staticStyle = undefined;
+        } else {
+          flags |= T_DYNAMIC_PROPS;
+        }
+      }
+    }
+    let text = null;
+    if (node.inline) {
+      flags |= T_INLINE;
+      const child = node.children[0];
+      if (child.textSlot >= 0) {
+        flags |= T_DYNAMIC_TEXT;
+      } else {
+        text = child.text;
+      }
+    }
+    plan.flags = flags;
+    records.push({
+      kind: T_ELEMENT,
+      type: node.type,
+      parentIndex: plan.parentIndex,
+      handleSource: plan.handleSource,
+      flags,
+      props: (flags & T_FULL_PROPS) !== 0 ? EMPTY : node.staticProps,
+      style: staticStyle,
+      text,
+    });
+  }
+  desc.templatePlans = plans;
+  desc.textSlots = textSlots;
+  desc.boundSlots = boundSlots;
+  desc.templateId = defineTemplate(records);
+  return desc.templateId;
+}
+
+/**
+ * True when `value` is a signal or holds one where `resolveProps` would bind it (an array or plain object, a few levels
+ * down). A StyleSheet style is not looked into: its values go to native as a registered style, never bound.
+ */
+function holdsSignal(value, depth) {
+  if (value === null || (typeof value !== 'object' && typeof value !== 'function')) {
+    return false;
+  }
+  if (isSignal(value)) {
+    return true;
+  }
+  if (depth >= 5 || typeof value !== 'object') {
+    return false;
+  }
+  if (Array.isArray(value)) {
+    for (let i = 0; i < value.length; i++) {
+      if (holdsSignal(value[i], depth + 1)) {
+        return true;
+      }
+    }
+    return false;
+  }
+  if (value[STYLE_ID_KEY] !== undefined) {
+    return false;
+  }
+  for (const key in value) {
+    if (holdsSignal(value[key], depth + 1)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function countKeys(props) {
+  let count = 0;
+  for (const key in props) {
+    count++;
+  }
+  return count;
+}
+
+/** The `BlockNode` of a template-placed node that had none (native gave it its nearest handled ancestor's handle). */
+function innerInstanceOf(block, index) {
+  const plans = block.block.templatePlans;
+  const owner = plans[plans[index].parentIndex].handleSource;
+  const parentInstance = owner === 0 ? block : block.instances[owner];
+  const inner = new BlockNode(block, index, parentInstance.internalInstanceHandle, tagOf(block, index));
+  inner.propCount = block.propCounts[index];
+  block.instances[index] = inner;
+  return inner;
+}
+
+/**
+ * Places a block through its template: one `INSTANTIATE` with the instance's slot values. False when the block takes
+ * the per-node path (no template, or a text slot holds a signal).
+ */
+function placeTemplate(block, placeHole, parentTag) {
+  const desc = block.block;
+  const id = desc.templateId !== undefined ? desc.templateId : templateOf(desc);
+  if (id === 0) {
+    return false;
+  }
+  const values = block.values;
+  const textSlots = desc.textSlots;
+  for (let i = 0; i < textSlots.length; i++) {
+    if (isSignal(values[textSlots[i]])) {
+      return false;
+    }
+  }
+  if (isSignalsUsed() === true) {
+    // A value that binds a signal needs its node's instance from the start: the per-node path.
+    const boundSlots = desc.boundSlots;
+    for (let i = 0; i < boundSlots.length; i++) {
+      if (holdsSignal(values[boundSlots[i]], 0)) {
+        return false;
+      }
+    }
+  }
+  const nodes = desc.nodes;
+  const plans = desc.templatePlans;
+  writeInstantiate(id, block.nativeTag, parentTag, sideIndex(block.internalInstanceHandle));
+  for (let i = 0; i < nodes.length; i++) {
+    const plan = plans[i];
+    if (plan.kind === T_SKIP) {
+      continue;
+    }
+    const node = nodes[i];
+    const flags = plan.flags;
+    if (plan.kind === T_RAW_TEXT) {
+      if ((flags & T_DYNAMIC_TEXT) !== 0) {
+        writeWord(sideIndex(values[node.textSlot]));
+      }
+      continue;
+    }
+    // The root and the nodes with a handle of their own keep their committed props: events and refs read them.
+    // Every other node's are resolved when an update first needs them (`updateBlock`).
+    let props = null;
+    if (i === 0 || (flags & T_OWN_HANDLE) !== 0) {
+      props = resolveNodeProps(node, values);
+      const count = countKeys(props);
+      block.props[i] = props;
+      block.propCounts[i] = count;
+      if (i === 0) {
+        block.currentProps = props;
+        block.propCount = count;
+      } else {
+        const owner = plans[plan.parentIndex].handleSource;
+        const parentInstance = owner === 0 ? block : block.instances[owner];
+        const inner = new BlockNode(block, i, parentInstance.internalInstanceHandle, tagOf(block, i));
+        inner.propCount = count;
+        block.instances[i] = inner;
+        writeWord(sideIndex(inner));
+      }
+    }
+    if ((flags & T_FULL_PROPS) !== 0) {
+      if (props === null) {
+        props = resolveNodeProps(node, values);
+        block.props[i] = props;
+      }
+      block.propCounts[i] = writeProps(node.type, props);
+    } else {
+      if ((flags & T_DYNAMIC_PROPS) !== 0) {
+        writeDynamicEntries(node.type, node.dynamic, values);
+      }
+      if ((flags & T_STYLE_DYNAMIC) !== 0) {
+        writeStyle(values[plan.styleSlot]);
+      }
+    }
+    if ((flags & T_DYNAMIC_TEXT) !== 0) {
+      writeWord(sideIndex(values[node.children[0].textSlot]));
+    }
+  }
+  // A hole is its node's last child: its children are appended after the template's nodes, in order.
+  const holeNodes = desc.holeNodes;
+  for (let h = 0; h < holeNodes.length; h++) {
+    const child = holeNodes[h];
+    const slot = child !== undefined ? block.holes[child.hole] : undefined;
+    if (slot === undefined) {
+      continue;
+    }
+    const tag = tagOf(block, child.parent.index);
+    slot.owner = block;
+    slot.hole = child;
+    slot.parentTag = tag;
+    slot.placed = true;
+    for (let k = 0; k < slot.children.length; k++) {
+      const hosted = slot.children[k];
+      if (hosted.placed) {
+        writeOp(OP_APPEND_TAG, tag, hosted.nativeTag);
+      } else {
+        placeHole(hosted, tag);
+      }
+    }
+  }
+  for (let i = 0; i < nodes.length; i++) {
+    const node = nodes[i];
+    if (node.kind === ELEMENT && node.refSlot >= 0) {
+      attachRef(block, i, i === 0 ? block : block.instances[i], values[node.refSlot]);
+    }
+  }
+  return true;
 }
 
 /** Writes only what the changed slots touch. */
@@ -930,15 +1244,28 @@ function updateBlock(block, oldProps, newProps) {
       const index = changedNodes[c];
       const node = desc.nodes[index];
       const owner = index === 0 ? block : block.instances[index];
+      let before = index === 0 ? block.currentProps : block.props[index];
+      if (before === undefined) {
+        // Placed through a template: the props it was created with, resolved now from the slot values it had.
+        before = resolveNodeProps(node, oldValues);
+        block.propCounts[index] = countKeys(before);
+      }
       let pseudo = owner !== undefined && owner !== null ? owner : block.pseudo[index];
       if (pseudo === undefined) {
         pseudo = block.pseudo[index] = {nativeTag: tagOf(block, index), type: node.type, propCount: block.propCounts[index]};
       }
-      const before = index === 0 ? block.currentProps : block.props[index];
       let after = resolveNodeProps(node, newValues);
       if (node.bound && isSignalsUsed() === true) {
-        // Bindings whose signal is unchanged stay; a different signal is re-pointed; a dropped one is disposed.
-        after = Bind.resolveProps(owner, after);
+        let bindOwner = owner;
+        if (bindOwner === undefined && holdsSignal(after, 0)) {
+          // Placed through a template with no instance of its own: it binds a signal from now on.
+          bindOwner = innerInstanceOf(block, index);
+          pseudo = bindOwner;
+        }
+        if (bindOwner !== undefined) {
+          // Bindings whose signal is unchanged stay; a different signal is re-pointed; a dropped one is disposed.
+          after = Bind.resolveProps(bindOwner, after);
+        }
       }
       block.props[index] = after;
       if (index === 0) {

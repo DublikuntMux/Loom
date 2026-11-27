@@ -26,7 +26,7 @@
 #if LOOM_RENDERER
 namespace facebook::react::loom_commit {
 
-// Opcodes. 15 and above are reserved (templates): the reader rejects them.
+// Opcodes. An unknown one is rejected by the reader.
 enum Opcode : int {
   DefineKey = 1,
   DefineType = 2,
@@ -43,7 +43,27 @@ enum Opcode : int {
   Unhide = 13,
   /** Hydration: the replayed node `tag` takes `handle` as its instance handle (see LoomSnapshot). */
   Adopt = 14,
-  OpcodeCount = 15,
+  /** Definitions: a block template, the static part of a folded tree (see `Template`). */
+  DefineTemplate = 15,
+  /** One mounted instance of a template: the reader expands it into the `Create` ops of its nodes. */
+  Instantiate = 16,
+  OpcodeCount = 17,
+};
+
+// Template node flags (LoomBuffer.js `defineTemplate`, LoomBlock.js `templateOf`).
+enum TemplateFlag : uint32_t {
+  /** An element whose single raw-text child is carried in its own `Create` (the child is a skipped node). */
+  TemplateInline = 1,
+  /** The instance sends the element's whole props block (a Text whose props are mapped in JS). */
+  TemplateFullProps = 2,
+  /** The instance sends the style section. */
+  TemplateStyleDynamic = 4,
+  /** The instance sends entries added to the static ones. */
+  TemplateDynamicProps = 8,
+  /** The instance sends this node's own handle; other nodes use the handle of `handleSource`. */
+  TemplateOwnHandle = 16,
+  /** The instance sends the text (of a raw text node, or an element's inline text). */
+  TemplateDynamicText = 32,
 };
 
 // Entry kinds, the low 3 bits of an entry's first slot.
@@ -85,6 +105,26 @@ struct StyleDefinition {
   std::vector<Entry> entries;
 };
 
+/** One node of a template, in preorder. Node `i` of an instance gets the tag `baseTag + 2 * i`. */
+struct TemplateNode {
+  enum Kind : uint8_t { Element = 0, RawText = 1, Skip = 2 };
+  Kind kind{Skip};
+  uint32_t typeId{0};
+  int32_t parentIndex{-1};
+  int32_t handleSource{0};
+  uint32_t flags{0};
+  /** The static prop and style entries, resolved and converted once. */
+  std::vector<Entry> props;
+  std::vector<Entry> style;
+  /** A static raw text, or the static inline text of an element. */
+  std::string text;
+};
+
+/** The static part of a folded tree, defined once per runtime and expanded natively for every instance. */
+struct Template {
+  std::vector<TemplateNode> nodes;
+};
+
 /** What the reader needs to parse the props of components that have a descriptor of their own. */
 struct CompatNode {
   const ComponentDescriptor* descriptor{nullptr};
@@ -102,12 +142,15 @@ class Tables {
     types.emplace_back();
     strings.emplace_back();
     styles.resize(kMaxStyles + 1);
+    templates.emplace_back(); // index 0 is unused
   }
   std::deque<std::string> keys;
   std::deque<TypeInfo> types;
   std::deque<std::string> strings;
   /** Null until defined. Indexed by style ID. */
   std::vector<std::unique_ptr<const StyleDefinition>> styles;
+  /** Indexed by template ID; index 0 is unused. */
+  std::vector<std::unique_ptr<const Template>> templates;
   /** The props last parsed for each node of a component with a descriptor of its own. JS thread only. */
   std::unordered_map<Tag, CompatNode> compatNodes;
   /** Tags the renderer dropped: filled by whoever applies a commit, drained by the JS thread. */

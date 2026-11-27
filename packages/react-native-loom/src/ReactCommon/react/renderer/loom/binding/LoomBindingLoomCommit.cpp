@@ -27,7 +27,8 @@ namespace facebook::react {
 namespace {
 const char* const kOpNames[loom_commit::OpcodeCount] = {
     "", "defineKey", "defineType", "defineString", "defineStyle", "create",
-    "createText", "update", "text", "append", "insert", "remove", "hide", "unhide", "adopt"};
+    "createText", "update", "text", "append", "insert", "remove", "hide", "unhide", "adopt", "defineTemplate",
+    "instantiate"};
 // Running totals over every profiled commit (not just the recent ones), reset when read.
 struct StatTotals {
   struct Field {
