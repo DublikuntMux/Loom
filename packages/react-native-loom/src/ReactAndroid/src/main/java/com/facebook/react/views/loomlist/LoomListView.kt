@@ -256,6 +256,7 @@ internal class LoomListView(context: Context) : ReactViewGroup(context), NestedS
   }
 
   fun setRowChecks(values: ReadableArray?) {
+    android.util.Log.i("LoomListCheck", "setRowChecks ${values?.size() ?: "null"}")
     if (values == null) {
       rowChecks = null
       return
@@ -294,7 +295,7 @@ internal class LoomListView(context: Context) : ReactViewGroup(context), NestedS
       }
     }
     lastVersions = visibleNow
-    if (checkFrames % 120 == 0) {
+    if (checkFrames % 30 == 0) {
       logCheck()
     }
   }
@@ -620,8 +621,10 @@ internal class LoomListView(context: Context) : ReactViewGroup(context), NestedS
 
   // ---- Edge glow
 
-  override fun draw(canvas: android.graphics.Canvas) {
-    super.draw(canvas)
+  // Hardware-accelerated rendering records the view through dispatchDraw, not draw(Canvas): the edge glow and the
+  // bench check have to live here or they never run.
+  override fun dispatchDraw(canvas: android.graphics.Canvas) {
+    super.dispatchDraw(canvas)
     if (rowChecks != null) checkRows()
     if (!bounces) return
     var invalidate = false
