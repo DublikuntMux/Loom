@@ -14,4 +14,10 @@ if (holdMs > 0) {
 }
 
 // `loombench://screen/micro` (or `micro-warm`): the renderer microbench replaces the whole app (src/micro/Micro.tsx).
-AppRegistry.registerComponent(appName, () => ((launchConfig.screen === 'micro' || launchConfig.screen === 'micro-warm') ? require('./src/micro/Micro').Micro : App));
+AppRegistry.registerComponent(appName, () => {
+  if (launchConfig.screen === 'micro' || launchConfig.screen === 'micro-warm') {
+    return require('./src/micro/Micro').Micro;
+  }
+  // `loombench://screen/focus`: accessible/focusable order check (src/micro/FocusOrder.tsx).
+  return launchConfig.screen === 'focus' ? require('./src/micro/FocusOrder').FocusOrder : App;
+});

@@ -54,7 +54,8 @@ constructor(
     if (offset < 0 || data[offset] != TYPE_MAP) return out.fail("noSlot")
     cursor = offset
     cursor++
-    repeat(data[cursor++]) {
+    val count = data[cursor++]
+    repeat(count) {
       val key = strings[data[cursor++]]!!
       val type = data[cursor++]
       val ok = when (key) {
@@ -85,6 +86,10 @@ constructor(
         skip(type)
       }
     }
+    // `accessible` and `focusable` both write the view's focusable flag, and the map path applies them in
+    // HashMap order: `accessible` first up to 48 keys, `focusable` first from 49 (a 128-slot table). The
+    // typed path always applies `accessible` first, so a props map that large takes the map path.
+    if (count > 48 && out.hasAccessible && out.hasFocusable) out.record("focusOrder")
     return out.missKey == null
   }
 
