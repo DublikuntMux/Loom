@@ -81,6 +81,10 @@ internal class LoomListViewManager : ReactViewManager() {
     list(view)?.setHold(value)
   }
 
+  @ReactProp(name = "loomBlank") fun setBlank(view: ReactViewGroup, value: Float) {
+    list(view)?.setBlankDip(value)
+  }
+
   @ReactProp(name = "loomRows")
   fun setRows(view: ReactViewGroup, value: ReadableArray?) {
     list(view)?.setRowChecks(value)

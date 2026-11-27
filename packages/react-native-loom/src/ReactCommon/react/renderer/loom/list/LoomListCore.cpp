@@ -175,6 +175,16 @@ void ListCore::recomputeSums() {
   }
 }
 
+float ListCore::visiblePendingPx(double scroll, float viewport) const {
+  float blank = 0;
+  for (const auto& row : placed_) {
+    if (row.p.pending && row.p.start + row.p.size > scroll && row.p.start < scroll + viewport) {
+      blank += row.p.size;
+    }
+  }
+  return blank;
+}
+
 float ListCore::contentSize() const {
   if (keys_.empty()) {
     return cfg_.padStart + cfg_.padEnd;

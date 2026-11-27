@@ -742,6 +742,7 @@ void ListController::publishHostProps(LoomRenderer& renderer, const Frame& frame
           static_cast<double>(entry.second->contentVersion)));
     }
     patch["loomRows"] = std::move(rows);
+    patch["loomBlank"] = core_.visiblePendingPx(lastScroll_, lastViewport_);
   }
   if (!patch.empty()) {
     renderer.cloneNodeWithNewProps(tag_, patch);

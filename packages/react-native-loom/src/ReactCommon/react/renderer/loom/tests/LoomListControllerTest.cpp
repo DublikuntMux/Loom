@@ -979,5 +979,27 @@ TEST_F(LoomListControllerTest, TestHooksPublishPlacementsAndContentVersions) {
   EXPECT_EQ(listUpdateProps("loomRows"), nullptr);
 }
 
+// ---------------------------------------------------------------------------------------------------------------
+// The bench blank metric: a visible row still waiting for its size counts as blank until its record arrives.
+
+TEST_F(LoomListControllerTest, TestHooksReportBlankPixelsForVisiblePendingRows) {
+  auto cfg = words();
+  cfg.push_back(1);
+  process({
+      configOp(cfg),
+      spliceOp(0, 0, {1, 2, 3, 4}),
+      recordsOp({record(1, 50), record(3, 50), record(4, 50)}), // key 2 (a visible row) is missing
+  });
+  const auto* blank = listUpdateProps("loomBlank");
+  ASSERT_NE(blank, nullptr);
+  EXPECT_GT((*blank)["loomBlank"].asDouble(), 0.0) << "a visible row without a size is blank";
+
+  clearCaptures();
+  process({recordsOp({record(2, 50)})});
+  const auto* after = listUpdateProps("loomBlank");
+  ASSERT_NE(after, nullptr);
+  EXPECT_DOUBLE_EQ((*after)["loomBlank"].asDouble(), 0.0) << "once measured, the row is no longer blank";
+}
+
 } // namespace
 } // namespace facebook::react

@@ -86,6 +86,8 @@ class ListCore {
     return map_;
   }
   float contentSize() const;
+  /** Bench: main-axis pixels of visible rows still waiting for a size (the blank area of this frame). */
+  float visiblePendingPx(double scroll, float viewport) const;
 
   // ---- Drag overlay (plan 18.5)
   struct DragState {

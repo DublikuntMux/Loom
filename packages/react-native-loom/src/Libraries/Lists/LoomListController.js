@@ -77,6 +77,8 @@ class LoomListController {
   keyIds: Array<number> = [];
   extraData: mixed = undefined;
   configKey: string = '';
+  /** Bench-only: accumulate projection/encoding ms per item (`loomProfile`; reported by the bench screens). */
+  profile: boolean = false;
   /** Key ids that have a record (native) or a React marker, so a request is answered once per data version. */
   answered: Set<number> = new Set();
   /** key name -> index, built when first needed after a data change. */
@@ -153,6 +155,7 @@ class LoomListController {
     const previousState = this.state;
     this.state = state;
     const configKey = state.config.join(',');
+    this.profile = state.config.length > 23 && state.config[23] === 1;
     if (configKey !== this.configKey) {
       this.configKey = configKey;
       writeListConfig(this.tag, state.config);
@@ -276,6 +279,7 @@ class LoomListController {
     if (indices.length === 0) {
       return 0;
     }
+    const profileStart = this.profile ? Date.now() : 0;
     const slot = writeListRecordsHead(this.tag);
     let written = 0;
     for (let n = 0; n < indices.length; n++) {
@@ -296,6 +300,12 @@ class LoomListController {
       dropListRecordsHead(slot);
     } else {
       setListCount(slot, written);
+    }
+    if (this.profile) {
+      const stats = ((globalThis: any).__llProfile = (globalThis: any).__llProfile || {items: 0, ms: 0, chunks: 0});
+      stats.items += written;
+      stats.ms += Date.now() - profileStart;
+      stats.chunks += 1;
     }
     return written;
   }

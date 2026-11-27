@@ -93,6 +93,9 @@ internal class LoomListView(context: Context) : ReactViewGroup(context), NestedS
   private var checkFrames = 0
   private var posMismatch = 0
   private var staleContent = 0
+  /** Blank area of the last batch, dip: visible rows still waiting for a size. */
+  private var blankDip = 0f
+  private var blankPxFrames = 0.0
 
   // Sticky row (plan 18.4): translated here every frame, no worker round trip.
   private var stickyTag = 0
@@ -255,6 +258,10 @@ internal class LoomListView(context: Context) : ReactViewGroup(context), NestedS
     alpha = if (value) 0f else 1f
   }
 
+  fun setBlankDip(value: Float) {
+    blankDip = value
+  }
+
   fun setRowChecks(values: ReadableArray?) {
     android.util.Log.i("LoomListCheck", "setRowChecks ${values?.size() ?: "null"}")
     if (values == null) {
@@ -271,12 +278,15 @@ internal class LoomListView(context: Context) : ReactViewGroup(context), NestedS
   }
 
   private fun logCheck() {
-    android.util.Log.i("LoomListCheck", "frames=$checkFrames posMismatch=$posMismatch staleContent=$staleContent")
+    android.util.Log.i(
+        "LoomListCheck",
+        "frames=$checkFrames posMismatch=$posMismatch staleContent=$staleContent blankPxFrames=${blankPxFrames.toLong()}")
   }
 
   private fun checkRows() {
     val checks = rowChecks ?: return
     checkFrames++
+    blankPxFrames += blankDip * density
     val viewport = viewportPx()
     val pos = scrollPos()
     val visibleNow = HashMap<Int, Int>()

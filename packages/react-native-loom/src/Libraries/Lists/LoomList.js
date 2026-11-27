@@ -119,6 +119,7 @@ function configWords(props: LoomListProps, nativeRows: boolean, hasSections: boo
     maintainThreshold, // 20
     1, // 21: hold the list's content until the first frame is complete (plan 9.2)
     props.loomTestHooks === true ? 1 : 0, // 22: bench-only stale-frame check (LoomListController publishes loomRows)
+    props.loomProfile === true ? 1 : 0, // 23: bench-only projection timing (`globalThis.__llProfile`)
   ];
 }
 
