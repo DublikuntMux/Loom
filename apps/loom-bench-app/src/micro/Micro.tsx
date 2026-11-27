@@ -213,6 +213,12 @@ export function Micro() {
     };
     (async () => {
       log('[micro] started');
+      // The native splash (react-native-bootsplash) stays up until JS hides it, and on Android 12+ it holds
+      // back every draw of the app. The app's screens hide it when ready; this root replaces them, so it does.
+      try {
+        // eslint-disable-next-line @typescript-eslint/no-var-requires
+        await require('react-native-bootsplash').hide({fade: false});
+      } catch {}
       await sleep(1500);
       log(`[micro] settings ${settings()}`);
       for (let caseIndex = 0; caseIndex < CASES.length && !cancelled; caseIndex++) {
