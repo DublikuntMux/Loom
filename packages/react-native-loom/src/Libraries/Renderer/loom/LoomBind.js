@@ -183,12 +183,20 @@ const pendingNativeSets = new Map();
 
 // The writer (instance, binding, value) lets a React commit in the same tick take the value through its own
 // buffer instead (`foldNativeSets`).
+// The entry the last set went to: the bindings of one signal queue back to back, so most sets skip the lookup.
+let lastSet = null;
+
 function queueNativeSet(container, signalId, value, instance, binding) {
-  const key = containerTagOf(container) + ':' + signalId;
-  let entry = pendingNativeSets.get(key);
-  if (entry === undefined) {
-    entry = {tag: containerTagOf(container), signalId, value, writers: [], foldable: true};
-    pendingNativeSets.set(key, entry);
+  const tag = containerTagOf(container);
+  let entry = lastSet;
+  if (entry === null || entry.signalId !== signalId || entry.tag !== tag) {
+    const key = tag + ':' + signalId;
+    entry = pendingNativeSets.get(key);
+    if (entry === undefined) {
+      entry = {tag, signalId, value, writers: [], foldable: true};
+      pendingNativeSets.set(key, entry);
+    }
+    lastSet = entry;
   }
   entry.value = value;
   if (instance !== undefined) {
@@ -215,6 +223,9 @@ function foldNativeSets(container) {
     }
     const writers = entry.writers;
     pendingNativeSets.delete(key);
+    if (lastSet === entry) {
+      lastSet = null;
+    }
     for (let i = 0; i < writers.length; i += 3) {
       const binding = writers[i + 1];
       if (binding.key === 'text' && binding.path === 'signal') {
@@ -231,6 +242,9 @@ function foldNativeSets(container) {
 function flushNativeSets() {
   const sets = Array.from(pendingNativeSets.values());
   pendingNativeSets.clear();
+  lastSet = null;
+  encodedFor = undefined; // a later type may teach the style table a key: encode afresh next tick
+  encodedKey = null;
   if (nativeSet === null) {
     return;
   }
@@ -369,14 +383,14 @@ function writeResolved(state, path, value) {
   }
   if (state.style === null) {
     state.style = state.props.style.slice();
-    state.layers = new Map();
+    state.layers = []; // the copied layers, by layer index
   }
   state.resolved.style = state.style;
-  let layer = state.layers.get(at.layer);
+  let layer = state.layers[at.layer];
   if (layer === undefined) {
     layer = {...state.style[at.layer]};
     state.style[at.layer] = layer;
-    state.layers.set(at.layer, layer);
+    state.layers[at.layer] = layer;
   }
   layer[at.key] = value;
 }
@@ -523,12 +537,19 @@ function resolveProps(instance, props) {
             continue;
           }
           for (const styleKey in styles) {
-            bindStyleValue(instance, state, 'style[' + layer + '].' + styleKey, styleKey, styles[styleKey]);
+            const styleValue = styles[styleKey];
+            // Only an object can be or hold a signal: the path string is built for those alone.
+            if (styleValue !== null && typeof styleValue === 'object') {
+              bindStyleValue(instance, state, 'style[' + layer + '].' + styleKey, styleKey, styleValue);
+            }
           }
         }
       } else if (value !== null && typeof value === 'object') {
         for (const styleKey in value) {
-          bindStyleValue(instance, state, 'style.' + styleKey, styleKey, value[styleKey]);
+          const styleValue = value[styleKey];
+          if (styleValue !== null && typeof styleValue === 'object') {
+            bindStyleValue(instance, state, 'style.' + styleKey, styleKey, styleValue);
+          }
         }
       }
     } else if (isSignal(value)) {
@@ -552,10 +573,33 @@ function resolveProps(instance, props) {
   return state.resolved;
 }
 
+// One write of a native signal reaches every binding of it with the same value: the encoded form of the last
+// (value, key, type) is kept, so N bindings encode it once. A style key's encoding does not depend on the type.
+let encodedFor = undefined;
+let encodedKey = null;
+let encodedType = null;
+let encoded = undefined;
+
+function encodedValue(instance, binding, value) {
+  const type = binding.isStyle ? null : instance.type;
+  if (value === encodedFor && binding.key === encodedKey && type === encodedType && value !== undefined) {
+    return encoded;
+  }
+  const result = nativeValue(instance, binding.key, binding.isStyle, plainValue(value));
+  if (typeof value !== 'object' && typeof value !== 'function') {
+    // Only a primitive: an object's contents can change under the same identity.
+    encodedFor = value;
+    encodedKey = binding.key;
+    encodedType = type;
+    encoded = result;
+  }
+  return result;
+}
+
 /** Applies one changed bound value: a direct native write, or one buffer update and a commit. */
 function applyBound(instance, binding, value) {
   if (binding.native === true) {
-    const encoded = nativeValue(instance, binding.key, binding.isStyle, plainValue(value));
+    const encoded = encodedValue(instance, binding, value);
     if (encoded !== undefined) {
       queueNativeSet(instance.container, binding.signal.signalId, encoded, instance, binding);
       return;
@@ -626,6 +670,7 @@ function clearContainer(containerTag) {
       pendingNativeSets.delete(key);
     }
   }
+  lastSet = null;
   for (const container of pendingContainers) {
     if (containerTagOf(container) === containerTag) {
       pendingContainers.delete(container);

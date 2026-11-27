@@ -613,7 +613,9 @@ function bind(sig) {
 }
 
 function isSignal(value) {
-  return value != null && value[IS_SIGNAL] === true;
+  // A primitive is never a signal: no property read on it (Hermes boxes a number to look a symbol up).
+  const type = typeof value;
+  return (type === 'object' || type === 'function') && value !== null && value[IS_SIGNAL] === true;
 }
 
 module.exports = {

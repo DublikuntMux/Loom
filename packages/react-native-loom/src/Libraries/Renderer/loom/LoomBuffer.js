@@ -45,6 +45,8 @@ const MAX_COLORS = 512;
 
 let buf = new Float64Array(4096);
 let len = 0;
+// `buf.length`, kept here: a typed array's length is a native getter call in Hermes, and `put` runs per word.
+let cap = 4096;
 let defs = new Float64Array(256);
 let defsLen = 0;
 
@@ -72,9 +74,18 @@ function grow(array, size) {
   return grown;
 }
 
+/** Makes room for `words` more words in `buf`. */
+function reserve(words) {
+  if (len + words > cap) {
+    buf = grow(buf, len + words);
+    cap = buf.length;
+  }
+}
+
 function put(value) {
-  if (len === buf.length) {
+  if (len === cap) {
     buf = grow(buf, 0);
+    cap = buf.length;
   }
   buf[len++] = value;
 }
@@ -139,8 +150,11 @@ function processValue(process, value) {
 }
 
 function putEntry(keyId, kind, value) {
-  put(keyId * 8 + kind);
-  put(value);
+  if (len + 2 > cap) {
+    reserve(2);
+  }
+  buf[len++] = keyId * 8 + kind;
+  buf[len++] = value;
 }
 
 /** One entry: two slots, `keyId * 8 + kind` and the value. */
@@ -439,12 +453,15 @@ function writeUpdate(instance, oldProps, newProps) {
 }
 
 function writeOp(op, a, b, c) {
-  put(op);
-  put(a);
+  if (len + 4 > cap) {
+    reserve(4);
+  }
+  buf[len++] = op;
+  buf[len++] = a;
   if (b !== undefined) {
-    put(b);
+    buf[len++] = b;
     if (c !== undefined) {
-      put(c);
+      buf[len++] = c;
     }
   }
 }
@@ -455,8 +472,8 @@ function writeOp(op, a, b, c) {
  * follows, the single raw-text child of a text view, which native creates with the tag `tag + 2`.
  */
 function writeCreate(tag, typeId, handle, parent, text) {
-  if (len + 6 > buf.length) {
-    buf = grow(buf, len + 6);
+  if (len + 6 > cap) {
+    reserve(6);
   }
   buf[len++] = OP_CREATE;
   buf[len++] = tag;
@@ -472,8 +489,8 @@ function writeCreate(tag, typeId, handle, parent, text) {
 
 /** A `CREATE_TEXT`: `[op, tag, textIndex * 2 + hasParent, parent?]`. */
 function writeCreateText(tag, text, parent) {
-  if (len + 4 > buf.length) {
-    buf = grow(buf, len + 4);
+  if (len + 4 > cap) {
+    reserve(4);
   }
   buf[len++] = OP_CREATE_TEXT;
   buf[len++] = tag;

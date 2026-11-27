@@ -111,7 +111,7 @@ function build(desc) {
     const props = child[1];
     const isText = child[6] === 1;
     const virtual = isText && (inText || (parent === null && desc.isVirtual === true));
-    const node = {kind: ELEMENT, index, type: getType(virtual ? 'RCTVirtualText' : child[0]), hostType: child[4], isText, virtual, staticProps: {}, dynamic: [], children: [], needsHandle: child[3] === true, bound: child[5] === true, parentIndex: parent === null ? -1 : parent.index, refSlot: -1};
+    const node = {kind: ELEMENT, index, type: getType(virtual ? 'RCTVirtualText' : child[0]), hostType: child[4], isText, virtual, staticProps: {}, dynamic: [], children: [], needsHandle: child[3] === true, bound: child[5] === true, parentIndex: parent === null ? -1 : parent.index, refSlot: -1, inline: false};
     nodes.push(node);
     for (const key in props) {
       const value = props[key];
@@ -128,10 +128,15 @@ function build(desc) {
     if (isText && node.dynamic.length === 0) {
       node.staticProps = textNodeProps(node, node.staticProps); // fully static: mapped once
     }
+    if (__DEV__ && node.dynamic.length === 0) {
+      Object.freeze(node.staticProps); // shared by every instance of the block (`resolveNodeProps`)
+    }
     const children = child[2] || [];
     for (let i = 0; i < children.length; i++) {
       node.children.push(add(children[i], node, i, isText));
     }
+    // A text node whose only child is its text carries it in its own CREATE (see `placeNode`).
+    node.inline = node.children.length === 1 && node.children[0].kind === TEXT && node.type.name !== 'RCTView';
     return node;
   };
   add(desc.spec, null, 0, false);
@@ -153,6 +158,8 @@ function BlockNode(block, index, parent, tag) {
   this.propCount = 0;
   this.publicInstance = null;
   this._node = null;
+  this.bindings = null; // the signal bindings of this node (LoomBind.js), owned by the block
+  this.nativeSignalBound = false;
 }
 BlockNode.prototype = Object.create(Instance.prototype);
 Object.defineProperties(BlockNode.prototype, {
@@ -220,8 +227,10 @@ function detachBlock(block) {
   const instances = block.instances;
   if (instances !== undefined) {
     for (let i = 0; i < instances.length; i++) {
-      if (instances[i] !== undefined) {
-        Bind.disposeBindings(instances[i]);
+      const inner = instances[i];
+      // Most inner nodes bind nothing: checked here, not by a call per node.
+      if (inner !== undefined && (inner.bindings != null || inner.nativeSignalBound === true)) {
+        Bind.disposeBindings(inner);
       }
     }
   }
@@ -236,11 +245,11 @@ function detachBlock(block) {
 }
 
 function resolveNodeProps(node, values) {
-  const props = {...node.staticProps};
   const dynamic = node.dynamic;
   if (dynamic.length === 0) {
-    return props;
+    return node.staticProps; // nothing in it changes: every instance shares it (frozen in development)
   }
+  const props = {...node.staticProps};
   for (let i = 0; i < dynamic.length; i += 2) {
     props[dynamic[i]] = values[dynamic[i + 1]];
   }
@@ -308,10 +317,11 @@ function textPlaced(block, node) {
 function placeNode(block, index, placeHole, parentTag) {
   const node = block.block.nodes[index];
   const tag = tagOf(block, index);
+  const capturing = Snapshot.isCapturing();
   if (node.kind === TEXT) {
     const text = startText(block, node);
     writeCreateText(tag, sideIndex(text), parentTag);
-    if (Snapshot.isCapturing()) {
+    if (capturing) {
       Snapshot.record({nativeTag: tag, type: undefined, text});
     }
     textPlaced(block, node);
@@ -320,7 +330,7 @@ function placeNode(block, index, placeHole, parentTag) {
   const children = node.children;
   // A text node whose only child is its text carries it in its own CREATE (the text node, the next one in
   // preorder, has the tag + 2 that native gives an inline raw text).
-  const inline = children.length === 1 && children[0].kind === TEXT && node.type.name !== 'RCTView';
+  const inline = node.inline;
   let props = resolveNodeProps(node, block.values);
   // Every element node gets an instance handle shaped like the parts of a fiber the event and public-instance
   // code reads: the Instance as `stateNode`, the parent node's handle (or the block's own fiber) as `return`.
@@ -345,7 +355,7 @@ function placeNode(block, index, placeHole, parentTag) {
   const inlineText = inline ? startText(block, children[0]) : undefined;
   writeCreate(tag, node.type.id, sideIndex(handle), parentTag, inline ? sideIndex(inlineText) : -1);
   block.propCounts[index] = writeProps(node.type, props);
-  if (Snapshot.isCapturing()) {
+  if (capturing) {
     // Capture records what an unfolded render would have: the same host type, native type and props, and the
     // inline text as a node of its own, so a replay of this screen hydrates an unfolded render with the same hits.
     Snapshot.record({nativeTag: tag, type: node.type, hostType: node.hostType, currentProps: props});
@@ -898,7 +908,12 @@ function updateBlock(block, oldProps, newProps) {
           detachRef(block, target.node);
           attachRef(block, target.node, owner, newValues[s]);
         }
-        (changedNodes || (changedNodes = new Set())).add(target.node);
+        // A plain array: a block update touches a few nodes, and a Set costs a native call per add and per step.
+        if (changedNodes === null) {
+          changedNodes = [target.node];
+        } else if (changedNodes.indexOf(target.node) === -1) {
+          changedNodes.push(target.node);
+        }
       }
     }
   }
@@ -906,7 +921,8 @@ function updateBlock(block, oldProps, newProps) {
     if (block.pseudo === null) {
       block.pseudo = [];
     }
-    for (const index of changedNodes) {
+    for (let c = 0; c < changedNodes.length; c++) {
+      const index = changedNodes[c];
       const node = desc.nodes[index];
       const owner = index === 0 ? block : block.instances[index];
       let pseudo = owner !== undefined && owner !== null ? owner : block.pseudo[index];
