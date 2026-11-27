@@ -326,33 +326,63 @@ void ListController::command(const std::vector<double>& w) {
   switch (cmd) {
     case 1: {  // scrollToIndex(index, align | animated << 3, offset)
       const auto alignWord = static_cast<int>(w[2]);
-      core_.jumpToIndex(static_cast<uint32_t>(std::max(0.0, w[1])), static_cast<Align>(alignWord & 7), static_cast<float>(w[3]));
+      const auto align = static_cast<Align>(alignWord & 7);
+      const auto index = static_cast<uint32_t>(std::max(0.0, w[1]));
+      if ((alignWord & 8) != 0) {
+        beginAnimatedScroll(index, align, static_cast<float>(w[3]), false, 0);
+      } else {
+        core_.jumpToIndex(index, align, static_cast<float>(w[3]));
+      }
       break;
     }
     case 2: {  // scrollToKey(key, align | animated << 3, offset)
       const auto alignWord = static_cast<int>(w[2]);
-      core_.jumpToKey(static_cast<Key>(w[1]), static_cast<Align>(alignWord & 7), static_cast<float>(w[3]));
+      const auto align = static_cast<Align>(alignWord & 7);
+      const auto found = core_.indexOf(static_cast<Key>(w[1]));
+      if (found < 0) {
+        break;
+      }
+      if ((alignWord & 8) != 0) {
+        beginAnimatedScroll(static_cast<uint32_t>(found), align, static_cast<float>(w[3]), false, 0);
+      } else {
+        core_.jumpToIndex(static_cast<uint32_t>(found), align, static_cast<float>(w[3]));
+      }
       break;
     }
     case 3: {  // scrollToOffset(reported, animated)
+      const bool animated = w[2] != 0;
       const double native = core_.nativeOffsetFor(w[1]);
       const double distance = std::fabs(native - lastScroll_);
       if (distance < 2.0 * lastViewport_ || n == 0) {
-        pendingOffset_ = {true, native, w[2] != 0};
+        pendingOffset_ = {true, native, animated};
+        animated_ = {};
       } else {
         const double fraction = std::clamp(w[1] / std::max(1.0, static_cast<double>(core_.contentSize())), 0.0, 1.0);
-        core_.jumpToIndex(static_cast<uint32_t>(fraction * (n - 1)), Align::Start, 0);
+        const auto index = static_cast<uint32_t>(fraction * (n - 1));
+        if (animated) {
+          beginAnimatedScroll(index, Align::Start, 0, true, native);
+        } else {
+          core_.jumpToIndex(index, Align::Start, 0);
+        }
       }
       break;
     }
-    case 4:  // scrollToEnd
+    case 4:  // scrollToEnd(animated)
       if (n > 0) {
-        core_.jumpToIndex(n - 1, Align::End, 0);
+        if (w[1] != 0) {
+          beginAnimatedScroll(n - 1, Align::End, 0, false, 0);
+        } else {
+          core_.jumpToIndex(n - 1, Align::End, 0);
+        }
       }
       break;
-    case 5:  // scrollToStart
+    case 5:  // scrollToStart(animated)
       if (n > 0) {
-        core_.jumpToIndex(0, Align::Start, 0);
+        if (w[1] != 0) {
+          beginAnimatedScroll(0, Align::Start, 0, false, 0);
+        } else {
+          core_.jumpToIndex(0, Align::Start, 0);
+        }
       }
       break;
     case 6:  // the app confirmed (1) or rejected (0) a reorder
@@ -365,6 +395,74 @@ void ListController::command(const std::vector<double>& w) {
       break;
   }
   dirty_ = true;
+}
+
+void ListController::beginAnimatedScroll(uint32_t index, Align align, float offset, bool hasFinal, double final) {
+  const uint32_t n = core_.size();
+  if (n == 0) {
+    return;
+  }
+  index = std::min(index, n - 1);
+  animated_ = {};
+  const auto anchor = core_.anchor();
+  const double viewport = lastViewport_ > 0 ? lastViewport_ : 320.0;
+  const double rowsPerViewport = std::max(1.0, viewport / std::max(1.0f, core_.averageAdvance()));
+  const double distance = std::fabs(static_cast<double>(index) - static_cast<double>(anchor.index));
+  if (distance <= 2.0 * rowsPerViewport) {
+    // Close: one host animation to the exact offset. The rows it crosses are placed and measured in this step.
+    core_.ensurePlacedThrough(index);
+    double target = final;
+    if (hasFinal || core_.offsetOfIndex(index, align, offset, static_cast<float>(viewport), target)) {
+      pendingOffset_ = {true, target, true};
+      return;
+    }
+    core_.jumpToIndex(index, align, offset);
+    return;
+  }
+  // Far: jump (staged) to one viewport before the target; the destination is prepared, then the host animates the
+  // last viewport so the animation never meets an unready row and JS never runs per frame.
+  const auto rows = static_cast<uint32_t>(rowsPerViewport);
+  uint32_t pre = index;
+  if (index >= anchor.index) {
+    pre = index > rows ? index - rows : 0;
+  } else {
+    pre = std::min<uint32_t>(n - 1, index + rows);
+  }
+  if (pre == index) {
+    core_.jumpToIndex(index, align, offset);
+    return;
+  }
+  animated_.active = true;
+  animated_.index = index;
+  animated_.align = align;
+  animated_.offset = offset;
+  animated_.hasFinal = hasFinal;
+  animated_.final = final;
+  core_.jumpToIndex(pre, Align::Start, 0);
+}
+
+bool ListController::tryFinishAnimatedScroll() {
+  if (!animated_.active || !animated_.preJumped) {
+    return false;
+  }
+  double target = animated_.final;
+  bool have = animated_.hasFinal;
+  if (!have) {
+    have = core_.offsetOfIndex(animated_.index, animated_.align, animated_.offset, lastViewport_, target);
+  }
+  if (!have) {
+    core_.ensurePlacedThrough(animated_.index);
+    have = core_.offsetOfIndex(animated_.index, animated_.align, animated_.offset, lastViewport_, target);
+  }
+  if (!have) {
+    return false;
+  }
+  if (core_.anyPendingInRange(target, target + lastViewport_)) {
+    return false; // the destination still has rows without sizes; the next round prepares them
+  }
+  pendingOffset_ = {true, target, true};
+  animated_ = {};
+  return true;
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -946,6 +1044,10 @@ void ListController::step(LoomRenderer& renderer) {
   // A plan inside the loop can detach rows (the window moved before a layout pass), and the next round's frame no
   // longer reports them. Collect every round's detaches so none of those instances stays bound or leaks.
   std::vector<Key> detached;
+  // An animated far scroll releases its pre-jump inside the loop; later rounds replace `frame`, so the pre-jump's
+  // offset is kept and becomes this step's batch offset. The host animation follows once the host applied it.
+  bool releasedPreJump = false;
+  double preJumpOffset = 0;
   for (int round = 0; round < kMaxRounds; ++round) {
     input.force = round == kMaxRounds - 1;
     frame = core_.plan(input);
@@ -958,16 +1060,45 @@ void ListController::step(LoomRenderer& renderer) {
     // Rows whose content arrived after they attached need one layout pass before the next plan sees their sizes.
     const bool layoutNeeded = prepare(renderer, frame) || pendingPlaced;
     pendingPlaced = false;
+    if (frame.hasOffset()) {
+      if (animated_.active && !animated_.preJumped) {
+        // The pre-jump released: place the destination's rows, then keep planning so they are attached and measured.
+        animated_.preJumped = true;
+        releasedPreJump = true;
+        preJumpOffset = frame.setOffset;
+        core_.ensurePlacedThrough(animated_.index);
+        input.scroll = frame.setOffset;
+        input.force = false;
+        if (layoutNeeded) {
+          commitTree(renderer);
+          measure(renderer);
+        }
+        continue;
+      }
+      // A frame that released a jump is final; sizes read after it re-place rows in the next step.
+      input.scroll = frame.setOffset;
+      if (layoutNeeded) {
+        commitTree(renderer);
+        measure(renderer);
+      }
+      break;
+    }
     if (!layoutNeeded) {
+      if (animated_.active && animated_.preJumped) {
+        tryFinishAnimatedScroll();
+      }
       break;
     }
     commitTree(renderer);
     measure(renderer);
-    if (frame.hasOffset()) {
-      // A frame that released a jump is final; sizes read after it re-place rows in the next step.
-      input.scroll = frame.setOffset;
+    if (animated_.active && animated_.preJumped && tryFinishAnimatedScroll()) {
       break;
     }
+  }
+
+  if (releasedPreJump && !frame.hasOffset()) {
+    // The pre-jump stays this batch's offset; the animation is sent in a later step, after the host applied it.
+    frame.setOffset = preJumpOffset;
   }
 
   // What the core moved the offset to is the host's offset from here on, so a step that runs before the host

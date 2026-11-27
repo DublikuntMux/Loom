@@ -201,6 +201,25 @@ class ListController {
     double offset{0};
     bool animated{false};
   } pendingOffset_;
+
+  /**
+   * An animated scroll (plan 9.1). A close target is one host animation to its exact offset. A far target first jumps
+   * (staged) to one viewport before it, then the host animates the last viewport once those rows are measured.
+   */
+  struct AnimatedScroll {
+    bool active{false};
+    bool preJumped{false};
+    uint32_t index{0};
+    Align align{Align::Start};
+    float offset{0};
+    /** A final offset that is not an index's (scrollToOffset): animate exactly there. */
+    bool hasFinal{false};
+    double final{0};
+  } animated_;
+
+  void beginAnimatedScroll(uint32_t index, Align align, float offset, bool hasFinal, double final);
+  /** Sends the host animation when the destination's visible rows have sizes; true when it did. */
+  bool tryFinishAnimatedScroll();
 };
 
 /** All lists of one surface. Created by the commit apply state and kept for the surface's life. */

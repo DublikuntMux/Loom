@@ -635,8 +635,12 @@ TEST_F(LoomListControllerTest, CoreWrittenHostPropsReachTheHostAsUpdates) {
   EXPECT_DOUBLE_EQ((*animate)["loomAnimateTo"][0].asDouble(), 50);
 
   clearCaptures();
-  process({commandOp(5, 1, 0, 0)}); // scrollToStart(animated) is a jump: loomOffset, not loomAnimateTo
-  EXPECT_TRUE(anyListUpdate("loomOffset")) << "a jump must move the offset in the batch that completes it";
+  process({commandOp(5, 1, 0, 0)}); // scrollToStart(animated): the host animates, no jump
+  EXPECT_TRUE(anyListUpdate("loomAnimateTo")) << "an animated scroll animates in the host";
+  EXPECT_EQ(listUpdateProps("loomOffset"), nullptr) << "an animated scroll is not a jump";
+  clearCaptures();
+  process({commandOp(5, 0, 0, 0)}); // scrollToStart (not animated) is a jump
+  EXPECT_TRUE(anyListUpdate("loomOffset")) << "an unanimated jump moves the offset in its batch";
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -999,6 +1003,73 @@ TEST_F(LoomListControllerTest, TestHooksReportBlankPixelsForVisiblePendingRows) 
   const auto* after = listUpdateProps("loomBlank");
   ASSERT_NE(after, nullptr);
   EXPECT_DOUBLE_EQ((*after)["loomBlank"].asDouble(), 0.0) << "once measured, the row is no longer blank";
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Animated scrolls (plan 9.1): a close target is one host animation to its exact offset; a far target jumps
+// (staged) to one viewport before it, prepares the destination, then animates the last viewport.
+
+TEST_F(LoomListControllerTest, AnimatedCloseScrollAnimatesToTheExactOffset) {
+  std::vector<uint64_t> keys;
+  std::vector<loom_commit::ListRecord> records;
+  for (uint64_t key = 1; key <= 100; ++key) {
+    keys.push_back(key);
+    records.push_back(record(key, 50));
+  }
+  process({configOp(words()), spliceOp(0, 0, keys), recordsOp(std::move(records))});
+  clearCaptures();
+  process({commandOp(1, 3, /*center*/ 1 | 8, 0)});
+
+  const auto* animate = listUpdateProps("loomAnimateTo");
+  ASSERT_NE(animate, nullptr) << "a close animated scroll is a host animation";
+  EXPECT_EQ(listUpdateProps("loomOffset"), nullptr) << "no jump for a close target";
+  // Row index 3 (key 4) is 150 in content coordinates and its size is 50: centered -> offset = 150 - 75. Its
+  // placement was established in the first frame (checked by the earlier frame tests).
+  EXPECT_DOUBLE_EQ((*animate)["loomAnimateTo"][0].asDouble(), 75.0);
+}
+
+TEST_F(LoomListControllerTest, AnimatedFarScrollJumpsOneWindowThenAnimatesTheLast) {
+  std::vector<uint64_t> keys;
+  std::vector<loom_commit::ListRecord> records;
+  for (uint64_t key = 1; key <= 1000; ++key) {
+    keys.push_back(key);
+    records.push_back(record(key, 50));
+  }
+  process({configOp(words()), spliceOp(0, 0, keys), recordsOp(std::move(records))});
+  clearCaptures();
+  process({commandOp(1, 500, /*start*/ 8, 0)});
+
+  // The pre-jump lands one viewport (4 rows at 50) before the target: 496 * 50, up to the measured correction.
+  const auto* jump = listUpdateProps("loomOffset");
+  ASSERT_NE(jump, nullptr) << "a far animated scroll first jumps to the window before the target";
+  const double preOffset = (*jump)["loomOffset"][0].asDouble();
+  EXPECT_GT(preOffset, 24800.0 - 2.0 * kViewport) << "the pre-jump is near one viewport before the target";
+  EXPECT_LT(preOffset, 25000.0 - 0.5 * kViewport) << "the pre-jump stops before the target's viewport";
+  EXPECT_EQ(listUpdateProps("loomAnimateTo"), nullptr) << "the animation waits for the host to apply the pre-jump";
+
+  // The host applies the pre-jump and publishes it; the next step animates the last viewport, exactly onto the
+  // destination row's placement (the core corrects the estimate as the rows are measured).
+  std::vector<double> commandTops;
+  for (const auto& op : allOps()) {
+    if (op.kind == OpInfo::Kind::Update && op.props != nullptr && op.props->get_ptr("top") != nullptr) {
+      commandTops.push_back(op.props->get_ptr("top")->asDouble());
+    }
+  }
+  clearCaptures();
+  publish(preOffset);
+  const auto* animate = listUpdateProps("loomAnimateTo");
+  ASSERT_NE(animate, nullptr) << "the last viewport is animated in the host";
+  const double target = (*animate)["loomAnimateTo"][0].asDouble();
+  EXPECT_GT(target, preOffset) << "the animation moves forward";
+  EXPECT_LT(target, preOffset + 2.0 * kViewport) << "it animates the last viewport, not the whole distance";
+  EXPECT_EQ(listUpdateProps("loomOffset"), nullptr) << "no second jump";
+  bool targetPlaced = false;
+  for (const double top : commandTops) {
+    if (std::fabs(top - target) < 0.01) {
+      targetPlaced = true;
+    }
+  }
+  EXPECT_TRUE(targetPlaced) << "the destination row is attached at the animated offset";
 }
 
 } // namespace

@@ -175,6 +175,19 @@ void ListCore::recomputeSums() {
   }
 }
 
+bool ListCore::anyPendingInRange(double start, double end) const {
+  for (const auto& row : placed_) {
+    if (!row.p.pending) {
+      continue;
+    }
+    const double rowStart = row.p.start + insetStart_;
+    if (rowStart + row.p.size > start && rowStart < end) {
+      return true;
+    }
+  }
+  return false;
+}
+
 float ListCore::visiblePendingPx(double scroll, float viewport) const {
   float blank = 0;
   for (const auto& row : placed_) {
@@ -1249,6 +1262,46 @@ void ListCore::beginJumpAt(uint32_t index) {
   placed_.clear();
   map_ = OffsetMap{};
   startFired_ = endFired_ = false;
+}
+
+float ListCore::averageAdvance() const {
+  Record averageRow;
+  averageRow.type = ~0u;
+  return advanceOf(averageRow);
+}
+
+void ListCore::ensurePlacedThrough(uint32_t index) {
+  if (keys_.empty()) {
+    return;
+  }
+  index = clampIndex(index, keys_.size());
+  if (placed_.empty()) {
+    placeAnchorUnit();
+  }
+  uint32_t guard = 0;
+  while (!placed_.empty() && (index < placed_.front().p.index || index > placed_.back().p.index) && guard++ < 4096) {
+    const bool forward = index > placed_.back().p.index;
+    const size_t before = placed_.size();
+    if (!(forward ? placeForwardUnit() : placeBackwardUnit()) || placed_.size() == before) {
+      break;
+    }
+  }
+}
+
+bool ListCore::offsetOfIndex(uint32_t index, Align align, float offset, float viewport, double& out) {
+  const auto* row = placedAt(index);
+  if (row == nullptr) {
+    return false;
+  }
+  const float size = row->p.size;
+  float y = offset;
+  if (align == Align::Center) {
+    y = (viewport - size) * 0.5f + offset;
+  } else if (align == Align::End) {
+    y = viewport - size - offset;
+  }
+  out = static_cast<double>(row->p.start + insetStart_) - static_cast<double>(y);
+  return true;
 }
 
 void ListCore::jumpToIndex(uint32_t index, Align align, float offset) {

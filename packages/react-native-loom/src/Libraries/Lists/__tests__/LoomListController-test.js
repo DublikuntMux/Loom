@@ -490,6 +490,26 @@ describe('the controller and the data diff', () => {
   });
 });
 
+describe('imperative scroll commands', () => {
+  it('marks animated scrolls in the command word, and leaves plain jumps unmarked', () => {
+    const {rows, controller} = fresh();
+    place(controller, listState(make('a', 'b', 'c'), {renderItem: renderRow(rows)}));
+    clearCalls();
+    controller.scrollToIndex(2, 'center', 5, true);
+    expect(lastCall('command').slice(1)).toEqual([5, 1, 2, 1 + 8, 5]);
+    controller.scrollToIndex(2, 'center', 5, false);
+    expect(lastCall('command').slice(1)).toEqual([5, 1, 2, 1, 5]);
+    controller.scrollToKey('b', 'end', 0, true);
+    expect(lastCall('command').slice(1)).toEqual([5, 2, 2, 2 + 8, 0]);
+    controller.scrollToOffset(120, true);
+    expect(lastCall('command').slice(1)).toEqual([5, 3, 120, 1, 0]);
+    controller.scrollToEnd(true);
+    expect(lastCall('command').slice(1)).toEqual([5, 4, 1, 0, 0]);
+    controller.scrollToStart(false);
+    expect(lastCall('command').slice(1)).toEqual([5, 5, 0, 0, 0]);
+  });
+});
+
 describe('native events', () => {
   it('answers a need with the requested records and commits them', () => {
     const {rows, controller} = fresh();

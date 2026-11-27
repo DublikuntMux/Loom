@@ -59,6 +59,16 @@ class ListCore {
    * Starts a jump (plan 9.1): the destination is laid out and prepared first, and nothing visible changes until
    * `plan` returns a frame with `staged == false`. `offset` is extra pixels toward the alignment.
    */
+  /** The average row advance (estimate + gap): the animated far scroll's window size (plan 9.1). */
+  float averageAdvance() const;
+  /** Extends the placed window to include `index` (bounded), so a jump's destination rows can be prepared. */
+  void ensurePlacedThrough(uint32_t index);
+  /**
+   * The content offset (host coordinates) that places `index` at `align`, with `offset` extra pixels toward the
+   * alignment, among the rows the core has placed. False when the index is not placed.
+   */
+  bool offsetOfIndex(uint32_t index, Align align, float offset, float viewport, double& out);
+
   void jumpToIndex(uint32_t index, Align align, float offset = 0);
   void jumpToKey(Key key, Align align, float offset = 0);
   /** The first mount: the anchor and its alignment before anything is placed. No staging, there is nothing to hide. */
@@ -88,6 +98,8 @@ class ListCore {
   float contentSize() const;
   /** Bench: main-axis pixels of visible rows still waiting for a size (the blank area of this frame). */
   float visiblePendingPx(double scroll, float viewport) const;
+  /** True when a placed row intersecting [start, end) still waits for a size (the animated scroll's readiness). */
+  bool anyPendingInRange(double start, double end) const;
 
   // ---- Drag overlay (plan 18.5)
   struct DragState {
