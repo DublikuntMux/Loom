@@ -348,9 +348,13 @@ class LoomListControllerTest : public ::testing::Test {
   }
 
   const folly::dynamic* listUpdateProps(const char* key) const {
+    return listUpdatePropsFor(kList, key);
+  }
+
+  const folly::dynamic* listUpdatePropsFor(Tag tag, const char* key) const {
     const folly::dynamic* found = nullptr;
     for (const auto& op : allOps()) {
-      if (op.kind == OpInfo::Kind::Update && op.tag == kList && op.props != nullptr &&
+      if (op.kind == OpInfo::Kind::Update && op.tag == tag && op.props != nullptr &&
           op.props->get_ptr(key) != nullptr) {
         found = op.props;
       }
@@ -1070,6 +1074,67 @@ TEST_F(LoomListControllerTest, AnimatedFarScrollJumpsOneWindowThenAnimatesTheLas
     }
   }
   EXPECT_TRUE(targetPlaced) << "the destination row is attached at the animated offset";
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Remembered average sizes (plan 9.2): one measured average per listId carries to the next mount as its estimate.
+
+TEST_F(LoomListControllerTest, RememberedAverageCarriesToTheNextMount) {
+  auto cfg = words();
+  cfg[19] = 424242; // listId
+  std::vector<uint64_t> keys;
+  std::vector<loom_commit::ListRecord> records;
+  for (uint64_t key = 1; key <= 10; ++key) {
+    keys.push_back(key);
+    records.push_back(record(key, 50));
+  }
+  process({configOp(cfg), spliceOp(0, 0, keys), recordsOp(std::move(records))});
+  // The mount measured rows of 50; forgetting the list stores the average for its listId.
+  state_.lists->forget({kList});
+  loom_list::ListInbox::get().remove(kList);
+
+  // A second list with the same listId and the default estimate (64): its layout must use the remembered 50.
+  renderer_->createNode(
+      3,
+      "RCTView",
+      folly::dynamic::object("position", "absolute")("left", 0.0)("top", 0.0)("width", kCross)(
+          "height", kViewport)("collapsable", false));
+  ASSERT_TRUE(renderer_->insertChildTag(kRoot, 3, 0));
+  renderer_->completeRoot(kRoot, renderer_->childrenOf(kRoot));
+
+  auto manager = std::make_shared<loom_list::ListManager>([](std::function<void()> work) { work(); });
+  loom_commit::SurfaceState state;
+  state.lists = manager;
+  auto cfg2 = words();
+  cfg2[19] = 424242;
+  loom_commit::ListOp configOp2;
+  configOp2.code = loom_commit::Opcode::ListConfig;
+  configOp2.tag = 3;
+  configOp2.words = cfg2;
+  loom_commit::ListOp spliceOp2;
+  spliceOp2.code = loom_commit::Opcode::ListSplice;
+  spliceOp2.tag = 3;
+  spliceOp2.start = 0;
+  spliceOp2.deleteCount = 0;
+  for (uint64_t key = 1000; key < 1100; ++key) {
+    spliceOp2.rows.push_back(loom_commit::ListOp::Row{key, 0, 0});
+  }
+  loom_commit::Commit commit;
+  commit.surface = kRoot;
+  commit.listOps = {configOp2, spliceOp2};
+
+  clearCaptures();
+  loom_commit::ApplyResult result;
+  loom_commit::applyCommit(*renderer_, state, commit, result, nullptr);
+  const auto* content = listUpdatePropsFor(3, "loomContentSize");
+  ASSERT_NE(content, nullptr) << "the second list must plan its first frame";
+  const double size = (*content)["loomContentSize"].asDouble();
+  // 100 rows at the remembered 50, not at the default 64 (6400).
+  EXPECT_GT(size, 4500);
+  EXPECT_LT(size, 5500);
+
+  manager->forget({3});
+  loom_list::ListInbox::get().remove(3);
 }
 
 } // namespace

@@ -218,6 +218,8 @@ class ListController {
   } animated_;
 
   void beginAnimatedScroll(uint32_t index, Align align, float offset, bool hasFinal, double final);
+  /** Stores the list's measured average row size for its `listId` (plan 9.2; averages only, no per-key sizes). */
+  void rememberAverage();
   /** Sends the host animation when the destination's visible rows have sizes; true when it did. */
   bool tryFinishAnimatedScroll();
 };

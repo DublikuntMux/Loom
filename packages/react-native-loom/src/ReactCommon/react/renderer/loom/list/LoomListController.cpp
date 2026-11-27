@@ -198,11 +198,19 @@ void ListInbox::publishCosts(Tag tag, float create, float patch, float attach) {
 ListController::ListController(Tag tag, std::shared_ptr<HostState> host) : tag_(tag), host_(std::move(host)) {}
 
 ListController::~ListController() {
-  if (listId_ != 0) {
-    // Remember the average the list ended with.
-    const Record* any = core_.size() > 0 ? core_.record(core_.keyAt(0)) : nullptr;
-    (void)any;
+  rememberAverage();
+}
+
+void ListController::rememberAverage() {
+  if (listId_ == 0) {
+    return;
   }
+  const float measured = core_.measuredAverage();
+  if (measured <= 0) {
+    return;
+  }
+  std::lock_guard lock(gRememberedMutex);
+  gRemembered[listId_] = std::max(1.0f, measured);
 }
 
 Config ListController::makeConfig(const std::vector<double>& w) const {
@@ -1123,10 +1131,7 @@ void ListController::step(LoomRenderer& renderer) {
   publishHostProps(renderer, frame);
   commitTree(renderer);
   emitEvents(renderer, frame, frame.hasOffset() ? frame.setOffset : input.scroll);
-  if (listId_ != 0 && core_.size() > 0) {
-    std::lock_guard lock(gRememberedMutex);
-    gRemembered[listId_] = std::max(1.0f, config_.estimated);
-  }
+  rememberAverage();
   // The measured sizes the rows reported late still need a plan; they are cheap and happen at the next scroll.
   if (!frame.need.empty() && !frame.staged) {
     dirty_ = true;

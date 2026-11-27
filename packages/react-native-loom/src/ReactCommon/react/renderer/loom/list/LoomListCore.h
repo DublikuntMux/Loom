@@ -61,6 +61,8 @@ class ListCore {
    */
   /** The average row advance (estimate + gap): the animated far scroll's window size (plan 9.1). */
   float averageAdvance() const;
+  /** The average main-axis size of the rows measured so far, or 0 when none (the remembered-size value, plan 9.2). */
+  float measuredAverage() const;
   /** Extends the placed window to include `index` (bounded), so a jump's destination rows can be prepared. */
   void ensurePlacedThrough(uint32_t index);
   /**

@@ -1264,6 +1264,10 @@ void ListCore::beginJumpAt(uint32_t index) {
   startFired_ = endFired_ = false;
 }
 
+float ListCore::measuredAverage() const {
+  return totCount_ > 0 ? static_cast<float>(totSum_ / totCount_) : 0;
+}
+
 float ListCore::averageAdvance() const {
   Record averageRow;
   averageRow.type = ~0u;
