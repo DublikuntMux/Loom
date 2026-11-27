@@ -138,3 +138,53 @@ test('signals: development names and source are injected into useLoomSignal and 
   assert.doesNotMatch(compile(src, {}, 'production'), /source:/);
   assert.doesNotMatch(compile(src, {signals: false}), /source:/);
 });
+
+// LoomList's pure-row mark (plan 7.2 item 1): `Component.loomRow = true` for a hook-free component whose every return is
+// one hole-less folded block. The mark is necessary, not sufficient: whether an item is native is decided per projection.
+test('markPureRows: a hook-free component returning one hole-less block is marked', () => {
+  const out = compile(HEAD + 'export function Row({item}) { return <View><Text>{item.title}</Text></View>; }');
+  assert.match(out, /Row\.loomRow = true/);
+  assert.match(out, /_loom\.block\(_loomD1, undefined, \[item\.title\], null\)/);
+});
+
+test('markPureRows: a conditional between hole-less blocks is marked', () => {
+  const out = compile(
+    HEAD +
+      'export function Row({a}) { return a ? <View><Text>a</Text></View> : <View><Text>b</Text></View>; }',
+  );
+  assert.match(out, /Row\.loomRow = true/);
+});
+
+test('markPureRows: an arrow component assigned to const is marked', () => {
+  const out = compile(HEAD + 'export const Row = ({item}) => <View><Text>{item.title}</Text></View>;');
+  assert.match(out, /Row\.loomRow = true/);
+});
+
+test('markPureRows: a hook, a hole, a second return shape, a spread or a lowercase name is not marked', () => {
+  const hook = compile(HEAD + 'export function Row({item}) { const v = useState(0); return <View><Text>{item.title}</Text></View>; }');
+  assert.doesNotMatch(hook, /Row\.loomRow/);
+
+  const hole = compile(HEAD + 'export function Row({item, children}) { return <View><Text>{item.title}</Text>{children}</View>; }');
+  assert.doesNotMatch(hole, /Row\.loomRow/);
+  assert.match(hole, /_loom\.block\(_loomD1, undefined, \[item\.title\], \[children\]\)/);
+
+  const twoShapes = compile(
+    HEAD +
+      'export function Row({a}) { if (a) { return <View><Text>a</Text></View>; } return null; }',
+  );
+  assert.doesNotMatch(twoShapes, /Row\.loomRow/);
+
+  const spread = compile(HEAD + 'export function Row({item}) { return <View><Text {...item}>{item.title}</Text></View>; }');
+  assert.doesNotMatch(spread, /Row\.loomRow/);
+
+  const lowercase = compile(HEAD + 'export function row({item}) { return <View><Text>{item.title}</Text></View>; }');
+  assert.doesNotMatch(lowercase, /row\.loomRow/);
+});
+
+test('markPureRows: a component nested in another component is not marked', () => {
+  const out = compile(
+    HEAD +
+      'export function Screen() { function Row({item}) { return <View><Text>{item.title}</Text></View>; } return <View />; }',
+  );
+  assert.doesNotMatch(out, /Row\.loomRow/);
+});

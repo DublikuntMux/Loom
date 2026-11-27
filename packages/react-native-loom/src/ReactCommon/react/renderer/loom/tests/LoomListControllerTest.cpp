@@ -45,6 +45,7 @@ class LoomListControllerTest : public ::testing::Test {
     Tag parent{0};
     const folly::dynamic* props{nullptr};
     std::string component;
+    bool layoutable{true};
     size_t index{0};
     int batch{0};
     /** Position in host apply order (phase by phase), across the batches of the last `collect()`.. */
@@ -123,6 +124,30 @@ class LoomListControllerTest : public ::testing::Test {
     entry.kind = loom_commit::Kind::True;
     entry.name = keep(key);
     return entry;
+  }
+
+  loom_commit::Entry stringProp(const char* key, const std::string& value) {
+    loom_commit::Entry entry;
+    entry.kind = loom_commit::Kind::String;
+    entry.name = keep(key);
+    entry.text = keep(value);
+    return entry;
+  }
+
+  loom_commit::ListRecord rowRecord(uint64_t key, std::vector<loom_commit::ListRecordNode> nodes) {
+    loom_commit::ListRecord out;
+    out.key = key;
+    out.templateId = 1;
+    out.tmpl = &rowTemplate_;
+    out.nodes = std::move(nodes);
+    return out;
+  }
+
+  static loom_commit::ListRecordNode rowNode(std::vector<loom_commit::Entry> props = {}) {
+    loom_commit::ListRecordNode node;
+    node.typeName = std::make_shared<const std::string>("RCTView");
+    node.props = std::move(props);
+    return node;
   }
 
   loom_commit::ListRecord record(
@@ -246,6 +271,7 @@ class LoomListControllerTest : public ::testing::Test {
                 info.tag = typed.tag;
                 info.props = &typed.props.get();
                 info.component = typed.componentName;
+                info.layoutable = typed.layoutable;
               } else if constexpr (std::is_same_v<T, DirectUpdatePropsOperation>) {
                 info.kind = OpInfo::Kind::Update;
                 info.tag = typed.tag;
@@ -709,6 +735,122 @@ TEST_F(LoomListControllerTest, ACellThatMountsAfterItsRowAttachedIsPlaced) {
     }
   }
   EXPECT_TRUE(replaced) << "a cell that mounts later for an attached row must be placed";
+}
+
+
+// ---------------------------------------------------------------------------------------------------------------
+// A splice that replaces every row is a new data set: the anchor goes to the start (or the end for a chat), not to
+// whatever index the old anchor happened to land on (plan 13).
+
+TEST_F(LoomListControllerTest, ReplacingTheWholeDataSetResetsTheAnchorToTheStart) {
+  std::vector<uint64_t> keys;
+  std::vector<loom_commit::ListRecord> records;
+  for (uint64_t key = 1; key <= 4; ++key) {
+    keys.push_back(key);
+    records.push_back(record(key, 50));
+  }
+  process({configOp(words()), spliceOp(0, 0, keys), recordsOp(std::move(records))});
+  publish(100); // the anchor is somewhere in the middle now
+
+  std::vector<uint64_t> next;
+  std::vector<loom_commit::ListRecord> nextRecords;
+  for (uint64_t key = 11; key <= 16; ++key) {
+    next.push_back(key);
+    nextRecords.push_back(record(key, 50));
+  }
+  clearCaptures();
+  process({spliceOp(0, 4, next), recordsOp(std::move(nextRecords))});
+  const auto* offset = listUpdateProps("loomOffset");
+  ASSERT_NE(offset, nullptr) << "a new data set must move the list to its start";
+  EXPECT_DOUBLE_EQ((*offset)["loomOffset"][0].asDouble(), 0);
+}
+
+TEST_F(LoomListControllerTest, ReplacingTheWholeDataSetResetsTheAnchorToTheEndForChat) {
+  std::vector<uint64_t> keys;
+  std::vector<loom_commit::ListRecord> records;
+  for (uint64_t key = 1; key <= 10; ++key) {
+    keys.push_back(key);
+    records.push_back(record(key, 50));
+  }
+  process({
+      configOp(words(0, 1, 0, 0, 64, /*alignEnd*/ true)),
+      spliceOp(0, 0, keys),
+      recordsOp(std::move(records)),
+  });
+
+  std::vector<uint64_t> next;
+  std::vector<loom_commit::ListRecord> nextRecords;
+  for (uint64_t key = 11; key <= 16; ++key) {
+    next.push_back(key);
+    nextRecords.push_back(record(key, 50));
+  }
+  clearCaptures();
+  process({spliceOp(0, 10, next), recordsOp(std::move(nextRecords))});
+  const auto* offset = listUpdateProps("loomOffset");
+  ASSERT_NE(offset, nullptr) << "a chat jumps to the end of its new data set";
+  // The jump lands at the end of the content the core has placed (rows above the anchor are still estimates there),
+  // not at the index the old anchor happened to land on.
+  const auto content = (*offset)["loomContentSize"].asDouble();
+  const auto target = (*offset)["loomOffset"][0].asDouble();
+  EXPECT_DOUBLE_EQ(target, std::max(0.0, content - kViewport));
+  EXPECT_GT(target, 0.0) << "an end-aligned list must not reset to the start";
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// View-count parity (standing rule): a native row adds the same host views Fabric's equivalent tree would; a node
+// that Fabric flattens below the row root is flattened here too.
+
+TEST_F(LoomListControllerTest, NativeRowCreatesTheSameHostViewsAsTheEquivalentTree) {
+  loom_commit::TemplateNode root;
+  root.kind = loom_commit::TemplateNode::Element;
+  root.parentIndex = -1;
+  loom_commit::TemplateNode flushable; // layout props only: Fabric flattens it
+  flushable.kind = loom_commit::TemplateNode::Element;
+  flushable.parentIndex = 0;
+  loom_commit::TemplateNode painted; // a paint prop keeps a view
+  painted.kind = loom_commit::TemplateNode::Element;
+  painted.parentIndex = 0;
+  rowTemplate_.nodes = {root, flushable, painted};
+
+  std::vector<loom_commit::ListRecordNode> nodes;
+  nodes.push_back(rowNode({number("height", 50)}));
+  nodes.push_back(rowNode({number("height", 10)}));
+  nodes.push_back(rowNode({stringProp("backgroundColor", "red")}));
+  process({configOp(words()), spliceOp(0, 0, {1}), recordsOp({rowRecord(1, std::move(nodes))})});
+
+  // The row's host views: the root and the painted child; the layout-only child is flattened.
+  std::unordered_set<Tag> rowViews;
+  for (const auto& op : allOps()) {
+    if (op.kind == OpInfo::Kind::Create && op.tag >= kRowTagFloor && op.layoutable) {
+      rowViews.insert(op.tag);
+    }
+  }
+  EXPECT_EQ(rowViews.size(), 2u) << "root + painted child; the layout-only child must not add a view";
+
+  // The same tree built directly, the way Fabric would: root (collapsable false), a layout-only child, a painted child.
+  clearCaptures();
+  renderer_->createNode(
+      30,
+      "RCTView",
+      folly::dynamic::object("position", "absolute")("left", 0.0)("top", 0.0)("width", kCross)(
+          "height", 50.0)("collapsable", false));
+  renderer_->createNode(31, "RCTView", folly::dynamic::object("height", 10.0));
+  renderer_->createNode(32, "RCTView", folly::dynamic::object("backgroundColor", "red"));
+  ASSERT_TRUE(renderer_->insertChildTag(30, 31, 0));
+  ASSERT_TRUE(renderer_->insertChildTag(30, 32, 0));
+  ASSERT_TRUE(renderer_->insertChildTag(kRoot, 30, 0));
+  renderer_->completeRoot(kRoot, renderer_->childrenOf(kRoot));
+
+  std::unordered_set<Tag> plainViews;
+  for (const auto& op : allOps()) {
+    if (op.kind == OpInfo::Kind::Create && op.tag >= 30 && op.tag <= 32 && op.layoutable) {
+      plainViews.insert(op.tag);
+    }
+  }
+  EXPECT_EQ(plainViews.size(), rowViews.size()) << "the row must not keep more views than the equivalent tree";
+  EXPECT_TRUE(plainViews.count(30) != 0);
+  EXPECT_TRUE(plainViews.count(32) != 0);
+  EXPECT_TRUE(plainViews.count(31) == 0) << "Fabric flattens the same layout-only child";
 }
 
 } // namespace

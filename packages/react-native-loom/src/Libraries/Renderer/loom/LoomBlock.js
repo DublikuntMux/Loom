@@ -1129,6 +1129,11 @@ function innerInstanceOf(block, index) {
  * False, with nothing written, when the block cannot go through a template (a signal in a text or bound slot).
  */
 function writeRecord(key, desc, values) {
+  if (desc.nodes === null) {
+    // A native row is only ever projected, never rendered as an element, so its nodes are still unbuilt: the
+    // record is the first code that needs them (a template is the tree's static shape).
+    build(desc);
+  }
   const id = desc.templateId !== undefined ? desc.templateId : templateOf(desc);
   if (id === 0) {
     return false;

@@ -263,7 +263,13 @@ void ListController::splice(const ListOp& op) {
   for (uint32_t i = start; i < start + del; ++i) {
     removed.push_back(core_.keyAt(i));
   }
-  core_.splice(splice);
+  // A splice that replaces every row is a new data set: the anchor resets to the start (or the end for a chat) when
+  // its key is gone, instead of staying at whatever index the old anchor happened to land on (plan 13).
+  if (oldCount > 0 && start == 0 && del == oldCount && !splice.inserted.empty()) {
+    core_.replaceAll(splice.inserted);
+  } else {
+    core_.splice(splice);
+  }
   for (const Key key : removed) {
     if (core_.indexOf(key) < 0) {
       attachedKeys_.erase(key);
