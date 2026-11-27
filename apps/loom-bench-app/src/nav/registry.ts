@@ -32,6 +32,22 @@ export const SCREEN_TAB: Record<string, TabName> = {
   'signals-cost': 'ProfileTab',
   longlist: 'ProfileTab',
   'longlist-center': 'ProfileTab',
+  'loomlist-chat': 'ProfileTab',
+  'loomlist-feed': 'ProfileTab',
+  'loomlist-feed-mixed': 'ProfileTab',
+  'loomlist-feed-at': 'ProfileTab',
+  'loomlist-grid': 'ProfileTab',
+  'loomlist-masonry': 'ProfileTab',
+  'loomlist-sections': 'ProfileTab',
+  'loomlist-reorder': 'ProfileTab',
+  'loomlist-carousels': 'ProfileTab',
+  'loomlist-empty': 'ProfileTab',
+  'loomlist-one': 'ProfileTab',
+  'loomlist-100k': 'ProfileTab',
+  'loomlist-selftest': 'ProfileTab',
+  'loomlist-feed-legend': 'ProfileTab',
+  'loomlist-feed-flash': 'ProfileTab',
+  'loomlist-feed-flat': 'ProfileTab',
 };
 
 export const SCREEN_IDS = Object.keys(SCREEN_TAB);

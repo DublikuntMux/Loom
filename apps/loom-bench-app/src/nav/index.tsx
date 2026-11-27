@@ -22,6 +22,24 @@ import {Settings, Profile} from '../screens/settings';
 import {CommitsScreen} from '../screens/commits';
 import {SignalsCostScreen} from '../screens/signalsCost';
 import {LongList} from '../screens/longlist';
+import {
+  LoomList100K,
+  LoomListCarousels,
+  LoomListChat,
+  LoomListEmpty,
+  LoomListFeed,
+  LoomListFeedFlat,
+  LoomListFeedFlash,
+  LoomListFeedInitial,
+  LoomListFeedLegend,
+  LoomListFeedMixed,
+  LoomListGrid,
+  LoomListMasonry,
+  LoomListOne,
+  LoomListReorder,
+  LoomListSections,
+  LoomListSelfTest,
+} from '../screens/loomlist';
 import {Media, Onboarding, OnboardingDetail, MapScreen, StressMount, StressTarget} from '../screens/media';
 
 function HeaderLeft() {
@@ -101,6 +119,22 @@ const ProfileStack = makeStack([
   ['signals-cost', SignalsCostScreen],
   ['longlist', LongList],
   ['longlist-center', LongList],
+  ['loomlist-chat', LoomListChat],
+  ['loomlist-feed', LoomListFeed],
+  ['loomlist-feed-mixed', LoomListFeedMixed],
+  ['loomlist-feed-at', LoomListFeedInitial],
+  ['loomlist-grid', LoomListGrid],
+  ['loomlist-masonry', LoomListMasonry],
+  ['loomlist-sections', LoomListSections],
+  ['loomlist-reorder', LoomListReorder],
+  ['loomlist-carousels', LoomListCarousels],
+  ['loomlist-empty', LoomListEmpty],
+  ['loomlist-one', LoomListOne],
+  ['loomlist-100k', LoomList100K],
+  ['loomlist-selftest', LoomListSelfTest],
+  ['loomlist-feed-legend', LoomListFeedLegend],
+  ['loomlist-feed-flash', LoomListFeedFlash],
+  ['loomlist-feed-flat', LoomListFeedFlat],
   ['stress-target', StressTarget],
 ]);
 
