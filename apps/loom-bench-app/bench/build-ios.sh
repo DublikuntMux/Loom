@@ -57,8 +57,10 @@ if [ "$CONFIG" != stock ]; then
   node ../../packages/react-native-loom/bin/loom.js materialize --force || exit 1
 fi
 # `pod install` only when something that feeds the Pods project changed: the variant, the Loom
-# switches, the Podfile/lock, or a podspec. Otherwise it regenerates the project and header maps and
-# throws away Xcode's incremental build. `SKIP_POD=1` skips it, `FORCE_POD=1` runs it regardless.
+# switches, the Podfile/lock, a podspec, or a source file a podspec's glob now matches (new and
+# removed files change the Pods project, so their names are part of the stamp). Otherwise it
+# regenerates the project and header maps and throws away Xcode's incremental build.
+# `SKIP_POD=1` skips it, `FORCE_POD=1` runs it regardless.
 POD_STAMP=ios/Pods/.loom-pod-stamp
 pod_stamp() {
   {
@@ -67,6 +69,9 @@ pod_stamp() {
     shasum ios/Podfile ios/Podfile.lock 2>/dev/null
     find node_modules/.loom/react-native packages/react-native-loom -name '*.podspec' -not -path '*/node_modules/*' 2>/dev/null | LC_ALL=C sort | xargs shasum
     find node_modules/.loom/react-native -maxdepth 2 -name '*.properties' 2>/dev/null | LC_ALL=C sort | xargs shasum
+    find node_modules/.loom/react-native packages/react-native-loom -type f \
+      \( -name '*.h' -o -name '*.hpp' -o -name '*.c' -o -name '*.cc' -o -name '*.cpp' -o -name '*.m' -o -name '*.mm' -o -name '*.swift' \) \
+      -not -path '*/node_modules/*' 2>/dev/null | LC_ALL=C sort
   } | shasum | cut -d' ' -f1
 }
 WANT_STAMP=$(pod_stamp)
