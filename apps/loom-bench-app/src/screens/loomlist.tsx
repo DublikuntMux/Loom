@@ -1,4 +1,4 @@
-import React, {useEffect, useMemo, useRef, useState} from 'react';
+import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {FlatList, Platform, Pressable, StyleSheet, Text, View} from 'react-native';
 import {FlashList} from '@shopify/flash-list';
 import {LegendList} from '@legendapp/list/react-native';
@@ -149,6 +149,13 @@ function ChatScreen({testHooks}: {testHooks?: boolean}) {
   const [prepends, setPrepends] = useState(0);
   const [press, onPress, onLongPress] = usePress();
   const listRef = useRef<any>(null);
+  const firstWindow = useFirstWindow(route.name);
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      console.log('LLPROFILE', JSON.stringify((globalThis as any).__llProfile ?? null));
+    }, 2500);
+    return () => clearTimeout(timer);
+  }, []);
 
   const prepend = () => {
     const older = makeMessages(20, nextId.current, 3 + nextId.current);
@@ -179,8 +186,24 @@ function ChatScreen({testHooks}: {testHooks?: boolean}) {
         itemGap={8}
         contentContainerStyle={{padding: 8}}
         loomTestHooks={testHooks === true}
+        onViewableItemsChanged={({viewableItems}: any) => firstWindow(viewableItems.length)}
       />
     </View>
+  );
+}
+
+/** The launch-relative mark for the first list window that is fully laid out (first-mount time, all arms). */
+const FLAT_VIEWABILITY = {itemVisiblePercentThreshold: 1};
+function useFirstWindow(id: string) {
+  const hit = useRef(false);
+  return useCallback(
+    (count: number) => {
+      if (!hit.current && count >= 4) {
+        hit.current = true;
+        mark('list_first_window', id);
+      }
+    },
+    [id],
   );
 }
 
@@ -200,6 +223,13 @@ function FeedScreen({initialIndex, mode, testHooks}: {initialIndex?: number; mod
   const [press, onPress, onLongPress] = usePress();
   const listRef = useRef<any>(null);
   const [offset, setOffset] = useState(0);
+  const firstWindow = useFirstWindow(route.name);
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      console.log('LLPROFILE', JSON.stringify((globalThis as any).__llProfile ?? null));
+    }, 2500);
+    return () => clearTimeout(timer);
+  }, []);
   return (
     <View style={styles.root}>
       <Toolbar>
@@ -231,6 +261,8 @@ function FeedScreen({initialIndex, mode, testHooks}: {initialIndex?: number; mod
         onScroll={(event: any) => setOffset(event.nativeEvent.contentOffset.y)}
         scrollEventThrottle={16}
         loomTestHooks={testHooks === true}
+        loomProfile
+        onViewableItemsChanged={({viewableItems}: any) => firstWindow(viewableItems.length)}
       />
     </View>
   );
@@ -476,14 +508,29 @@ function ArmScreen({arm}: {arm: 'legend' | 'flash' | 'flat'}) {
   useScreenReady(route.name, true);
   const posts = useMemo(() => makePosts(1000), []);
   const [press, onPress] = usePress();
+  const firstWindow = useFirstWindow(route.name);
   const renderItem = ({item}: {item: Post}) => <ArmRow item={item} onPress={onPress} />;
+  const viewability = ({viewableItems}: any) => firstWindow(viewableItems.length);
   return (
     <View style={styles.root}>
       <Status id="ll-status">{`${arm} · rows ${posts.length} · press ${press.count} · ${press.last}`}</Status>
       {arm === 'legend' ? (
-        <LegendList style={styles.list} data={posts} keyExtractor={item => item.id} renderItem={renderItem} estimatedItemSize={96} />
+        <LegendList
+          style={styles.list}
+          data={posts}
+          keyExtractor={item => item.id}
+          renderItem={renderItem}
+          estimatedItemSize={96}
+          onViewableItemsChanged={viewability}
+        />
       ) : arm === 'flash' ? (
-        <FlashList style={styles.list} data={posts} keyExtractor={item => item.id} renderItem={renderItem} />
+        <FlashList
+          style={styles.list}
+          data={posts}
+          keyExtractor={item => item.id}
+          renderItem={renderItem}
+          onViewableItemsChanged={viewability}
+        />
       ) : (
         <FlatList
           style={styles.list}
@@ -492,10 +539,114 @@ function ArmScreen({arm}: {arm: 'legend' | 'flash' | 'flat'}) {
           renderItem={renderItem}
           initialNumToRender={12}
           removeClippedSubviews
+          viewabilityConfig={FLAT_VIEWABILITY}
+          onViewableItemsChanged={viewability}
         />
       )}
     </View>
   );
+}
+
+function ArmMessage({item, onPress}: {item: any; onPress: (id: string) => void}) {
+  return (
+    <View testID={'arm-msg-' + item.id} onPress={() => onPress(item.id)} style={styles.message}>
+      <Text style={styles.messageAuthor}>{item.author}</Text>
+      <Text style={styles.messageBody}>{item.body}</Text>
+    </View>
+  );
+}
+
+function ChatArmScreen({arm}: {arm: 'legend' | 'flash' | 'flat'}) {
+  const route = useRoute();
+  useScreenReady(route.name, true);
+  const messages = useMemo(() => makeMessages(300), []);
+  const [press, onPress] = usePress();
+  const firstWindow = useFirstWindow(route.name);
+  const listRef = useRef<any>(null);
+  useEffect(() => {
+    if (arm === 'flat') {
+      // FlatList cannot start at a dynamic index without getItemLayout; it scrolls to the end once after mount.
+      listRef.current?.scrollToEnd({animated: false});
+    }
+  }, [arm]);
+  const renderItem = ({item}: any) => <ArmMessage item={item} onPress={onPress} />;
+  const viewability = ({viewableItems}: any) => firstWindow(viewableItems.length);
+  return (
+    <View style={styles.root}>
+      <Status id="ll-status">{`chat ${arm} · rows ${messages.length} · press ${press.count}`}</Status>
+      {arm === 'legend' ? (
+        <LegendList
+          style={styles.list}
+          data={messages}
+          keyExtractor={item => item.id}
+          renderItem={renderItem}
+          estimatedItemSize={72}
+          initialScrollIndex={299}
+          onViewableItemsChanged={viewability}
+        />
+      ) : arm === 'flash' ? (
+        <FlashList
+          style={styles.list}
+          data={messages}
+          keyExtractor={item => item.id}
+          renderItem={renderItem}
+          initialScrollIndex={299}
+          onViewableItemsChanged={viewability}
+        />
+      ) : (
+        <FlatList
+          ref={listRef}
+          style={styles.list}
+          data={messages}
+          keyExtractor={item => item.id}
+          renderItem={renderItem}
+          initialNumToRender={12}
+          viewabilityConfig={FLAT_VIEWABILITY}
+          onViewableItemsChanged={viewability}
+        />
+      )}
+    </View>
+  );
+}
+
+export function LoomListChatLegend() {
+  return <ChatArmScreen arm="legend" />;
+}
+export function LoomListChatFlash() {
+  return <ChatArmScreen arm="flash" />;
+}
+export function LoomListChatFlat() {
+  return <ChatArmScreen arm="flat" />;
+}
+
+function GridArmScreen({masonry}: {masonry?: boolean}) {
+  const route = useRoute();
+  useScreenReady(route.name, true);
+  const posts = useMemo(() => makePosts(300), []);
+  const [press, onPress] = usePress();
+  const firstWindow = useFirstWindow(route.name);
+  return (
+    <View style={styles.root}>
+      <Status id="ll-status">{`${masonry ? 'masonry' : 'grid'} flash · rows ${posts.length} · press ${press.count}`}</Status>
+      <FlashList
+        style={styles.list}
+        data={posts}
+        numColumns={masonry ? 2 : 3}
+        masonry={masonry === true}
+        keyExtractor={item => item.id}
+        renderItem={({item}) => <GridCell item={item} onPress={onPress} />}
+        contentContainerStyle={{padding: 6}}
+        onViewableItemsChanged={({viewableItems}: any) => firstWindow(viewableItems.length)}
+      />
+    </View>
+  );
+}
+
+export function LoomListGridFlash() {
+  return <GridArmScreen />;
+}
+export function LoomListMasonryFlash() {
+  return <GridArmScreen masonry />;
 }
 
 export function LoomListFeedLegend() {
