@@ -1620,6 +1620,13 @@
     },
     {
       "type": "platform",
+      "file": "ReactCommon/react/renderer/loom/tests/LoomListControllerTest.cpp",
+      "area": "lists",
+      "layer": "core",
+      "devOnly": true
+    },
+    {
+      "type": "platform",
       "file": "ReactAndroid/src/main/jni/react/fabric/LoomListJni.cpp",
       "area": "lists",
       "layer": "core"

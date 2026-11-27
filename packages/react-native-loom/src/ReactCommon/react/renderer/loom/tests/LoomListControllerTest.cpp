@@ -1,0 +1,715 @@
+/*
+ * Copyright (c) Meta Platforms, Inc. and affiliates.
+ * Licensed under the MIT license in the LICENSE file in the root directory.
+ */
+// LoomList controller tests: a real LoomRenderer and the real commit apply path, so every assertion is about the
+// edits the host receives (create / props / insert / commit order), not about the core's internals.
+
+#include <gtest/gtest.h>
+
+#include <algorithm>
+#include <deque>
+#include <memory>
+#include <string>
+#include <type_traits>
+#include <unordered_set>
+#include <utility>
+#include <variant>
+#include <vector>
+
+#include <folly/dynamic.h>
+#include <react/renderer/loom/binding/LoomCommitApply.h>
+#include <react/renderer/loom/core/LoomRenderer.h>
+#include <react/renderer/loom/list/LoomListController.h>
+
+namespace facebook::react {
+namespace {
+
+constexpr Tag kRoot = 1;
+constexpr Tag kList = 2;
+
+/** The first tag a native row instance can use (LoomListController.h `kListTagBase`). */
+constexpr Tag kRowTagFloor = loom_list::kListTagBase;
+
+class LoomListControllerTest : public ::testing::Test {
+ protected:
+  struct Event {
+    Tag tag{0};
+    std::string name;
+    folly::dynamic payload;
+  };
+
+  struct OpInfo {
+    enum class Kind { Create, Update, Insert, Remove, Layout, Delete } kind{Kind::Layout};
+    Tag tag{0};
+    Tag parent{0};
+    const folly::dynamic* props{nullptr};
+    std::string component;
+    size_t index{0};
+    int batch{0};
+    /** Position in host apply order (phase by phase), across the batches of the last `collect()`.. */
+    size_t order{0};
+  };
+
+  void SetUp() override {
+    LoomRenderer::NativeOperations operations;
+    operations.applyBatch = [this](SurfaceId, LoomMountBatch batch) {
+      batches_.push_back(std::move(batch));
+    };
+    operations.registerEventTarget = [](SurfaceId, Tag, InstanceHandle::Shared) {};
+    operations.unregisterEventTarget = [](SurfaceId, Tag) {};
+    operations.dispatchEvent = [this](
+                                    SurfaceId,
+                                    Tag tag,
+                                    const std::string& name,
+                                    folly::dynamic payload,
+                                    RawEvent::Category,
+                                    bool) {
+      events_.push_back(Event{tag, name, std::move(payload)});
+    };
+    renderer_ = std::make_unique<LoomRenderer>(1, std::move(operations));
+    renderer_->setConstraints(kCross, kViewport, kCross, kViewport);
+    renderer_->createNode(kRoot, "Root", folly::dynamic::object());
+    renderer_->createNode(
+        kList,
+        "RCTView",
+        folly::dynamic::object("position", "absolute")("left", 0.0)("top", 0.0)("width", kCross)(
+            "height", kViewport)("collapsable", false)("loomHold", true));
+    renderer_->completeRoot(kRoot, {kList});
+    batches_.clear();
+
+    lists_ = std::make_shared<loom_list::ListManager>([this](std::function<void()> work) {
+      ++submits_;
+      work();
+    });
+    state_.lists = lists_;
+
+    rowTemplate_.nodes = {loom_commit::TemplateNode{
+        .kind = loom_commit::TemplateNode::Element,
+        .typeId = 0,
+        .parentIndex = -1,
+        .handleSource = 0,
+        .flags = 0,
+    }};
+  }
+
+  void TearDown() override {
+    if (lists_ != nullptr) {
+      lists_->forget({kList});
+    }
+    loom_list::ListInbox::get().remove(kList);
+    state_.lists.reset();
+    lists_.reset();
+    renderer_.reset();
+  }
+
+  // ---- Wording helpers
+
+  const std::string* keep(const std::string& value) {
+    names_.push_back(value);
+    return &names_.back();
+  }
+
+  loom_commit::Entry number(const char* key, double value) {
+    loom_commit::Entry entry;
+    entry.kind = loom_commit::Kind::Number;
+    entry.number = value;
+    entry.name = keep(key);
+    return entry;
+  }
+
+  loom_commit::Entry truth(const char* key) {
+    loom_commit::Entry entry;
+    entry.kind = loom_commit::Kind::True;
+    entry.name = keep(key);
+    return entry;
+  }
+
+  loom_commit::ListRecord record(
+      uint64_t key,
+      double height,
+      const std::vector<loom_commit::Entry>& extra = {}) {
+    loom_commit::ListRecord out;
+    out.key = key;
+    out.templateId = 1;
+    out.tmpl = &rowTemplate_;
+    loom_commit::ListRecordNode node;
+    node.typeName = std::make_shared<const std::string>("RCTView");
+    node.props.push_back(number("height", height));
+    node.props.insert(node.props.end(), extra.begin(), extra.end());
+    out.nodes.push_back(std::move(node));
+    return out;
+  }
+
+  // ---- Commit pieces
+
+  static loom_commit::ListOp configOp(const std::vector<double>& words) {
+    loom_commit::ListOp op;
+    op.code = loom_commit::Opcode::ListConfig;
+    op.tag = kList;
+    op.words = words;
+    return op;
+  }
+
+  static loom_commit::ListOp spliceOp(
+      uint32_t start,
+      uint32_t deleteCount,
+      const std::vector<uint64_t>& keys) {
+    loom_commit::ListOp op;
+    op.code = loom_commit::Opcode::ListSplice;
+    op.tag = kList;
+    op.start = start;
+    op.deleteCount = deleteCount;
+    for (const auto key : keys) {
+      op.rows.push_back(loom_commit::ListOp::Row{key, 0, 0});
+    }
+    return op;
+  }
+
+  static loom_commit::ListOp recordsOp(std::vector<loom_commit::ListRecord> records) {
+    loom_commit::ListOp op;
+    op.code = loom_commit::Opcode::ListRecords;
+    op.tag = kList;
+    op.records = std::move(records);
+    return op;
+  }
+
+  static loom_commit::ListOp commandOp(double command, double a, double b, double c) {
+    loom_commit::ListOp op;
+    op.code = loom_commit::Opcode::ListCommand;
+    op.tag = kList;
+    op.words = {command, a, b, c};
+    return op;
+  }
+
+  /** Settings in the order LoomListController.cpp `makeConfig` / `configure` read them. */
+  static std::vector<double> words(
+      int kind = 0,
+      int columns = 1,
+      double gap = 0,
+      double padStart = 0,
+      double estimated = 64,
+      bool alignEnd = false,
+      bool nativeRows = true,
+      bool reorderable = false,
+      bool hold = true) {
+    std::vector<double> w(22, 0.0);
+    w[0] = kind;
+    w[1] = columns;
+    w[3] = gap;
+    w[4] = padStart;
+    w[8] = estimated;
+    w[9] = alignEnd ? 1 : 0;
+    w[10] = 1; // keepEdgesWarm
+    w[11] = 1; // startThreshold
+    w[12] = 1; // endThreshold
+    w[15] = nativeRows ? 1 : 0;
+    w[16] = reorderable ? 1 : 0;
+    w[20] = -1; // no maintain-at-end
+    w[21] = hold ? 1 : 0;
+    return w;
+  }
+
+  void process(std::vector<loom_commit::ListOp> ops) {
+    loom_commit::Commit commit;
+    commit.surface = kRoot;
+    commit.listOps = std::move(ops);
+    loom_commit::ApplyResult result;
+    loom_commit::applyCommit(*renderer_, state_, commit, result, nullptr);
+  }
+
+  void publish(double offset, double velocity = 0) {
+    loom_list::ListInbox::get().publish(kList, offset, velocity);
+  }
+
+  void clearCaptures() {
+    batches_.clear();
+    events_.clear();
+  }
+
+  // ---- Reading what the host received
+
+  std::vector<OpInfo> hostOps(int batchIndex) const {
+    std::vector<OpInfo> out;
+    const auto& batch = batches_[batchIndex];
+    size_t order = 0;
+    for (size_t phase = 0; phase < LoomMountBatch::PhaseCount; ++phase) {
+      for (const size_t index : batch.phaseOperationIndexes[phase]) {
+        OpInfo info;
+        info.batch = batchIndex;
+        info.order = order++;
+        std::visit(
+            [&](const auto& typed) {
+              using T = std::decay_t<decltype(typed)>;
+              if constexpr (std::is_same_v<T, DirectCreateOperation>) {
+                info.kind = OpInfo::Kind::Create;
+                info.tag = typed.tag;
+                info.props = &typed.props.get();
+                info.component = typed.componentName;
+              } else if constexpr (std::is_same_v<T, DirectUpdatePropsOperation>) {
+                info.kind = OpInfo::Kind::Update;
+                info.tag = typed.tag;
+                info.props = &typed.props;
+              } else if constexpr (std::is_same_v<T, DirectInsertOperation>) {
+                info.kind = OpInfo::Kind::Insert;
+                info.tag = typed.tag;
+                info.parent = typed.parentTag;
+                info.index = typed.index;
+              } else if constexpr (std::is_same_v<T, DirectRemoveOperation>) {
+                info.kind = OpInfo::Kind::Remove;
+                info.tag = typed.tag;
+                info.parent = typed.parentTag;
+                info.index = typed.index;
+              } else if constexpr (std::is_same_v<T, DirectDeleteOperation>) {
+                info.kind = OpInfo::Kind::Delete;
+                info.tag = typed.tag;
+              }
+            },
+            batch.operations[index]);
+        out.push_back(std::move(info));
+      }
+    }
+    return out;
+  }
+
+  std::vector<OpInfo> allOps() const {
+    std::vector<OpInfo> out;
+    for (int index = 0; index < static_cast<int>(batches_.size()); ++index) {
+      auto ops = hostOps(index);
+      for (auto& op : ops) {
+        op.order = out.size();
+        out.push_back(std::move(op));
+      }
+    }
+    return out;
+  }
+
+  static bool propIsString(const folly::dynamic* props, const char* key, const char* value) {
+    if (props == nullptr) {
+      return false;
+    }
+    const auto* found = props->get_ptr(key);
+    return found != nullptr && found->isString() && found->asString() == value;
+  }
+
+  static bool propIsFalse(const folly::dynamic* props, const char* key) {
+    if (props == nullptr) {
+      return false;
+    }
+    const auto* found = props->get_ptr(key);
+    return found != nullptr && found->isBool() && !found->asBool();
+  }
+
+  /** The root tags of the row instances the host created, in creation order. */
+  std::vector<Tag> createdRowTags() const {
+    std::vector<Tag> tags;
+    for (const auto& op : allOps()) {
+      if (op.kind == OpInfo::Kind::Create && op.tag >= kRowTagFloor) {
+        tags.push_back(op.tag);
+      }
+    }
+    return tags;
+  }
+
+  bool anyListUpdate(const char* key) const {
+    for (const auto& op : allOps()) {
+      if (op.kind == OpInfo::Kind::Update && op.tag == kList && op.props != nullptr &&
+          op.props->get_ptr(key) != nullptr) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  const folly::dynamic* listUpdateProps(const char* key) const {
+    const folly::dynamic* found = nullptr;
+    for (const auto& op : allOps()) {
+      if (op.kind == OpInfo::Kind::Update && op.tag == kList && op.props != nullptr &&
+          op.props->get_ptr(key) != nullptr) {
+        found = op.props;
+      }
+    }
+    return found;
+  }
+
+  bool anyEvent(const char* type) const {
+    for (const auto& event : events_) {
+      const auto* value = event.payload.get_ptr("type");
+      if (value != nullptr && value->isString() && value->asString() == type) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  const folly::dynamic* eventOfType(const char* type) const {
+    for (const auto& event : events_) {
+      const auto* value = event.payload.get_ptr("type");
+      if (value != nullptr && value->isString() && value->asString() == type) {
+        return &event.payload;
+      }
+    }
+    return nullptr;
+  }
+
+  static constexpr float kViewport = 200;
+  static constexpr float kCross = 100;
+
+  std::unique_ptr<LoomRenderer> renderer_;
+  loom_commit::SurfaceState state_;
+  std::shared_ptr<loom_list::ListManager> lists_;
+  loom_commit::Template rowTemplate_;
+  std::deque<std::string> names_;
+  std::vector<LoomMountBatch> batches_;
+  std::vector<Event> events_;
+  uint32_t submits_{0};
+};
+
+// ---------------------------------------------------------------------------------------------------------------
+// The first frame: every row created once, placed before it is shown, and the hold released in the final commit.
+
+TEST_F(LoomListControllerTest, FirstFrameCreatesPlacesAndShowsEachRowOnce) {
+  process({
+      configOp(words()),
+      spliceOp(0, 0, {1, 2, 3, 4}),
+      recordsOp({record(1, 40), record(2, 50), record(3, 60), record(4, 70)}),
+  });
+
+  const auto ops = allOps();
+  const auto rowTags = createdRowTags();
+  ASSERT_GE(rowTags.size(), 3u) << "the viewport and its prepare zone must be materialized";
+
+  for (const Tag row : rowTags) {
+    // The row is created hidden at its content, then shown by exactly one placement patch, then inserted: a view is
+    // never drawn at a position with content that belongs somewhere else (plan 9.1).
+    const OpInfo* create = nullptr;
+    const OpInfo* show = nullptr;
+    const OpInfo* insert = nullptr;
+    for (const auto& op : ops) {
+      if (op.tag != row) {
+        continue;
+      }
+      if (op.kind == OpInfo::Kind::Create && create == nullptr) {
+        create = &op;
+      }
+      if (show == nullptr && op.props != nullptr && propIsString(op.props, "display", "flex") &&
+          op.props->get_ptr("left") != nullptr) {
+        show = &op;
+      }
+      if (op.kind == OpInfo::Kind::Insert && op.parent == kList && insert == nullptr) {
+        insert = &op;
+      }
+    }
+    ASSERT_NE(create, nullptr) << "row " << row << " was never created";
+    ASSERT_NE(show, nullptr) << "row " << row << " was never placed";
+    ASSERT_NE(insert, nullptr) << "row " << row << " was never inserted into the list";
+    EXPECT_EQ(create->component, "RCTView");
+    EXPECT_TRUE(propIsString(create->props, "position", "absolute"));
+    EXPECT_TRUE(propIsFalse(create->props, "collapsable")) << "a row root is positioned by the list host, never flattened";
+    EXPECT_TRUE(show->props->get_ptr("top") != nullptr);
+    EXPECT_TRUE(show->props->get_ptr("width") != nullptr);
+    // Host apply order: the row is shown (created with its placement, or patched before the insert) before it is
+    // inserted, so it never enters the hierarchy at a stale position.
+    EXPECT_LE(create->order, show->order) << "placement cannot precede the create";
+    EXPECT_LT(show->order, insert->order) << "the insert must carry the placed row";
+  }
+
+  // The first mount's hold is released exactly once, in a later commit than the creates: the first frame is shown
+  // complete, never as an empty list that fills in.
+  ASSERT_FALSE(batches_.empty());
+  int firstHoldRelease = -1;
+  for (const auto& op : ops) {
+    if (op.kind == OpInfo::Kind::Update && op.tag == kList && propIsFalse(op.props, "loomHold")) {
+      firstHoldRelease = static_cast<int>(op.batch);
+      break;
+    }
+  }
+  ASSERT_GE(firstHoldRelease, 0) << "loomHold must be released";
+  EXPECT_GT(firstHoldRelease, 0) << "the release cannot be in the same batch as the creates";
+  EXPECT_TRUE(listUpdateProps("loomContentSize") != nullptr);
+
+  bool sawHoldFalse = false;
+  for (const auto& op : ops) {
+    if (op.kind == OpInfo::Kind::Update && op.tag == kList && propIsFalse(op.props, "loomHold")) {
+      sawHoldFalse = true;
+    }
+  }
+  EXPECT_TRUE(sawHoldFalse);
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Pooling: a row that leaves is parked with display:none, and the next row of its type reuses its instance (no create).
+
+TEST_F(LoomListControllerTest, ARowLeavingIsParkedAndItsInstanceIsReusedWithoutACreate) {
+  std::vector<uint64_t> keys;
+  std::vector<loom_commit::ListRecord> records;
+  for (uint64_t key = 1; key <= 10; ++key) {
+    keys.push_back(key);
+    records.push_back(record(key, 100));
+  }
+  process({configOp(words()), spliceOp(0, 0, keys), recordsOp(std::move(records))});
+  ASSERT_FALSE(createdRowTags().empty());
+
+  clearCaptures();
+  publish(300);
+  Tag parked = 0;
+  for (const auto& op : allOps()) {
+    if (op.kind == OpInfo::Kind::Update && op.tag >= kRowTagFloor && propIsString(op.props, "display", "none")) {
+      parked = op.tag;
+    }
+  }
+  ASSERT_NE(parked, 0) << "the row that left the window must be parked with display:none";
+
+  clearCaptures();
+  publish(500);
+  bool reused = false;
+  bool created = false;
+  for (const auto& op : allOps()) {
+    if (op.tag != parked) {
+      continue;
+    }
+    if (op.kind == OpInfo::Kind::Create) {
+      created = true;
+    }
+    if (op.kind == OpInfo::Kind::Update && propIsString(op.props, "display", "flex") &&
+        op.props->get_ptr("top") != nullptr) {
+      reused = true;
+    }
+  }
+  EXPECT_FALSE(created) << "a pooled instance must never be recreated";
+  EXPECT_TRUE(reused) << "the parked instance must come back placed, in the same commit";
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Forgetting: deleting the list deletes every row (bound and pooled) and drops the list's inbox state.
+
+TEST_F(LoomListControllerTest, DeletingTheListDeletesEveryRowAndForgetsTheController) {
+  std::vector<uint64_t> keys;
+  std::vector<loom_commit::ListRecord> records;
+  for (uint64_t key = 1; key <= 10; ++key) {
+    keys.push_back(key);
+    records.push_back(record(key, 100));
+  }
+  process({configOp(words()), spliceOp(0, 0, keys), recordsOp(std::move(records))});
+  publish(300); // park at least one instance, so pooled rows are covered too
+
+  const auto rowTags = createdRowTags();
+  ASSERT_FALSE(rowTags.empty());
+  for (const Tag row : rowTags) {
+    ASSERT_TRUE(renderer_->exists(row)) << "row " << row << " should be live";
+  }
+
+  ASSERT_TRUE(renderer_->removeChildTag(kRoot, kList));
+  renderer_->completeRoot(kRoot, renderer_->childrenOf(kRoot));
+  const auto dropped = renderer_->takeDroppedTags();
+  ASSERT_NE(std::find(dropped.begin(), dropped.end(), kList), dropped.end());
+  for (const Tag row : rowTags) {
+    EXPECT_FALSE(renderer_->exists(row)) << "row " << row << " leaked past the list";
+    EXPECT_NE(std::find(dropped.begin(), dropped.end(), row), dropped.end())
+        << "row " << row << " was not reported as dropped";
+  }
+
+  loom_commit::forgetNodes(state_, dropped);
+  submits_ = 0;
+  publish(10);
+  EXPECT_EQ(submits_, 0) << "a forgotten list still queued a worker step";
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// First-mount hold: a visible row without a record keeps the list held; its record unblocks the jump and releases.
+
+TEST_F(LoomListControllerTest, HoldIsReleasedOnlyWhenTheFirstFrameIsComplete) {
+  // Key 2 is the second visible row; its record arrives in a later commit, as a jump's band request would.
+  process({
+      configOp(words()),
+      spliceOp(0, 0, {1, 2, 3, 4}),
+      recordsOp({record(1, 64), record(3, 64), record(4, 64)}),
+  });
+
+  EXPECT_TRUE(anyEvent("need")) << "the controller must ask JS for the missing record";
+  const auto* need = eventOfType("need");
+  ASSERT_NE(need, nullptr);
+  bool askedForRow = false;
+  for (const auto& key : *need->get_ptr("keys")) {
+    if (key.asDouble() == 2) {
+      askedForRow = true;
+    }
+  }
+  EXPECT_TRUE(askedForRow);
+  EXPECT_FALSE(anyListUpdate("loomHold")) << "a held list must not be released before its first frame is complete";
+  EXPECT_FALSE(anyListUpdate("loomOffset")) << "a staged jump must not move the offset";
+
+  clearCaptures();
+  process({recordsOp({record(2, 64)})});
+  EXPECT_TRUE(anyListUpdate("loomHold")) << "the record completes the first frame and must release the hold";
+  EXPECT_TRUE(anyListUpdate("loomOffset")) << "the jump moves in the same commit that completes it";
+  // The late row was bound and measured in this commit.
+  EXPECT_FALSE(createdRowTags().empty());
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Drag: a drop emits the reorder; a data splice while dragging cancels the overlay, and the drop emits nothing.
+
+TEST_F(LoomListControllerTest, DropEmitsTheReorderEvent) {
+  process({
+      configOp(words(0, 1, 0, 0, 64, false, true, /*reorderable*/ true)),
+      spliceOp(0, 0, {1, 2, 3, 4, 5}),
+      recordsOp({record(1, 100), record(2, 100), record(3, 100), record(4, 100), record(5, 100)}),
+  });
+  const auto rowTags = createdRowTags();
+  ASSERT_GE(rowTags.size(), 2u);
+  const Tag dragged = rowTags.front();
+
+  clearCaptures();
+  loom_list::ListInbox::get().publishDrag(kList, 1, static_cast<int>(dragged), 0);
+  loom_list::ListInbox::get().publishDrag(kList, 2, static_cast<int>(dragged), 250);
+  loom_list::ListInbox::get().publishDrag(kList, 3, static_cast<int>(dragged), 0);
+  const auto* reorder = eventOfType("reorder");
+  ASSERT_NE(reorder, nullptr) << "dropping a dragged row must report the new position";
+  EXPECT_DOUBLE_EQ(reorder->get_ptr("key")->asDouble(), 1);
+  EXPECT_EQ(reorder->get_ptr("from")->asInt(), 0);
+  EXPECT_EQ(reorder->get_ptr("to")->asInt(), 1);
+}
+
+TEST_F(LoomListControllerTest, SpliceDuringADragCancelsTheOverlay) {
+  process({
+      configOp(words(0, 1, 0, 0, 64, false, true, /*reorderable*/ true)),
+      spliceOp(0, 0, {1, 2, 3, 4, 5}),
+      recordsOp({record(1, 100), record(2, 100), record(3, 100), record(4, 100), record(5, 100)}),
+  });
+  const auto rowTags = createdRowTags();
+  ASSERT_GE(rowTags.size(), 2u);
+  const Tag dragged = rowTags.front();
+
+  clearCaptures();
+  loom_list::ListInbox::get().publishDrag(kList, 1, static_cast<int>(dragged), 0);
+  loom_list::ListInbox::get().publishDrag(kList, 2, static_cast<int>(dragged), 250);
+
+  // The app's data changes mid-drag: the JS order wins and the overlay is cancelled (plan 18.5).
+  process({spliceOp(0, 0, {99, 1, 2, 3, 4, 5})});
+  clearCaptures();
+  loom_list::ListInbox::get().publishDrag(kList, 3, static_cast<int>(dragged), 0);
+  EXPECT_EQ(eventOfType("reorder"), nullptr) << "a cancelled drag must not report a reorder";
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Core-written host props go out as ordinary Updates on the list node: no JS view config is involved.
+
+TEST_F(LoomListControllerTest, CoreWrittenHostPropsReachTheHostAsUpdates) {
+  process({
+      configOp(words()),
+      spliceOp(0, 0, {1, 2, 3, 4}),
+      recordsOp({record(1, 50), record(2, 50), record(3, 50), record(4, 50)}),
+  });
+
+  clearCaptures();
+  process({commandOp(3, 50, 1, 0)}); // scrollToOffset(50, animated)
+  const auto* animate = listUpdateProps("loomAnimateTo");
+  ASSERT_NE(animate, nullptr) << "an animated near scroll must reach the host as loomAnimateTo";
+  EXPECT_DOUBLE_EQ((*animate)["loomAnimateTo"][0].asDouble(), 50);
+
+  clearCaptures();
+  process({commandOp(5, 1, 0, 0)}); // scrollToStart(animated) is a jump: loomOffset, not loomAnimateTo
+  EXPECT_TRUE(anyListUpdate("loomOffset")) << "a jump must move the offset in the batch that completes it";
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// A tap on a native row is resolved natively to the pressable node and routed to the list's fiber.
+
+TEST_F(LoomListControllerTest, ATapOnANativeRowEmitsThePressForItsNode) {
+  const std::vector<loom_commit::Entry> handlers = {truth("onPress"), truth("onLongPress")};
+  process({
+      configOp(words()),
+      spliceOp(0, 0, {1, 2, 3}),
+      recordsOp({record(1, 100, handlers), record(2, 100, handlers), record(3, 100, handlers)}),
+  });
+
+  // The first row's placement is (0, 0) and its size is 100 x 100: a point inside it hits row index 0.
+  clearCaptures();
+  loom_list::ListInbox::get().publishPress(kList, 50, 50, false);
+  const auto* press = eventOfType("press");
+  ASSERT_NE(press, nullptr) << "a tap inside a native row must reach JS";
+  EXPECT_DOUBLE_EQ(press->get_ptr("key")->asDouble(), 1);
+  EXPECT_DOUBLE_EQ(press->get_ptr("node")->asDouble(), 0);
+  EXPECT_EQ(press->get_ptr("kind")->asString(), "press");
+
+  clearCaptures();
+  loom_list::ListInbox::get().publishPress(kList, 50, 50, true);
+  const auto* longPress = eventOfType("press");
+  ASSERT_NE(longPress, nullptr);
+  EXPECT_EQ(longPress->get_ptr("kind")->asString(), "longPress");
+
+  // A point outside every row emits nothing.
+  clearCaptures();
+  loom_list::ListInbox::get().publishPress(kList, 500, 500, false);
+  EXPECT_EQ(eventOfType("press"), nullptr);
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// React rows: a cell that mounts after its key was attached is placed and measured; removing it prunes the mapping.
+
+TEST_F(LoomListControllerTest, ACellThatMountsAfterItsRowAttachedIsPlaced) {
+  process({
+      configOp(words(0, 1, 0, 0, 64, false, /*nativeRows*/ false)),
+      spliceOp(0, 0, {1, 2, 3}),
+  });
+
+  const auto* window = eventOfType("window");
+  ASSERT_NE(window, nullptr) << "native must tell JS which cells it wants";
+  EXPECT_EQ(window->get_ptr("keys")->size(), 3);
+
+  // JS mounts the cells after the window event, then sends CMD_TOUCH.
+  for (int i = 0; i < 3; ++i) {
+    const Tag tag = static_cast<Tag>(10 + i);
+    renderer_->createNode(
+        tag,
+        "RCTView",
+        folly::dynamic::object("position", "absolute")("left", 0.0)("top", 0.0)("width", kCross)(
+            "height", 50.0)("nativeID", "loomcell:" + std::to_string(i + 1))("collapsable", false));
+    ASSERT_TRUE(renderer_->insertChildTag(kList, tag, 0));
+  }
+  renderer_->completeRoot(kRoot, renderer_->childrenOf(kRoot));
+
+  clearCaptures();
+  process({commandOp(7, 0, 0, 0)});
+  for (int i = 0; i < 3; ++i) {
+    const Tag tag = static_cast<Tag>(10 + i);
+    bool placed = false;
+    for (const auto& op : allOps()) {
+      if (op.kind == OpInfo::Kind::Update && op.tag == tag &&
+          propIsString(op.props, "display", "flex") && op.props->get_ptr("top") != nullptr) {
+        placed = true;
+      }
+    }
+    EXPECT_TRUE(placed) << "cell " << tag << " was never placed at its core position";
+  }
+
+  // Removing a cell prunes its placement; the same key mounting a new cell is placed again.
+  ASSERT_TRUE(renderer_->removeChildTag(kList, 11));
+  renderer_->completeRoot(kRoot, renderer_->childrenOf(kRoot));
+  clearCaptures();
+  process({commandOp(7, 0, 0, 0)});
+  for (const auto& op : allOps()) {
+    EXPECT_FALSE(op.kind == OpInfo::Kind::Update && op.tag == 11);
+  }
+
+  renderer_->createNode(
+      20,
+      "RCTView",
+      folly::dynamic::object("position", "absolute")("left", 0.0)("top", 0.0)("width", kCross)(
+          "height", 50.0)("nativeID", "loomcell:2")("collapsable", false));
+  ASSERT_TRUE(renderer_->insertChildTag(kList, 20, 0));
+  renderer_->completeRoot(kRoot, renderer_->childrenOf(kRoot));
+  clearCaptures();
+  process({commandOp(7, 0, 0, 0)});
+  bool replaced = false;
+  for (const auto& op : allOps()) {
+    if (op.kind == OpInfo::Kind::Update && op.tag == 20 && propIsString(op.props, "display", "flex")) {
+      replaced = true;
+    }
+  }
+  EXPECT_TRUE(replaced) << "a cell that mounts later for an attached row must be placed";
+}
+
+} // namespace
+} // namespace facebook::react

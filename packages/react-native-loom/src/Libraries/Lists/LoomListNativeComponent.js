@@ -36,6 +36,7 @@ const LoomListNativeComponent: $FlowFixMe = NativeComponentRegistry.get('LoomLis
     keyboardDismissMode: true,
     snapToInterval: true,
     snapToItems: true,
+    reorderable: true,
     pagingEnabled: true,
     decelerationRate: true,
     scrollsToTop: true,

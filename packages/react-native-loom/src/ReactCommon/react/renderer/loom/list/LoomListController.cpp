@@ -298,6 +298,11 @@ void ListController::records(ListOp& op) {
         core_.invalidateSize(record.key);
         rebindKeys_.insert(record.key);
       }
+      // A record can arrive after the core attached its row (a jump outside the projected band, the rest of the
+      // band filling in). Without an instance that row would stay blank and hold a staged jump forever.
+      if (bound_.count(record.key) == 0 && attachedKeys_.count(record.key) != 0) {
+        attachPending_.insert(record.key);
+      }
     }
     requestedRecords_.erase(record.key);
     needRecords_.erase(record.key);
@@ -412,9 +417,11 @@ std::unique_ptr<ListController::Instance> ListController::createInstance(
     auto props = entriesToProps(record.props, record.style);
     instance->props[i] = props;
     if (i == 0) {
-      // Created hidden: the first placement shows it, in the same batch as its position.
+      // Created hidden: the first placement shows it, in the same batch as its position. The list host owns this
+      // view's position (it scrolls and clips it), so it must never flatten to a layout-only node.
       props["position"] = "absolute";
       props["display"] = "none";
+      props["collapsable"] = false;
     }
     renderer.createNode(tag, record.typeName != nullptr ? *record.typeName : std::string("RCTView"), props, nullptr);
     if ((tnode.flags & loom_commit::TemplateInline) != 0) {
@@ -565,6 +572,13 @@ void ListController::syncCells(LoomRenderer& renderer) {
     it = seen.count(it->first) != 0 ? std::next(it) : cellPlacement_.erase(it);
   }
   cellKeyOfTag_ = std::move(seen);
+  // A cell can mount after the core attached its key (the window event is one commit behind the attach). Place it
+  // at the core's placement and measure it; until then the row would be blank at its estimate.
+  for (const auto& entry : reactCells_) {
+    if (cellPlacement_.count(entry.second) == 0 && attachedKeys_.count(entry.first) != 0) {
+      attachPending_.insert(entry.first);
+    }
+  }
 }
 
 bool ListController::prepare(LoomRenderer& renderer, const Frame& frame) {
@@ -606,6 +620,37 @@ bool ListController::prepare(LoomRenderer& renderer, const Frame& frame) {
     ensure(p);
   }
   return layoutNeeded;
+}
+
+bool ListController::placePending(LoomRenderer& renderer) {
+  bool placed = false;
+  for (auto it = attachPending_.begin(); it != attachPending_.end();) {
+    const Key key = *it;
+    it = attachPending_.erase(it);
+    const Placement* placement = core_.attachedPlacement(key);
+    if (placement == nullptr) {
+      // No longer attached: a later attach binds it through the frame.
+      continue;
+    }
+    const Record* rec = core_.record(key);
+    const auto data = rec != nullptr ? std::static_pointer_cast<const NativeRowData>(rec->payload) : nullptr;
+    if (data != nullptr && nativeRows_) {
+      bindNative(renderer, *placement, data);
+    } else {
+      const auto cell = reactCells_.find(key);
+      if (cell == reactCells_.end()) {
+        // The cell has not mounted yet; syncCells marks the key when it does.
+        continue;
+      }
+      applyPlacement(renderer, cell->second, cellPlacement_[cell->second], *placement);
+    }
+    if (!isMeasured(key, placement->width) && measuringPlacement_.count(key) == 0) {
+      measuring_.push_back(key);
+      measuringPlacement_[key] = *placement;
+    }
+    placed = true;
+  }
+  return placed;
 }
 
 void ListController::measure(LoomRenderer& renderer) {
@@ -847,6 +892,7 @@ void ListController::step(LoomRenderer& renderer) {
   lastCross_ = cross;
 
   syncCells(renderer);
+  bool pendingPlaced = placePending(renderer);
   handleDrag(renderer);
   handlePress(renderer);
 
@@ -869,6 +915,9 @@ void ListController::step(LoomRenderer& renderer) {
   lastScroll_ = input.scroll;
 
   Frame frame;
+  // A plan inside the loop can detach rows (the window moved before a layout pass), and the next round's frame no
+  // longer reports them. Collect every round's detaches so none of those instances stays bound or leaks.
+  std::vector<Key> detached;
   for (int round = 0; round < kMaxRounds; ++round) {
     input.force = round == kMaxRounds - 1;
     frame = core_.plan(input);
@@ -876,8 +925,11 @@ void ListController::step(LoomRenderer& renderer) {
     // layout pass reads the sizes, and the next plan places everything from them (plan 7.2, 9.2).
     for (const Key key : frame.detach) {
       attachedKeys_.erase(key);
+      detached.push_back(key);
     }
-    const bool layoutNeeded = prepare(renderer, frame);
+    // Rows whose content arrived after they attached need one layout pass before the next plan sees their sizes.
+    const bool layoutNeeded = prepare(renderer, frame) || pendingPlaced;
+    pendingPlaced = false;
     if (!layoutNeeded) {
       break;
     }
@@ -901,10 +953,12 @@ void ListController::step(LoomRenderer& renderer) {
     host_->offset.store(pendingOffset_.offset, std::memory_order_relaxed);
   }
 
-  // The frame is final: rows that left go back to their pools, in the same batch that attaches the new ones.
-  for (const Key key : frame.detach) {
-    release(renderer, key);
-    attachedKeys_.erase(key);
+  // The frame is final: rows that left go back to their pools, in the same batch that attaches the new ones. A key
+  // that left in an earlier round and is attached again now keeps its bound instance.
+  for (const Key key : detached) {
+    if (core_.attachedPlacement(key) == nullptr) {
+      release(renderer, key);
+    }
   }
   trimPools(renderer);
   publishHostProps(renderer, frame);

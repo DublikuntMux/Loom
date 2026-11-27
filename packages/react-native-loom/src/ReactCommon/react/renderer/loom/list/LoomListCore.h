@@ -120,6 +120,8 @@ class ListCore {
     return placed_.size();
   }
   const std::unordered_map<Key, Placement>& attachedRows() const;
+  /** The placement of an attached row, or null. For the controller: content that arrives after its row attached. */
+  const Placement* attachedPlacement(Key key) const;
   /** Counts for the bounded-work tests: operations of the last plan. */
   uint32_t lastWorkUnits() const {
     return workUnits_;

@@ -161,6 +161,7 @@ enable_testing()
 
 add_executable(loom-core-tests
     "${REACT_COMMON_DIR}/react/renderer/loom/tests/LoomRendererTest.cpp"
+    "${REACT_COMMON_DIR}/react/renderer/loom/tests/LoomListControllerTest.cpp"
     "${REACT_COMMON_DIR}/react/renderer/loom/tests/LoomWorkerTest.cpp"
     "${REACT_COMMON_DIR}/react/renderer/loom/tests/LoomSnapshotTest.cpp")
 target_compile_reactnative_options(loom-core-tests PRIVATE)

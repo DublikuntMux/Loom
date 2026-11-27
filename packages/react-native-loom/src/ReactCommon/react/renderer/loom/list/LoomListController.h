@@ -128,6 +128,8 @@ class ListController {
   // frame handling
   void syncCells(LoomRenderer& renderer);
   bool prepare(LoomRenderer& renderer, const Frame& frame);
+  /** Rows whose content arrived after the core attached them: bind or place them at the core's placement. */
+  bool placePending(LoomRenderer& renderer);
   void measure(LoomRenderer& renderer);
   void commitTree(LoomRenderer& renderer);
   void publishHostProps(LoomRenderer& renderer, const Frame& frame);
@@ -160,6 +162,8 @@ class ListController {
   std::unordered_set<Key> attachedKeys_;
   std::unordered_set<Key> needRecords_;
   std::unordered_set<Key> requestedRecords_;
+  /** Rows attached before their content existed (a record or a React cell that arrived later). */
+  std::unordered_set<Key> attachPending_;
   std::vector<Key> measuring_;
   std::unordered_map<Key, Placement> measuringPlacement_;
   std::vector<uint64_t> lastWindow_;

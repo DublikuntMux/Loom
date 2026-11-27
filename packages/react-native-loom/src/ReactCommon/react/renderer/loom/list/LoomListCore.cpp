@@ -1172,6 +1172,11 @@ const std::unordered_map<Key, Placement>& ListCore::attachedRows() const {
   return view;
 }
 
+const Placement* ListCore::attachedPlacement(Key key) const {
+  const auto found = attached_.find(key);
+  return found == attached_.end() ? nullptr : &found->second.p;
+}
+
 void ListCore::diffAttached(Frame& frame, const std::vector<Placement>& extra) {
   ++stamp_;
   const bool staging = frame.staged;
