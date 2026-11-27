@@ -583,16 +583,22 @@ internal class LoomViewApplier(
       @Suppress("UNUSED_PARAMETER") requiresTagReplacement: Boolean,
       propsTable: LoomPropsTable?,
   ) {
-    // A big batch creates many plain views: build their `ReactViewGroup`s off the UI thread meanwhile.
+    // A big batch creates many plain and text views: build them off the UI thread meanwhile.
     if (viewPoolEnabled) {
       var plainViews = 0
+      var textViews = 0
       if (phaseOffsets != null) {
         // Creates and props updates come first (a create is 3 ints and 2 objects, an update 2 ints and 1).
         var at = 0
         var slot = 0
         while (at < phaseOffsets[1]) {
           if (instructions[at] == OP_CREATE) {
-            if (instructions[at + 2] != 0 && objects[slot] == "RCTView") plainViews++
+            if (instructions[at + 2] != 0) {
+              when (objects[slot]) {
+                "RCTView" -> plainViews++
+                "RCTText" -> textViews++
+              }
+            }
             at += 3
             slot += 2
           } else {
@@ -601,7 +607,9 @@ internal class LoomViewApplier(
           }
         }
       }
-      if (plainViews >= VIEW_POOL_MINIMUM) manager.context?.let { LoomViewPool.prewarm(surfaceId, it, plainViews) }
+      if (plainViews + textViews >= VIEW_POOL_MINIMUM) {
+        manager.context?.let { LoomViewPool.prewarm(surfaceId, it, plainViews, textViews) }
+      }
     }
     val profile = if (BuildConfig.LOOM_PROFILE) BatchProfile() else null
     val batchStartNanos = profile?.let { SystemClock.elapsedRealtimeNanos() } ?: 0L
