@@ -1,5 +1,5 @@
 import React, {useEffect, useMemo, useRef, useState} from 'react';
-import {FlatList, Pressable, StyleSheet, Text, View} from 'react-native';
+import {FlatList, Platform, Pressable, StyleSheet, Text, View} from 'react-native';
 import {FlashList} from '@shopify/flash-list';
 import {LegendList} from '@legendapp/list/react-native';
 import {useRoute} from '@react-navigation/native';
@@ -12,6 +12,23 @@ import {makeCarousels, makeMessages, makePosts, makeSections, type Post, type Se
 // network. Nothing here is a benchmark.
 
 const LoomList = require('react-native/Libraries/Lists/LoomList');
+
+/**
+ * Until the iOS LoomList host exists (a Fabric component view, plan 17 item 8), the classic view-manager host produces
+ * no view on iOS. Say so loudly instead of leaving an empty area that looks like a list of zero rows.
+ */
+const LoomListHost =
+  Platform.OS === 'ios'
+    ? React.forwardRef(function LoomListUnavailable(_props: any, _ref: any) {
+        return (
+          <View style={styles.notice}>
+            <Text testID="loomlist-unavailable" style={styles.noticeText}>
+              LoomList host unavailable on this platform yet
+            </Text>
+          </View>
+        );
+      })
+    : LoomList;
 const {useRowState} = require('react-native/Libraries/Lists/LoomListHooks');
 
 const COLORS = {bg: '#101318', card: '#1b2029', text: '#eef2f7', sub: '#8b98a9', accent: '#4f9cf9'};
@@ -124,7 +141,7 @@ function usePress(): [PressInfo, (id: string) => void, (id: string) => void] {
   ];
 }
 
-export function LoomListChat() {
+function ChatScreen({testHooks}: {testHooks?: boolean}) {
   const route = useRoute();
   useScreenReady(route.name, true);
   const [messages, setMessages] = useState(() => makeMessages(300));
@@ -150,7 +167,7 @@ export function LoomListChat() {
         <Button id="ll-end" label="End" onPress={() => listRef.current?.scrollToEnd({animated: false})} />
       </Toolbar>
       <Status id="ll-status">{`chat · rows ${messages.length} · prepends ${prepends} · press ${press.count}/${press.longCount} · ${press.last} · anchor ${JSON.stringify(listRef.current?.getAnchor?.() ?? null)}`}</Status>
-      <LoomList
+      <LoomListHost
         ref={listRef}
         style={styles.list}
         data={messages}
@@ -161,12 +178,21 @@ export function LoomListChat() {
         estimatedItemSize={72}
         itemGap={8}
         contentContainerStyle={{padding: 8}}
+        loomTestHooks={testHooks === true}
       />
     </View>
   );
 }
 
-function FeedScreen({initialIndex, mode}: {initialIndex?: number; mode: 'plain' | 'mixed'}) {
+export function LoomListChat() {
+  return <ChatScreen />;
+}
+
+export function LoomListCheckChat() {
+  return <ChatScreen testHooks />;
+}
+
+function FeedScreen({initialIndex, mode, testHooks}: {initialIndex?: number; mode: 'plain' | 'mixed'; testHooks?: boolean}) {
   const route = useRoute();
   useScreenReady(route.name, true);
   const [generation, setGeneration] = useState(0);
@@ -184,7 +210,7 @@ function FeedScreen({initialIndex, mode}: {initialIndex?: number; mode: 'plain' 
         <Button id="ll-replace" label="Replace" onPress={() => setGeneration(g => g + 1)} />
       </Toolbar>
       <Status id="ll-status">{`feed${initialIndex != null ? ' @' + String(initialIndex) : ''} · offset ${Math.round(offset)} · press ${press.count}/${press.longCount} · ${press.last}`}</Status>
-      <LoomList
+      <LoomListHost
         ref={listRef}
         style={styles.list}
         data={posts}
@@ -204,6 +230,7 @@ function FeedScreen({initialIndex, mode}: {initialIndex?: number; mode: 'plain' 
         contentContainerStyle={{padding: 6}}
         onScroll={(event: any) => setOffset(event.nativeEvent.contentOffset.y)}
         scrollEventThrottle={16}
+        loomTestHooks={testHooks === true}
       />
     </View>
   );
@@ -218,6 +245,9 @@ export function LoomListFeedMixed() {
 export function LoomListFeedInitial() {
   return <FeedScreen mode="plain" initialIndex={500} />;
 }
+export function LoomListCheckFeed() {
+  return <FeedScreen mode="plain" testHooks />;
+}
 
 export function LoomListGrid() {
   const route = useRoute();
@@ -227,7 +257,7 @@ export function LoomListGrid() {
   return (
     <View style={styles.root}>
       <Status id="ll-status">{`grid 3 · rows ${posts.length} · press ${press.count} · ${press.last}`}</Status>
-      <LoomList
+      <LoomListHost
         style={styles.list}
         data={posts}
         numColumns={3}
@@ -251,7 +281,7 @@ export function LoomListMasonry() {
   return (
     <View style={styles.root}>
       <Status id="ll-status">{`masonry 2 · rows ${posts.length} · press ${press.count} · ${press.last}`}</Status>
-      <LoomList
+      <LoomListHost
         style={styles.list}
         data={posts}
         numColumns={2}
@@ -275,7 +305,7 @@ export function LoomListSections() {
   return (
     <View style={styles.root}>
       <Status id="ll-status">{`sections ${sections.length} · sticky · press ${press.count} · ${press.last}`}</Status>
-      <LoomList
+      <LoomListHost
         style={styles.list}
         sections={sections}
         stickySectionHeaders
@@ -310,7 +340,7 @@ export function LoomListReorder() {
   return (
     <View style={styles.root}>
       <Status id="ll-status">{`reorder · rows ${rows.length} · drops ${reorders} · last ${last}`}</Status>
-      <LoomList
+      <LoomListHost
         ref={listRef}
         style={styles.list}
         data={rows}
@@ -333,7 +363,7 @@ export function LoomListCarousels() {
   return (
     <View style={styles.root}>
       <Status id="ll-status">{`carousels ${carousels.length} × ${carousels[0].cards.length} · outer React rows`}</Status>
-      <LoomList
+      <LoomListHost
         style={styles.list}
         data={carousels}
         nativeRows={false}
@@ -341,7 +371,7 @@ export function LoomListCarousels() {
         renderItem={({item}: any) => (
           <View style={styles.carouselRow}>
             <Text style={styles.carouselTitle}>{item.title}</Text>
-            <LoomList
+            <LoomListHost
               style={styles.carousel}
               data={item.cards}
               horizontal
@@ -367,7 +397,7 @@ export function LoomListEmpty() {
   return (
     <View style={styles.root}>
       <Status id="ll-status">empty list</Status>
-      <LoomList
+      <LoomListHost
         style={styles.list}
         data={[]}
         keyExtractor={(item: any) => item.id}
@@ -385,7 +415,7 @@ export function LoomListOne() {
   return (
     <View style={styles.root}>
       <Status id="ll-status">one row</Status>
-      <LoomList
+      <LoomListHost
         style={styles.list}
         data={data}
         keyExtractor={(item: any) => item.id}
@@ -411,7 +441,7 @@ export function LoomList100K() {
         <Button id="ll-top" label="Top" onPress={() => listRef.current?.scrollToStart({animated: false})} />
       </Toolbar>
       <Status id="ll-status">{`100k · offset ${Math.round(offset)} · press ${press.count}`}</Status>
-      <LoomList
+      <LoomListHost
         ref={listRef}
         style={styles.list}
         data={data}
@@ -514,7 +544,7 @@ export function LoomListSelfTest() {
       <Status id="ll-status">
         {`self step ${state.step} · offset ${Math.round(state.offset)} · scroll ${state.events} · viewable ${state.viewable} · anchor ${state.anchor}`}
       </Status>
-      <LoomList
+      <LoomListHost
         ref={listRef}
         testID="ll-selftest"
         style={styles.list}
@@ -567,4 +597,6 @@ const styles = StyleSheet.create({
   card: {width: 110, height: 110, borderRadius: 8, padding: 8, justifyContent: 'flex-end'},
   cardText: {color: COLORS.text, fontWeight: '700'},
   empty: {color: COLORS.sub, textAlign: 'center', marginTop: 40},
+  notice: {flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24},
+  noticeText: {color: COLORS.sub, fontSize: 15, textAlign: 'center'},
 });

@@ -48,6 +48,8 @@ export const SCREEN_TAB: Record<string, TabName> = {
   'loomlist-feed-legend': 'ProfileTab',
   'loomlist-feed-flash': 'ProfileTab',
   'loomlist-feed-flat': 'ProfileTab',
+  'loomlist-check-feed': 'ProfileTab',
+  'loomlist-check-chat': 'ProfileTab',
 };
 
 export const SCREEN_IDS = Object.keys(SCREEN_TAB);

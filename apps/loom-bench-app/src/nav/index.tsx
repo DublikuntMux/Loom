@@ -26,6 +26,8 @@ import {
   LoomList100K,
   LoomListCarousels,
   LoomListChat,
+  LoomListCheckChat,
+  LoomListCheckFeed,
   LoomListEmpty,
   LoomListFeed,
   LoomListFeedFlat,
@@ -135,6 +137,8 @@ const ProfileStack = makeStack([
   ['loomlist-feed-legend', LoomListFeedLegend],
   ['loomlist-feed-flash', LoomListFeedFlash],
   ['loomlist-feed-flat', LoomListFeedFlat],
+  ['loomlist-check-feed', LoomListCheckFeed],
+  ['loomlist-check-chat', LoomListCheckChat],
   ['stress-target', StressTarget],
 ]);
 
