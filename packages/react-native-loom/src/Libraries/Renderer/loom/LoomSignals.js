@@ -289,6 +289,7 @@ function signal(initial, options) {
     linkEpoch: 0,
     state: CLEAN,
     nativeGroup: null, // the one observer of every native-lane binding of this signal (LoomBind.js)
+    jsGroup: null, // the same for its JS-lane bindings
   };
   const source = {
     get value() {
@@ -424,6 +425,7 @@ function computed(fn, options) {
     isEffect: false,
     computing: false,
     nativeGroup: null,
+    jsGroup: null,
   };
   const source = {
     get value() {
@@ -655,9 +657,15 @@ function observerCount(sig) {
   if (node === undefined) {
     return 0;
   }
-  // The native-lane bindings share one subscriber (their group): count them, not it.
-  const group = node.nativeGroup;
-  return group !== null && group !== undefined ? node.subCount - 1 + group.count : node.subCount;
+  // The bindings of each lane share one subscriber (their group): count them, not it.
+  let count = node.subCount;
+  if (node.nativeGroup != null) {
+    count += node.nativeGroup.count - 1;
+  }
+  if (node.jsGroup != null) {
+    count += node.jsGroup.count - 1;
+  }
+  return count;
 }
 
 /**

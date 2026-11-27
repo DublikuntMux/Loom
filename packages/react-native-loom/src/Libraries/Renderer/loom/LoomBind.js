@@ -30,7 +30,7 @@
 const {OP_TEXT, sideIndex, writeUpdate, writeOp, hasOps, commit, styleTable, processValue} = require('./LoomBuffer');
 const {allocateTags, getType, Instance, TextInstance} = require('./LoomTypes');
 const {processColor} = require('./LoomRNContract');
-const {isSignal, isSignalsUsed, subscribeBound, observeWith, unobserve} = require('./LoomSignals');
+const {isSignal, isSignalsUsed, observeWith, unobserve} = require('./LoomSignals');
 
 // Development only (LoomDevtools.js); production bundles drop the require.
 const Devtools = __DEV__ ? require('./LoomDevtools') : null;
@@ -258,14 +258,20 @@ function foldInto(bindings, tag, raw) {
 }
 
 /**
- * The native lane of one signal: a single observer for every binding that native updates (the native table
- * holds their views and fans one value out to all of them). A write encodes the value once and queues one set
- * per surface, whatever the number of bound views: O(1) in JS. The tree keeps the values the views were created
- * with (`pinned`) until a React commit folds a write in.
+ * One lane of one signal: a single observer for all its bindings in that lane, so a write is O(1) whatever the number
+ * of bound views.
+ *  - Native lane: the native table holds the views and fans one value out to all of them. A write encodes the value
+ *    once and queues one set per surface. The tree keeps the values the views were created with (`pinned`) until a
+ *    React commit folds a write in.
+ *  - JS lane: a write keeps the value and queues the group once; the bindings are written into the commit buffer
+ *    once per flush (`applyJsGroups`), however many writes came before it.
  */
-class NativeGroup {
-  constructor(signal) {
+class SignalGroup {
+  constructor(signal, native) {
     this.signal = signal;
+    this.native = native;
+    this.value = undefined; // JS lane: the value to apply
+    this.queued = false;
     this.bindings = []; // members, each with `groupIndex`
     this.count = 0;
     this.containers = []; // [containerTag, bindingCount, ...]
@@ -284,22 +290,60 @@ class NativeGroup {
   }
 
   fire(value) {
-    groupWrite(this, value);
+    if (this.native) {
+      groupWrite(this, value);
+      return;
+    }
+    this.value = value;
+    if (!this.queued) {
+      this.queued = true;
+      pendingJsGroups.push(this);
+      scheduleFlush();
+    }
   }
 }
 
-Object.assign(NativeGroup.prototype, {isEffect: true, isListener: true, isGroup: true, listener: undefined});
+Object.assign(SignalGroup.prototype, {isEffect: true, isListener: true, isGroup: true, listener: undefined});
 
 const GROUP = Symbol('loomNativeGroup');
+const JS_GROUP = Symbol('loomJsGroup');
+let pendingJsGroups = [];
+
+/** The JS-lane groups written since the last flush: each binding gets the group's latest value, once. */
+function applyJsGroups() {
+  while (pendingJsGroups.length !== 0) {
+    const groups = pendingJsGroups;
+    pendingJsGroups = [];
+    for (let g = 0; g < groups.length; g++) {
+      const group = groups[g];
+      group.queued = false;
+      const value = group.value;
+      const bindings = group.bindings;
+      for (let i = 0; i < bindings.length; i++) {
+        const binding = bindings[i];
+        if (binding.isText === true) {
+          writeBoundText(binding.instance, binding, value);
+        } else {
+          writeBound(binding.instance, binding, value);
+        }
+      }
+    }
+  }
+}
 
 function joinGroup(binding) {
   const signal = binding.signal;
-  let group = signal[GROUP];
+  const lane = binding.native === true ? GROUP : JS_GROUP;
+  let group = signal[lane];
   if (group === undefined || group === null) {
-    group = new NativeGroup(signal);
+    group = new SignalGroup(signal, lane === GROUP);
     observeWith(signal, group);
-    group.node.nativeGroup = group;
-    signal[GROUP] = group;
+    if (lane === GROUP) {
+      group.node.nativeGroup = group;
+    } else {
+      group.node.jsGroup = group;
+    }
+    signal[lane] = group;
     group.isText = binding.isText === true;
     group.key = binding.key;
     group.isStyle = binding.isStyle;
@@ -351,8 +395,13 @@ function leaveGroup(binding) {
   }
   if (group.count === 0) {
     unobserve(group);
-    group.node.nativeGroup = null;
-    group.signal[GROUP] = null;
+    if (group.native) {
+      group.node.nativeGroup = null;
+      group.signal[GROUP] = null;
+    } else {
+      group.node.jsGroup = null;
+      group.signal[JS_GROUP] = null;
+    }
   }
 }
 
@@ -387,22 +436,19 @@ function groupWrite(group, value) {
   }
 }
 
-/** A value native cannot take: from here the tree owns the key, through the binding's own subscription. */
+/** A value native cannot take: from here the tree owns the key, through the signal's JS lane. */
 function leaveNativeLane(binding, value) {
   leaveGroup(binding);
   binding.native = false;
+  joinGroup(binding);
   if (__DEV__) {
     const reason = fallbackReason(binding.instance, binding.key, binding.isStyle, plainValue(value), false);
     Devtools.nativeFallback(binding.signal, binding.key, reason);
     Devtools.bindingCreated(binding.signal, binding.instance, binding.path, 'js', reason);
   }
   if (binding.isText === true) {
-    binding.disposed = false;
-    binding.state = 0;
-    observeWith(binding.signal, binding);
     writeBoundText(binding.instance, binding, value);
   } else {
-    binding.subscribe();
     writeBound(binding.instance, binding, value);
   }
 }
@@ -488,6 +534,7 @@ function queueBoundCommitTask() {
 }
 
 function flushBoundCommits() {
+  applyJsGroups(); // while `commitScheduled` is still set: the containers it adds join this flush
   commitScheduled = false;
   const containers = Array.from(pendingContainers);
   pendingContainers.clear();
@@ -591,7 +638,7 @@ function collectNested(value, prefix, depth, found) {
 
 /**
  * A bound prop or style key. A native-lane binding is a member of its signal's `NativeGroup`; any other has a
- * subscription of its own that writes the key into the commit buffer (`applyBound`).
+ * member of the signal's JS-lane group, which writes the key into the commit buffer once per flush.
  */
 class PropBinding {
   constructor(instance, path, key, isStyle, signal, nested, at) {
@@ -605,14 +652,8 @@ class PropBinding {
     this.pinned = undefined;
     this.base = nested !== null ? nested.base : null;
     this.original = nested !== null ? nested.original : undefined;
-    this.group = null;
+    this.group = null; // the signal's group for this binding's lane
     this.groupIndex = -1;
-    this.unsubscribe = null;
-  }
-
-  subscribe() {
-    const instance = this.instance;
-    this.unsubscribe = subscribeBound(this.signal, nextValue => applyBound(instance, this, nextValue));
   }
 
   dispose() {
@@ -621,10 +662,6 @@ class PropBinding {
     }
     if (this.group !== null) {
       leaveGroup(this);
-    } else if (this.unsubscribe !== null) {
-      const unsubscribe = this.unsubscribe;
-      this.unsubscribe = null;
-      unsubscribe();
     }
   }
 }
@@ -656,10 +693,8 @@ function bindInstance(instance, state, path, key, signal, value, nested, at) {
     binding.pinned = value;
     nativeBind(containerTagOf(instance.container), instance.nativeTag, key, signal.signalId);
     instance.nativeSignalBound = true;
-    joinGroup(binding);
-  } else {
-    binding.subscribe();
   }
+  joinGroup(binding);
   if (__DEV__) {
     let reason = null;
     if (signal.native === true && !binding.native) {
@@ -825,8 +860,11 @@ function writeBound(instance, binding, value) {
   scheduleBoundCommit(instance.container);
 }
 
-/** Drops every binding of `instance` (and its native bindings, once per node). */
-function disposeBindings(instance) {
+/**
+ * Drops every binding of `instance`, and its native bindings once per node. `viewDeleted`: the view is being deleted,
+ * and native drops a deleted node's bindings itself (LoomRenderer `dropSubtree`), so no call is made for it.
+ */
+function disposeBindings(instance, viewDeleted) {
   const bindings = instance.bindings;
   instance.bindings = null;
   if (bindings == null) {
@@ -834,7 +872,7 @@ function disposeBindings(instance) {
   }
   if (instance.nativeSignalBound === true) {
     instance.nativeSignalBound = false;
-    if (nativeUnbind !== null) {
+    if (nativeUnbind !== null && viewDeleted !== true) {
       const container = containerTagOf(instance.container);
       nativeUnbind(container, instance.nativeTag);
     }
@@ -919,7 +957,12 @@ Object.assign(TextBinding.prototype, {path: 'signal', key: 'text', isStyle: fals
 function bindText(instance, signal, text) {
   const native = signal.native === true && typeof signal.signalId === 'number' && nativeCapabilities() === true;
   const binding = new TextBinding(instance, signal, native, native ? text : undefined);
-  observeWith(signal, binding); // `isSignal` is true only for Loom's own signals, which are all registered
+  if (native) {
+    // Until it is placed, native cannot address the text: it observes on its own, then joins the native group.
+    observeWith(signal, binding); // `isSignal` is true only for Loom's own signals, which are all registered
+  } else {
+    joinGroup(binding);
+  }
   if (__DEV__) {
     Devtools.bindingCreated(signal, instance, 'text', binding.native ? 'native' : 'js', null);
   }

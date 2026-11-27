@@ -311,7 +311,7 @@ function removeChild(parent, child) {
       snapshotTrace('remove mirror tag=' + child.nativeTag + ' hydrated=false');
     }
   }
-  disposeBindings(child);
+  disposeBindings(child, true);
   if (parent.isSlot === true) {
     slotRemove(parent, child);
     return;
@@ -329,7 +329,7 @@ function removeChildFromContainer(container, child) {
       snapshotTrace('remove mirror tag=' + child.nativeTag + ' hydrated=false');
     }
   }
-  disposeBindings(child);
+  disposeBindings(child, true);
   writeOp(OP_REMOVE, containerTag(container), child.nativeTag);
 }
 
@@ -905,7 +905,7 @@ function getPublicTextInstance(instance) {
 }
 
 function detachDeletedInstance(instance) {
-  disposeBindings(instance);
+  disposeBindings(instance, true);
   if (instance.block !== undefined) {
     detachBlock(instance);
   }

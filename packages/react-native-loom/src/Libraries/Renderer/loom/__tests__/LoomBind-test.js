@@ -88,6 +88,9 @@ function makeView(tag) {
   return instance;
 }
 
+// Bound writes in the JS lane reach the commit buffer once per flush (a scheduler task after two microtasks).
+const flushBound = () => new Promise(resolve => setTimeout(resolve, 0));
+
 describe('LoomBind', () => {
   beforeEach(() => {
     LoomBuffer.writeUpdate.mockClear();
@@ -98,14 +101,14 @@ describe('LoomBind', () => {
     nativeUnbind.mockClear();
   });
 
-  it('returns the same props object when nothing is bound', () => {
+  it('returns the same props object when nothing is bound', async () => {
     const instance = makeView(4);
     const props = {opacity: 0.5};
     expect(resolveProps(instance, props)).toBe(props);
     expect(instance.bindings).toBeUndefined();
   });
 
-  it('resolves a bound prop value once and updates it without a render', () => {
+  it('resolves a bound prop value once and updates it without a render', async () => {
     const fade = signal(1);
     const instance = makeView(4);
     const resolved = resolveProps(instance, {opacity: fade});
@@ -113,6 +116,7 @@ describe('LoomBind', () => {
     expect(resolved.opacity).toBe(1);
     expect(instance.bindings.length).toBe(1);
     fade.value = 0.5;
+    await flushBound(); // JS-lane writes apply once per flush
     expect(LoomBuffer.writeUpdate).toHaveBeenCalledTimes(1);
     const [target, before, after] = LoomBuffer.writeUpdate.mock.calls[0];
     expect(target).toBe(instance);
@@ -121,7 +125,7 @@ describe('LoomBind', () => {
     expect(instance.currentProps.opacity).toBe(0.5);
   });
 
-  it('resolves a flat style value', () => {
+  it('resolves a flat style value', async () => {
     const fade = signal(0.25);
     const instance = makeView(4);
     const resolved = resolveProps(instance, {style: {opacity: fade, width: 10}});
@@ -129,11 +133,12 @@ describe('LoomBind', () => {
     expect(resolved.style.opacity).toBe(0.25);
     expect(resolved.style.width).toBe(10);
     fade.value = 0.75;
+    await flushBound(); // JS-lane writes apply once per flush
     const after = LoomBuffer.writeUpdate.mock.calls[0][2];
     expect(after.style).toEqual({opacity: 0.75, width: 10});
   });
 
-  it('binds a signal in a style array layer', () => {
+  it('binds a signal in a style array layer', async () => {
     const fade = signal(1);
     const instance = makeView(4);
     const style = [{width: 10}, {opacity: fade, margin: 2}];
@@ -142,12 +147,13 @@ describe('LoomBind', () => {
     expect(resolved.style[1].opacity).toBe(1);
     expect(style[1].opacity).toBe(fade); // the element's own style object is not mutated
     fade.value = 0.5;
+    await flushBound(); // JS-lane writes apply once per flush
     const after = LoomBuffer.writeUpdate.mock.calls[0][2];
     expect(after.style[0]).toEqual({width: 10});
     expect(after.style[1]).toEqual({opacity: 0.5, margin: 2});
   });
 
-  it('writes a signal text child as one OP_TEXT on its own raw text node', () => {
+  it('writes a signal text child as one OP_TEXT on its own raw text node', async () => {
     const title = signal('a');
     const instance = createSignalText({signal: title}, {containerTag: 1}, {isInAParentText: true}, null);
     instance.placed = true; // `place` already created the raw text
@@ -155,49 +161,55 @@ describe('LoomBind', () => {
     expect(instance.children).toBeUndefined();
     expect(instance.text).toBe('a');
     title.value = 'b';
+    await flushBound(); // JS-lane writes apply once per flush
     expect(LoomBuffer.writeOp).toHaveBeenCalledTimes(1);
     expect(LoomBuffer.writeOp.mock.calls[0]).toEqual([8, instance.nativeTag, 'b']);
     disposeBindings(instance);
     title.value = 'c';
+    await flushBound(); // JS-lane writes apply once per flush
     expect(LoomBuffer.writeOp).toHaveBeenCalledTimes(1);
   });
 
-  it('updates only the pending props of an instance that is not placed yet', () => {
+  it('updates only the pending props of an instance that is not placed yet', async () => {
     const fade = signal(1);
     const instance = makeView(4);
     instance.placed = false;
     resolveProps(instance, {opacity: fade});
     fade.value = 0.5;
+    await flushBound(); // JS-lane writes apply once per flush
     expect(LoomBuffer.writeUpdate).not.toHaveBeenCalled();
     expect(instance.currentProps.opacity).toBe(0.5); // `place` writes these props in the CREATE
   });
 
-  it('updates the pending raw text of a signal text that is not placed yet', () => {
+  it('updates the pending raw text of a signal text that is not placed yet', async () => {
     const title = signal('a');
     const instance = createSignalText({signal: title}, {containerTag: 1}, {isInAParentText: true}, null);
     expect(instance.placed).toBe(false);
     title.value = 'b';
+    await flushBound(); // JS-lane writes apply once per flush
     expect(LoomBuffer.writeOp).not.toHaveBeenCalled();
     expect(instance.text).toBe('b'); // folded into the CREATE by `place`
   });
 
-  it('disposes every binding on unmount', () => {
+  it('disposes every binding on unmount', async () => {
     const fade = signal(1);
     const instance = makeView(4);
     resolveProps(instance, {opacity: fade});
     disposeBindings(instance);
     expect(instance.bindings).toBeNull();
     fade.value = 0;
+    await flushBound(); // JS-lane writes apply once per flush
     expect(LoomBuffer.writeUpdate).not.toHaveBeenCalled();
   });
 
-  it('drops a binding whose path is no longer a signal', () => {
+  it('drops a binding whose path is no longer a signal', async () => {
     const fade = signal(1);
     const instance = makeView(4);
     resolveProps(instance, {opacity: fade});
     resolveProps(instance, {opacity: 0.5});
     expect(instance.bindings).toBeNull();
     fade.value = 0;
+    await flushBound(); // JS-lane writes apply once per flush
     expect(LoomBuffer.writeUpdate).not.toHaveBeenCalled();
   });
 
@@ -379,7 +391,8 @@ describe('LoomBind', () => {
       instance.currentProps = resolveProps(instance, {opacity: fade});
       fade.value = {nested: () => {}};
       expect(LoomBuffer.writeUpdate).toHaveBeenCalledTimes(1);
-      fade.value = 0.5; // from here the binding writes the commit buffer
+      fade.value = 0.5; // from here the binding writes the commit buffer, once per flush
+      await settle();
       expect(LoomBuffer.writeUpdate).toHaveBeenCalledTimes(2);
       expect(LoomBuffer.writeUpdate.mock.calls[1][2].opacity).toBe(0.5);
       expect(observerCount(fade)).toBe(1);
@@ -387,7 +400,7 @@ describe('LoomBind', () => {
       expect(nativeSetMany).not.toHaveBeenCalled();
     });
 
-    it('keeps a key the view config does not know on the JS path', () => {
+    it('keeps a key the view config does not know on the JS path', async () => {
       const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
       const unknown = signal(1, {native: true});
       const instance = makeView(4);
@@ -425,7 +438,7 @@ describe('LoomBind', () => {
   });
 
   describe('signals nested in a style value', () => {
-    it('rebuilds the one array on a change and writes the key', () => {
+    it('rebuilds the one array on a change and writes the key', async () => {
       const scale = signal(1);
       const rotate = signal('0deg');
       const instance = makeView(4);
@@ -436,27 +449,30 @@ describe('LoomBind', () => {
       expect(style.transform[0].scale).toBe(scale); // the element's own value is not mutated
       expect(instance.bindings.map(b => b.path)).toEqual(['style.transform[0].scale', 'style.transform[1].rotate']);
       scale.value = 2;
+      await flushBound(); // JS-lane writes apply once per flush
       let after = LoomBuffer.writeUpdate.mock.calls[0][2];
       expect(after.style.transform).toEqual([{scale: 2}, {rotate: '0deg'}]);
       expect(after.style.width).toBe(10);
       rotate.value = '90deg';
+      await flushBound(); // JS-lane writes apply once per flush
       after = LoomBuffer.writeUpdate.mock.calls[1][2];
       expect(after.style.transform).toEqual([{scale: 2}, {rotate: '90deg'}]);
     });
 
-    it('binds an object value and a style array layer', () => {
+    it('binds an object value and a style array layer', async () => {
       const dx = signal(1);
       const instance = makeView(4);
       const resolved = resolveProps(instance, {style: [{width: 1}, {shadowOffset: {width: dx, height: 2}}]});
       instance.currentProps = resolved;
       expect(resolved.style[1].shadowOffset).toEqual({width: 1, height: 2});
       dx.value = 5;
+      await flushBound(); // JS-lane writes apply once per flush
       const after = LoomBuffer.writeUpdate.mock.calls[0][2];
       expect(after.style[1].shadowOffset).toEqual({width: 5, height: 2});
       expect(instance.bindings[0].path).toBe('style[1].shadowOffset.width');
     });
 
-    it('keeps its bindings across a re-resolve with a new element, and drops the one that went', () => {
+    it('keeps its bindings across a re-resolve with a new element, and drops the one that went', async () => {
       const scale = signal(1);
       const instance = makeView(4);
       instance.currentProps = resolveProps(instance, {style: {transform: [{scale}]}});
@@ -466,17 +482,19 @@ describe('LoomBind', () => {
       instance.currentProps = resolveProps(instance, {style: {width: 3}});
       expect(instance.bindings).toBeNull();
       scale.value = 4;
+      await flushBound(); // JS-lane writes apply once per flush
       expect(LoomBuffer.writeUpdate).not.toHaveBeenCalled();
     });
   });
 
   describe('lifetime and errors', () => {
-    it('does nothing and leaks nothing for a write after the bound view is disposed', () => {
+    it('does nothing and leaks nothing for a write after the bound view is disposed', async () => {
       const fade = signal(1);
       const instance = makeView(4);
       resolveProps(instance, {opacity: fade});
       disposeBindings(instance);
       fade.value = 0.2;
+      await flushBound(); // JS-lane writes apply once per flush
       expect(LoomBuffer.writeUpdate).not.toHaveBeenCalled();
       expect(observerCount(fade)).toBe(0);
     });
@@ -491,7 +509,7 @@ describe('LoomBind', () => {
       expect(nativeSetMany).not.toHaveBeenCalled();
     });
 
-    it('keeps the last value, reports once with the signal name, and recovers when a computed throws', () => {
+    it('keeps the last value, reports once with the signal name, and recovers when a computed throws', async () => {
       const error = jest.spyOn(console, 'error').mockImplementation(() => {});
       const source = signal(1);
       let explode = false;
@@ -508,13 +526,16 @@ describe('LoomBind', () => {
         explode = true;
         source.value = 2;
       }).not.toThrow();
+      await flushBound(); // JS-lane writes apply once per flush
       source.value = 3;
+      await flushBound(); // JS-lane writes apply once per flush
       expect(error).toHaveBeenCalledTimes(1);
       expect(error.mock.calls[0][0]).toMatch(/"doubled"/);
       expect(LoomBuffer.writeUpdate).not.toHaveBeenCalled();
       expect(instance.currentProps.opacity).toBe(2);
       explode = false;
       source.value = 4;
+      await flushBound(); // JS-lane writes apply once per flush
       expect(LoomBuffer.writeUpdate.mock.calls[0][2].opacity).toBe(8);
       error.mockRestore();
     });

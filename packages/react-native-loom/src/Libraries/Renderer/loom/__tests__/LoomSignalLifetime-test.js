@@ -94,24 +94,29 @@ function view(props, children) {
   return React.createElement('RCTView', props, children);
 }
 
+// Bound writes in the JS lane reach the commit buffer once per flush (a scheduler task after two microtasks).
+const flushBound = () => new Promise(resolve => setTimeout(resolve, 0));
+
 describe('signal binding lifetime under the real reconciler', () => {
   beforeEach(() => {
     LoomBuffer.writeUpdate.mockClear();
   });
 
-  it('StrictMode double mount leaves one live binding', () => {
+  it('StrictMode double mount leaves one live binding', async () => {
     const fade = signal(1);
     const root = mount(React.createElement(React.StrictMode, null, view({opacity: fade})));
     expect(observerCount(fade)).toBe(1);
     fade.value = 0.5;
+    await flushBound(); // JS-lane writes apply once per flush
     expect(LoomBuffer.writeUpdate).toHaveBeenCalledTimes(1);
     root.unmount();
     expect(observerCount(fade)).toBe(0);
     fade.value = 0.2;
+    await flushBound(); // JS-lane writes apply once per flush
     expect(LoomBuffer.writeUpdate).toHaveBeenCalledTimes(1);
   });
 
-  it('keeps bindings while an Activity hides and shows the views, and drops them on unmount', () => {
+  it('keeps bindings while an Activity hides and shows the views, and drops them on unmount', async () => {
     const fade = signal(1);
     const tree = mode => React.createElement(React.Activity, {mode}, view({opacity: fade}));
     const root = mount(tree('visible'));
@@ -119,15 +124,17 @@ describe('signal binding lifetime under the real reconciler', () => {
     expect(observerCount(fade)).toBe(1);
     LoomBuffer.writeUpdate.mockClear();
     fade.value = 0.4; // written while hidden: the view must hold the new value when it shows again
+    await flushBound(); // JS-lane writes apply once per flush
     root.update(tree('visible'));
     expect(observerCount(fade)).toBe(1);
     fade.value = 0.3;
+    await flushBound(); // JS-lane writes apply once per flush
     expect(LoomBuffer.writeUpdate.mock.calls.pop()[2].opacity).toBe(0.3);
     root.unmount();
     expect(observerCount(fade)).toBe(0);
   });
 
-  it('binds a view in a portal and releases it with the portal', () => {
+  it('binds a view in a portal and releases it with the portal', async () => {
     const fade = signal(1);
     const portalContainer = {containerTag: 2, publicInstance: null};
     const tree = withPortal =>
@@ -139,7 +146,7 @@ describe('signal binding lifetime under the real reconciler', () => {
     root.unmount();
   });
 
-  it('a recycled row swaps its signal: the old one is released, the new one bound', () => {
+  it('a recycled row swaps its signal: the old one is released, the new one bound', async () => {
     const first = signal(1);
     const second = signal(0.5);
     const Row = ({item}) => view({opacity: item});
@@ -150,8 +157,10 @@ describe('signal binding lifetime under the real reconciler', () => {
     expect(observerCount(second)).toBe(1);
     LoomBuffer.writeUpdate.mockClear();
     first.value = 0.9;
+    await flushBound(); // JS-lane writes apply once per flush
     expect(LoomBuffer.writeUpdate).not.toHaveBeenCalled();
     second.value = 0.25;
+    await flushBound(); // JS-lane writes apply once per flush
     expect(LoomBuffer.writeUpdate).toHaveBeenCalledTimes(1);
     root.unmount();
     expect(observerCount(second)).toBe(0);

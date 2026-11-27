@@ -141,6 +141,7 @@ function build(desc) {
   };
   add(desc.spec, null, 0, false);
   desc.nodes = nodes;
+  desc.hasBound = nodes.some(node => node.bound === true); // a node binds signal props: deleting a block walks it
   desc.slots = slots;
   desc.holeNodes = holeNodes;
 }
@@ -220,6 +221,9 @@ function detachRef(block, index) {
 
 /** The block is deleted: its inner refs are detached, as React detaches the refs of deleted host components. */
 function detachBlock(block) {
+  if (block.refs === null && block.texts === null && block.block.hasBound === false) {
+    return; // nothing in the block holds a ref or a binding: no walk (most blocks)
+  }
   if (block.refs) {
     for (const index in block.refs) {
       detachRef(block, Number(index));
@@ -232,7 +236,7 @@ function detachBlock(block) {
       const inner = instances[i];
       // Most inner nodes bind nothing: checked here, not by a call per node.
       if (inner !== undefined && (inner.bindings != null || inner.nativeSignalBound === true)) {
-        Bind.disposeBindings(inner);
+        Bind.disposeBindings(inner, true);
       }
     }
   }
@@ -240,7 +244,7 @@ function detachBlock(block) {
   if (texts !== null && texts !== undefined) {
     for (let i = 0; i < texts.length; i++) {
       if (texts[i] !== undefined) {
-        Bind.disposeBindings(texts[i]);
+        Bind.disposeBindings(texts[i], true);
       }
     }
   }

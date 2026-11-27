@@ -72,6 +72,19 @@ const isBlock = element => typeof element.type === 'string' && element.type.star
 /** The holes of a block element: its React children (none when it has no hole). */
 const holesOf = element => element.props.children;
 
+// Bound writes in the JS lane reach the commit buffer once per flush (a scheduler task after two microtasks).
+// Some suites here fake the timers: their scheduler task runs when the fake clock does.
+const flushBound = async () => {
+  // The flush is queued two microtask hops after the write, then runs as a scheduler task. With fake timers both
+  // the microtasks (`queueMicrotask`) and the task are faked.
+  for (let i = 0; i < 3; i++) {
+    await Promise.resolve();
+    jest.runAllTicks();
+  }
+  jest.runOnlyPendingTimers();
+  await Promise.resolve();
+};
+
 describe('a folded block', () => {
   let h;
   beforeEach(() => {
@@ -80,7 +93,7 @@ describe('a folded block', () => {
   });
   afterEach(() => jest.useRealTimers());
 
-  it('is one fiber: a View with a Text and a View inside makes one block element', () => {
+  it('is one fiber: a View with a Text and a View inside makes one block element', async () => {
     const element = (
       <View>
         <Text>hi</Text>
@@ -91,7 +104,7 @@ describe('a folded block', () => {
     expect(element.props.desc.spec[2].length).toBe(2);
   });
 
-  it("renders unfolded through the module's View when another module replaced it (Unistyles), on every render", () => {
+  it("renders unfolded through the module's View when another module replaced it (Unistyles), on every render", async () => {
     const Runtime = require('../LoomBlockRuntime'); // the real runtime: the compiled-test shim checks no names
     const styles = [];
     function Replaced({style, children}) {
@@ -112,14 +125,14 @@ describe('a folded block', () => {
     expect(h.Buffer.writeUpdate).toHaveBeenCalled();
   });
 
-  it("folds when the module's View and Text are React Native's", () => {
+  it("folds when the module's View and Text are React Native's", async () => {
     const Runtime = require('../LoomBlockRuntime');
     const View = require('../../../Components/View/View').default;
     const desc = Runtime.define(['RCTView', {}, [['RCTView', {}, [], false, 0, false]], false, 0, false], () => [View, undefined]);
     expect(isBlock(Runtime.block(desc, undefined, Runtime.none, null))).toBe(true);
   });
 
-  it('writes every inner node once on mount, each linked to its parent', () => {
+  it('writes every inner node once on mount, each linked to its parent', async () => {
     h.mount(
       <View>
         <Text>hi</Text>
@@ -136,7 +149,7 @@ describe('a folded block', () => {
     expect(h.Buffer.writeCreateText).not.toHaveBeenCalled();
   });
 
-  it('writes only the text of a changed text slot', () => {
+  it('writes only the text of a changed text slot', async () => {
     const tree = text => (
       <View>
         <Text>{text}</Text>
@@ -152,7 +165,7 @@ describe('a folded block', () => {
     expect(h.Buffer.writeUpdate).not.toHaveBeenCalled();
   });
 
-  it('writes only the changed props of a prop slot, and nothing when nothing changed', () => {
+  it('writes only the changed props of a prop slot, and nothing when nothing changed', async () => {
     const tree = opacity => (
       <View>
         <View opacity={opacity} />
@@ -173,7 +186,7 @@ describe('a folded block', () => {
     expect(after.opacity).toBe(0.25);
   });
 
-  it('replaces the block when the tree is another one', () => {
+  it('replaces the block when the tree is another one', async () => {
     h.mount(
       <View>
         <View />
@@ -192,7 +205,7 @@ describe('a folded block', () => {
     expect(h.ops(OP_REMOVE).length).toBe(1);
   });
 
-  it('keeps hole components as ordinary fibers and reorders their keyed children inside the block', () => {
+  it('keeps hole components as ordinary fibers and reorders their keyed children inside the block', async () => {
     function List({order}) {
       return order.map(name => <View key={name} name={name} />);
     }
@@ -218,7 +231,7 @@ describe('a folded block', () => {
     expect(moves.every(call => call[1] === parent && items.includes(call[2]))).toBe(true);
   });
 
-  it("adds and removes a hole component's children in place", () => {
+  it("adds and removes a hole component's children in place", async () => {
     function Maybe({show}) {
       return show ? <View name="x" /> : null;
     }
@@ -242,7 +255,7 @@ describe('a folded block', () => {
     expect(h.ops(OP_REMOVE)).toEqual([[OP_REMOVE, parent, child]]);
   });
 
-  it("puts a hole's late child before the static node that follows the hole", () => {
+  it("puts a hole's late child before the static node that follows the hole", async () => {
     function Maybe({show}) {
       return show ? <View name="x" /> : null;
     }
@@ -264,7 +277,7 @@ describe('a folded block', () => {
     expect(h.ops(OP_INSERT)).toEqual([[OP_INSERT, parent, child, after]]);
   });
 
-  it('unmounts: the block leaves the surface root once', () => {
+  it('unmounts: the block leaves the surface root once', async () => {
     h.mount(
       <View>
         <View />
@@ -320,7 +333,7 @@ describe('holes that come after the block exists (host config)', () => {
     views = [newView('s0', 0), newView('s1', 1), newView('s2', 2)];
   });
 
-  it('mounts a hole that arrives after the block was placed, where its index says', () => {
+  it('mounts a hole that arrives after the block was placed, where its index says', async () => {
     createBlock(1);
     expect(h.Buffer.writeCreate.mock.calls.length).toBe(3 + 1); // root, the two inner Views, and the view of the one hole there is
     h.clear();
@@ -331,7 +344,7 @@ describe('holes that come after the block exists (host config)', () => {
     expect(parent).toBe(block.nativeTag + 2); // the first inner View, the parent of holes 0 and 1
   });
 
-  it('inserts a host child before another one of the same hole', () => {
+  it('inserts a host child before another one of the same hole', async () => {
     createBlock(2);
     h.clear();
     const inserted = newView('new', 0);
@@ -340,14 +353,14 @@ describe('holes that come after the block exists (host config)', () => {
     expect(h.ops(OP_INSERT).map(call => call.slice(1))).toEqual([[block.nativeTag + 2, inserted.nativeTag, views[0].nativeTag]]);
   });
 
-  it('removes a host child of a hole: it leaves the screen', () => {
+  it('removes a host child of a hole: it leaves the screen', async () => {
     createBlock(3);
     h.clear();
     config.removeChild(block, views[0]);
     expect(h.ops(OP_REMOVE).map(call => call[2])).toEqual([views[0].nativeTag]);
   });
 
-  it('never throws in the mutation phase, even for a hole the description does not have', () => {
+  it('never throws in the mutation phase, even for a hole the description does not have', async () => {
     createBlock(3);
     const error = jest.spyOn(console, 'error').mockImplementation(() => {});
     const extra = newView('extra', 7);
@@ -357,7 +370,7 @@ describe('holes that come after the block exists (host config)', () => {
     error.mockRestore();
   });
 
-  it('keeps holes that mount before the block is placed with the block', () => {
+  it('keeps holes that mount before the block is placed with the block', async () => {
     createBlock(0);
     expect(h.Buffer.writeCreate.mock.calls.length).toBe(3);
     config.appendChild(block, views[0]);
@@ -376,7 +389,7 @@ describe('signals and folding: the block owns the bindings', () => {
   });
   afterEach(() => jest.useRealTimers());
 
-  it('folds an element with a signal prop with its siblings, and the binding updates that node with no render', () => {
+  it('folds an element with a signal prop with its siblings, and the binding updates that node with no render', async () => {
     const fade = signals.signal(1);
     const element = (
       <View>
@@ -390,12 +403,13 @@ describe('signals and folding: the block owns the bindings', () => {
     const created = h.Buffer.writeCreate.mock.calls.map(call => call[0]);
     h.clear();
     fade.value = 0.25;
+    await flushBound(); // JS-lane writes apply once per flush
     expect(h.Buffer.writeUpdate).toHaveBeenCalledTimes(1);
     expect(h.Buffer.writeUpdate.mock.calls[0][0].nativeTag).toBe(created[1]); // the bound child, not the root
     expect(h.Buffer.writeUpdate.mock.calls[0][2].style.opacity).toBe(0.25);
   });
 
-  it('binds a signal in a style layer, a nested transform and a direct prop', () => {
+  it('binds a signal in a style layer, a nested transform and a direct prop', async () => {
     const scale = signals.signal(1);
     const direct = signals.signal(1);
     const layered = (
@@ -409,12 +423,14 @@ describe('signals and folding: the block owns the bindings', () => {
     h.mount(layered);
     h.clear();
     scale.value = 2;
+    await flushBound(); // JS-lane writes apply once per flush
     expect(lastUpdate()[2].style[1].transform[0].scale).toBe(2);
     direct.value = 0.5;
+    await flushBound(); // JS-lane writes apply once per flush
     expect(lastUpdate()[2].opacity).toBe(0.5);
   });
 
-  it('binds a bound root node too', () => {
+  it('binds a bound root node too', async () => {
     const fade = signals.signal(1);
     h.mount(
       <View opacity={fade}>
@@ -425,11 +441,12 @@ describe('signals and folding: the block owns the bindings', () => {
     const rootTag = h.Buffer.writeCreate.mock.calls[0][0];
     h.clear();
     fade.value = 0.5;
+    await flushBound(); // JS-lane writes apply once per flush
     expect(lastUpdate()[0].nativeTag).toBe(rootTag);
     expect(lastUpdate()[2].opacity).toBe(0.5);
   });
 
-  it('shows a signal text child and updates its raw text with one text op', () => {
+  it('shows a signal text child and updates its raw text with one text op', async () => {
     const count = signals.signal(3);
     const element = (
       <View>
@@ -445,10 +462,11 @@ describe('signals and folding: the block owns the bindings', () => {
     const textTag = h.Buffer.writeCreate.mock.calls[1][0] + 2;
     h.clear();
     count.value = 4;
+    await flushBound(); // JS-lane writes apply once per flush
     expect(h.ops(OP_TEXT)).toEqual([[OP_TEXT, textTag, '4']]);
   });
 
-  it('shows a signal text among strings in a Text', () => {
+  it('shows a signal text among strings in a Text', async () => {
     const name = signals.signal('Ada');
     h.mount(
       <View>
@@ -460,10 +478,11 @@ describe('signals and folding: the block owns the bindings', () => {
     expect(created).toEqual(['Hello ', 'Ada', '!']);
     h.clear();
     name.value = 'Grace';
+    await flushBound(); // JS-lane writes apply once per flush
     expect(h.ops(OP_TEXT).map(call => call[2])).toEqual(['Grace']);
   });
 
-  it('binds a text slot that starts as a string and later holds a signal, and unbinds it again', () => {
+  it('binds a text slot that starts as a string and later holds a signal, and unbinds it again', async () => {
     const name = signals.signal('Ada');
     const tree = value => (
       <View>
@@ -478,6 +497,7 @@ describe('signals and folding: the block owns the bindings', () => {
     expect(signals.observerCount(name)).toBe(1);
     h.clear();
     name.value = 'Grace';
+    await flushBound(); // JS-lane writes apply once per flush
     expect(h.ops(OP_TEXT).map(call => call[2])).toEqual(['Grace']);
     h.clear();
     h.update(tree('y'));
@@ -486,7 +506,7 @@ describe('signals and folding: the block owns the bindings', () => {
     expect(h.Buffer.writeCreate).not.toHaveBeenCalled(); // the same block throughout
   });
 
-  it('binds natively when the signal asks for it: the raw text tag goes to the native table', () => {
+  it('binds natively when the signal asks for it: the raw text tag goes to the native table', async () => {
     h.ui.loomSignalSet = jest.fn();
     h.ui.loomSignalBind = jest.fn();
     h.ui.loomSignalUnbind = jest.fn();
@@ -500,10 +520,11 @@ describe('signals and folding: the block owns the bindings', () => {
     const textTag = h.Buffer.writeCreate.mock.calls[1][0] + 2;
     expect(h.ui.loomSignalBind).toHaveBeenCalledWith(expect.anything(), textTag, 'text', count.signalId);
     h.update(null);
-    expect(h.ui.loomSignalUnbind).toHaveBeenCalledWith(expect.anything(), textTag);
+    // Deleted with its view: native drops a deleted node's bindings itself (LoomRenderer `dropSubtree`), so no call.
+    expect(h.ui.loomSignalUnbind).not.toHaveBeenCalled();
   });
 
-  it('keeps events and refs working on a bound view', () => {
+  it('keeps events and refs working on a bound view', async () => {
     const fade = signals.signal(1);
     const ref = h.React.createRef();
     const press = jest.fn();
@@ -518,11 +539,12 @@ describe('signals and folding: the block owns the bindings', () => {
     expect(press).toHaveBeenCalledTimes(1);
     h.clear();
     fade.value = 0.2;
+    await flushBound(); // JS-lane writes apply once per flush
     expect(lastUpdate()[2].opacity).toBe(0.2);
     expect(ref.current).not.toBeNull();
   });
 
-  it('keeps the committed props of a bound node current for libraries and for the next render', () => {
+  it('keeps the committed props of a bound node current for libraries and for the next render', async () => {
     const fade = signals.signal(1);
     const ref = h.React.createRef();
     const tree = name => (
@@ -533,6 +555,7 @@ describe('signals and folding: the block owns the bindings', () => {
     );
     h.mount(tree('a'));
     fade.value = 0.5;
+    await flushBound(); // JS-lane writes apply once per flush
     const handle = require('react-native/react-private-interface').getInternalInstanceHandleFromPublicInstance(ref.current);
     expect(handle.stateNode.currentProps.opacity).toBe(0.5);
     h.clear();
@@ -544,7 +567,7 @@ describe('signals and folding: the block owns the bindings', () => {
   describe('lifecycle', () => {
     const count = () => signals.observerCount;
 
-    it('subscribes on mount and disposes on unmount', () => {
+    it('subscribes on mount and disposes on unmount', async () => {
       const fade = signals.signal(1);
       const name = signals.signal('a');
       h.mount(
@@ -560,12 +583,14 @@ describe('signals and folding: the block owns the bindings', () => {
       expect(count()(name)).toBe(0);
       h.clear();
       fade.value = 0;
+      await flushBound(); // JS-lane writes apply once per flush
       name.value = 'b';
+      await flushBound(); // JS-lane writes apply once per flush
       expect(h.Buffer.writeUpdate).not.toHaveBeenCalled();
       expect(h.ops(OP_TEXT)).toEqual([]);
     });
 
-    it('re-points a prop binding when the slot gets a different signal, and writes the new value once', () => {
+    it('re-points a prop binding when the slot gets a different signal, and writes the new value once', async () => {
       const first = signals.signal(1);
       const second = signals.signal(0.5);
       const tree = signal => (
@@ -583,12 +608,14 @@ describe('signals and folding: the block owns the bindings', () => {
       expect(lastUpdate()[2].opacity).toBe(0.5);
       h.clear();
       first.value = 0.9; // the old signal no longer reaches the view
+      await flushBound(); // JS-lane writes apply once per flush
       expect(h.Buffer.writeUpdate).not.toHaveBeenCalled();
       second.value = 0.1;
+      await flushBound(); // JS-lane writes apply once per flush
       expect(lastUpdate()[2].opacity).toBe(0.1);
     });
 
-    it('does not rebind or write when a render passes the same signal', () => {
+    it('does not rebind or write when a render passes the same signal', async () => {
       const fade = signals.signal(1);
       const tree = name => (
         <View>
@@ -602,7 +629,7 @@ describe('signals and folding: the block owns the bindings', () => {
       expect(count()(fade)).toBe(1);
     });
 
-    it('drops the binding when a prop stops being a signal', () => {
+    it('drops the binding when a prop stops being a signal', async () => {
       const fade = signals.signal(1);
       const tree = value => (
         <View>
@@ -616,7 +643,7 @@ describe('signals and folding: the block owns the bindings', () => {
       expect(count()(fade)).toBe(0);
     });
 
-    it('re-points a text binding and disposes the old one', () => {
+    it('re-points a text binding and disposes the old one', async () => {
       const first = signals.signal('a');
       const second = signals.signal('b');
       const tree = signal => (
@@ -633,12 +660,14 @@ describe('signals and folding: the block owns the bindings', () => {
       expect(h.ops(OP_TEXT).map(call => call[2])).toEqual(['b']);
       h.clear();
       first.value = 'z';
+      await flushBound(); // JS-lane writes apply once per flush
       expect(h.ops(OP_TEXT)).toEqual([]);
       second.value = 'c';
+      await flushBound(); // JS-lane writes apply once per flush
       expect(h.ops(OP_TEXT).map(call => call[2])).toEqual(['c']);
     });
 
-    it('keeps the binding while an Activity hides and shows the block, and drops it on unmount', () => {
+    it('keeps the binding while an Activity hides and shows the block, and drops it on unmount', async () => {
       const {React} = h;
       const fade = signals.signal(1);
       const tree = mode => (
@@ -654,16 +683,18 @@ describe('signals and folding: the block owns the bindings', () => {
       expect(count()(fade)).toBe(1);
       h.clear();
       fade.value = 0.4; // written while hidden: the node holds it when the block shows again
+      await flushBound(); // JS-lane writes apply once per flush
       expect(lastUpdate()[2].opacity).toBe(0.4);
       h.update(tree('visible'));
       expect(count()(fade)).toBe(1);
       fade.value = 0.3;
+      await flushBound(); // JS-lane writes apply once per flush
       expect(lastUpdate()[2].opacity).toBe(0.3);
       h.update(null);
       expect(count()(fade)).toBe(0);
     });
 
-    it("drops the bindings of a block that a hole component's parent removes", () => {
+    it("drops the bindings of a block that a hole component's parent removes", async () => {
       const fade = signals.signal(1);
       function Panel() {
         return (
@@ -701,7 +732,7 @@ describe('what a block does with children it cannot own', () => {
   });
   afterEach(() => jest.useRealTimers());
 
-  it('makes an array child one keyed hole, and keyed items reorder inside it', () => {
+  it('makes an array child one keyed hole, and keyed items reorder inside it', async () => {
     const item = key => <View key={key} name={key} />;
     const tree = keys => (
       <View>
@@ -720,7 +751,7 @@ describe('what a block does with children it cannot own', () => {
     expect(first.type).toBe(tree(['a']).type); // the block does not depend on the list length
   });
 
-  it('keeps a fragment as one hole', () => {
+  it('keeps a fragment as one hole', async () => {
     const {React} = h;
     const element = (
       <View>
@@ -740,7 +771,7 @@ describe('what a block does with children it cannot own', () => {
     expect(h.Buffer.writeCreate).toHaveBeenCalledTimes(5);
   });
 
-  it('makes a component inside a Text a hole that holds the text host context', () => {
+  it('makes a component inside a Text a hole that holds the text host context', async () => {
     const warn = jest.spyOn(console, 'error').mockImplementation(() => {});
     function Label() {
       return 'inner'; // a string rendered by a component inside a Text
@@ -762,7 +793,7 @@ describe('what a block does with children it cannot own', () => {
     warn.mockRestore();
   });
 
-  it('makes a lazy component a hole', () => {
+  it('makes a lazy component a hole', async () => {
     const {React} = h;
     const Lazy = React.lazy(() => new Promise(() => {}));
     const element = (
@@ -778,7 +809,7 @@ describe('what a block does with children it cannot own', () => {
     h.mount(element);
   });
 
-  it('leaves a View with a string directly inside it unfolded, as a hole of the block around it', () => {
+  it('leaves a View with a string directly inside it unfolded, as a hole of the block around it', async () => {
     const element = (
       <View>
         <View>oops</View>
@@ -798,7 +829,7 @@ describe('refs on folded nodes', () => {
   });
   afterEach(() => jest.useRealTimers());
 
-  it('attaches a ref object and a callback on mount and detaches them on unmount', () => {
+  it('attaches a ref object and a callback on mount and detaches them on unmount', async () => {
     const object = h.React.createRef();
     const callback = jest.fn();
     h.mount(
@@ -815,7 +846,7 @@ describe('refs on folded nodes', () => {
     expect(callback).toHaveBeenLastCalledWith(null);
   });
 
-  it('detaches the old ref and attaches the new one when the ref changes', () => {
+  it('detaches the old ref and attaches the new one when the ref changes', async () => {
     const first = h.React.createRef();
     const second = h.React.createRef();
     const tree = ref => (
@@ -831,7 +862,7 @@ describe('refs on folded nodes', () => {
     expect(second.current).toBe(node);
   });
 
-  it("runs a callback ref's cleanup instead of calling it with null", () => {
+  it("runs a callback ref's cleanup instead of calling it with null", async () => {
     const cleanup = jest.fn();
     const callback = jest.fn(() => cleanup);
     h.mount(
@@ -845,7 +876,7 @@ describe('refs on folded nodes', () => {
     expect(callback).toHaveBeenCalledTimes(1);
   });
 
-  it('gives the root node of a block its ref too', () => {
+  it('gives the root node of a block its ref too', async () => {
     const root = h.React.createRef();
     h.mount(
       <View ref={root}>
@@ -865,7 +896,7 @@ describe.each([['on', true], ['off', false]])('events on folded nodes with enabl
   });
   afterEach(() => jest.useRealTimers());
 
-  it('delivers capture from the outer node down, then bubble from the target up, through a block', () => {
+  it('delivers capture from the outer node down, then bubble from the target up, through a block', async () => {
     const log = [];
     const inner = h.React.createRef();
     const mark = name => () => log.push(name);
@@ -879,7 +910,7 @@ describe.each([['on', true], ['off', false]])('events on folded nodes with enabl
     expect(log).toEqual(['outer capture', 'inner capture', 'inner bubble', 'outer bubble']);
   });
 
-  it('reaches a handler on an ancestor when the touch lands on a node without one', () => {
+  it('reaches a handler on an ancestor when the touch lands on a node without one', async () => {
     const log = [];
     const plain = h.React.createRef();
     h.mount(
@@ -892,7 +923,7 @@ describe.each([['on', true], ['off', false]])('events on folded nodes with enabl
     expect(log).toEqual(['outer']);
   });
 
-  it('bubbles from a block through the host and components above it', () => {
+  it('bubbles from a block through the host and components above it', async () => {
     const log = [];
     const inner = h.React.createRef();
     function Wrapper({children}) {
@@ -910,7 +941,7 @@ describe.each([['on', true], ['off', false]])('events on folded nodes with enabl
     expect(log).toEqual(['block', 'above']);
   });
 
-  it('stops bubbling at stopPropagation', () => {
+  it('stops bubbling at stopPropagation', async () => {
     const log = [];
     const inner = h.React.createRef();
     h.mount(
@@ -929,7 +960,7 @@ describe.each([['on', true], ['off', false]])('events on folded nodes with enabl
     expect(log).toEqual(['inner']);
   });
 
-  it('calls a direct event on its target only', () => {
+  it('calls a direct event on its target only', async () => {
     const inner = h.React.createRef();
     const onLayout = jest.fn();
     const outerLayout = jest.fn();
@@ -947,7 +978,7 @@ describe.each([['on', true], ['off', false]])('events on folded nodes with enabl
     expect(outerLayout).not.toHaveBeenCalled();
   });
 
-  it('negotiates the responder: the deepest start-should-set node is granted and released', () => {
+  it('negotiates the responder: the deepest start-should-set node is granted and released', async () => {
     const log = [];
     const inner = h.React.createRef();
     h.mount(
@@ -967,7 +998,7 @@ describe.each([['on', true], ['off', false]])('events on folded nodes with enabl
     expect(log).toEqual(['inner should set', 'grant', 'release']);
   });
 
-  it('lets an outer node steal the responder with a capture should-set', () => {
+  it('lets an outer node steal the responder with a capture should-set', async () => {
     const log = [];
     const inner = h.React.createRef();
     h.mount(
@@ -980,7 +1011,7 @@ describe.each([['on', true], ['off', false]])('events on folded nodes with enabl
     expect(log).toEqual(['outer capture', 'outer grant']);
   });
 
-  it('reads the committed handlers after an update', () => {
+  it('reads the committed handlers after an update', async () => {
     const log = [];
     const inner = h.React.createRef();
     const tree = name => (
@@ -1004,7 +1035,7 @@ describe('Suspense and Activity inside a block', () => {
   });
   afterEach(() => jest.useRealTimers());
 
-  it('hides and shows the host nodes of a hole that sits in an Activity', () => {
+  it('hides and shows the host nodes of a hole that sits in an Activity', async () => {
     const {React} = h;
     const tree = mode => (
       <View>
@@ -1027,7 +1058,7 @@ describe('Suspense and Activity inside a block', () => {
     expect(h.Buffer.writeCreate).not.toHaveBeenCalled();
   });
 
-  it('hides a whole block that an Activity holds by hiding its root', () => {
+  it('hides a whole block that an Activity holds by hiding its root', async () => {
     const {React} = h;
     const tree = mode => (
       <React.Activity mode={mode}>
@@ -1096,7 +1127,7 @@ describe('the handle libraries read', () => {
     PrivateInterface = require('react-native/react-private-interface');
   });
 
-  it('gives an inner node a public instance with its native tag, and the same one every time', () => {
+  it('gives an inner node a public instance with its native tag, and the same one every time', async () => {
     const ref = h.React.createRef();
     h.mount(
       <View>
@@ -1111,7 +1142,7 @@ describe('the handle libraries read', () => {
     expect(handle.stateNode.canonical.publicInstance).toBe(ref.current);
   });
 
-  it('is shaped like a host-component fiber for the code that walks it', () => {
+  it('is shaped like a host-component fiber for the code that walks it', async () => {
     const ref = h.React.createRef();
     const root = h.React.createRef();
     h.mount(
@@ -1128,7 +1159,7 @@ describe('the handle libraries read', () => {
     expect(Object.keys(handle.currentProps)).toEqual(['ref']);
   });
 
-  it('answers findNodeHandle for a folded node', () => {
+  it('answers findNodeHandle for a folded node', async () => {
     const Renderer = require('../LoomRenderer');
     const ref = h.React.createRef();
     h.mount(
@@ -1140,7 +1171,7 @@ describe('the handle libraries read', () => {
     expect(Renderer.findNodeHandle(ref.current)).toBe(h.Buffer.writeCreate.mock.calls[1][0]);
   });
 
-  it('gives the node object (`canonical.node`) the UI manager measures', () => {
+  it('gives the node object (`canonical.node`) the UI manager measures', async () => {
     const ref = h.React.createRef();
     h.mount(
       <View>
@@ -1155,7 +1186,7 @@ describe('the handle libraries read', () => {
     expect(node.handle).toBe(handle);
   });
 
-  it('reads the committed props of an inner node after an update', () => {
+  it('reads the committed props of an inner node after an update', async () => {
     const ref = h.React.createRef();
     const tree = opacity => (
       <View>
