@@ -57,9 +57,14 @@ function withLoom(config, projectRoot) {
   const upstream = config.resolver && config.resolver.resolveRequest;
   const serializer = config.serializer || {};
   const upstreamRunBeforeMainModule = serializer.getModulesRunBeforeMainModule;
+  const transformer = config.transformer || {};
 
   return withDevtoolsPanel({
     ...config,
+    transformer: {
+      ...transformer,
+      getTransformOptions: withRendererRequiresKept(transformer.getTransformOptions, rendererDir),
+    },
     resolver: {
       ...config.resolver,
       resolveRequest(context, moduleName, platform) {
@@ -118,6 +123,44 @@ function withLoom(config, projectRoot) {
     },
     watchFolders: [...(config.watchFolders || []), rnDir, reconcilerRoot],
   }, projectRoot);
+}
+
+/**
+ * Inline requires stay on for the app, but not inside the renderer's own modules. They all load with the first
+ * render anyway, and the renderer calls across them per node: inlined, each use of an imported name is a
+ * `require()` call (8-12% of the renderer's JS time on a low-end phone). Metro's per-file `blockList` keeps
+ * their top-level requires as written; every other module is transformed as before.
+ */
+function withRendererRequiresKept(upstream, rendererDir) {
+  return async (...args) => {
+    const options = upstream ? await upstream(...args) : {};
+    const transform = (options && options.transform) || {};
+    if (!transform.inlineRequires) {
+      return options;
+    }
+    const fs = require('fs');
+    const blockList = {...(typeof transform.inlineRequires === 'object' ? transform.inlineRequires.blockList : null)};
+    const dirs = new Set([rendererDir]);
+    try {
+      dirs.add(fs.realpathSync(rendererDir) + path.sep);
+    } catch {
+      // not materialized yet: the plain path is all there is
+    }
+    for (const dir of dirs) {
+      let names = [];
+      try {
+        names = fs.readdirSync(dir);
+      } catch {
+        continue;
+      }
+      for (const name of names) {
+        if (name.endsWith('.js')) {
+          blockList[dir + name] = true;
+        }
+      }
+    }
+    return {...options, transform: {...transform, inlineRequires: {blockList}}};
+  };
 }
 
 /**
