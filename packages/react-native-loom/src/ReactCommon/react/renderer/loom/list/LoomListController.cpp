@@ -1,0 +1,1010 @@
+/* Copyright (c) Meta Platforms, Inc. and affiliates. */
+
+#include "LoomListController.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdlib>
+#include <limits>
+
+#if LOOM_RENDERER
+namespace facebook::react::loom_list {
+namespace {
+
+using loom_commit::Entry;
+using loom_commit::Kind;
+using loom_commit::ListOp;
+using loom_commit::TemplateNode;
+
+constexpr int kMaxRounds = 6;
+constexpr float kMeasuredWidthEpsilon = 0.5f;
+constexpr uint32_t kMinPoolCap = 8;
+constexpr auto kOverlayTimeout = std::chrono::milliseconds(1000);
+constexpr auto kViewableInterval = std::chrono::milliseconds(100);
+
+std::atomic<Tag> gNextTag{kListTagBase};
+
+// What a list remembers between mounts, by `listId` (plan 9.2): the average row size, so a second visit starts from a
+// good estimate. Per-key sizes are not kept: native keys are interned per mount.
+std::mutex gRememberedMutex;
+std::unordered_map<uint32_t, float> gRemembered;
+
+folly::dynamic toDynamic(const Entry& entry) {
+  switch (entry.kind) {
+    case Kind::Number:
+      return entry.number;
+    case Kind::True:
+      return true;
+    case Kind::False:
+      return false;
+    case Kind::String:
+      return entry.text != nullptr ? folly::dynamic(*entry.text) : folly::dynamic(nullptr);
+    case Kind::Side:
+      return entry.side != nullptr ? *entry.side : folly::dynamic(nullptr);
+    case Kind::Reset:
+    case Kind::StyleRef:
+      break;
+  }
+  return nullptr;
+}
+
+void addStyle(folly::dynamic& into, const Entry& entry) {
+  if (entry.kind == Kind::StyleRef) {
+    if (entry.style != nullptr) {
+      for (const auto& inner : entry.style->entries) {
+        addStyle(into, inner);
+      }
+    }
+    return;
+  }
+  if (entry.name == nullptr) {
+    return;
+  }
+  if (entry.kind == Kind::Reset) {
+    into.erase(*entry.name);
+    return;
+  }
+  into[*entry.name] = toDynamic(entry);
+}
+
+/** The flat props of a node: its prop entries, then its style entries over them (the renderer keeps props merged). */
+folly::dynamic entriesToProps(const std::vector<Entry>& props, const std::vector<Entry>& style) {
+  folly::dynamic out = folly::dynamic::object();
+  for (const auto& entry : props) {
+    if (entry.kind != Kind::Reset && entry.name != nullptr) {
+      out[*entry.name] = toDynamic(entry);
+    }
+  }
+  for (const auto& entry : style) {
+    addStyle(out, entry);
+  }
+  return out;
+}
+
+bool isPlacementKey(const std::string& key) {
+  return key == "position" || key == "left" || key == "top" || key == "width" || key == "height" || key == "display" ||
+      key == "right" || key == "bottom";
+}
+
+/** What changes `from` into `to`: changed values, and null for a key that is gone. Placement keys of a root are kept. */
+folly::dynamic diffProps(const folly::dynamic& from, const folly::dynamic& to, bool keepPlacement) {
+  folly::dynamic patch = folly::dynamic::object();
+  for (const auto& item : to.items()) {
+    const auto* before = from.get_ptr(item.first);
+    if (before == nullptr || *before != item.second) {
+      patch[item.first] = item.second;
+    }
+  }
+  for (const auto& item : from.items()) {
+    if (to.get_ptr(item.first) == nullptr && !(keepPlacement && item.first.isString() && isPlacementKey(item.first.asString()))) {
+      patch[item.first] = nullptr;
+    }
+  }
+  return patch;
+}
+
+}  // namespace
+
+// ---------------------------------------------------------------------------------------------------------------
+// Inbox
+
+ListInbox& ListInbox::get() {
+  static ListInbox inbox;
+  return inbox;
+}
+
+std::shared_ptr<HostState> ListInbox::add(Tag tag) {
+  std::lock_guard lock(mutex_);
+  auto& state = states_[tag];
+  if (state == nullptr) {
+    state = std::make_shared<HostState>();
+  }
+  return state;
+}
+
+void ListInbox::remove(Tag tag) {
+  std::lock_guard lock(mutex_);
+  states_.erase(tag);
+}
+
+void ListInbox::publish(Tag tag, double offset, double velocity) {
+  std::shared_ptr<HostState> state;
+  {
+    std::lock_guard lock(mutex_);
+    const auto found = states_.find(tag);
+    if (found == states_.end()) {
+      return;
+    }
+    state = found->second;
+  }
+  state->offset.store(offset, std::memory_order_relaxed);
+  state->velocity.store(velocity, std::memory_order_relaxed);
+  state->seq.fetch_add(1, std::memory_order_relaxed);
+  if (!state->queued.exchange(true) && state->wake) {
+    state->wake();
+  }
+}
+
+void ListInbox::publishDrag(Tag tag, int phase, uint64_t key, double center) {
+  std::shared_ptr<HostState> state;
+  {
+    std::lock_guard lock(mutex_);
+    const auto found = states_.find(tag);
+    if (found == states_.end()) {
+      return;
+    }
+    state = found->second;
+  }
+  state->dragKey.store(key, std::memory_order_relaxed);
+  state->dragCenter.store(center, std::memory_order_relaxed);
+  state->dragPhase.store(phase, std::memory_order_release);
+  if (!state->queued.exchange(true) && state->wake) {
+    state->wake();
+  }
+}
+
+void ListInbox::publishPress(Tag tag, float x, float y, bool longPress) {
+  std::shared_ptr<HostState> state;
+  {
+    std::lock_guard lock(mutex_);
+    const auto found = states_.find(tag);
+    if (found == states_.end()) {
+      return;
+    }
+    state = found->second;
+  }
+  state->pressX.store(x, std::memory_order_relaxed);
+  state->pressY.store(y, std::memory_order_relaxed);
+  state->pressLong.store(longPress, std::memory_order_relaxed);
+  state->pressPending.store(1, std::memory_order_release);
+  if (!state->queued.exchange(true) && state->wake) {
+    state->wake();
+  }
+}
+
+void ListInbox::publishCosts(Tag tag, float create, float patch, float attach) {
+  std::lock_guard lock(mutex_);
+  const auto found = states_.find(tag);
+  if (found != states_.end()) {
+    found->second->costCreate.store(create, std::memory_order_relaxed);
+    found->second->costPatch.store(patch, std::memory_order_relaxed);
+    found->second->costAttach.store(attach, std::memory_order_relaxed);
+  }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Controller: setup and ops
+
+ListController::ListController(Tag tag, std::shared_ptr<HostState> host) : tag_(tag), host_(std::move(host)) {}
+
+ListController::~ListController() {
+  if (listId_ != 0) {
+    // Remember the average the list ended with.
+    const Record* any = core_.size() > 0 ? core_.record(core_.keyAt(0)) : nullptr;
+    (void)any;
+  }
+}
+
+Config ListController::makeConfig(const std::vector<double>& w) const {
+  const auto word = [&](size_t i, double fallback) { return i < w.size() ? w[i] : fallback; };
+  Config cfg;
+  const int kind = static_cast<int>(word(0, 0));
+  cfg.kind = kind == 1 ? LayoutKind::Grid : kind == 2 ? LayoutKind::Masonry : LayoutKind::List;
+  cfg.columns = std::max(1, static_cast<int>(word(1, 1)));
+  cfg.columnGap = static_cast<float>(word(2, 0));
+  cfg.gap = static_cast<float>(word(3, 0));
+  cfg.padStart = static_cast<float>(word(4, 0));
+  cfg.padEnd = static_cast<float>(word(5, 0));
+  cfg.padCrossStart = static_cast<float>(word(6, 0));
+  cfg.padCrossEnd = static_cast<float>(word(7, 0));
+  cfg.estimated = static_cast<float>(word(8, 64));
+  cfg.alignAtEnd = word(9, 0) != 0;
+  cfg.keepEdgesWarm = word(10, 1) != 0;
+  cfg.startThreshold = static_cast<float>(word(11, 1));
+  cfg.endThreshold = static_cast<float>(word(12, 1));
+  return cfg;
+}
+
+void ListController::configure(const std::vector<double>& words) {
+  config_ = makeConfig(words);
+  horizontal_ = words.size() > 13 && words[13] != 0;
+  recycle_ = words.size() > 14 && words[14] != 0;
+  nativeRows_ = words.size() <= 15 || words[15] != 0;
+  reorderable_ = words.size() > 16 && words[16] != 0;
+  listId_ = words.size() > 19 ? static_cast<uint32_t>(words[19]) : 0;
+  maintainThreshold_ = words.size() > 20 ? static_cast<float>(words[20]) : -1.0f;
+  hold_ = words.size() > 21 && words[21] != 0;
+  if (listId_ != 0 && !configured_) {
+    std::lock_guard lock(gRememberedMutex);
+    const auto found = gRemembered.find(listId_);
+    if (found != gRemembered.end()) {
+      config_.estimated = found->second;
+    }
+  }
+  configured_ = true;
+  core_.setConfig(config_);
+  dirty_ = true;
+}
+
+void ListController::splice(const ListOp& op) {
+  Splice splice;
+  splice.start = op.start;
+  splice.deleteCount = op.deleteCount;
+  splice.inserted.reserve(op.rows.size());
+  for (const auto& row : op.rows) {
+    splice.inserted.push_back(RowInfo{row.key, row.type, row.flags});
+  }
+  // Rows leaving the store take their instances with them.
+  const uint32_t oldCount = core_.size();
+  const uint32_t start = std::min(op.start, oldCount);
+  const uint32_t del = std::min(op.deleteCount, oldCount - start);
+  std::vector<Key> removed;
+  removed.reserve(del);
+  for (uint32_t i = start; i < start + del; ++i) {
+    removed.push_back(core_.keyAt(i));
+  }
+  core_.splice(splice);
+  for (const Key key : removed) {
+    if (core_.indexOf(key) < 0) {
+      attachedKeys_.erase(key);
+      reactKeys_.erase(key);
+      reactCells_.erase(key);
+      needRecords_.erase(key);
+      requestedRecords_.erase(key);
+      rebindKeys_.erase(key);
+    }
+  }
+  dirty_ = true;
+}
+
+void ListController::records(ListOp& op) {
+  for (auto& record : op.records) {
+    Record* rec = core_.mutableRecord(record.key);
+    if (rec == nullptr) {
+      continue;
+    }
+    if (record.templateId == 0 || record.tmpl == nullptr) {
+      reactKeys_.insert(record.key);
+      rec->payload.reset();
+    } else {
+      auto data = std::make_shared<NativeRowData>();
+      data->tmpl = record.tmpl;
+      data->templateId = record.templateId;
+      data->nodes = std::move(record.nodes);
+      const bool replaced = rec->payload != nullptr;
+      rec->payload = std::move(data);
+      reactKeys_.erase(record.key);
+      if (replaced) {
+        core_.invalidateSize(record.key);
+        rebindKeys_.insert(record.key);
+      }
+    }
+    requestedRecords_.erase(record.key);
+    needRecords_.erase(record.key);
+  }
+  dirty_ = true;
+}
+
+void ListController::command(const std::vector<double>& w) {
+  if (w.size() < 4) {
+    return;
+  }
+  const int cmd = static_cast<int>(w[0]);
+  const uint32_t n = core_.size();
+  switch (cmd) {
+    case 1: {  // scrollToIndex(index, align | animated << 3, offset)
+      const auto alignWord = static_cast<int>(w[2]);
+      core_.jumpToIndex(static_cast<uint32_t>(std::max(0.0, w[1])), static_cast<Align>(alignWord & 7), static_cast<float>(w[3]));
+      break;
+    }
+    case 2: {  // scrollToKey(key, align | animated << 3, offset)
+      const auto alignWord = static_cast<int>(w[2]);
+      core_.jumpToKey(static_cast<Key>(w[1]), static_cast<Align>(alignWord & 7), static_cast<float>(w[3]));
+      break;
+    }
+    case 3: {  // scrollToOffset(reported, animated)
+      const double native = core_.nativeOffsetFor(w[1]);
+      const double distance = std::fabs(native - lastScroll_);
+      if (distance < 2.0 * lastViewport_ || n == 0) {
+        pendingOffset_ = {true, native, w[2] != 0};
+      } else {
+        const double fraction = std::clamp(w[1] / std::max(1.0, static_cast<double>(core_.contentSize())), 0.0, 1.0);
+        core_.jumpToIndex(static_cast<uint32_t>(fraction * (n - 1)), Align::Start, 0);
+      }
+      break;
+    }
+    case 4:  // scrollToEnd
+      if (n > 0) {
+        core_.jumpToIndex(n - 1, Align::End, 0);
+      }
+      break;
+    case 5:  // scrollToStart
+      if (n > 0) {
+        core_.jumpToIndex(0, Align::Start, 0);
+      }
+      break;
+    case 6:  // the app confirmed (1) or rejected (0) a reorder
+      if (w[1] == 0) {
+        core_.cancelOverlay();
+      }
+      overlayWaiting_ = false;
+      break;
+    default:  // 7: touch, a React-row window change that needs a step
+      break;
+  }
+  dirty_ = true;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Rows
+
+folly::dynamic ListController::placementProps(const Placement& p, bool visible) const {
+  folly::dynamic out = folly::dynamic::object("position", "absolute")("display", visible ? "flex" : "none");
+  if (horizontal_) {
+    out["left"] = p.start;
+    out["top"] = p.cross;
+    out["height"] = p.width;
+  } else {
+    out["left"] = p.cross;
+    out["top"] = p.start;
+    out["width"] = p.width;
+  }
+  return out;
+}
+
+void ListController::applyPlacement(LoomRenderer& renderer, Tag tag, folly::dynamic& last, const Placement& placement) {
+  const auto next = placementProps(placement, true);
+  if (!last.isObject()) {
+    renderer.cloneNodeWithNewProps(tag, next);
+  } else {
+    const auto patch = diffProps(last, next, false);
+    if (!patch.empty()) {
+      renderer.cloneNodeWithNewProps(tag, patch);
+    }
+  }
+  last = next;
+}
+
+std::unique_ptr<ListController::Instance> ListController::createInstance(
+    LoomRenderer& renderer,
+    const std::shared_ptr<const NativeRowData>& data) {
+  auto instance = std::make_unique<Instance>();
+  const auto& nodes = data->tmpl->nodes;
+  instance->templateId = data->templateId;
+  instance->data = data;
+  instance->base = gNextTag.fetch_add(static_cast<Tag>(2 * nodes.size()));
+  instance->props.resize(nodes.size());
+  instance->text.resize(nodes.size());
+  for (size_t i = 0; i < nodes.size(); ++i) {
+    const auto& tnode = nodes[i];
+    const auto& record = data->nodes[i];
+    const Tag tag = instance->base + 2 * static_cast<Tag>(i);
+    if (tnode.kind == TemplateNode::Skip) {
+      continue;
+    }
+    const Tag parent = i == 0 ? tag_ : instance->base + 2 * static_cast<Tag>(tnode.parentIndex);
+    if (tnode.kind == TemplateNode::RawText) {
+      renderer.createRawTextNode(tag, record.text);
+      instance->text[i] = record.text;
+      renderer.insertChildTag(parent, tag, 0);
+      continue;
+    }
+    auto props = entriesToProps(record.props, record.style);
+    instance->props[i] = props;
+    if (i == 0) {
+      // Created hidden: the first placement shows it, in the same batch as its position.
+      props["position"] = "absolute";
+      props["display"] = "none";
+    }
+    renderer.createNode(tag, record.typeName != nullptr ? *record.typeName : std::string("RCTView"), props, nullptr);
+    if ((tnode.flags & loom_commit::TemplateInline) != 0) {
+      renderer.createRawTextNode(tag + 2, record.text);
+      instance->text[i] = record.text;
+      renderer.insertChildTag(tag, tag + 2, 0);
+    }
+    renderer.insertChildTag(parent, tag, 0);
+  }
+  return instance;
+}
+
+void ListController::rebind(LoomRenderer& renderer, Instance& instance, const std::shared_ptr<const NativeRowData>& data) {
+  const auto& nodes = instance.data->tmpl->nodes;
+  for (size_t i = 0; i < nodes.size() && i < data->nodes.size(); ++i) {
+    const auto& tnode = nodes[i];
+    const auto& record = data->nodes[i];
+    const Tag tag = instance.base + 2 * static_cast<Tag>(i);
+    if (tnode.kind == TemplateNode::Skip) {
+      continue;
+    }
+    if (tnode.kind == TemplateNode::RawText) {
+      if (instance.text[i] != record.text) {
+        renderer.updateRawText(tag, record.text);
+        instance.text[i] = record.text;
+      }
+      continue;
+    }
+    auto props = entriesToProps(record.props, record.style);
+    const auto patch = diffProps(instance.props[i], props, i == 0);
+    if (!patch.empty()) {
+      renderer.cloneNodeWithNewProps(tag, patch);
+    }
+    instance.props[i] = std::move(props);
+    if ((tnode.flags & loom_commit::TemplateInline) != 0 && instance.text[i] != record.text) {
+      renderer.updateRawText(tag + 2, record.text);
+      instance.text[i] = record.text;
+    }
+  }
+  instance.data = data;
+}
+
+ListController::Instance* ListController::bindNative(
+    LoomRenderer& renderer,
+    const Placement& placement,
+    const std::shared_ptr<const NativeRowData>& data) {
+  Instance* instance = nullptr;
+  const auto found = bound_.find(placement.key);
+  if (found != bound_.end()) {
+    instance = found->second.get();
+    if (instance->templateId != data->templateId) {
+      release(renderer, placement.key);
+      instance = nullptr;
+    } else if (instance->data != data) {
+      rebind(renderer, *instance, data);
+    }
+  }
+  if (instance == nullptr) {
+    auto& free = pool_[data->templateId];
+    std::unique_ptr<Instance> taken;
+    if (!free.empty()) {
+      taken = std::move(free.back());
+      free.pop_back();
+      rebind(renderer, *taken, data);
+    } else {
+      taken = createInstance(renderer, data);
+    }
+    taken->key = placement.key;
+    instance = taken.get();
+    bound_[placement.key] = std::move(taken);
+    maxAttachedNative_ = std::max<uint32_t>(maxAttachedNative_, static_cast<uint32_t>(bound_.size()));
+  }
+  // One props patch brings the row to its place, shown: content (above) and position change in the same batch.
+  applyPlacement(renderer, instance->base, instance->placement, placement);
+  instance->visible = true;
+  return instance;
+}
+
+void ListController::release(LoomRenderer& renderer, Key key) {
+  const auto found = bound_.find(key);
+  if (found == bound_.end()) {
+    return;
+  }
+  auto instance = std::move(found->second);
+  bound_.erase(found);
+  instance->visible = false;
+  instance->key = kNoKey;
+  // Not rebound while visible: it is hidden first, and rebinds when it takes another row (plan 9.1).
+  renderer.cloneNodeWithNewProps(instance->base, folly::dynamic::object("display", "none"));
+  instance->placement = folly::dynamic();
+  pool_[instance->templateId].push_back(std::move(instance));
+}
+
+void ListController::trimPools(LoomRenderer& renderer) {
+  const uint32_t cap = std::max<uint32_t>(kMinPoolCap, maxAttachedNative_ + 2);
+  for (auto& entry : pool_) {
+    auto& free = entry.second;
+    while (free.size() > cap) {
+      renderer.removeChildTag(tag_, free.back()->base);
+      free.pop_back();
+    }
+  }
+}
+
+Tag ListController::rootTagOf(Key key) const {
+  const auto native = bound_.find(key);
+  if (native != bound_.end()) {
+    return native->second->base;
+  }
+  const auto cell = reactCells_.find(key);
+  return cell != reactCells_.end() ? cell->second : 0;
+}
+
+bool ListController::isMeasured(Key key, float width) const {
+  const Record* rec = core_.record(key);
+  return rec != nullptr && rec->measured && std::fabs(rec->sizeWidth - width) < kMeasuredWidthEpsilon;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// One step
+
+void ListController::syncCells(LoomRenderer& renderer) {
+  const auto children = renderer.childrenOf(tag_);
+  std::unordered_map<Tag, Key> seen;
+  seen.reserve(children.size());
+  reactCells_.clear();
+  static const std::string kPrefix = "loomcell:";
+  for (const Tag child : children) {
+    if (child >= kListTagBase) {
+      continue;
+    }
+    Key key = kNoKey;
+    const auto known = cellKeyOfTag_.find(child);
+    if (known != cellKeyOfTag_.end()) {
+      key = known->second;
+    } else {
+      const auto id = renderer.nativeIdOf(child);
+      if (id.compare(0, kPrefix.size(), kPrefix) == 0) {
+        key = static_cast<Key>(std::strtoull(id.c_str() + kPrefix.size(), nullptr, 10));
+      }
+    }
+    seen.emplace(child, key);
+    if (key != kNoKey) {
+      reactCells_[key] = child;
+    }
+  }
+  for (auto it = cellPlacement_.begin(); it != cellPlacement_.end();) {
+    it = seen.count(it->first) != 0 ? std::next(it) : cellPlacement_.erase(it);
+  }
+  cellKeyOfTag_ = std::move(seen);
+}
+
+bool ListController::prepare(LoomRenderer& renderer, const Frame& frame) {
+  bool layoutNeeded = false;
+  const auto ensure = [&](const Placement& p) {
+    attachedKeys_.insert(p.key);
+    Record* rec = core_.mutableRecord(p.key);
+    if (rec == nullptr) {
+      return;
+    }
+    const auto data = std::static_pointer_cast<const NativeRowData>(rec->payload);
+    if (data != nullptr && nativeRows_) {
+      bindNative(renderer, p, data);
+      if (!isMeasured(p.key, p.width)) {
+        measuring_.push_back(p.key);
+        measuringPlacement_[p.key] = p;
+        layoutNeeded = true;
+      }
+    } else if (reactKeys_.count(p.key) != 0 || !nativeRows_) {
+      reactKeys_.insert(p.key);
+      const auto cell = reactCells_.find(p.key);
+      if (cell != reactCells_.end()) {
+        auto& last = cellPlacement_[cell->second];
+        applyPlacement(renderer, cell->second, last, p);
+        if (!isMeasured(p.key, p.width)) {
+          measuring_.push_back(p.key);
+          measuringPlacement_[p.key] = p;
+          layoutNeeded = true;
+        }
+      }
+    } else if (requestedRecords_.count(p.key) == 0) {
+      needRecords_.insert(p.key);
+    }
+  };
+  for (const auto& p : frame.attach) {
+    ensure(p);
+  }
+  for (const auto& p : frame.move) {
+    ensure(p);
+  }
+  return layoutNeeded;
+}
+
+void ListController::measure(LoomRenderer& renderer) {
+  std::vector<Key> keys;
+  keys.swap(measuring_);
+  for (const Key key : keys) {
+    const Tag tag = rootTagOf(key);
+    float w = 0;
+    float h = 0;
+    if (tag == 0 || !renderer.layoutSizeOf(tag, w, h)) {
+      continue;
+    }
+    const float main = horizontal_ ? w : h;
+    const float cross = horizontal_ ? h : w;
+    core_.setRowSize(key, main, cross);
+  }
+  measuringPlacement_.clear();
+}
+
+void ListController::commitTree(LoomRenderer& renderer) {
+  const Tag root = renderer.rootTag();
+  if (root != 0) {
+    renderer.completeRoot(root, renderer.childrenOf(root));
+  }
+}
+
+void ListController::publishHostProps(LoomRenderer& renderer, const Frame& frame) {
+  folly::dynamic patch = folly::dynamic::object();
+  if (frame.contentSize != lastContentSize_) {
+    lastContentSize_ = frame.contentSize;
+    patch["loomContentSize"] = frame.contentSize;
+  }
+  if (!mapSent_ || !(frame.map == lastMap_)) {
+    mapSent_ = true;
+    lastMap_ = frame.map;
+    patch["loomMap"] = folly::dynamic::array(frame.map.x0, frame.map.bias);
+  }
+  // `[value, seq]`: the sequence makes a repeated value a new prop, so a second jump to the same offset still applies.
+  if (frame.hasOffset()) {
+    patch["loomOffset"] = folly::dynamic::array(frame.setOffset, ++offsetSeq_);
+  } else if (pendingOffset_.set) {
+    patch[pendingOffset_.animated ? "loomAnimateTo" : "loomOffset"] = folly::dynamic::array(pendingOffset_.offset, ++offsetSeq_);
+    pendingOffset_.set = false;
+  } else if (frame.shift != 0) {
+    patch["loomShift"] = folly::dynamic::array(frame.shift, ++offsetSeq_);
+  }
+  std::vector<double> sticky;
+  if (frame.sticky.present) {
+    const Tag root = rootTagOf(frame.sticky.key);
+    const double next = std::isinf(frame.sticky.nextStart) ? -1.0 : frame.sticky.nextStart;
+    sticky = {1.0, static_cast<double>(root), frame.sticky.flowStart, frame.sticky.size, next};
+  } else {
+    sticky = {0.0};
+  }
+  if (sticky != lastSticky_) {
+    lastSticky_ = sticky;
+    folly::dynamic array = folly::dynamic::array();
+    for (const double v : sticky) {
+      array.push_back(v);
+    }
+    patch["loomSticky"] = std::move(array);
+  }
+  if (!released_ && !frame.staged) {
+    released_ = true;
+    patch["loomHold"] = false;
+  }
+  if (!patch.empty()) {
+    renderer.cloneNodeWithNewProps(tag_, patch);
+  }
+}
+
+Key ListController::keyOfRowTag(Tag rowTag) const {
+  for (const auto& entry : bound_) {
+    if (entry.second->base == rowTag) {
+      return entry.first;
+    }
+  }
+  for (const auto& entry : reactCells_) {
+    if (entry.second == rowTag) {
+      return entry.first;
+    }
+  }
+  return kNoKey;
+}
+
+// A tap on a native row: the host only knows the point. The node under it, or the nearest ancestor inside the row that
+// has a press handler, is the target; JS re-projects that one item and calls its handler (plan 7.2 item 3).
+void ListController::handlePress(LoomRenderer& renderer) {
+  if (host_->pressPending.exchange(0, std::memory_order_acquire) == 0) {
+    return;
+  }
+  const float x = host_->pressX.load(std::memory_order_relaxed);
+  const float y = host_->pressY.load(std::memory_order_relaxed);
+  const bool longPress = host_->pressLong.load(std::memory_order_relaxed);
+  const char* handler = longPress ? "onLongPress" : "onPress";
+  for (const auto& entry : bound_) {
+    const Instance& instance = *entry.second;
+    if (!instance.visible || !instance.placement.isObject()) {
+      continue;
+    }
+    const auto* left = instance.placement.get_ptr("left");
+    const auto* top = instance.placement.get_ptr("top");
+    float width = 0;
+    float height = 0;
+    if (left == nullptr || top == nullptr || !renderer.layoutSizeOf(instance.base, width, height)) {
+      continue;
+    }
+    const float localX = x - static_cast<float>(left->asDouble());
+    const float localY = y - static_cast<float>(top->asDouble());
+    if (localX < 0 || localY < 0 || localX > width || localY > height) {
+      continue;
+    }
+    Tag hit = renderer.findNodeAtPoint(instance.base, localX, localY);
+    if (hit == 0) {
+      hit = instance.base;
+    }
+    for (Tag node = hit; node >= instance.base; node = renderer.parentOf(node)) {
+      if (renderer.boolPropOf(node, handler)) {
+        renderer.emitEvent(
+            tag_,
+            "topLoomListEvent",
+            folly::dynamic::object("type", "press")("key", static_cast<double>(entry.first))(
+                "node", static_cast<double>((node - instance.base) / 2))("kind", longPress ? "longPress" : "press"));
+        return;
+      }
+      if (node == instance.base) {
+        break;
+      }
+    }
+    return;
+  }
+}
+
+void ListController::handleDrag(LoomRenderer& renderer) {
+  const int phase = host_->dragPhase.exchange(0, std::memory_order_acquire);
+  const auto now = std::chrono::steady_clock::now();
+  if (phase == 1) {
+    core_.beginDrag(keyOfRowTag(static_cast<Tag>(host_->dragKey.load(std::memory_order_relaxed))));
+  } else if (phase == 2) {
+    core_.dragTo(host_->dragCenter.load(std::memory_order_relaxed));
+  } else if (phase == 3) {
+    const auto state = core_.endDrag();
+    if (state.active) {
+      overlayWaiting_ = true;
+      overlayDeadline_ = now + kOverlayTimeout;
+      renderer.emitEvent(
+          tag_,
+          "topLoomListEvent",
+          folly::dynamic::object("type", "reorder")("key", static_cast<double>(state.key))("from", state.fromIndex)("to", state.toIndex));
+    }
+  } else if (phase == 4) {
+    core_.endDrag();
+    core_.cancelOverlay();
+  }
+  if (overlayWaiting_ && core_.overlayActive() && now > overlayDeadline_) {
+    // The app never confirmed the move: rows go back to the store order (plan 18.5).
+    overlayWaiting_ = false;
+    core_.cancelOverlay();
+  } else if (!core_.overlayActive()) {
+    overlayWaiting_ = false;
+  }
+}
+
+void ListController::emitEvents(LoomRenderer& renderer, const Frame& frame, double scroll) {
+  const auto now = std::chrono::steady_clock::now();
+  const auto emit = [&](folly::dynamic payload) { renderer.emitEvent(tag_, "topLoomListEvent", std::move(payload)); };
+
+  if (!needRecords_.empty()) {
+    folly::dynamic keys = folly::dynamic::array();
+    for (const Key key : needRecords_) {
+      keys.push_back(static_cast<double>(key));
+      requestedRecords_.insert(key);
+    }
+    needRecords_.clear();
+    emit(folly::dynamic::object("type", "need")("keys", std::move(keys)));
+  }
+
+  // React rows: the keys native wants mounted (plan 7.4). Sent only when the set changes.
+  std::vector<uint64_t> wanted;
+  for (const Key key : attachedKeys_) {
+    if (reactKeys_.count(key) != 0 || !nativeRows_) {
+      wanted.push_back(key);
+    }
+  }
+  std::sort(wanted.begin(), wanted.end());
+  if (wanted != lastWindow_) {
+    lastWindow_ = wanted;
+    folly::dynamic keys = folly::dynamic::array();
+    for (const auto key : wanted) {
+      keys.push_back(static_cast<double>(key));
+    }
+    emit(folly::dynamic::object("type", "window")("keys", std::move(keys))("anchorIndex", core_.anchor().index));
+  }
+
+  const auto anchor = core_.anchor();
+  if (anchor.index != lastAnchorIndex_ && !frame.staged) {
+    lastAnchorIndex_ = anchor.index;
+    emit(folly::dynamic::object("type", "anchor")("key", static_cast<double>(anchor.key))("index", anchor.index)(
+        "offset", anchor.offset));
+  }
+  if (frame.startReached) {
+    emit(folly::dynamic::object("type", "startReached")("distance", scroll));
+  }
+  if (frame.endReached) {
+    emit(folly::dynamic::object("type", "endReached")("distance", std::max(0.0, static_cast<double>(frame.contentSize) - scroll - lastViewport_)));
+  }
+  if (!frame.viewable.entered.empty() || !frame.viewable.left.empty()) {
+    folly::dynamic entered = folly::dynamic::array();
+    folly::dynamic left = folly::dynamic::array();
+    for (const Key key : frame.viewable.entered) {
+      entered.push_back(static_cast<double>(key));
+    }
+    for (const Key key : frame.viewable.left) {
+      left.push_back(static_cast<double>(key));
+    }
+    emit(folly::dynamic::object("type", "viewable")("entered", std::move(entered))("left", std::move(left)));
+  }
+  lastViewableAt_ = now;
+}
+
+void ListController::step(LoomRenderer& renderer) {
+  host_->queued.store(false);
+  dirty_ = false;
+  if (!configured_) {
+    return;
+  }
+  float width = 0;
+  float height = 0;
+  if (!renderer.layoutSizeOf(tag_, width, height) || width <= 0 || height <= 0) {
+    // The list was created in this commit and has no box yet: lay the tree out once, then read it.
+    commitTree(renderer);
+    if (!renderer.layoutSizeOf(tag_, width, height) || width <= 0 || height <= 0) {
+      return;
+    }
+  }
+  const float main = horizontal_ ? width : height;
+  const float cross = horizontal_ ? height : width;
+  lastViewport_ = main;
+  lastCross_ = cross;
+
+  syncCells(renderer);
+  handleDrag(renderer);
+  handlePress(renderer);
+
+  // Rows whose record changed are rebound in place, and re-measured.
+  for (const Key key : rebindKeys_) {
+    const auto found = bound_.find(key);
+    const Record* rec = core_.record(key);
+    if (found != bound_.end() && rec != nullptr && rec->payload != nullptr) {
+      rebind(renderer, *found->second, std::static_pointer_cast<const NativeRowData>(rec->payload));
+    }
+  }
+  rebindKeys_.clear();
+
+  PlanInput input;
+  input.scroll = host_->offset.load(std::memory_order_relaxed);
+  input.velocity = host_->velocity.load(std::memory_order_relaxed);
+  input.viewport = main;
+  input.cross = cross;
+  input.wantViewable = std::chrono::steady_clock::now() - lastViewableAt_ >= kViewableInterval;
+  lastScroll_ = input.scroll;
+
+  Frame frame;
+  for (int round = 0; round < kMaxRounds; ++round) {
+    input.force = round == kMaxRounds - 1;
+    frame = core_.plan(input);
+    // The rows the frame attaches or moves: created or rebound, placed, and measured when their size is unknown. A
+    // layout pass reads the sizes, and the next plan places everything from them (plan 7.2, 9.2).
+    for (const Key key : frame.detach) {
+      attachedKeys_.erase(key);
+    }
+    const bool layoutNeeded = prepare(renderer, frame);
+    if (!layoutNeeded) {
+      break;
+    }
+    commitTree(renderer);
+    measure(renderer);
+    if (frame.hasOffset()) {
+      // A frame that released a jump is final; sizes read after it re-place rows in the next step.
+      input.scroll = frame.setOffset;
+      break;
+    }
+  }
+
+  // What the core moved the offset to is the host's offset from here on, so a step that runs before the host
+  // republishes does not plan around the old one.
+  if (frame.hasOffset()) {
+    host_->offset.store(frame.setOffset, std::memory_order_relaxed);
+    host_->velocity.store(0, std::memory_order_relaxed);
+  } else if (frame.shift != 0) {
+    host_->offset.store(host_->offset.load(std::memory_order_relaxed) + frame.shift, std::memory_order_relaxed);
+  } else if (pendingOffset_.set && !pendingOffset_.animated) {
+    host_->offset.store(pendingOffset_.offset, std::memory_order_relaxed);
+  }
+
+  // The frame is final: rows that left go back to their pools, in the same batch that attaches the new ones.
+  for (const Key key : frame.detach) {
+    release(renderer, key);
+    attachedKeys_.erase(key);
+  }
+  trimPools(renderer);
+  publishHostProps(renderer, frame);
+  commitTree(renderer);
+  emitEvents(renderer, frame, frame.hasOffset() ? frame.setOffset : input.scroll);
+  if (listId_ != 0 && core_.size() > 0) {
+    std::lock_guard lock(gRememberedMutex);
+    gRemembered[listId_] = std::max(1.0f, config_.estimated);
+  }
+  // The measured sizes the rows reported late still need a plan; they are cheap and happen at the next scroll.
+  if (!frame.need.empty() && !frame.staged) {
+    dirty_ = true;
+  }
+  if (frame.staged || !needRecords_.empty() || !requestedRecords_.empty()) {
+    // Waiting for JS (records, cells): the next ListRecords or touch op runs another step.
+    dirty_ = false;
+  }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Manager
+
+ListManager::ListManager(Submit submit) : submit_(std::move(submit)) {}
+
+ListController& ListManager::controllerFor(Tag tag) {
+  auto& slot = controllers_[tag];
+  if (slot == nullptr) {
+    auto host = ListInbox::get().add(tag);
+    std::weak_ptr<ListManager> weak = weak_from_this();
+    host->wake = [weak, tag] {
+      if (auto self = weak.lock()) {
+        self->wake(tag);
+      }
+    };
+    slot = std::make_unique<ListController>(tag, std::move(host));
+  }
+  return *slot;
+}
+
+void ListManager::wake(Tag tag) {
+  if (!submit_) {
+    return;
+  }
+  std::weak_ptr<ListManager> weak = weak_from_this();
+  submit_([weak, tag] {
+    if (auto self = weak.lock()) {
+      self->stepFromHost(tag);
+    }
+  });
+}
+
+void ListManager::stepFromHost(Tag tag) {
+  const auto found = controllers_.find(tag);
+  if (found != controllers_.end() && renderer_ != nullptr) {
+    found->second->step(*renderer_);
+  }
+}
+
+void ListManager::process(LoomRenderer& renderer, loom_commit::Commit& commit) {
+  renderer_ = &renderer;
+  std::vector<Tag> touched;
+  for (auto& op : commit.listOps) {
+    auto& controller = controllerFor(op.tag);
+    switch (op.code) {
+      case loom_commit::Opcode::ListConfig:
+        controller.configure(op.words);
+        break;
+      case loom_commit::Opcode::ListSplice:
+        controller.splice(op);
+        break;
+      case loom_commit::Opcode::ListRecords:
+        controller.records(op);
+        break;
+      case loom_commit::Opcode::ListCommand:
+        controller.command(op.words);
+        break;
+      default:
+        break;
+    }
+    if (std::find(touched.begin(), touched.end(), op.tag) == touched.end()) {
+      touched.push_back(op.tag);
+    }
+  }
+  for (const Tag tag : touched) {
+    controllers_[tag]->step(renderer);
+  }
+}
+
+void ListManager::forget(const std::vector<Tag>& tags) {
+  if (controllers_.empty()) {
+    return;
+  }
+  for (const Tag tag : tags) {
+    const auto found = controllers_.find(tag);
+    if (found != controllers_.end()) {
+      controllers_.erase(found);
+      ListInbox::get().remove(tag);
+    }
+  }
+}
+
+}  // namespace facebook::react::loom_list
+#endif  // LOOM_RENDERER

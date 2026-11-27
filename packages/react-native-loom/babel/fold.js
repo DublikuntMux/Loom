@@ -358,6 +358,96 @@ module.exports = function foldFeature(api) {
     return t.arrowFunctionExpression([], t.arrayExpression([name('View'), name('Text')]));
   }
 
+  /** `rt.block(desc, key, values, null)`: a folded tree with no holes. */
+  function isHolelessBlock(node, rt) {
+    return (
+      t.isCallExpression(node) &&
+      t.isMemberExpression(node.callee) &&
+      t.isIdentifier(node.callee.object, {name: rt}) &&
+      t.isIdentifier(node.callee.property, {name: 'block'}) &&
+      node.arguments.length === 4 &&
+      t.isNullLiteral(node.arguments[3])
+    );
+  }
+
+  /** What a pure row may return: one hole-less block, or a conditional of them (the template is chosen per branch). */
+  function isPureReturn(node, rt) {
+    if (isHolelessBlock(node, rt)) {
+      return true;
+    }
+    if (t.isConditionalExpression(node)) {
+      return isPureReturn(node.consequent, rt) && isPureReturn(node.alternate, rt);
+    }
+    return false;
+  }
+
+  const HOOK = /^use[A-Z0-9]/;
+
+  /**
+   * LoomList's pure-row mark (plan 7.2 item 1): a component that calls no hook and returns one hole-less folded block
+   * gets `Component.loomRow = true`. The mark is necessary, not sufficient: whether an item is a native row is decided
+   * per call, at projection time. Anything else (a hook, a hole, a spread, a second return shape) is not marked.
+   */
+  function markPureRows(program, rt) {
+    const marks = [];
+    program.traverse({
+      Function(fn) {
+        let name = null;
+        let statement = null;
+        if (fn.isFunctionDeclaration() && fn.node.id != null) {
+          name = fn.node.id.name;
+          statement = fn.parentPath.isExportNamedDeclaration() ? fn.parentPath : fn;
+        } else if (fn.parentPath.isVariableDeclarator() && t.isIdentifier(fn.parent.id)) {
+          name = fn.parent.id.name;
+          const declaration = fn.parentPath.parentPath;
+          statement = declaration.parentPath.isExportNamedDeclaration() ? declaration.parentPath : declaration;
+        }
+        if (name === null || !/^[A-Z]/.test(name) || !statement.parentPath.isProgram()) {
+          return;
+        }
+        let hookFree = true;
+        let returns = 0;
+        let pure = true;
+        const body = fn.node.body;
+        if (!t.isBlockStatement(body)) {
+          returns = 1;
+          pure = isPureReturn(body, rt);
+        }
+        fn.traverse({
+          CallExpression(call) {
+            const callee = call.node.callee;
+            const calleeName = t.isIdentifier(callee) ? callee.name : t.isMemberExpression(callee) && t.isIdentifier(callee.property) ? callee.property.name : null;
+            if (calleeName !== null && HOOK.test(calleeName)) {
+              hookFree = false;
+            }
+          },
+          ReturnStatement(ret) {
+            if (ret.getFunctionParent() !== fn) {
+              return;
+            }
+            returns++;
+            if (ret.node.argument == null || !isPureReturn(ret.node.argument, rt)) {
+              pure = false;
+            }
+          },
+          SpreadElement() {
+            // a spread in a block call's values is fine; one that builds props for a hole already made it a hole
+          },
+        });
+        if (hookFree && pure && returns > 0) {
+          marks.push({name, statement});
+        }
+      },
+    });
+    for (const mark of marks) {
+      mark.statement.insertAfter(
+        t.expressionStatement(
+          t.assignmentExpression('=', t.memberExpression(t.identifier(mark.name), t.identifier('loomRow')), t.booleanLiteral(true)),
+        ),
+      );
+    }
+  }
+
   function place(path, state) {
     const loc = path.node.loc;
     const file = (state.file.opts.filename || 'unknown').split('/').slice(-2).join('/');
@@ -372,6 +462,9 @@ module.exports = function foldFeature(api) {
       const fold = state.loomFold;
       if (fold.descs.length === 0 && fold.reports.length === 0) {
         return;
+      }
+      if (fold.descs.length > 0) {
+        markPureRows(path, fold.rt);
       }
       const decls = [
         t.variableDeclaration('const', [

@@ -1,0 +1,96 @@
+/*
+ * Copyright (c) Meta Platforms, Inc. and affiliates.
+ *
+ * This source code is licensed under the MIT license found in the
+ * LICENSE file in the root directory of this source tree.
+ */
+
+package com.facebook.react.views.loomlist
+
+import com.facebook.react.bridge.ReadableArray
+import com.facebook.react.module.annotations.ReactModule
+import com.facebook.react.uimanager.ThemedReactContext
+import com.facebook.react.uimanager.annotations.ReactProp
+import com.facebook.react.views.view.ReactViewGroup
+import com.facebook.react.views.view.ReactViewManager
+
+/** The view manager of `LoomListView` (LoomListNativeComponent.js): a ReactViewGroup that scrolls its rows. */
+@ReactModule(name = LoomListViewManager.REACT_CLASS)
+internal class LoomListViewManager : ReactViewManager() {
+  override fun getName(): String = REACT_CLASS
+
+  override fun createViewInstance(context: ThemedReactContext): ReactViewGroup = LoomListView(context)
+
+  private fun list(view: ReactViewGroup): LoomListView? = view as? LoomListView
+
+  @ReactProp(name = "horizontal") fun setHorizontal(view: ReactViewGroup, value: Boolean) {
+    list(view)?.horizontal = value
+  }
+
+  @ReactProp(name = "scrollEnabled", defaultBoolean = true) fun setScrollEnabled(view: ReactViewGroup, value: Boolean) {
+    list(view)?.scrollEnabled = value
+  }
+
+  @ReactProp(name = "showsIndicator", defaultBoolean = true) fun setShowsIndicator(view: ReactViewGroup, value: Boolean) {
+    list(view)?.showsIndicator = value
+  }
+
+  @ReactProp(name = "bounces", defaultBoolean = true) fun setBounces(view: ReactViewGroup, value: Boolean) {
+    list(view)?.bounces = value
+  }
+
+  @ReactProp(name = "snapToInterval") fun setSnapToInterval(view: ReactViewGroup, value: Float) {
+    list(view)?.snapToInterval = value
+  }
+
+  @ReactProp(name = "snapToItems") fun setSnapToItems(view: ReactViewGroup, value: Boolean) {
+    list(view)?.snapToItems = value
+  }
+
+  @ReactProp(name = "scrollEventThrottle") fun setScrollEventThrottle(view: ReactViewGroup, value: Int) {
+    list(view)?.scrollEventThrottle = value
+  }
+
+  @ReactProp(name = "reorderable") fun setReorderable(view: ReactViewGroup, value: Boolean) {
+    list(view)?.reorderable = value
+  }
+
+  // Written by the list core in a mount batch (LoomListController.cpp `publishHostProps`).
+
+  @ReactProp(name = "loomContentSize") fun setContentSize(view: ReactViewGroup, value: Float) {
+    list(view)?.setContentDip(value)
+  }
+
+  @ReactProp(name = "loomMap") fun setMap(view: ReactViewGroup, value: ReadableArray?) {
+    if (value != null && value.size() >= 2) list(view)?.setMap(value.getDouble(0), value.getDouble(1))
+  }
+
+  @ReactProp(name = "loomOffset") fun setOffset(view: ReactViewGroup, value: ReadableArray?) {
+    if (value != null && value.size() >= 2) list(view)?.setOffsetCommand(value.getDouble(0), value.getInt(1))
+  }
+
+  @ReactProp(name = "loomShift") fun setShift(view: ReactViewGroup, value: ReadableArray?) {
+    if (value != null && value.size() >= 2) list(view)?.shiftCommand(value.getDouble(0), value.getInt(1))
+  }
+
+  @ReactProp(name = "loomAnimateTo") fun setAnimateTo(view: ReactViewGroup, value: ReadableArray?) {
+    if (value != null && value.size() >= 2) list(view)?.animateCommand(value.getDouble(0), value.getInt(1))
+  }
+
+  @ReactProp(name = "loomHold") fun setHold(view: ReactViewGroup, value: Boolean) {
+    list(view)?.setHold(value)
+  }
+
+  @ReactProp(name = "loomSticky") fun setSticky(view: ReactViewGroup, value: ReadableArray?) {
+    if (value == null) {
+      list(view)?.setSticky(null)
+      return
+    }
+    val values = DoubleArray(value.size()) { value.getDouble(it) }
+    list(view)?.setSticky(values)
+  }
+
+  companion object {
+    const val REACT_CLASS = "LoomListView"
+  }
+}

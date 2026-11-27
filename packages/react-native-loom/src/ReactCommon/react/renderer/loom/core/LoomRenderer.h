@@ -706,6 +706,14 @@ class LoomRenderer final {
   std::pair<float, float> scrollContentSize(Tag tag) const;
   bool isPositioned(Tag tag) const;
   bool isCommitting() const;
+  /** LoomList: a node's laid-out size (its Yoga box), or false when it has none yet. */
+  bool layoutSizeOf(Tag tag, float& width, float& height) const;
+  /** LoomList: the node's `nativeID` prop, or empty. */
+  std::string nativeIdOf(Tag tag) const;
+  /** LoomList: a boolean prop (a handler prop is `true`, see LoomBuffer.js `writeEntry`). */
+  bool boolPropOf(Tag tag, const char* name) const;
+  /** LoomList: a direct event for the node's instance handle (`topLoomListEvent`). */
+  void emitEvent(Tag tag, const std::string& name, folly::dynamic payload);
 
   /** A frame in DIP: an origin relative to some ancestor, plus the own size. */
   struct Metrics {

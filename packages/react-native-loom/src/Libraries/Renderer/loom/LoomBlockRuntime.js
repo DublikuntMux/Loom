@@ -145,8 +145,52 @@ function normalizeText(desc, values) {
 
 const none = Object.freeze([]);
 
+/**
+ * Projection mode (LoomList native rows): `block` returns the plain `{desc, values}` of a folded, hole-less tree instead
+ * of an element, or `NOT_NATIVE` wherever it would unfold or carry holes. The row component's own JS runs, once per
+ * item at data time, and native keeps the result (plan 7.2).
+ */
+const NOT_NATIVE = Object.freeze({notNative: true});
+let projecting = false;
+
+function setProjecting(on) {
+  projecting = on;
+}
+
+/** Once per tree: the text mapper and the host types an element render would use. */
+function prepare(desc) {
+  if (desc.hasText) {
+    const Text = require('../../Text/Text');
+    setTextMapper(Text.loomBlockTextProps, Text.loomBlockTextStyle);
+  }
+  bindHost(desc.spec);
+  desc.ready = true;
+  if (__DEV__) {
+    Devtools.foldCompiled(desc.type, desc.place);
+  }
+}
+
+function project(desc, values, holes) {
+  if (desc.view === null) {
+    bindTypes(desc);
+  }
+  if (desc.unfold || !JsxRuntime.isFolding() || (holes !== null && holes !== undefined && holes.length !== 0)) {
+    return NOT_NATIVE;
+  }
+  if (!desc.ready) {
+    prepare(desc);
+  }
+  if (desc.textValues.length !== 0 && !normalizeText(desc, values)) {
+    return NOT_NATIVE;
+  }
+  return {desc, values};
+}
+
 /** The element for one render of a compiled tree. `holes` is null when the tree has none. */
 function block(desc, key, values, holes) {
+  if (projecting) {
+    return project(desc, values, holes);
+  }
   if (desc.view === null) {
     bindTypes(desc);
   }
@@ -157,15 +201,7 @@ function block(desc, key, values, holes) {
     return interpret(desc, desc.spec, values, holes, key);
   }
   if (!desc.ready) {
-    if (desc.hasText) {
-      const Text = require('../../Text/Text');
-      setTextMapper(Text.loomBlockTextProps, Text.loomBlockTextStyle);
-    }
-    bindHost(desc.spec);
-    desc.ready = true;
-    if (__DEV__) {
-      Devtools.foldCompiled(desc.type, desc.place);
-    }
+    prepare(desc);
   }
   if (desc.textValues.length !== 0 && !normalizeText(desc, values)) {
     if (__DEV__) {
@@ -187,4 +223,4 @@ function fallback(reason, place) {
   }
 }
 
-module.exports = {define, block, fallback, s: slot, ss: signalSlot, x: textSlot, h: hole, none};
+module.exports = {define, block, fallback, NOT_NATIVE, setProjecting, s: slot, ss: signalSlot, x: textSlot, h: hole, none};

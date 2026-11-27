@@ -186,3 +186,10 @@ foreach(mode main background)
   set_tests_properties(loom-core-headless-tests-${mode} PROPERTIES ENVIRONMENT LOOM_TEST_JS_THREAD=${mode})
 endforeach()
 
+# The LoomList core is platform-free (no React Native, no Yoga): its tests build from the core alone.
+add_executable(loom-list-tests
+    "${REACT_COMMON_DIR}/react/renderer/loom/list/LoomListCore.cpp"
+    "${REACT_COMMON_DIR}/react/renderer/loom/tests/LoomListCoreTest.cpp")
+target_include_directories(loom-list-tests PRIVATE "${REACT_COMMON_DIR}")
+target_link_libraries(loom-list-tests PRIVATE GTest::gtest_main)
+add_test(NAME loom-list-tests COMMAND loom-list-tests)

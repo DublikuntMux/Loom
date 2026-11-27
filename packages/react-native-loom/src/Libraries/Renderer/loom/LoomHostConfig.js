@@ -179,6 +179,11 @@ function place(node, parentTag) {
   }
   writeCreate(tag, node.type.id, sideIndex(node.internalInstanceHandle), parentTag, inlineText);
   node.propCount = writeProps(node.type, node.currentProps);
+  if (node.currentProps.loomListController !== undefined) {
+    // A LoomList host: its settings and first data go out with its CREATE, in the same commit (plan 4.2).
+    node.list = node.currentProps.loomListController;
+    node.list.placed(node);
+  }
   Snapshot.record(node);
   if (node.hidden) {
     writeOp(OP_HIDE, tag);
@@ -347,6 +352,9 @@ function commitUpdate(instance, type, oldProps, newProps) {
   }
   if (__DEV__) {
     deepFreezeAndThrowOnMutationInDev(newProps);
+  }
+  if (instance.list !== undefined) {
+    instance.list.updated(instance, newProps);
   }
   // React calls this whenever the props object changed identity, and most of the time nothing changed: the
   // values are identical, or fresh copies with the same contents (a style array of the same layers, an
@@ -905,6 +913,10 @@ function getPublicTextInstance(instance) {
 }
 
 function detachDeletedInstance(instance) {
+  if (instance.list !== undefined) {
+    instance.list.disposed();
+    instance.list = undefined;
+  }
   disposeBindings(instance, true);
   if (instance.block !== undefined) {
     detachBlock(instance);

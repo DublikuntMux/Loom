@@ -517,6 +517,136 @@ void adoptOp(Reader& r) {
   }
 }
 
+// --- LoomList ops ------------------------------------------------------------------------------------------------
+
+ListOp& newListOp(Reader& r, Opcode code) {
+  r.commit.listOps.emplace_back();
+  auto& op = r.commit.listOps.back();
+  op.code = code;
+  return op;
+}
+
+void listConfigOp(Reader& r) {
+  r.need(2);
+  auto& op = newListOp(r, Opcode::ListConfig);
+  op.tag = static_cast<Tag>(r.nextInteger());
+  const auto count = static_cast<size_t>(r.nextInteger());
+  r.need(count);
+  op.words.reserve(count);
+  for (size_t i = 0; i < count; i++) {
+    op.words.push_back(r.next());
+  }
+}
+
+void listSplice(Reader& r) {
+  r.need(4);
+  auto& op = newListOp(r, Opcode::ListSplice);
+  op.tag = static_cast<Tag>(r.nextInteger());
+  op.start = static_cast<uint32_t>(r.nextInteger());
+  op.deleteCount = static_cast<uint32_t>(r.nextInteger());
+  const auto count = static_cast<size_t>(r.nextInteger());
+  r.need(count * 3);
+  op.rows.reserve(count);
+  for (size_t i = 0; i < count; i++) {
+    ListOp::Row row;
+    row.key = static_cast<uint64_t>(r.next());
+    row.type = static_cast<uint32_t>(r.next());
+    row.flags = static_cast<uint8_t>(r.nextInteger());
+    op.rows.push_back(row);
+  }
+}
+
+/**
+ * The values of one record, in the order `LoomBlock.js writeRecord` writes them: per template node in preorder, what an
+ * instance would send except handles. The result per node is the full entry sets (static ones first).
+ */
+void readRecordValues(Reader& r, const Template& tmpl, ListRecord& record) {
+  const auto& nodes = tmpl.nodes;
+  record.nodes.resize(nodes.size());
+  auto& entries = r.commit.entries;
+  for (size_t i = 0; i < nodes.size(); i++) {
+    const auto& node = nodes[i];
+    auto& out = record.nodes[i];
+    if (node.kind == TemplateNode::Skip) {
+      continue;
+    }
+    if (node.kind == TemplateNode::RawText) {
+      if ((node.flags & TemplateDynamicText) != 0) {
+        r.need(1);
+        out.text = r.sideString(r.next());
+      } else {
+        out.text = node.text;
+      }
+      continue;
+    }
+    out.typeName = r.tables.types[node.typeId].name;
+    if ((node.flags & TemplateFullProps) != 0) {
+      Op block;
+      r.readPropsBlock(block);
+      out.props.assign(entries.begin() + block.propsBegin, entries.begin() + block.propsBegin + block.propsCount);
+      out.style.assign(entries.begin() + block.styleBegin, entries.begin() + block.styleBegin + std::max(0, block.styleCount));
+      entries.resize(block.propsBegin);
+    } else {
+      out.props = node.props;
+      if ((node.flags & TemplateDynamicProps) != 0) {
+        r.need(1);
+        std::vector<Entry> dynamic;
+        r.readEntries(static_cast<size_t>(r.nextInteger()), dynamic);
+        out.props.insert(out.props.end(), dynamic.begin(), dynamic.end());
+      }
+      if ((node.flags & TemplateStyleDynamic) != 0) {
+        r.need(1);
+        const auto styleCount = r.nextInteger();
+        if (styleCount < 0) {
+          r.fail("a record's style section has no count");
+        }
+        r.readEntries(static_cast<size_t>(styleCount), out.style);
+      } else {
+        out.style = node.style;
+      }
+    }
+    if ((node.flags & TemplateInline) != 0) {
+      if ((node.flags & TemplateDynamicText) != 0) {
+        r.need(1);
+        out.text = r.sideString(r.next());
+      } else {
+        out.text = node.text;
+      }
+    }
+  }
+}
+
+void listRecords(Reader& r) {
+  r.need(3);
+  auto& op = newListOp(r, Opcode::ListRecords);
+  op.tag = static_cast<Tag>(r.nextInteger());
+  const auto count = static_cast<size_t>(r.nextInteger());
+  op.records.reserve(count);
+  for (size_t i = 0; i < count; i++) {
+    r.need(2);
+    ListRecord record;
+    record.key = static_cast<uint64_t>(r.next());
+    record.templateId = static_cast<uint32_t>(r.nextInteger());
+    if (record.templateId != 0) {
+      if (record.templateId >= r.tables.templates.size() || r.tables.templates[record.templateId] == nullptr) {
+        r.fail("a list record uses a template that is not defined");
+      }
+      record.tmpl = r.tables.templates[record.templateId].get();
+      readRecordValues(r, *record.tmpl, record);
+    }
+    op.records.push_back(std::move(record));
+  }
+}
+
+void listCommandOp(Reader& r) {
+  r.need(5);
+  auto& op = newListOp(r, Opcode::ListCommand);
+  op.tag = static_cast<Tag>(r.nextInteger());
+  for (int i = 0; i < 4; i++) {
+    op.words.push_back(r.next());
+  }
+}
+
 // One table for every opcode. A definition op in the ops region and an unknown one are rejected.
 constexpr Handler kOpHandlers[OpcodeCount] = {
     nullptr, // 0
@@ -536,6 +666,10 @@ constexpr Handler kOpHandlers[OpcodeCount] = {
     adoptOp,
     nullptr, // DefineTemplate: only in `defs`
     instantiateOp,
+    listConfigOp,
+    listSplice,
+    listRecords,
+    listCommandOp,
 };
 
 constexpr Handler kDefinitionHandlers[OpcodeCount] = {
@@ -547,6 +681,10 @@ constexpr Handler kDefinitionHandlers[OpcodeCount] = {
     nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, // 5 to 14: ops
     defineTemplate,
     nullptr, // Instantiate: an op
+    nullptr, // ListConfig, ListSplice, ListRecords, ListCommand: ops
+    nullptr,
+    nullptr,
+    nullptr,
 };
 
 } // namespace

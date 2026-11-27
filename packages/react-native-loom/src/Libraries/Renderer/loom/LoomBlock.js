@@ -12,7 +12,7 @@
  */
 'use strict';
 
-const {OP_TEXT, OP_ADOPT, sideIndex, writeProps, writeUpdate, writeOp, writeCreate, writeCreateText, sameProps, writeWord, writeStyle, writeDynamicEntries, defineTemplate, writeInstantiate} = require('./LoomBuffer');
+const {OP_TEXT, OP_ADOPT, sideIndex, writeProps, writeUpdate, writeOp, writeCreate, writeCreateText, sameProps, writeWord, writeStyle, writeDynamicEntries, defineTemplate, writeInstantiate, writeListRecordHead} = require('./LoomBuffer');
 const {allocateTags, getType, Instance} = require('./LoomTypes');
 const Snapshot = require('./LoomSnapshot');
 const Bind = require('./LoomBind');
@@ -1124,6 +1124,69 @@ function innerInstanceOf(block, index) {
 }
 
 /**
+ * One native-row record (LoomList): the block's template and its slot values, written the way `placeTemplate` writes an
+ * instance, without handles (native-row nodes have no fiber). The words follow `writeListRecordHead(key, template)`.
+ * False, with nothing written, when the block cannot go through a template (a signal in a text or bound slot).
+ */
+function writeRecord(key, desc, values) {
+  const id = desc.templateId !== undefined ? desc.templateId : templateOf(desc);
+  if (id === 0) {
+    return false;
+  }
+  const textSlots = desc.textSlots;
+  for (let i = 0; i < textSlots.length; i++) {
+    if (isSignal(values[textSlots[i]])) {
+      return false;
+    }
+  }
+  if (isSignalsUsed() === true) {
+    const boundSlots = desc.boundSlots;
+    for (let i = 0; i < boundSlots.length; i++) {
+      if (holdsSignal(values[boundSlots[i]], 0)) {
+        return false;
+      }
+    }
+  }
+  if (desc.holeNodes.length !== 0) {
+    return false; // a native row has no holes: its content is all in the template and its slots
+  }
+  writeListRecordHead(key, id);
+  const nodes = desc.nodes;
+  const plans = desc.templatePlans;
+  for (let i = 0; i < nodes.length; i++) {
+    const plan = plans[i];
+    if (plan.kind === T_SKIP) {
+      continue;
+    }
+    const node = nodes[i];
+    const flags = plan.flags;
+    if (plan.kind === T_RAW_TEXT) {
+      if ((flags & T_DYNAMIC_TEXT) !== 0) {
+        writeWord(sideIndex(values[node.textSlot]));
+      }
+      continue;
+    }
+    let props = null;
+    if ((flags & T_FULL_PROPS) !== 0) {
+      props = resolveNodeProps(node, values);
+      writeProps(node.type, props);
+    } else {
+      if ((flags & T_DYNAMIC_PROPS) !== 0) {
+        writeDynamicEntries(node.type, node.dynamic, values);
+      }
+      if ((flags & T_STYLE_DYNAMIC) !== 0) {
+        const style = values[plan.styleSlot];
+        writeStyle(plan.textStyle === false ? style : mapTextStyle(style));
+      }
+    }
+    if ((flags & T_DYNAMIC_TEXT) !== 0) {
+      writeWord(sideIndex(values[node.children[0].textSlot]));
+    }
+  }
+  return true;
+}
+
+/**
  * Places a block through its template: one `INSTANTIATE` with the instance's slot values. False when the block takes
  * the per-node path (no template, or a text slot holds a signal).
  */
@@ -1337,4 +1400,4 @@ function updateBlock(block, oldProps, newProps) {
   }
 }
 
-module.exports = {matchBlock, hydrateBlock, commitHydratedBlock, isBlockType, isSlotValue, textSlot, setTextMapper, variantFor, setPublicInstanceGetter, detachBlock, defineBlock, slot, signalSlot, hole, createBlockInstance, placeBlock, updateBlock, createSlotInstance, slotAppend, slotInsert, slotRemove, blockAppendHole, blockInsertHole, blockRemoveHole};
+module.exports = {writeRecord, matchBlock, hydrateBlock, commitHydratedBlock, isBlockType, isSlotValue, textSlot, setTextMapper, variantFor, setPublicInstanceGetter, detachBlock, defineBlock, slot, signalSlot, hole, createBlockInstance, placeBlock, updateBlock, createSlotInstance, slotAppend, slotInsert, slotRemove, blockAppendHole, blockInsertHole, blockRemoveHole};

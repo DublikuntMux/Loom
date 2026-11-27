@@ -1,0 +1,295 @@
+/* Copyright (c) Meta Platforms, Inc. and affiliates. */
+
+#pragma once
+
+// The LoomList core: keyed store, anchor-relative layout (list, grid, masonry), window, virtual offset, jumps, sticky
+// rows and the drag overlay. One instance per list, used from one thread (the worker). It knows nothing about views:
+// it decides which keys are placed where, and the controller (LoomListController) turns a `Frame` into mount ops.
+// Spec: .local/loom-list-plan.md.
+
+#include <deque>
+#include <unordered_map>
+#include <unordered_set>
+#include <vector>
+
+#include "LoomListTypes.h"
+
+namespace facebook::react::loom_list {
+
+class ListCore {
+ public:
+  explicit ListCore(Config config = {});
+
+  const Config& config() const {
+    return cfg_;
+  }
+  /** Changes the layout settings; the placed rows are laid out again around the same anchor. */
+  void setConfig(const Config& config);
+
+  // ---- Data (plan 4)
+  void splice(const Splice& splice);
+  /** Replaces all rows (a new data set). The anchor is kept when its key survives, else reset to the start (or end). */
+  void replaceAll(const std::vector<RowInfo>& rows);
+  uint32_t size() const {
+    return static_cast<uint32_t>(keys_.size());
+  }
+  Key keyAt(uint32_t index) const {
+    return index < keys_.size() ? keys_[index] : kNoKey;
+  }
+  /** -1 when the key is unknown. O(n) once per data version (lazy map). */
+  int64_t indexOf(Key key) const;
+  const Record* record(Key key) const;
+  Record* mutableRecord(Key key);
+  /** Updates a row's type and flags (an item whose kind changed). */
+  void setRowInfo(const RowInfo& info);
+
+  /**
+   * A row's measured main-axis size at cross width `width`. Returns true when the layout around it changed (the row is
+   * placed and its size differs, or it was pending), so the caller should plan again.
+   */
+  bool setRowSize(Key key, float size, float width);
+  /** The row's content changed: its size is unknown again (and the layout around it is re-placed). */
+  void invalidateSize(Key key);
+
+  // ---- Viewing
+  /** The diff against the previous frame, for the offset in `input` (plan 5.1, 5.3, 8). */
+  Frame plan(const PlanInput& input);
+
+  /**
+   * Starts a jump (plan 9.1): the destination is laid out and prepared first, and nothing visible changes until
+   * `plan` returns a frame with `staged == false`. `offset` is extra pixels toward the alignment.
+   */
+  void jumpToIndex(uint32_t index, Align align, float offset = 0);
+  void jumpToKey(Key key, Align align, float offset = 0);
+  /** The first mount: the anchor and its alignment before anything is placed. No staging, there is nothing to hide. */
+  void setInitialAnchor(uint32_t index, Align align, float offset = 0);
+  bool jumpPending() const {
+    return jump_.active;
+  }
+
+  struct AnchorInfo {
+    Key key{kNoKey};
+    uint32_t index{0};
+    /** The anchor row's leading edge relative to the viewport's leading edge. */
+    float offset{0};
+  };
+  AnchorInfo anchor() const;
+  /** The reported (virtual) offset for a native offset (plan 5.6). */
+  double reportedOffset(double nativeOffset) const {
+    return map_.toReported(nativeOffset);
+  }
+  /** The native offset a `scrollToOffset(reported)` call needs: the inverse mapping. */
+  double nativeOffsetFor(double reported) const {
+    return map_.toNative(reported);
+  }
+  const OffsetMap& offsetMap() const {
+    return map_;
+  }
+  float contentSize() const;
+
+  // ---- Drag overlay (plan 18.5)
+  struct DragState {
+    Key key{kNoKey};
+    uint32_t fromIndex{0};
+    uint32_t toIndex{0};
+    bool active{false};
+  };
+  /** False when the row cannot be dragged (unknown, or a full-span row). */
+  bool beginDrag(Key key);
+  /**
+   * The dragged row's centre moved to `center` (content coordinates). Moves it one step at a time through the overlay
+   * order while the centre crosses a neighbour's midpoint. Returns true when the order changed.
+   */
+  bool dragTo(double center);
+  /** Ends the drag; the overlay stays until the data confirms it (`settleOverlay`) or `cancelOverlay`. */
+  DragState endDrag();
+  bool dragging() const {
+    return drag_.active && dragLive_;
+  }
+  bool overlayActive() const {
+    return drag_.active;
+  }
+  const DragState& dragState() const {
+    return drag_;
+  }
+  /** Drops the overlay: rows return to the JS order. */
+  void cancelOverlay();
+
+  // ---- Bookkeeping for tests and the controller
+  size_t placedCount() const {
+    return placed_.size();
+  }
+  const std::unordered_map<Key, Placement>& attachedRows() const;
+  /** Counts for the bounded-work tests: operations of the last plan. */
+  uint32_t lastWorkUnits() const {
+    return workUnits_;
+  }
+  bool staging() const {
+    return jump_.active && jump_.staged;
+  }
+  /** Keys the destination of the jump (or the first mount) needs sized, nearest first. */
+  const std::vector<Key>& pendingKeys() const {
+    return needScratch_;
+  }
+
+ private:
+  struct Placed {
+    Placement p;
+    /** The unit's main-axis extent: the line height in a grid, the size otherwise. */
+    float extent{0};
+    /** The first index of the unit (the row itself for lists and masonry). */
+    uint32_t unitFirst{0};
+    /** The column or lane (grid, masonry). */
+    int lane{0};
+  };
+
+  struct JumpState {
+    bool active{false};
+    bool staged{false};
+    Align align{Align::Start};
+    float offset{0};
+    double destScroll{0};
+    bool destKnown{false};
+    // The old attached rows keep their place until the jump is applied.
+  };
+
+  struct Attached {
+    Placement p;
+    uint32_t stamp{0};
+  };
+
+  // geometry helpers
+  float crossAvailable() const;
+  float columnWidth() const;
+  float widthFor(uint32_t index) const;
+  float crossStartFor(uint32_t index, int lane) const;
+  float typeEstimate(uint32_t type) const;
+  float estimateOf(const Record& record) const;
+ public:
+  /** Tests: where the estimated top of the content sits relative to the origin (0 when the estimates above are exact). */
+  double debugTopEdge() const { return cAnchor_ - above_; }
+ private:
+  float advanceOf(const Record& record) const;
+  float scale() const;
+  bool isFull(uint32_t index) const;
+  uint32_t unitFirstOf(uint32_t index) const;
+  uint32_t unitLastOf(uint32_t first) const;
+  uint32_t nextFullAfter(uint32_t index) const;
+  float rowSize(uint32_t index, float width, bool& pending) const;
+
+  // sums and averages
+  void countRow(uint32_t index, Record& record, bool add);
+  void noteMeasured(const Record& record, bool add);
+  void retarget(Record& record);
+
+  // placement
+  void clearPlaced();
+  void placeAnchorUnit();
+  bool placeForwardUnit();
+  bool placeBackwardUnit();
+  void layoutUnit(uint32_t first, uint32_t last, bool forward, bool isAnchor, std::vector<Placed>& out);
+  void recomputeFrontiers();
+  float forwardFrontier() const;
+  float backwardFrontier() const;
+  void dropBeyond(uint32_t index);
+  void popBackUnit();
+  void popFrontUnit();
+  uint32_t placedLo() const {
+    return placed_.empty() ? 0 : placed_.front().p.index;
+  }
+  uint32_t placedHi() const {
+    return placed_.empty() ? 0 : placed_.back().p.index;
+  }
+  Placed* placedAt(uint32_t index);
+  void shiftPlaced(double delta);
+  void advanceAnchor(double scroll);
+  void moveAnchorForward();
+  void moveAnchorBackward();
+  void extendTo(double wantStart, double wantEnd, uint32_t& budget);
+  void trimTo(double keepStart, double keepEnd, Frame& frame);
+  void fixEdges(Frame& frame, double& scroll);
+  void composeMap(double reportedBefore, double scrollAfter);
+  void fillNeed(double scroll, float viewport, Frame& frame);
+  void computeSticky(double scroll, Frame& frame);
+  void computeViewable(double scroll, float viewport, Frame& frame);
+  void computeEdgeEvents(double scroll, float viewport, Frame& frame);
+  void diffAttached(Frame& frame, const std::vector<Placement>& extra);
+  void applyEndInset(float viewport);
+  Placement output(const Placed& placed) const;
+
+  // jump
+  void beginJumpAt(uint32_t index);
+  bool stageJump(const PlanInput& input, Frame& frame);
+
+  // store
+  void rebuildIndexMap() const;
+  void rebuildFlagIndexes();
+  void recomputeSums();
+  void moveOverlay(uint32_t from, uint32_t to);
+  double maxScrollFor(float viewport) const;
+
+  Config cfg_;
+  std::vector<Key> keys_;
+  std::unordered_map<Key, Record> records_;
+  /** Sorted indices of full-span and sticky rows. */
+  std::vector<uint32_t> fullIdx_;
+  std::vector<uint32_t> stickyIdx_;
+
+  // averages per type
+  std::vector<double> typeSum_;
+  std::vector<uint32_t> typeCount_;
+  double totSum_{0};
+  uint32_t totCount_{0};
+
+  // anchor and running sums (plan 5.1, 5.6)
+  uint32_t anchorIndex_{0};
+  Key anchorKey_{kNoKey};
+  /** The anchor unit's start in content coordinates. */
+  /** Growth of rows measured above the anchor, not yet moved into the content origin (plan 5.5): applied as one shift. */
+  double pendingShift_{0};
+  double cAnchor_{0};
+  /** Estimated advance of rows before the anchor, and from the anchor on. */
+  double above_{0};
+  double below_{0};
+  bool anchorValid_{false};
+
+  std::deque<Placed> placed_;
+  float fwdEdge_{0};
+  float bwdEdge_{0};
+  std::array<float, kMaxLanes> fwdLane_{};
+  std::array<float, kMaxLanes> bwdLane_{};
+
+  std::unordered_map<Key, Attached> attached_;
+  uint32_t stamp_{0};
+
+  OffsetMap map_;
+  float insetStart_{0};
+  float lastViewport_{0};
+  float lastCross_{-1};
+
+  JumpState jump_;
+  double lastScroll_{0};
+
+  // events
+  bool startFired_{false};
+  bool endFired_{false};
+  std::unordered_set<Key> visible_;
+
+  // drag overlay: `keys_` holds the displayed order, `base_` the JS order while an overlay is active
+  DragState drag_;
+  bool dragLive_{false};
+  std::vector<Key> base_;
+
+  mutable std::unordered_map<Key, uint32_t> indexMap_;
+  mutable bool indexDirty_{true};
+
+  /** Where a pinned sticky row that is outside the window sits in the layout, so it is not re-placed every frame. */
+  Key stickyHomeKey_{kNoKey};
+  float stickyHomeStart_{0};
+
+  uint32_t workUnits_{0};
+  std::vector<Key> needScratch_;
+  std::vector<Placed> unitScratch_;
+};
+
+}  // namespace facebook::react::loom_list

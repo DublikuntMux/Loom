@@ -1499,6 +1499,166 @@
       "file": "ReactAndroid/src/main/java/com/facebook/react/fabric/LoomSnapshotEvents.java",
       "area": "snapshots",
       "layer": "core"
+    },
+    {
+      "type": "platform",
+      "file": "Libraries/Lists/LoomList.js",
+      "area": "lists",
+      "layer": "core"
+    },
+    {
+      "type": "platform",
+      "file": "Libraries/Lists/LoomListController.js",
+      "area": "lists",
+      "layer": "core"
+    },
+    {
+      "type": "platform",
+      "file": "Libraries/Lists/LoomListDiff.js",
+      "area": "lists",
+      "layer": "core"
+    },
+    {
+      "type": "platform",
+      "file": "Libraries/Lists/LoomListHooks.js",
+      "area": "lists",
+      "layer": "core"
+    },
+    {
+      "type": "platform",
+      "file": "Libraries/Lists/LoomListNativeComponent.js",
+      "area": "lists",
+      "layer": "core"
+    },
+    {
+      "type": "platform",
+      "file": "Libraries/Lists/LoomListSections.js",
+      "area": "lists",
+      "layer": "core"
+    },
+    {
+      "type": "platform",
+      "file": "Libraries/Lists/LoomListSlots.js",
+      "area": "lists",
+      "layer": "core"
+    },
+    {
+      "type": "platform",
+      "file": "Libraries/Lists/__tests__/LoomListDiff-test.js",
+      "area": "lists",
+      "layer": "core",
+      "devOnly": true
+    },
+    {
+      "type": "platform",
+      "file": "Libraries/Lists/__tests__/LoomListSlots-test.js",
+      "area": "lists",
+      "layer": "core",
+      "devOnly": true
+    },
+    {
+      "type": "platform",
+      "file": "Libraries/Lists/__tests__/LoomListSections-test.js",
+      "area": "lists",
+      "layer": "core",
+      "devOnly": true
+    },
+    {
+      "type": "platform",
+      "file": "ReactCommon/react/renderer/loom/list/LoomListTypes.h",
+      "area": "lists",
+      "layer": "core"
+    },
+    {
+      "type": "platform",
+      "file": "ReactCommon/react/renderer/loom/list/LoomListCore.h",
+      "area": "lists",
+      "layer": "core"
+    },
+    {
+      "type": "platform",
+      "file": "ReactCommon/react/renderer/loom/list/LoomListCore.cpp",
+      "area": "lists",
+      "layer": "core"
+    },
+    {
+      "type": "platform",
+      "file": "ReactCommon/react/renderer/loom/list/LoomListController.h",
+      "area": "lists",
+      "layer": "core"
+    },
+    {
+      "type": "platform",
+      "file": "ReactCommon/react/renderer/loom/list/LoomListController.cpp",
+      "area": "lists",
+      "layer": "core"
+    },
+    {
+      "type": "platform",
+      "file": "ReactCommon/react/renderer/loom/list/LoomListC.h",
+      "area": "lists",
+      "layer": "core"
+    },
+    {
+      "type": "platform",
+      "file": "ReactCommon/react/renderer/loom/list/LoomListC.cpp",
+      "area": "lists",
+      "layer": "core"
+    },
+    {
+      "type": "platform",
+      "file": "ReactCommon/react/renderer/loom/core/LoomRendererList.cpp",
+      "area": "lists",
+      "layer": "core"
+    },
+    {
+      "type": "platform",
+      "file": "ReactCommon/react/renderer/loom/tests/LoomListCoreTest.cpp",
+      "area": "lists",
+      "layer": "core",
+      "devOnly": true
+    },
+    {
+      "type": "platform",
+      "file": "ReactAndroid/src/main/jni/react/fabric/LoomListJni.cpp",
+      "area": "lists",
+      "layer": "core"
+    },
+    {
+      "type": "platform",
+      "file": "ReactAndroid/src/main/java/com/facebook/react/views/loomlist/LoomListNative.kt",
+      "area": "lists",
+      "layer": "core"
+    },
+    {
+      "type": "platform",
+      "file": "ReactAndroid/src/main/java/com/facebook/react/views/loomlist/LoomListView.kt",
+      "area": "lists",
+      "layer": "core"
+    },
+    {
+      "type": "platform",
+      "file": "ReactAndroid/src/main/java/com/facebook/react/views/loomlist/LoomListViewManager.kt",
+      "area": "lists",
+      "layer": "core"
+    },
+    {
+      "type": "platform",
+      "file": "React/Views/LoomList/RCTLoomListView.h",
+      "area": "lists",
+      "layer": "core"
+    },
+    {
+      "type": "platform",
+      "file": "React/Views/LoomList/RCTLoomListView.mm",
+      "area": "lists",
+      "layer": "core"
+    },
+    {
+      "type": "platform",
+      "file": "React/Views/LoomList/RCTLoomListViewManager.mm",
+      "area": "lists",
+      "layer": "core"
     }
   ]
 }

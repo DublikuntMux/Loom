@@ -32,6 +32,11 @@ const OP_ADOPT = 14;
 // Templates (LoomCommitFormat.h): the static part of a folded tree, defined once and expanded natively per instance.
 const OP_DEFINE_TEMPLATE = 15;
 const OP_INSTANTIATE = 16;
+// LoomList (LoomCommitFormat.h): the list's settings, its data splices, its native-row records and its commands.
+const OP_LIST_CONFIG = 17;
+const OP_LIST_SPLICE = 18;
+const OP_LIST_RECORDS = 19;
+const OP_LIST_COMMAND = 20;
 
 // Entry kinds, in the low 3 bits of an entry's first slot.
 const K_NUMBER = 0;
@@ -641,6 +646,79 @@ function sameProps(oldProps, newProps, propCount) {
   return count === propCount;
 }
 
+/** `[17, listTag, n, word...]`: the list's settings, as numbers in the order of LoomListController.cpp `readConfig`. */
+function writeListConfig(tag, words) {
+  reserve(words.length + 3);
+  buf[len++] = OP_LIST_CONFIG;
+  buf[len++] = tag;
+  buf[len++] = words.length;
+  for (let i = 0; i < words.length; i++) {
+    buf[len++] = words[i];
+  }
+}
+
+/** `[18, listTag, start, deleteCount, count, (key, type, flags) * count]`: rows replaced at `start` (plan 4.2). */
+function writeListSplice(tag, start, deleteCount, keys, types, flags) {
+  const count = keys.length;
+  reserve(count * 3 + 5);
+  buf[len++] = OP_LIST_SPLICE;
+  buf[len++] = tag;
+  buf[len++] = start;
+  buf[len++] = deleteCount;
+  buf[len++] = count;
+  for (let i = 0; i < count; i++) {
+    buf[len++] = keys[i];
+    buf[len++] = types[i];
+    buf[len++] = flags[i];
+  }
+}
+
+/** The head of a `ListRecords`: `count` native-row records follow (`writeListRecordHead`, then the row's own words). */
+function writeListRecordsHead(tag) {
+  reserve(3);
+  buf[len++] = OP_LIST_RECORDS;
+  buf[len++] = tag;
+  buf[len++] = 0;
+  return len - 1;
+}
+
+/** Sets the count of a `ListRecords` head once its records are written (the slot `writeListRecordsHead` returned). */
+function setListCount(slot, count) {
+  buf[slot] = count;
+}
+
+/** Drops a `ListRecords` head with no records: the buffer is cut back to where the head began. */
+function dropListRecordsHead(slot) {
+  len = slot - 2;
+}
+
+function listWordCount() {
+  return len;
+}
+
+/** Cuts the buffer back to `to` words: a record that turned out not to be writable leaves no half-written words. */
+function truncateTo(to) {
+  len = to;
+}
+
+/** One record's head: its key and template. The values follow (LoomBlock.js `writeRecord`). */
+function writeListRecordHead(key, templateId) {
+  reserve(2);
+  buf[len++] = key;
+  buf[len++] = templateId;
+}
+
+/** `[20, listTag, command, a, b, c]`: scrollToIndex (1), scrollToKey (2), scrollToOffset (3), scrollToEnd (4), scrollToStart (5), reorder settle (6). */
+function writeListCommand(tag, command, a, b, c) {
+  reserve(6);
+  buf[len++] = OP_LIST_COMMAND;
+  buf[len++] = tag;
+  buf[len++] = command;
+  buf[len++] = a;
+  buf[len++] = b;
+  buf[len++] = c;
+}
+
 function hasOps() {
   return len > 0;
 }
@@ -731,6 +809,15 @@ module.exports = {
   writeDynamicEntries,
   defineTemplate,
   writeInstantiate,
+  writeListConfig,
+  writeListSplice,
+  writeListRecordsHead,
+  setListCount,
+  dropListRecordsHead,
+  listWordCount,
+  truncateTo,
+  writeListRecordHead,
+  writeListCommand,
   sameProps,
   hasOps,
   commit,

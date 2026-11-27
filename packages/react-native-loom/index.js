@@ -137,4 +137,17 @@ module.exports = {
   LoomDevOverlay: api.LoomDevOverlay,
   LoomDevtools: api.LoomDevtools,
   LoomSnapshot: api.LoomSnapshot,
+  // LoomList: the list primitive (needs the Loom renderer; stock React Native has no native component for it).
+  get LoomList() {
+    return require('react-native/Libraries/Lists/LoomList');
+  },
+  get useRowState() {
+    return require('react-native/Libraries/Lists/LoomListHooks').useRowState;
+  },
+  get useRowEffect() {
+    return require('react-native/Libraries/Lists/LoomListHooks').useRowEffect;
+  },
+  get useRowKey() {
+    return require('react-native/Libraries/Lists/LoomListHooks').useRowKey;
+  },
 };

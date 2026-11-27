@@ -47,7 +47,15 @@ enum Opcode : int {
   DefineTemplate = 15,
   /** One mounted instance of a template: the reader expands it into the `Create` ops of its nodes. */
   Instantiate = 16,
-  OpcodeCount = 17,
+  /** LoomList: the list's settings (`[17, tag, n, word...]`). */
+  ListConfig = 17,
+  /** LoomList: rows replaced at `start` (`[18, tag, start, deleteCount, count, (key, type, flags)...]`). */
+  ListSplice = 18,
+  /** LoomList: native-row records (`[19, tag, count, (key, templateId, values...)...]`; template 0 is a React row). */
+  ListRecords = 19,
+  /** LoomList: a command (`[20, tag, command, a, b, c]`). */
+  ListCommand = 20,
+  OpcodeCount = 21,
 };
 
 // Template node flags (LoomBuffer.js `defineTemplate`, LoomBlock.js `templateOf`).
@@ -125,6 +133,46 @@ struct Template {
   std::vector<TemplateNode> nodes;
 };
 
+/**
+ * One node of a native row's record: the entries its template node ends up with (static ones plus what the record sent),
+ * resolved once on the JS thread. Native rows have no instance handle, so nothing here refers to a fiber.
+ */
+struct ListRecordNode {
+  /** The node's host type, resolved on the JS thread (the worker never reads the type table). Null for a skipped node. */
+  std::shared_ptr<const std::string> typeName;
+  std::vector<Entry> props;
+  std::vector<Entry> style;
+  std::string text;
+};
+
+/** A native row's record (LoomList plan 4.3): its template and one entry set per template node, in template order. */
+struct ListRecord {
+  uint64_t key{0};
+  uint32_t templateId{0};
+  /** Borrowed from the tables: templates are immutable once defined and never move. Null for a React row. */
+  const Template* tmpl{nullptr};
+  std::vector<ListRecordNode> nodes;
+};
+
+/** One decoded list op (`ListConfig`, `ListSplice`, `ListRecords`, `ListCommand`). */
+struct ListOp {
+  Opcode code{Opcode::ListConfig};
+  Tag tag{0};
+  /** ListConfig: the settings; ListCommand: `command, a, b, c`. */
+  std::vector<double> words;
+  /** ListSplice. */
+  uint32_t start{0};
+  uint32_t deleteCount{0};
+  struct Row {
+    uint64_t key;
+    uint32_t type;
+    uint8_t flags;
+  };
+  std::vector<Row> rows;
+  /** ListRecords. */
+  std::vector<ListRecord> records;
+};
+
 /** What the reader needs to parse the props of components that have a descriptor of their own. */
 struct CompatNode {
   const ComponentDescriptor* descriptor{nullptr};
@@ -194,6 +242,8 @@ struct Op {
 struct Commit {
   SurfaceId surface{0};
   std::vector<Op> ops;
+  /** LoomList ops, in the order JS wrote them. Applied after the node ops, before the commit's layout. */
+  std::vector<ListOp> listOps;
   std::vector<Entry> entries;
   /** The commit creates or changes text, so applying it may measure text. */
   bool hasText{false};

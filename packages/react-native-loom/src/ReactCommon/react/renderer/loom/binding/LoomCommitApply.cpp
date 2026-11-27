@@ -511,6 +511,11 @@ void applyCommit(
     }
   }
 
+  if (!commit.listOps.empty() && state.lists != nullptr) {
+    // LoomList: the list ops of this commit, in the same batch as the nodes they belong to.
+    state.lists->process(renderer, commit);
+  }
+
   {
     LOOM_TRACE("loomCommit.apply.commit");
     StageTimer timer(stats != nullptr ? &stats->commitMs : nullptr);
@@ -546,6 +551,9 @@ void applyCommit(
 }
 
 void forgetNodes(SurfaceState& state, const std::vector<Tag>& tags) {
+  if (state.lists != nullptr) {
+    state.lists->forget(tags);
+  }
   if (state.styleBaseline.empty()) {
     return;
   }

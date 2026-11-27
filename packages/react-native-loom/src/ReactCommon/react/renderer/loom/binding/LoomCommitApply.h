@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "../core/LoomRenderer.h"
+#include "../list/LoomListController.h"
 #include "LoomCommitFormat.h"
 
 #if LOOM_RENDERER
@@ -32,6 +33,8 @@ struct SurfaceState {
   std::vector<uint32_t> baselineSlot;
   std::vector<uint32_t> baselineStamp;
   uint32_t stamp{0};
+  /** LoomList: the surface's lists (created by the binding, which supplies the worker queue). */
+  std::shared_ptr<loom_list::ListManager> lists;
 };
 
 struct ApplyResult {
