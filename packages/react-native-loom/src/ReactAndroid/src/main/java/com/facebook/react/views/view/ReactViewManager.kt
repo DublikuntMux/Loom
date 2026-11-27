@@ -26,6 +26,7 @@ import com.facebook.react.uimanager.BackgroundStyleApplicator
 import com.facebook.react.uimanager.LengthPercentage
 import com.facebook.react.uimanager.PixelUtil.dpToPx
 import com.facebook.react.uimanager.PointerEvents
+import com.facebook.react.uimanager.ReactStylesDiffMap
 import com.facebook.react.uimanager.ReactAxOrderHelper
 import com.facebook.react.uimanager.Spacing
 import com.facebook.react.uimanager.ThemedReactContext
@@ -493,6 +494,21 @@ public open class ReactViewManager : ReactClippingViewManager<ReactViewGroup>() 
     }
     if (props.needsAfterUpdate) {
       onAfterUpdateTransaction(view)
+    }
+  }
+
+  /**
+   * `accessible` and `focusable` both write the view's focusable flag, so the result depends on which
+   * is applied last, and a props map yields them in hash order, which flips with the map's size. When
+   * both arrive they are applied again after the rest, `accessible` then `focusable`, so the order is
+   * fixed; the typed create path ([applyLoomCreateProps]) uses the same order.
+   */
+  override fun updateProperties(viewToUpdate: ReactViewGroup, props: ReactStylesDiffMap) {
+    super.updateProperties(viewToUpdate, props)
+    if (props.hasKey("accessible") && props.hasKey("focusable") && !props.isNull("accessible") &&
+        !props.isNull("focusable")) {
+      setAccessible(viewToUpdate, props.getBoolean("accessible", false))
+      setFocusable(viewToUpdate, props.getBoolean("focusable", false))
     }
   }
 
