@@ -63,13 +63,43 @@ function countClasses(lines) {
   return {counts, total};
 }
 
+const shotDir = arg('shots');
+
+/** The apps fetch their data from the host's server through `adb reverse`; without it a screen never leaves the splash. */
+function ensureReverse() {
+  const port = new URL(server).port || '80';
+  try {
+    adb('reverse', `tcp:${port}`, `tcp:${port}`);
+  } catch (e) {
+    console.error(`adb reverse tcp:${port} failed: ${e.message}`);
+  }
+}
+
 function measure(pkg, screen) {
+  ensureReverse();
   adb('shell', 'am', 'force-stop', pkg);
   adb('shell', 'am', 'start', '-a', 'android.intent.action.VIEW', '-d', `loombench://screen/${screen}`,
       '-n', `${pkg}/com.loombenchapp.MainActivity`, '--es', 'server', server,
       '--ez', 'freezePresence', 'true');
   execFileSync('sleep', [String(waitMs / 1000)]);
-  const lines = focusedHierarchy(pkg);
+  // A screen that has not loaded still shows the native splash view; count only once it is gone (a
+  // stuck splash would otherwise give the same count for every screen).
+  let lines = null;
+  for (let attempt = 0; attempt < 20; attempt++) {
+    lines = focusedHierarchy(pkg);
+    if (lines && !lines.some(l => l.includes('RNBootSplashView'))) break;
+    execFileSync('sleep', ['1']);
+  }
+  if (!lines || lines.some(l => l.includes('RNBootSplashView'))) {
+    console.error(`${screen}: still on the splash after ${waitMs / 1000}s + 20s (data server unreachable?)`);
+    return null;
+  }
+  execFileSync('sleep', ['2']);
+  lines = focusedHierarchy(pkg);
+  if (shotDir) {
+    require('fs').mkdirSync(shotDir, {recursive: true});
+    require('fs').writeFileSync(`${shotDir}/${pkg}-${screen}.png`, execFileSync('adb', ['-s', device, 'exec-out', 'screencap', '-p'], {maxBuffer: 64 * 1024 * 1024}));
+  }
   return lines ? countClasses(lines) : null;
 }
 
