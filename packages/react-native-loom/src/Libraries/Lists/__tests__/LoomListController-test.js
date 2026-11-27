@@ -591,6 +591,31 @@ describe('the LoomList component', () => {
     tree.unmount();
   });
 
+  it('forwards onScroll unchanged, so a scroll worklet reads the reported offset', () => {
+    const {rows} = fresh();
+    const LoomList = require('../LoomList');
+    const TestRenderer = require('react-test-renderer');
+    const seen = [];
+    let tree;
+    TestRenderer.act(() => {
+      tree = TestRenderer.create(
+        React.createElement(LoomList, {
+          data: make('a', 'b'),
+          keyExtractor: item => item.id,
+          renderItem: renderRow(rows),
+          onScroll: event => seen.push(event.nativeEvent.contentOffset.y),
+          scrollEventThrottle: 16,
+        }),
+      );
+    });
+    const host = tree.root.findByType('LoomListView');
+    // The host sends the reported (virtual) offset; the handler is the app's, untouched (Reanimated's worklet path).
+    TestRenderer.act(() => host.props.onScroll({nativeEvent: {contentOffset: {x: 0, y: 120}}}));
+    expect(seen).toEqual([120]);
+    expect(host.props.scrollEventThrottle).toBe(16);
+    tree.unmount();
+  });
+
   it('mounts a horizontal LoomList inside a vertical row (nested React-row lists)', () => {
     const {rows} = fresh();
     const LoomList = require('../LoomList');

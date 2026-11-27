@@ -723,4 +723,28 @@ TEST(LoomListCoreTest, RandomizedModelCheck) {
   }
 }
 
+// The reported (virtual) offset a scroll handler reads (plan 5.6, Reanimated's scroll worklets): continuous, exact at
+// the top, monotonic, and invertible for scrollToOffset.
+TEST(LoomListCoreTest, OffsetMapIsContinuousExactAtTheTopAndInvertible) {
+  // The core composed a map after learning the estimates above were off by +120 over the 600 px to the top.
+  OffsetMap map;
+  map.x0 = 600;
+  map.bias = 120;
+  EXPECT_DOUBLE_EQ(map.toReported(0), 0);
+  EXPECT_DOUBLE_EQ(map.toReported(600), 720);
+  EXPECT_NEAR(map.toReported(599.999), 719.9988, 0.001) << "continuous at x0";
+  EXPECT_DOUBLE_EQ(map.toReported(1000), 1120) << "away from the top the map has scale 1";
+  double previous = -1;
+  for (double x = 0; x <= 1200; x += 25) {
+    const double reported = map.toReported(x);
+    EXPECT_GT(reported, previous) << "monotonic with the scroll";
+    previous = reported;
+    EXPECT_NEAR(map.toNative(reported), x, 0.001) << "the inverse is exact";
+  }
+  // An identity map is the common case and needs no special handling.
+  OffsetMap identity;
+  EXPECT_DOUBLE_EQ(identity.toReported(42), 42);
+  EXPECT_DOUBLE_EQ(identity.toNative(42), 42);
+}
+
 }  // namespace facebook::react::loom_list
