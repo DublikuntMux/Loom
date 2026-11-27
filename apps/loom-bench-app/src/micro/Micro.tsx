@@ -146,7 +146,11 @@ const CASES: Case[] = [
   {name: 'views', rows: 300, phases: ['mount', 'paint', 'layout', 'unmount'], render: (tick, rows) => list(ViewRow, tick, rows)},
   {name: 'text', rows: 300, phases: ['mount', 'paint', 'text', 'unmount'], render: (tick, rows) => list(TextRow, tick, rows)},
   {name: 'feed', rows: 150, phases: ['mount', 'paint', 'layout', 'text', 'unmount'], render: (tick, rows) => list(FeedRow, tick, rows)},
-  {name: 'signal', rows: 300, phases: ['mount', 'write', 'write', 'write', 'write', 'write', 'unmount'], render: (_tick, rows) => <SignalCells count={rows} />},
+  // Loom only: a native signal has no stock equivalent (stock's stub signal is a plain object, which Fabric rejects
+  // as an opacity). React state updates are compared with signals by the signals-cost suite instead.
+  ...(launchConfig.loom === false
+    ? []
+    : [{name: 'signal', rows: 300, phases: ['mount', 'write', 'write', 'write', 'write', 'write', 'unmount'], render: (_tick: number, rows: number) => <SignalCells count={rows} />}]),
 ];
 
 const TICK: Record<string, number> = {mount: 0, paint: 1, layout: 2, text: 3, write: 0};
