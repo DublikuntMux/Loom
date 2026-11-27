@@ -640,26 +640,77 @@ public object BackgroundStyleApplicator {
   }
 
   /**
-   * Loom: the background colour and border radii of a view that has none yet, applied as one composite
-   * drawable instead of the setters' steps (an empty composite, a second one holding the background,
-   * and a per-corner invalidation). The resulting drawable is the one those setters leave: a
-   * composite holding a [BackgroundDrawable] (only when [color] is not transparent) that shares
-   * [radii] as its border radius.
+   * Loom: the background colour, border radii, border widths and border colours of a view that has
+   * none yet, applied as one composite drawable instead of the setters' steps (an empty composite, a
+   * second one holding the background, a third holding the border, and a per-corner invalidation),
+   * each of which replaced the view's background. The resulting drawable is the one those setters
+   * leave, built with the same calls in the same order (widths, then colours): a composite holding a
+   * [BackgroundDrawable] (only when [color] is not transparent) and a [BorderDrawable] (only when a
+   * width or colour is set), sharing [radii] and the border insets. [widthEdge] and [colorEdge] map a
+   * set bit of [widthSet] / [colorSet] to its edge, as the manager's setters do.
    */
   @JvmStatic
-  internal fun setInitialBackground(view: View, @ColorInt color: Int, radii: BorderRadiusStyle?) {
+  internal fun setInitialBackground(
+      view: View,
+      @ColorInt color: Int,
+      radii: BorderRadiusStyle?,
+      widthSet: Int = 0,
+      widths: FloatArray? = null,
+      widthEdge: (Int) -> LogicalEdge = { LogicalEdge.values()[it] },
+      colorSet: Int = 0,
+      colors: IntArray? = null,
+      colorEdge: (Int) -> LogicalEdge = { LogicalEdge.values()[it] },
+  ) {
     val hasColor = color != Color.TRANSPARENT
-    if (!hasColor && radii == null) {
+    val hasBorder = widthSet != 0 || colorSet != 0
+    if (!hasColor && radii == null && !hasBorder) {
       return
     }
+    var insets: BorderInsets? = null
+    if (widthSet != 0) {
+      val borderInsets = BorderInsets()
+      var bits = widthSet
+      while (bits != 0) {
+        val index = Integer.numberOfTrailingZeros(bits)
+        bits = bits and (bits - 1)
+        borderInsets.setBorderWidth(widthEdge(index), checkNotNull(widths)[index])
+      }
+      insets = borderInsets
+    }
     val background =
-        if (hasColor) BackgroundDrawable(view.context, radii, null).also { it.backgroundColor = color }
+        if (hasColor) BackgroundDrawable(view.context, radii, insets).also { it.backgroundColor = color }
         else null
+    var border: BorderDrawable? = null
+    if (hasBorder) {
+      val drawable =
+          BorderDrawable(
+              context = view.context,
+              borderRadius = radii,
+              borderWidth = Spacing(0f),
+              borderStyle = BorderStyle.SOLID,
+              borderInsets = insets,
+          )
+      var bits = widthSet
+      while (bits != 0) {
+        val index = Integer.numberOfTrailingZeros(bits)
+        bits = bits and (bits - 1)
+        drawable.setBorderWidth(widthEdge(index).toSpacingType(), checkNotNull(widths)[index].dpToPx())
+      }
+      bits = colorSet
+      while (bits != 0) {
+        val index = Integer.numberOfTrailingZeros(bits)
+        bits = bits and (bits - 1)
+        drawable.setBorderColor(colorEdge(index), checkNotNull(colors)[index])
+      }
+      border = drawable
+    }
     view.background =
         CompositeBackgroundDrawable(
             context = view.context,
             originalBackground = view.background,
             background = background,
+            border = border,
+            borderInsets = insets,
             borderRadius = radii,
         )
   }

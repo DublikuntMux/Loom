@@ -475,10 +475,11 @@ public open class ReactViewManager : ReactClippingViewManager<ReactViewGroup>() 
           }
 
   internal fun applyLoomCreateProps(view: ReactViewGroup, props: LoomTypedViewProps) {
-    // A fresh view gets its background colour and radii as one composite drawable (the result is the
-    // one the setters leave); a recycled view that already has a background takes the setters.
+    // A fresh view gets its background colour, radii and borders as one composite drawable (the result
+    // is the one the setters leave); a recycled view that already has a background takes the setters.
     val radiusSet = props.borderRadiusSet
-    val oneStep = oneStepBackground && view.background == null && (props.hasBackgroundColor || radiusSet != 0)
+    val oneStep = oneStepBackground && view.background == null &&
+        (props.hasBackgroundColor || radiusSet != 0 || props.borderWidthSet != 0 || props.borderColorSet != 0)
     if (oneStep) {
       var radii: BorderRadiusStyle? = null
       if (radiusSet != 0) {
@@ -494,7 +495,15 @@ public open class ReactViewManager : ReactClippingViewManager<ReactViewGroup>() 
         }
       }
       BackgroundStyleApplicator.setInitialBackground(
-          view, if (props.hasBackgroundColor) props.backgroundColor else Color.TRANSPARENT, radii)
+          view,
+          if (props.hasBackgroundColor) props.backgroundColor else Color.TRANSPARENT,
+          radii,
+          props.borderWidthSet,
+          props.borderWidths,
+          { LogicalEdge.values()[it] },
+          props.borderColorSet,
+          props.borderColors,
+          { LogicalEdge.fromSpacingType(SPACING_TYPES[it]) })
     } else if (props.hasBackgroundColor) {
       setBackgroundColor(view, props.backgroundColor)
     }
@@ -508,13 +517,13 @@ public open class ReactViewManager : ReactClippingViewManager<ReactViewGroup>() 
     if (props.hasClick) setClick(view, props.click)
     props.accessibilityState?.let { setViewState(view, it) }
     props.accessibilityValue?.let { setAccessibilityValue(view, it) }
-    var set = props.borderWidthSet
+    var set = if (oneStep) 0 else props.borderWidthSet
     while (set != 0) {
       val index = Integer.numberOfTrailingZeros(set)
       set = set and (set - 1)
       setBorderWidth(view, index, props.borderWidths[index])
     }
-    set = props.borderColorSet
+    set = if (oneStep) 0 else props.borderColorSet
     while (set != 0) {
       val index = Integer.numberOfTrailingZeros(set)
       set = set and (set - 1)
