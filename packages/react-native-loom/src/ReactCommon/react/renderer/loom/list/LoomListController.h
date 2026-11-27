@@ -49,6 +49,8 @@ struct HostState {
   std::atomic<float> costCreate{80};
   std::atomic<float> costPatch{20};
   std::atomic<float> costAttach{20};
+  /** The per-frame UI apply budget in microseconds (plan 8.1); 0 disables the budget. */
+  std::atomic<uint32_t> budgetUs{4000};
   std::function<void()> wake;
 };
 
@@ -63,6 +65,7 @@ class ListInbox {
   void publishDrag(Tag tag, int phase, uint64_t key, double center);
   void publishPress(Tag tag, float x, float y, bool longPress);
   void publishCosts(Tag tag, float create, float patch, float attach);
+  void publishBudget(Tag tag, uint32_t microseconds);
 
  private:
   std::mutex mutex_;
@@ -152,6 +155,8 @@ class ListController {
   float maintainThreshold_{-1};
   uint32_t listId_{0};
   bool hold_{false};
+  /** The first complete frame was drawn; pool pre-warm may start (plan 7.5). */
+  bool warm_{false};
   /** Bench-only (LoomList `loomTestHooks`): publish each bound row's placement and content version to the host. */
   bool testHooks_{false};
   bool dirty_{false};
@@ -210,6 +215,8 @@ class ListController {
     bool active{false};
     bool preJumped{false};
     uint32_t index{0};
+    /** The destination key: a splice above it moves its index while the animation is prepared. */
+    Key key{kNoKey};
     Align align{Align::Start};
     float offset{0};
     /** A final offset that is not an index's (scrollToOffset): animate exactly there. */
@@ -220,6 +227,8 @@ class ListController {
   void beginAnimatedScroll(uint32_t index, Align align, float offset, bool hasFinal, double final);
   /** Stores the list's measured average row size for its `listId` (plan 9.2; averages only, no per-key sizes). */
   void rememberAverage();
+  /** After the first paint, creates a few spare instances per template in idle steps (plan 7.5 pre-warm). */
+  void prewarm(LoomRenderer& renderer);
   /** Sends the host animation when the destination's visible rows have sizes; true when it did. */
   bool tryFinishAnimatedScroll();
 };

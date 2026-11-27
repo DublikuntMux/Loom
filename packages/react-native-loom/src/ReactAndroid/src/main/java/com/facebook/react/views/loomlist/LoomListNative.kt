@@ -23,4 +23,7 @@ internal object LoomListNative {
 
   /** The measured cost of applying one op of each kind, in microseconds (plan 8.1). */
   @JvmStatic external fun publishCosts(tag: Int, create: Float, patch: Float, attach: Float)
+
+  /** The per-frame UI apply budget in microseconds, scaled by the display's refresh rate (plan 8.1). */
+  @JvmStatic external fun publishBudget(tag: Int, microseconds: Int)
 }

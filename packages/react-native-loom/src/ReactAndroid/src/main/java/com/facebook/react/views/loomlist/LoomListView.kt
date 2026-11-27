@@ -668,20 +668,31 @@ internal class LoomListView(context: Context) : ReactViewGroup(context), NestedS
 
   // ---- Size and lifecycle
 
+  /** The per-frame apply budget: 4 ms at 60 Hz, scaled to this display (plan 8.1). */
+  private fun publishBudget() {
+    val hz = display?.refreshRate?.takeIf { it > 1f } ?: 60f
+    val budget = (4000f * 60f / hz).roundToInt().coerceIn(2000, 8000)
+    LoomListNative.publishBudget(id, budget)
+  }
+
   override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
     super.onSizeChanged(w, h, oldw, oldh)
     // The viewport changed: the core plans again around the same anchor (once it owns the position).
     publishScroll(0.0)
+    publishBudget()
   }
 
   override fun onAttachedToWindow() {
     super.onAttachedToWindow()
+    liveTags.add(id)
+    publishBudget()
     publishScroll(0.0)
   }
 
   override fun onDetachedFromWindow() {
     stopFling()
     removeCallbacks(longPress)
+    liveTags.remove(id)
     if (rowChecks != null) logCheck()
     super.onDetachedFromWindow()
   }
@@ -747,4 +758,9 @@ internal class LoomListView(context: Context) : ReactViewGroup(context), NestedS
       nested.dispatchNestedScroll(dxConsumed, dyConsumed, dxUnconsumed, dyUnconsumed, offsetInWindow, type, consumed)
   override fun dispatchNestedPreScroll(dx: Int, dy: Int, consumed: IntArray?, offsetInWindow: IntArray?, type: Int): Boolean =
       nested.dispatchNestedPreScroll(dx, dy, consumed, offsetInWindow, type)
+
+  companion object {
+    /** The lists mounted on this process: apply costs are published to each after a batch (plan 8.1). */
+    internal val liveTags: MutableSet<Int> = java.util.Collections.synchronizedSet(java.util.HashSet())
+  }
 }

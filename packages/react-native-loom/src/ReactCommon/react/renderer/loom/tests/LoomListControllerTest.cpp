@@ -80,8 +80,7 @@ class LoomListControllerTest : public ::testing::Test {
     batches_.clear();
 
     lists_ = std::make_shared<loom_list::ListManager>([this](std::function<void()> work) {
-      ++submits_;
-      work();
+      submit(std::move(work));
     });
     state_.lists = lists_;
 
@@ -235,6 +234,23 @@ class LoomListControllerTest : public ::testing::Test {
     return w;
   }
 
+  /** Runs submitted worker work in order; a step that submits from inside itself runs after it returns, as the worker
+   *  queue would. */
+  void submit(std::function<void()> work) {
+    ++submits_;
+    pending_.push_back(std::move(work));
+    if (insideSubmit_) {
+      return;
+    }
+    insideSubmit_ = true;
+    while (!pending_.empty()) {
+      auto next = std::move(pending_.front());
+      pending_.erase(pending_.begin());
+      next();
+    }
+    insideSubmit_ = false;
+  }
+
   void process(std::vector<loom_commit::ListOp> ops) {
     loom_commit::Commit commit;
     commit.surface = kRoot;
@@ -326,11 +342,40 @@ class LoomListControllerTest : public ::testing::Test {
     return found != nullptr && found->isBool() && !found->asBool();
   }
 
-  /** The root tags of the row instances the host created, in creation order. */
+  /** Whether a row instance was ever shown (a pre-warmed spare created hidden and never shown is not a row). */
+  bool rowShown(Tag tag) const {
+    for (const auto& op : allOps()) {
+      if (op.tag != tag) {
+        continue;
+      }
+      if ((op.kind == OpInfo::Kind::Create || op.kind == OpInfo::Kind::Update) &&
+          propIsString(op.props, "display", "flex")) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** The root tag whose placement starts at `top` (the row at that content position). */
+  Tag rootTagAtTop(double top) const {
+    Tag found = 0;
+    for (const auto& op : allOps()) {
+      if (op.tag < kRowTagFloor || op.props == nullptr || !propIsString(op.props, "display", "flex")) {
+        continue;
+      }
+      const auto* value = op.props->get_ptr("top");
+      if (value != nullptr && std::fabs(value->asDouble() - top) < 0.01) {
+        found = op.tag;
+      }
+    }
+    return found;
+  }
+
+  /** The root tags of the row instances the host created and showed, in creation order. */
   std::vector<Tag> createdRowTags() const {
     std::vector<Tag> tags;
     for (const auto& op : allOps()) {
-      if (op.kind == OpInfo::Kind::Create && op.tag >= kRowTagFloor) {
+      if (op.kind == OpInfo::Kind::Create && op.tag >= kRowTagFloor && rowShown(op.tag)) {
         tags.push_back(op.tag);
       }
     }
@@ -392,6 +437,8 @@ class LoomListControllerTest : public ::testing::Test {
   std::deque<std::string> names_;
   std::vector<LoomMountBatch> batches_;
   std::vector<Event> events_;
+  std::vector<std::function<void()>> pending_;
+  bool insideSubmit_{false};
   uint32_t submits_{0};
 };
 
@@ -586,9 +633,8 @@ TEST_F(LoomListControllerTest, DropEmitsTheReorderEvent) {
       spliceOp(0, 0, {1, 2, 3, 4, 5}),
       recordsOp({record(1, 100), record(2, 100), record(3, 100), record(4, 100), record(5, 100)}),
   });
-  const auto rowTags = createdRowTags();
-  ASSERT_GE(rowTags.size(), 2u);
-  const Tag dragged = rowTags.front();
+  const Tag dragged = rootTagAtTop(0);
+  ASSERT_NE(dragged, 0u) << "the anchor row is the first one on screen";
 
   clearCaptures();
   loom_list::ListInbox::get().publishDrag(kList, 1, static_cast<int>(dragged), 0);
@@ -607,9 +653,8 @@ TEST_F(LoomListControllerTest, SpliceDuringADragCancelsTheOverlay) {
       spliceOp(0, 0, {1, 2, 3, 4, 5}),
       recordsOp({record(1, 100), record(2, 100), record(3, 100), record(4, 100), record(5, 100)}),
   });
-  const auto rowTags = createdRowTags();
-  ASSERT_GE(rowTags.size(), 2u);
-  const Tag dragged = rowTags.front();
+  const Tag dragged = rootTagAtTop(0);
+  ASSERT_NE(dragged, 0u) << "the anchor row is the first one on screen";
 
   clearCaptures();
   loom_list::ListInbox::get().publishDrag(kList, 1, static_cast<int>(dragged), 0);
@@ -827,10 +872,23 @@ TEST_F(LoomListControllerTest, NativeRowCreatesTheSameHostViewsAsTheEquivalentTr
   process({configOp(words()), spliceOp(0, 0, {1}), recordsOp({rowRecord(1, std::move(nodes))})});
 
   // The row's host views: the root and the painted child; the layout-only child is flattened.
+  // The row's own view subtree: the shown root and its template nodes (node i is at root + 2i; the sample row has
+  // three nodes). A pre-warmed spare has a root of its own and is not part of this row.
+  std::vector<Tag> shownRoots;
+  for (const auto& op : allOps()) {
+    if (op.kind == OpInfo::Kind::Create && op.tag >= kRowTagFloor && rowShown(op.tag)) {
+      shownRoots.push_back(op.tag);
+    }
+  }
   std::unordered_set<Tag> rowViews;
   for (const auto& op : allOps()) {
-    if (op.kind == OpInfo::Kind::Create && op.tag >= kRowTagFloor && op.layoutable) {
-      rowViews.insert(op.tag);
+    if (op.kind != OpInfo::Kind::Create || op.tag < kRowTagFloor || !op.layoutable) {
+      continue;
+    }
+    for (const Tag root : shownRoots) {
+      if (op.tag >= root && op.tag < root + 6) {
+        rowViews.insert(op.tag);
+      }
     }
   }
   EXPECT_EQ(rowViews.size(), 2u) << "root + painted child; the layout-only child must not add a view";
@@ -1135,6 +1193,172 @@ TEST_F(LoomListControllerTest, RememberedAverageCarriesToTheNextMount) {
 
   manager->forget({3});
   loom_list::ListInbox::get().remove(3);
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Pool pre-warm (plan 7.5): after the first frame, spare instances are created in idle steps, so scrolling rebinds
+// instead of creating.
+
+TEST_F(LoomListControllerTest, PoolPrewarmCreatesHiddenSparesThatScrollingReuses) {
+  std::vector<uint64_t> keys;
+  std::vector<loom_commit::ListRecord> records;
+  for (uint64_t key = 1; key <= 10; ++key) {
+    keys.push_back(key);
+    records.push_back(record(key, 100));
+  }
+  auto cfg = words();
+  cfg[8] = 100; // the estimate matches the rows: the first frame releases nothing, so the pool starts empty
+  process({configOp(cfg), spliceOp(0, 0, keys), recordsOp(std::move(records))});
+
+  // Instances created hidden and never shown in the first frame are the pre-warmed spares.
+  std::vector<Tag> spares;
+  for (const auto& op : allOps()) {
+    if (op.kind == OpInfo::Kind::Create && op.tag >= kRowTagFloor && propIsString(op.props, "display", "none")) {
+      bool shown = false;
+      for (const auto& other : allOps()) {
+        if (other.kind == OpInfo::Kind::Update && other.tag == op.tag && propIsString(other.props, "display", "flex")) {
+          shown = true;
+        }
+      }
+      if (!shown) {
+        spares.push_back(op.tag);
+      }
+    }
+  }
+  ASSERT_FALSE(spares.empty()) << "the first frame must pre-warm spare instances";
+
+  clearCaptures();
+  publish(300); // the window moves; new rows enter and must come from the pool
+  for (const Tag spare : spares) {
+    bool reused = false;
+    bool recreated = false;
+    for (const auto& op : allOps()) {
+      if (op.tag != spare) {
+        continue;
+      }
+      if (op.kind == OpInfo::Kind::Create) {
+        recreated = true;
+      }
+      if (op.kind == OpInfo::Kind::Update && propIsString(op.props, "display", "flex") &&
+          op.props->get_ptr("top") != nullptr) {
+        reused = true;
+      }
+    }
+    EXPECT_FALSE(recreated) << "spare " << spare << " was created again";
+    EXPECT_TRUE(reused) << "spare " << spare << " was not shown by scrolling";
+  }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// The per-frame apply budget (plan 8.1): visible rows always go in; prepare rows fill the rest, nearest first, and
+// the remainder follows in later steps (the controller re-queues itself).
+
+TEST_F(LoomListControllerTest, ApplyBudgetNeverDefersVisibleRows) {
+  auto host = loom_list::ListInbox::get().add(kList);
+  host->budgetUs.store(1000);
+  host->costCreate.store(30000);
+  host->costPatch.store(30000);
+  host->costAttach.store(30000);
+  std::vector<uint64_t> keys;
+  std::vector<loom_commit::ListRecord> records;
+  for (uint64_t key = 1; key <= 20; ++key) {
+    keys.push_back(key);
+    records.push_back(record(key, 100));
+  }
+  auto cfg = words();
+  cfg[8] = 100;
+  process({configOp(cfg), spliceOp(0, 0, keys), recordsOp(std::move(records))});
+
+  // The first batch that shows rows must show every visible row (tops below the viewport) and no prepare row.
+  int firstShowBatch = -1;
+  std::vector<double> firstTops;
+  for (int batch = 0; batch < static_cast<int>(batches_.size()); batch++) {
+    std::vector<double> tops;
+    for (const auto& op : hostOps(batch)) {
+      if ((op.kind == OpInfo::Kind::Create || op.kind == OpInfo::Kind::Update) && op.tag >= kRowTagFloor &&
+          op.props != nullptr && op.props->get_ptr("top") != nullptr &&
+          propIsString(op.props, "display", "flex")) {
+        tops.push_back(op.props->get_ptr("top")->asDouble());
+      }
+    }
+    if (!tops.empty()) {
+      firstShowBatch = batch;
+      firstTops = tops;
+      break;
+    }
+  }
+  ASSERT_GE(firstShowBatch, 0) << "some rows must be shown";
+  EXPECT_EQ(firstTops.size(), 2u) << "only the two visible rows (0 and 100) fit the budget";
+  EXPECT_NE(std::find(firstTops.begin(), firstTops.end(), 0.0), firstTops.end());
+  EXPECT_NE(std::find(firstTops.begin(), firstTops.end(), 100.0), firstTops.end());
+  EXPECT_EQ(std::find_if(firstTops.begin(), firstTops.end(), [](double top) { return top >= 200.0; }), firstTops.end())
+      << "prepare rows wait for later steps";
+
+  // The follow-up steps still attach the prepare rows.
+  bool prepareShown = false;
+  for (const auto& op : allOps()) {
+    if (op.kind == OpInfo::Kind::Update && op.props != nullptr && op.props->get_ptr("top") != nullptr &&
+        propIsString(op.props, "display", "flex") && op.props->get_ptr("top")->asDouble() >= 200.0) {
+      prepareShown = true;
+    }
+  }
+  EXPECT_TRUE(prepareShown) << "the budget defers prepare rows, it does not drop them";
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Far scrollToOffset uses the same windowed animation, and a splice above a destination being animated follows the
+// destination key rather than the index the command named.
+
+TEST_F(LoomListControllerTest, AnimatedFarScrollToOffsetAnimatesToTheRequestedOffset) {
+  std::vector<uint64_t> keys;
+  std::vector<loom_commit::ListRecord> records;
+  for (uint64_t key = 1; key <= 1200; ++key) {
+    keys.push_back(key);
+    records.push_back(record(key, 50));
+  }
+  process({configOp(words()), spliceOp(0, 0, keys), recordsOp(std::move(records))});
+  clearCaptures();
+  process({commandOp(3, 50000, 1 /* animated */, 0)});
+  const auto* jump = listUpdateProps("loomOffset");
+  ASSERT_NE(jump, nullptr) << "a far animated offset first jumps to the window before it";
+  const double preOffset = (*jump)["loomOffset"][0].asDouble();
+
+  clearCaptures();
+  publish(preOffset);
+  const auto* animate = listUpdateProps("loomAnimateTo");
+  ASSERT_NE(animate, nullptr);
+  EXPECT_NEAR((*animate)["loomAnimateTo"][0].asDouble(), 50000.0, 1.0)
+      << "the requested (reported) offset is the animation target";
+  EXPECT_EQ(listUpdateProps("loomOffset"), nullptr) << "no second jump";
+}
+
+TEST_F(LoomListControllerTest, AnimatedFarScrollFollowsItsKeyAcrossASpliceAboveIt) {
+  std::vector<uint64_t> keys;
+  std::vector<loom_commit::ListRecord> records;
+  for (uint64_t key = 1; key <= 600; ++key) {
+    keys.push_back(key);
+    records.push_back(record(key, 50));
+  }
+  process({configOp(words()), spliceOp(0, 0, keys), recordsOp(std::move(records))});
+  clearCaptures();
+  process({commandOp(1, 400, /*start*/ 8, 0)}); // destination key 401
+  ASSERT_NE(listUpdateProps("loomOffset"), nullptr) << "the pre-jump is sent first";
+
+  // Ten rows arrive above the destination while the animation is pending: the key moves down by 10 rows.
+  clearCaptures();
+  std::vector<uint64_t> inserted;
+  std::vector<loom_commit::ListRecord> insertedRecords;
+  for (uint64_t key = 9001; key <= 9010; ++key) {
+    inserted.push_back(key);
+    insertedRecords.push_back(record(key, 50));
+  }
+  process({spliceOp(0, 0, inserted), recordsOp(std::move(insertedRecords))});
+  const auto* animate = listUpdateProps("loomAnimateTo");
+  ASSERT_NE(animate, nullptr) << "the animation lands after the splice, in that step's batch";
+  const double target = (*animate)["loomAnimateTo"][0].asDouble();
+  EXPECT_GT(target, 20500.0 - kViewport) << "the destination key moved down by the insert";
+  EXPECT_LT(target, 20500.0 + kViewport);
+  EXPECT_EQ(listUpdateProps("loomOffset"), nullptr) << "no second jump";
 }
 
 } // namespace

@@ -56,5 +56,13 @@ JNIEXPORT void JNICALL Java_com_facebook_react_views_loomlist_LoomListNative_pub
   ListInbox::get().publishCosts(static_cast<facebook::react::Tag>(tag), create, patch, attach);
 }
 
+JNIEXPORT void JNICALL Java_com_facebook_react_views_loomlist_LoomListNative_publishBudget(
+    JNIEnv*,
+    jclass,
+    jint tag,
+    jint microseconds) {
+  ListInbox::get().publishBudget(static_cast<facebook::react::Tag>(tag), static_cast<uint32_t>(microseconds));
+}
+
 } // extern "C"
 #endif // LOOM_RENDERER

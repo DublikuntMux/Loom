@@ -182,6 +182,14 @@ void ListInbox::publishPress(Tag tag, float x, float y, bool longPress) {
   }
 }
 
+void ListInbox::publishBudget(Tag tag, uint32_t microseconds) {
+  std::lock_guard lock(mutex_);
+  const auto found = states_.find(tag);
+  if (found != states_.end()) {
+    found->second->budgetUs.store(microseconds, std::memory_order_relaxed);
+  }
+}
+
 void ListInbox::publishCosts(Tag tag, float create, float patch, float attach) {
   std::lock_guard lock(mutex_);
   const auto found = states_.find(tag);
@@ -199,6 +207,40 @@ ListController::ListController(Tag tag, std::shared_ptr<HostState> host) : tag_(
 
 ListController::~ListController() {
   rememberAverage();
+}
+
+void ListController::prewarm(LoomRenderer& renderer) {
+  if (!warm_ || bound_.empty() || !nativeRows_) {
+    return;
+  }
+  // A few instances per step, so the first fling rebinds instead of creating (plan 7.5). The target is one prepare
+  // zone's worth of each template that is attached now (count + 2), capped by the pool cap.
+  uint32_t created = 0;
+  constexpr uint32_t kMaxCreatedPerStep = 2;
+  std::unordered_map<uint32_t, uint32_t> boundPerTemplate;
+  std::unordered_map<uint32_t, std::shared_ptr<const NativeRowData>> sampleFor;
+  for (const auto& entry : bound_) {
+    const uint32_t templateId = entry.second->templateId;
+    boundPerTemplate[templateId] += 1;
+    if (sampleFor.count(templateId) == 0 && entry.second->data != nullptr) {
+      sampleFor.emplace(templateId, entry.second->data);
+    }
+  }
+  for (const auto& [templateId, count] : boundPerTemplate) {
+    const uint32_t target = std::min<uint32_t>(count + 2, std::max<uint32_t>(kMinPoolCap, maxAttachedNative_ + 2));
+    auto& free = pool_[templateId];
+    const auto sample = sampleFor.find(templateId);
+    if (sample == sampleFor.end()) {
+      continue;
+    }
+    while (created < kMaxCreatedPerStep && free.size() + count < target) {
+      free.push_back(createInstance(renderer, sample->second));
+      ++created;
+    }
+    if (created >= kMaxCreatedPerStep) {
+      break;
+    }
+  }
 }
 
 void ListController::rememberAverage() {
@@ -287,6 +329,19 @@ void ListController::splice(const ListOp& op) {
       needRecords_.erase(key);
       requestedRecords_.erase(key);
       rebindKeys_.erase(key);
+    }
+  }
+  if (animated_.active && pendingOffset_.set && !animated_.hasFinal && animated_.key != kNoKey) {
+    // A splice above the destination moved its index: the pending host animation must follow the key (plan 9.1).
+    const int64_t index = core_.indexOf(animated_.key);
+    double target = 0;
+    if (index >= 0) {
+      core_.ensurePlacedThrough(static_cast<uint32_t>(index));
+      if (core_.offsetOfIndex(
+              static_cast<uint32_t>(index), animated_.align, animated_.offset, lastViewport_, target)) {
+        pendingOffset_.offset = target;
+        animated_.index = static_cast<uint32_t>(index);
+      }
     }
   }
   dirty_ = true;
@@ -442,6 +497,7 @@ void ListController::beginAnimatedScroll(uint32_t index, Align align, float offs
   }
   animated_.active = true;
   animated_.index = index;
+  animated_.key = core_.keyAt(index);
   animated_.align = align;
   animated_.offset = offset;
   animated_.hasFinal = hasFinal;
@@ -453,14 +509,25 @@ bool ListController::tryFinishAnimatedScroll() {
   if (!animated_.active || !animated_.preJumped) {
     return false;
   }
+  // Follow the destination key: a splice above it moved its index since the command.
+  uint32_t index = animated_.index;
+  if (animated_.key != kNoKey) {
+    const int64_t current = core_.indexOf(animated_.key);
+    if (current >= 0) {
+      index = static_cast<uint32_t>(current);
+    } else if (!animated_.hasFinal) {
+      animated_ = {}; // the destination key is gone; the pre-jump stays where it is
+      return false;
+    }
+  }
   double target = animated_.final;
   bool have = animated_.hasFinal;
   if (!have) {
-    have = core_.offsetOfIndex(animated_.index, animated_.align, animated_.offset, lastViewport_, target);
+    have = core_.offsetOfIndex(index, animated_.align, animated_.offset, lastViewport_, target);
   }
   if (!have) {
-    core_.ensurePlacedThrough(animated_.index);
-    have = core_.offsetOfIndex(animated_.index, animated_.align, animated_.offset, lastViewport_, target);
+    core_.ensurePlacedThrough(index);
+    have = core_.offsetOfIndex(index, animated_.align, animated_.offset, lastViewport_, target);
   }
   if (!have) {
     return false;
@@ -469,7 +536,7 @@ bool ListController::tryFinishAnimatedScroll() {
     return false; // the destination still has rows without sizes; the next round prepares them
   }
   pendingOffset_ = {true, target, true};
-  animated_ = {};
+  // `animated_` stays until publishHostProps sends the command: a splice before then re-resolves the destination.
   return true;
 }
 
@@ -727,25 +794,91 @@ bool ListController::prepare(LoomRenderer& renderer, const Frame& frame) {
       needRecords_.insert(p.key);
     }
   };
+
+  // The per-frame apply budget (plan 8.1): the rows the viewport needs always go in; the prepare zone fills the rest,
+  // nearest first. A row over budget is left for a later step (attached, not bound), so no frame blocks on a jump.
+  const uint32_t budget = host_->budgetUs.load(std::memory_order_relaxed);
+  const auto budgetCost = [&](Key key, float width) -> uint32_t {
+    Record* rec = core_.mutableRecord(key);
+    const auto data = rec != nullptr ? std::static_pointer_cast<const NativeRowData>(rec->payload) : nullptr;
+    uint32_t cost = static_cast<uint32_t>(host_->costPatch.load(std::memory_order_relaxed)) +
+        static_cast<uint32_t>(host_->costAttach.load(std::memory_order_relaxed));
+    if (data != nullptr && nativeRows_ && bound_.count(key) == 0) {
+      const auto& free = pool_[data->templateId];
+      if (free.empty()) {
+        cost += static_cast<uint32_t>(host_->costCreate.load(std::memory_order_relaxed));
+      }
+    }
+    (void)width;
+    return cost;
+  };
+  std::vector<const Placement*> order;
+  order.reserve(frame.attach.size() + frame.move.size());
+  const double center = lastScroll_ + lastViewport_ * 0.5;
   for (const auto& p : frame.attach) {
-    ensure(p);
+    order.push_back(&p);
   }
   for (const auto& p : frame.move) {
-    ensure(p);
+    order.push_back(&p);
+  }
+  std::stable_sort(order.begin(), order.end(), [&](const Placement* a, const Placement* b) {
+    const bool aVisible = a->start + a->size > lastScroll_ && a->start < lastScroll_ + lastViewport_;
+    const bool bVisible = b->start + b->size > lastScroll_ && b->start < lastScroll_ + lastViewport_;
+    if (aVisible != bVisible) {
+      return aVisible;
+    }
+    return std::fabs(a->start + a->size * 0.5f - center) < std::fabs(b->start + b->size * 0.5f - center);
+  });
+  uint32_t spent = 0;
+  for (const Placement* p : order) {
+    const bool visible = p->start + p->size > lastScroll_ && p->start < lastScroll_ + lastViewport_;
+    const uint32_t cost = budgetCost(p->key, p->width);
+    if (!visible && budget > 0 && spent + cost > budget) {
+      attachPending_.insert(p->key);
+      continue;
+    }
+    spent += cost;
+    ensure(*p);
   }
   return layoutNeeded;
 }
 
 bool ListController::placePending(LoomRenderer& renderer) {
   bool placed = false;
-  for (auto it = attachPending_.begin(); it != attachPending_.end();) {
-    const Key key = *it;
-    it = attachPending_.erase(it);
+  const uint32_t budget = host_->budgetUs.load(std::memory_order_relaxed);
+  uint32_t spent = 0;
+  // Visible rows first, then nearest to the viewport centre: the same budget as prepare.
+  std::vector<std::pair<const Placement*, Key>> order;
+  for (const Key key : attachPending_) {
     const Placement* placement = core_.attachedPlacement(key);
-    if (placement == nullptr) {
-      // No longer attached: a later attach binds it through the frame.
+    if (placement != nullptr) {
+      order.emplace_back(placement, key);
+    }
+  }
+  const double center = lastScroll_ + lastViewport_ * 0.5;
+  std::stable_sort(order.begin(), order.end(), [&](const auto& a, const auto& b) {
+    const bool aVisible = a.first->start + a.first->size > lastScroll_ && a.first->start < lastScroll_ + lastViewport_;
+    const bool bVisible = b.first->start + b.first->size > lastScroll_ && b.first->start < lastScroll_ + lastViewport_;
+    if (aVisible != bVisible) {
+      return aVisible;
+    }
+    return std::fabs(a.first->start + a.first->size * 0.5f - center) < std::fabs(b.first->start + b.first->size * 0.5f - center);
+  });
+  for (const auto& [placement, key] : order) {
+    if (attachPending_.count(key) == 0) {
       continue;
     }
+    const bool visible = placement->start + placement->size > lastScroll_ && placement->start < lastScroll_ + lastViewport_;
+    const uint32_t cost = static_cast<uint32_t>(host_->costPatch.load()) + static_cast<uint32_t>(host_->costAttach.load());
+    if (!visible && budget > 0 && spent + cost > budget) {
+      continue; // a later step
+    }
+    spent += cost;
+    auto it = attachPending_.find(key);
+    if (it == attachPending_.end()) {
+      continue;
+    }
+    it = attachPending_.erase(it);
     const Record* rec = core_.record(key);
     const auto data = rec != nullptr ? std::static_pointer_cast<const NativeRowData>(rec->payload) : nullptr;
     if (data != nullptr && nativeRows_) {
@@ -753,7 +886,6 @@ bool ListController::placePending(LoomRenderer& renderer) {
     } else {
       const auto cell = reactCells_.find(key);
       if (cell == reactCells_.end()) {
-        // The cell has not mounted yet; syncCells marks the key when it does.
         continue;
       }
       applyPlacement(renderer, cell->second, cellPlacement_[cell->second], *placement);
@@ -763,6 +895,22 @@ bool ListController::placePending(LoomRenderer& renderer) {
       measuringPlacement_[key] = *placement;
     }
     placed = true;
+  }
+  if (!placed && !order.empty()) {
+    // A budget smaller than one row would otherwise never make progress: bind the nearest row anyway; the budget is a
+    // target, and the next step continues.
+    const auto& [placement, key] = order.front();
+    const Record* rec = core_.record(key);
+    const auto data = rec != nullptr ? std::static_pointer_cast<const NativeRowData>(rec->payload) : nullptr;
+    attachPending_.erase(key);
+    if (data != nullptr && nativeRows_) {
+      bindNative(renderer, *placement, data);
+      if (!isMeasured(key, placement->width) && measuringPlacement_.count(key) == 0) {
+        measuring_.push_back(key);
+        measuringPlacement_[key] = *placement;
+      }
+      placed = true;
+    }
   }
   return placed;
 }
@@ -808,6 +956,7 @@ void ListController::publishHostProps(LoomRenderer& renderer, const Frame& frame
   } else if (pendingOffset_.set) {
     patch[pendingOffset_.animated ? "loomAnimateTo" : "loomOffset"] = folly::dynamic::array(pendingOffset_.offset, ++offsetSeq_);
     pendingOffset_.set = false;
+    animated_ = {};
   } else if (frame.shift != 0) {
     patch["loomShift"] = folly::dynamic::array(frame.shift, ++offsetSeq_);
   }
@@ -1128,10 +1277,19 @@ void ListController::step(LoomRenderer& renderer) {
     }
   }
   trimPools(renderer);
+  rememberAverage();
+  if (!warm_ && !frame.staged) {
+    warm_ = true;
+  }
+  // Spares created here are hidden and go out in this step's batch, so the next scroll rebinds instead of creating.
+  prewarm(renderer);
   publishHostProps(renderer, frame);
   commitTree(renderer);
   emitEvents(renderer, frame, frame.hasOffset() ? frame.setOffset : input.scroll);
-  rememberAverage();
+  if (!attachPending_.empty() && host_->wake) {
+    // The apply budget left rows for later frames (plan 8.1): ask for the next step, which continues nearest-first.
+    host_->wake();
+  }
   // The measured sizes the rows reported late still need a plan; they are cheap and happen at the next scroll.
   if (!frame.need.empty() && !frame.staged) {
     dirty_ = true;

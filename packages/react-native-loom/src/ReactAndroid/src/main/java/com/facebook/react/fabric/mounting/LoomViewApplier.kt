@@ -722,6 +722,7 @@ internal class LoomViewApplier(
           // `isLayoutable == false` still registers a view state: the tag keeps
           // its props, event routing, commands and accessibility, it just does
           // not get a view. Such tags are never inserted into a parent.
+          val createStart = System.nanoTime()
           traced({ "loom.create:$componentName" }) {
             profileTimed(profile, "createView") {
               if (typed) {
@@ -733,22 +734,30 @@ internal class LoomViewApplier(
               }
             }
           }
+          costCreateUs = noteCost(costCreateUs, createStart)
+          costSamples++
         }
         OP_UPDATE_PROPS -> {
           val tag = instructions[index++]
           val propsSlot = objectIndex++
+          val patchStart = System.nanoTime()
           traced({ "loom.updateProps" }) {
             manager.updateProps(
                 tag,
                 objects[propsSlot] as ReadableMap? ?: propsTable?.mapAt(propsSlot)
                     ?: error("Direct props update $tag has no props"))
           }
+          costPatchUs = noteCost(costPatchUs, patchStart)
+          costSamples++
         }
         OP_INSERT -> {
           val parentTag = instructions[index++]
           val tag = instructions[index++]
           val position = instructions[index++]
+          val attachStart = System.nanoTime()
           profileTimed(profile, "insert") { manager.addViewAt(parentTag, tag, position) }
+          costAttachUs = noteCost(costAttachUs, attachStart)
+          costSamples++
         }
         OP_REMOVE -> {
           val parentTag = instructions[index++]
@@ -915,6 +924,7 @@ internal class LoomViewApplier(
       // failure is consumed here. Rethrowing would escape the native batch application (a Java
       // exception crossing JNI into the renderer's effect loop) and take the process down.
     } finally {
+      publishApplyCosts()
       if (profile != null) {
         profile.totalNanos = SystemClock.elapsedRealtimeNanos() - batchStartNanos
         logTypedStats()
@@ -1007,6 +1017,27 @@ internal class LoomViewApplier(
   companion object {
     /** Below this many plain views a batch is too small for the hand-over to pay. */
     private const val VIEW_POOL_MINIMUM = 32
+
+    // Running (EWMA) UI-thread apply costs, microseconds: the core sizes each batch to the budget with these
+    // (plan 8.1). Measured around the three ops that dominate a batch; published to every live list after a batch.
+    private var costCreateUs = 80f
+    private var costPatchUs = 20f
+    private var costAttachUs = 20f
+    private var costSamples = 0
+
+    private fun noteCost(current: Float, startNanos: Long): Float {
+      val us = (System.nanoTime() - startNanos) / 1000f
+      return current * 0.9f + us * 0.1f
+    }
+
+    internal fun publishApplyCosts() {
+      if (costSamples == 0) {
+        return
+      }
+      for (tag in com.facebook.react.views.loomlist.LoomListView.liveTags) {
+        com.facebook.react.views.loomlist.LoomListNative.publishCosts(tag, costCreateUs, costPatchUs, costAttachUs)
+      }
+    }
 
     const val OP_CREATE = 0
     const val OP_UPDATE_PROPS = 1
