@@ -588,22 +588,28 @@ internal class LoomViewApplier(
       var plainViews = 0
       var textViews = 0
       if (phaseOffsets != null) {
-        // Creates and props updates come first (a create is 3 ints and 2 objects, an update 2 ints and 1).
+        // Creates and props updates come first (a create is 3 ints and 2 objects, an update 2 ints and 1),
+        // with the removes (4 ints) and delete (2 ints) that retire a view replaced under the same tag.
         var at = 0
         var slot = 0
         while (at < phaseOffsets[1]) {
-          if (instructions[at] == OP_CREATE) {
-            if (instructions[at + 2] != 0) {
-              when (objects[slot]) {
-                "RCTView" -> plainViews++
-                "RCTText" -> textViews++
+          when (instructions[at]) {
+            OP_CREATE -> {
+              if (instructions[at + 2] != 0) {
+                when (objects[slot]) {
+                  "RCTView" -> plainViews++
+                  "RCTText" -> textViews++
+                }
               }
+              at += 3
+              slot += 2
             }
-            at += 3
-            slot += 2
-          } else {
-            at += 2
-            slot += 1
+            OP_UPDATE_PROPS -> {
+              at += 2
+              slot += 1
+            }
+            OP_REMOVE -> at += 4
+            else -> at += 2 // OP_DELETE
           }
         }
       }

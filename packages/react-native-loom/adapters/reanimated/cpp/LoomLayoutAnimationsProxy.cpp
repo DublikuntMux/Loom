@@ -753,6 +753,8 @@ void LoomLayoutAnimationsProxy::processBatch(
     }
   };
   if (!heldInLiveParent_.empty() || !heldRoots.empty()) {
+    // A retired view's removes run first, with the creates (`LoomMountBatch::append`).
+    translate(LoomMountBatch::CreateAndProps);
     translate(LoomMountBatch::Removes);
     translate(LoomMountBatch::Inserts);
   }
@@ -763,17 +765,16 @@ void LoomLayoutAnimationsProxy::processBatch(
     LoomMountBatch out;
     out.requiresTagReplacement = batch.requiresTagReplacement;
     out.animationFrame = batch.animationFrame;
-    for (auto &operation : released.operations) {
-      out.append(std::move(operation));
-    }
+    out.appendAll(std::move(released));
+    // Each operation keeps its phase: a retired view's removes and delete stay ahead of the create
+    // that reuses its tag.
+    const auto phases = batch.operationPhases();
     for (size_t index = 0; index < count; ++index) {
       if (!skip[index]) {
-        out.append(std::move(batch.operations[index]));
+        out.append(std::move(batch.operations[index]), phases[index]);
       }
     }
-    for (auto &operation : appended.operations) {
-      out.append(std::move(operation));
-    }
+    out.appendAll(std::move(appended));
     batch = std::move(out);
   }
 

@@ -2490,6 +2490,35 @@ TEST(LoomRendererTest, TagReuseRetiresTheOldViewBeforeTheCreate) {
   EXPECT_LT(created, inserted);
 }
 
+// A host that rewrites a batch (the Reanimated adapter) appends each operation back with its
+// phase: appended without it, the retire falls behind the create that reuses the tag.
+TEST(LoomRendererTest, RebuiltBatchKeepsTheRetireAheadOfTheCreate) {
+  std::vector<LoomMountBatch> batches;
+  auto operations = testOperations();
+  operations.applyBatch = [&batches](SurfaceId, LoomMountBatch batch) {
+    batches.push_back(std::move(batch));
+  };
+  LoomRenderer renderer(1, std::move(operations));
+  makeRoot(renderer);
+  renderer.createNode(2, "RCTView", sizedProps(80));
+  renderer.completeRoot(1, {2});
+  renderer.createNode(2, "RCTView", sizedProps(80));
+  renderer.completeRoot(1, {2});
+  ASSERT_EQ(batches.size(), 2u);
+
+  LoomMountBatch rebuilt;
+  rebuilt.appendAll(std::move(batches[1]));
+  EXPECT_LT(
+      positionOf<DirectRemoveOperation>(rebuilt, 2),
+      positionOf<DirectDeleteOperation>(rebuilt, 2));
+  EXPECT_LT(
+      positionOf<DirectDeleteOperation>(rebuilt, 2),
+      positionOf<DirectCreateOperation>(rebuilt, 2));
+  EXPECT_LT(
+      positionOf<DirectCreateOperation>(rebuilt, 2),
+      positionOf<DirectInsertOperation>(rebuilt, 2));
+}
+
 TEST(LoomRendererTest, FlattenAndNativeSwitchEmitsDeleteAndCreateForSameTag) {
   // A View that switches between layout-only and native within one commit
   // re-uses its own tag: the batch must retire the previous incarnation

@@ -342,6 +342,29 @@ struct LoomMountBatch {
     phaseOperationIndexes[phase].push_back(operationIndex);
   }
 
+  /**
+   * The phase each operation was appended to, by operation index. A host that rebuilds a batch
+   * appends each operation back with its phase, or a retired view's removes and delete fall
+   * behind the create that reuses its tag.
+   */
+  std::vector<size_t> operationPhases() const {
+    std::vector<size_t> phases(operations.size(), CreateAndProps);
+    for (size_t phase = 0; phase < PhaseCount; ++phase) {
+      for (const auto index : phaseOperationIndexes[phase]) {
+        phases[index] = phase;
+      }
+    }
+    return phases;
+  }
+
+  /** Appends every operation of `other` with the phase it has there. */
+  void appendAll(LoomMountBatch&& other) {
+    const auto phases = other.operationPhases();
+    for (size_t index = 0; index < other.operations.size(); ++index) {
+      append(std::move(other.operations[index]), phases[index]);
+    }
+  }
+
   void clear() {
     operations.clear();
     for (auto& phase : phaseOperationIndexes)
