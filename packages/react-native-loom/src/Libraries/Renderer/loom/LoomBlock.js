@@ -156,12 +156,14 @@ function BlockNode(block, index, parent, tag) {
   this.nativeTag = tag;
   this.return = parent;
   this.propCount = 0;
-  this.publicInstance = null;
-  this._node = null;
-  this.bindings = null; // the signal bindings of this node (LoomBind.js), owned by the block
-  this.nativeSignalBound = false;
 }
 BlockNode.prototype = Object.create(Instance.prototype);
+// Rarely set, so not stored by the constructor (one is made per inner node of every placed block): an instance
+// that sets one gets its own property.
+BlockNode.prototype.publicInstance = null;
+BlockNode.prototype._node = null;
+BlockNode.prototype.bindings = null; // the signal bindings of this node (LoomBind.js), owned by the block
+BlockNode.prototype.nativeSignalBound = false;
 Object.defineProperties(BlockNode.prototype, {
   tag: {value: 5},
   placed: {value: true},
@@ -314,10 +316,9 @@ function textPlaced(block, node) {
   }
 }
 
-function placeNode(block, index, placeHole, parentTag) {
+function placeNode(block, index, placeHole, parentTag, capturing) {
   const node = block.block.nodes[index];
   const tag = tagOf(block, index);
-  const capturing = Snapshot.isCapturing();
   if (node.kind === TEXT) {
     const text = startText(block, node);
     writeCreateText(tag, sideIndex(text), parentTag);
@@ -393,7 +394,7 @@ function placeNode(block, index, placeHole, parentTag) {
         }
       }
     } else {
-      placeNode(block, child.index, placeHole, tag);
+      placeNode(block, child.index, placeHole, tag, capturing);
     }
   }
 }
@@ -857,7 +858,7 @@ const EMPTY = {};
 
 /** Writes the whole block (every inner node, and the holes' own subtrees), linked to `parentTag`. */
 function placeBlock(block, placeHole, parentTag) {
-  placeNode(block, 0, placeHole, parentTag);
+  placeNode(block, 0, placeHole, parentTag, Snapshot.isCapturing());
 }
 
 /** Writes only what the changed slots touch. */

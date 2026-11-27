@@ -426,6 +426,31 @@ export function loomBlockTextProps(props: {[string]: unknown}): {[string]: unkno
   return (hostTextProps(props, true): any);
 }
 
+let overflowHiddenByDefault: ?boolean = null;
+
+/**
+ * True when some layer of `style` sets a numeric `fontWeight`, a `userSelect` or a `verticalAlign` (or is a shape
+ * this walk does not read): only then can the flattened style need the rewrite below.
+ */
+function styleMayNeedRewrite(style: unknown): boolean {
+  if (style == null || style === false) {
+    return false;
+  }
+  if (Array.isArray(style)) {
+    for (let i = 0; i < style.length; i++) {
+      if (styleMayNeedRewrite(style[i])) {
+        return true;
+      }
+    }
+    return false;
+  }
+  if (typeof style !== 'object') {
+    return true;
+  }
+  const layer: any = style;
+  return typeof layer.fontWeight === 'number' || 'userSelect' in layer || 'verticalAlign' in layer;
+}
+
 function hostTextProps(props: {[string]: unknown}, forBlock: boolean): ?{[string]: unknown} {
   if (Platform.OS !== 'android' && !(forBlock && Platform.OS === 'ios')) {
     return null;
@@ -465,7 +490,8 @@ function hostTextProps(props: {[string]: unknown}, forBlock: boolean): ?{[string
     numberOfLines = 0;
   }
   let style = props.style;
-  const flat = flattenStyle<TextStyleProp>(style);
+  // Flattening allocates; only a style that has one of the three keys somewhere can need a rewrite.
+  const flat = style != null && styleMayNeedRewrite(style) ? flattenStyle<TextStyleProp>(style) : null;
   if (flat != null && (typeof flat.fontWeight === 'number' || flat.userSelect != null || flat.verticalAlign != null)) {
     if (!forBlock) {
       return null;
@@ -489,7 +515,10 @@ function hostTextProps(props: {[string]: unknown}, forBlock: boolean): ?{[string
     }
     style = [style, overrides];
   }
-  if (ReactNativeFeatureFlags.defaultTextToOverflowHidden()) {
+  if (overflowHiddenByDefault === null) {
+    overflowHiddenByDefault = ReactNativeFeatureFlags.defaultTextToOverflowHidden(); // fixed once read
+  }
+  if (overflowHiddenByDefault) {
     style = [styles.default, style];
   }
   const nativeID = props.id ?? props.nativeID;
