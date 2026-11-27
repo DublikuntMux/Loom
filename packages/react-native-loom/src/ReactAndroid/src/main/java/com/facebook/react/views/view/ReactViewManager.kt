@@ -300,7 +300,7 @@ public open class ReactViewManager : ReactClippingViewManager<ReactViewGroup>() 
   public open fun setBorderRadius(view: ReactViewGroup, index: Int, rawBorderRadius: Dynamic) {
     val borderRadius = LengthPercentage.setFromDynamic(rawBorderRadius)
 
-    BackgroundStyleApplicator.setBorderRadius(view, BorderRadiusProp.values()[index], borderRadius)
+    BackgroundStyleApplicator.setBorderRadius(view, BorderRadiusProp.entries[index], borderRadius)
   }
 
   @Deprecated(
@@ -387,7 +387,7 @@ public open class ReactViewManager : ReactClippingViewManager<ReactViewGroup>() 
       defaultFloat = Float.NaN,
   )
   public open fun setBorderWidth(view: ReactViewGroup, index: Int, width: Float) {
-    BackgroundStyleApplicator.setBorderWidth(view, LogicalEdge.values()[index], width)
+    BackgroundStyleApplicator.setBorderWidth(view, LogicalEdge.entries[index], width)
   }
 
   @ReactPropGroup(
@@ -490,7 +490,7 @@ public open class ReactViewManager : ReactClippingViewManager<ReactViewGroup>() 
           bits = bits and (bits - 1)
           val text = props.borderRadiusText[index]
           radii.set(
-              BorderRadiusProp.values()[index],
+              BorderRadiusProp.entries[index],
               LengthPercentage.setFromDynamic(DynamicFromObject(text ?: props.borderRadii[index])))
         }
       }
@@ -500,7 +500,7 @@ public open class ReactViewManager : ReactClippingViewManager<ReactViewGroup>() 
           radii,
           props.borderWidthSet,
           props.borderWidths,
-          { LogicalEdge.values()[it] },
+          { LogicalEdge.entries[it] },
           props.borderColorSet,
           props.borderColors,
           { LogicalEdge.fromSpacingType(SPACING_TYPES[it]) })

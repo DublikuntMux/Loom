@@ -656,10 +656,10 @@ public object BackgroundStyleApplicator {
       radii: BorderRadiusStyle?,
       widthSet: Int = 0,
       widths: FloatArray? = null,
-      widthEdge: (Int) -> LogicalEdge = { LogicalEdge.values()[it] },
+      widthEdge: (Int) -> LogicalEdge = { LogicalEdge.entries[it] },
       colorSet: Int = 0,
       colors: IntArray? = null,
-      colorEdge: (Int) -> LogicalEdge = { LogicalEdge.values()[it] },
+      colorEdge: (Int) -> LogicalEdge = { LogicalEdge.entries[it] },
   ) {
     val hasColor = color != Color.TRANSPARENT
     val hasBorder = widthSet != 0 || colorSet != 0
