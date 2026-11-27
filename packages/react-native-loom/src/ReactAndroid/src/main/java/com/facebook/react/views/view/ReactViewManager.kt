@@ -7,6 +7,7 @@
 
 package com.facebook.react.views.view
 
+import android.graphics.Color
 import android.graphics.Rect
 import android.view.View
 import com.facebook.react.BuildConfig
@@ -39,6 +40,7 @@ import com.facebook.react.uimanager.style.BackgroundPosition
 import com.facebook.react.uimanager.style.BackgroundRepeat
 import com.facebook.react.uimanager.style.BackgroundSize
 import com.facebook.react.uimanager.style.BorderRadiusProp
+import com.facebook.react.uimanager.style.BorderRadiusStyle
 import com.facebook.react.uimanager.style.BorderStyle
 import com.facebook.react.uimanager.style.LogicalEdge
 
@@ -461,8 +463,40 @@ public open class ReactViewManager : ReactClippingViewManager<ReactViewGroup>() 
    * accessibility tags; of the keys handled here only `testID` and the accessibility state and
    * value set such tags, so the transaction runs only then (after all setters, as in the map path).
    */
+  // Profiling builds: `setprop debug.loom.one_step_bg 0` takes the setters, for A/B runs and the equivalence dump.
+  private val oneStepBackground =
+      !BuildConfig.LOOM_PROFILE ||
+          try {
+            Class.forName("android.os.SystemProperties").getMethod("get", String::class.java, String::class.java)
+                .invoke(null, "debug.loom.one_step_bg", "1") != "0"
+          } catch (e: Exception) {
+            true
+          }
+
   internal fun applyLoomCreateProps(view: ReactViewGroup, props: LoomTypedViewProps) {
-    if (props.hasBackgroundColor) setBackgroundColor(view, props.backgroundColor)
+    // A fresh view gets its background colour and radii as one composite drawable (the result is the
+    // one the setters leave); a recycled view that already has a background takes the setters.
+    val radiusSet = props.borderRadiusSet
+    val oneStep = oneStepBackground && view.background == null && (props.hasBackgroundColor || radiusSet != 0)
+    if (oneStep) {
+      var radii: BorderRadiusStyle? = null
+      if (radiusSet != 0) {
+        radii = BorderRadiusStyle()
+        var bits = radiusSet
+        while (bits != 0) {
+          val index = Integer.numberOfTrailingZeros(bits)
+          bits = bits and (bits - 1)
+          val text = props.borderRadiusText[index]
+          radii.set(
+              BorderRadiusProp.values()[index],
+              LengthPercentage.setFromDynamic(DynamicFromObject(text ?: props.borderRadii[index])))
+        }
+      }
+      BackgroundStyleApplicator.setInitialBackground(
+          view, if (props.hasBackgroundColor) props.backgroundColor else Color.TRANSPARENT, radii)
+    } else if (props.hasBackgroundColor) {
+      setBackgroundColor(view, props.backgroundColor)
+    }
     if (props.hasOpacity) setOpacity(view, props.opacity)
     props.testId?.let { setTestId(view, it) }
     props.nativeId?.let { setNativeId(view, it) }
@@ -485,7 +519,7 @@ public open class ReactViewManager : ReactClippingViewManager<ReactViewGroup>() 
       set = set and (set - 1)
       setBorderColor(view, index, props.borderColors[index])
     }
-    set = props.borderRadiusSet
+    set = if (oneStep) 0 else props.borderRadiusSet
     while (set != 0) {
       val index = Integer.numberOfTrailingZeros(set)
       set = set and (set - 1)

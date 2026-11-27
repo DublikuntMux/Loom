@@ -629,6 +629,19 @@ internal constructor(
     }
   }
 
+  /** Profiling builds only: the background drawable's layers, radii, border insets and the outline the view reports. */
+  private fun describeBackground(view: View): String {
+    val composite = view.background as? com.facebook.react.uimanager.drawable.CompositeBackgroundDrawable
+        ?: return "${view.background?.javaClass?.simpleName}"
+    val layers = (0 until composite.numberOfLayers).joinToString(",") { composite.getDrawable(it).javaClass.simpleName }
+    val outline = android.graphics.Outline().also { view.outlineProvider?.getOutline(view, it) }
+    val bg = composite.background
+    val border = composite.border
+    return "[$layers] r=${composite.borderRadius} bgR=${bg?.borderRadius === composite.borderRadius} " +
+        "bgI=${bg?.borderInsets === composite.borderInsets} cI=${composite.borderInsets != null} brR=${border?.borderRadius === composite.borderRadius} " +
+        "brI=${border?.borderInsets === composite.borderInsets} out=${outline.radius}/${outline.alpha}/${view.clipToOutline}"
+  }
+
   /** Profiling builds only: one log line per view with what the typed path sets, sorted by tag. */
   internal fun dumpViewsForEquivalence() {
     if (!BuildConfig.LOOM_PROFILE) return
@@ -650,7 +663,7 @@ internal constructor(
               "ptrTag=${view.getTag(com.facebook.react.R.id.pointer_events)} selected=${view.isSelected} enabled=${view.isEnabled} " +
               "axState=${view.getTag(com.facebook.react.R.id.accessibility_state)} axValue=${view.getTag(com.facebook.react.R.id.accessibility_value)} " +
               "delegate=${androidx.core.view.ViewCompat.hasAccessibilityDelegate(view)} " +
-              "desc=${view.contentDescription}")
+              "desc=${view.contentDescription} drawable=${describeBackground(view)}")
     }
   }
 

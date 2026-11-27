@@ -510,6 +510,13 @@
     },
     {
       "type": "patch",
+      "file": "ReactAndroid/src/main/java/com/facebook/react/uimanager/BackgroundStyleApplicator.kt",
+      "area": "views",
+      "layer": "android",
+      "baseHash": "5aa4a38dc8be6f96a1882d187daad7410df00b2336c8b9e7bdfc11fbf4fc616c"
+    },
+    {
+      "type": "patch",
       "file": "ReactAndroid/src/main/java/com/facebook/react/uimanager/ViewManager.java",
       "area": "mounting",
       "layer": "android",
