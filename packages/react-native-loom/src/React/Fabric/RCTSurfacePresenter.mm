@@ -1258,6 +1258,15 @@ extern "C" void LoomSnapshotNoteBundle(const char *identity)
             const auto handle = [view.class componentDescriptorProvider].handle;
             const auto *componentDescriptor = [scheduler findComponentDescriptorByHandle_DO_NOT_USE_THIS_IS_BROKEN:handle];
             if (!componentDescriptor) {
+              // A legacy view manager reached through the interop layer has one descriptor per component name (the
+              // class's own provider is the generic interop one), so the class handle is not in the registry: look the
+              // tag's component up by the name the create recorded.
+              const auto name = _directComponentNames.find(operation.tag);
+              if (name != _directComponentNames.end()) {
+                componentDescriptor = &descriptors->at(ComponentName{name->second.c_str()});
+              }
+            }
+            if (!componentDescriptor) {
               RCTLogError(@"Loom renderer has no component descriptor for iOS view tag %d", operation.tag);
               return;
             }

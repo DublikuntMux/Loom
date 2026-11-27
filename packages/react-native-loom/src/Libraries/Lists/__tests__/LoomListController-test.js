@@ -332,7 +332,7 @@ describe('writeRecord', () => {
     const rootPlan = desc.templatePlans[0];
     const text = desc.nodes[1];
     const expected = [
-      ['dynamic', root.type, root.dynamic, values],
+      ['dynamic', root.type, root.dynamic, values, true], // the last argument enables press slots
       ['style', values[rootPlan.styleSlot]],
       ['word', values[text.children[0].textSlot]],
     ];
@@ -548,6 +548,29 @@ describe('the background band', () => {
 });
 
 describe('the LoomList component', () => {
+  it('renders no cells before native asks when its rows can be native', () => {
+    const {rows} = fresh();
+    const LoomList = require('../LoomList');
+    const TestRenderer = require('react-test-renderer');
+    const data = make('a', 'b', 'c');
+    let tree;
+    TestRenderer.act(() => {
+      tree = TestRenderer.create(
+        React.createElement(LoomList, {
+          data,
+          keyExtractor: item => item.id,
+          renderItem: renderRow(rows),
+        }),
+      );
+    });
+    // Native decides which rows are React rows; until its first window event there is nothing to mount (the initial
+    // cells would pile over the native rows of the same keys).
+    expect(
+      tree.root.findAll(node => typeof node.props.nativeID === 'string' && node.props.nativeID.startsWith('loomcell:')),
+    ).toEqual([]);
+    tree.unmount();
+  });
+
   it('mounts its host with the controller state and renders React-row cells keyed by the item key', () => {
     const {rows} = fresh();
     const LoomList = require('../LoomList');

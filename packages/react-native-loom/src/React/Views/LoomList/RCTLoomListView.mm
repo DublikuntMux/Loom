@@ -34,6 +34,8 @@
   CFTimeInterval _lastTime;
   CGFloat _lastOffset;
   CGFloat _velocity;
+  /** The core has set this scroll view's offset at least once; before that its own offset is not published. */
+  BOOL _coreOffsetApplied;
   NSInteger _stickyTag;
   CGFloat _stickyFlow;
   CGFloat _stickySize;
@@ -116,8 +118,8 @@
     [self applyShift:_pendingShift];
   }
   [self applySticky];
-  // The viewport changed: the core plans again around the same anchor.
-  LoomListPublish((int)self.reactTag.integerValue, [self mainOffset], 0);
+  // The viewport changed: the core plans again around the same anchor (once it owns the position).
+  [self publishScroll:0];
 }
 
 - (void)applyContentSize
@@ -176,6 +178,7 @@
     return;
   }
   _offsetSeq = value[1].integerValue;
+  _coreOffsetApplied = YES;
   [self stopMomentum];
   // Applied in layoutSubviews, after the rows of the same batch are placed, so both reach the screen together.
   _pendingOffset = value;
@@ -188,6 +191,7 @@
     return;
   }
   _shiftSeq = value[1].integerValue;
+  _coreOffsetApplied = YES;
   _pendingShift = value[0].doubleValue;
   _hasPendingShift = YES;
   [self setNeedsLayout];
@@ -214,6 +218,7 @@
   if (_stickyTag != 0) {
     UIView *previous = [_scrollView viewWithTag:_stickyTag];
     previous.transform = CGAffineTransformIdentity;
+    previous.layer.zPosition = 0;
   }
   if (values.count < 5 || values[0].doubleValue == 0) {
     _stickyTag = 0;
@@ -240,6 +245,8 @@
     y = MIN(y, _stickyNext - _stickySize);
   }
   CGFloat shift = y - _stickyFlow;
+  // A pinned row sits at the viewport edge, over rows created after it: subview order would draw them over it.
+  view.layer.zPosition = 1;
   view.transform = _horizontal ? CGAffineTransformMakeTranslation(shift, 0) : CGAffineTransformMakeTranslation(0, shift);
 }
 
@@ -335,7 +342,7 @@
   }
   _lastTime = now;
   _lastOffset = offset;
-  LoomListPublish((int)self.reactTag.integerValue, offset, _velocity);
+  [self publishScroll:_velocity];
   [self applySticky];
   [self emitScroll:_onScroll];
 }
@@ -351,7 +358,7 @@
   [self emitScroll:_onScrollEndDrag];
   if (!decelerate) {
     _velocity = 0;
-    LoomListPublish((int)self.reactTag.integerValue, [self mainOffset], 0);
+    [self publishScroll:0];
   }
 }
 
@@ -363,8 +370,21 @@
 - (void)scrollViewDidEndDecelerating:(UIScrollView *)scrollView
 {
   _velocity = 0;
-  LoomListPublish((int)self.reactTag.integerValue, [self mainOffset], 0);
+  [self publishScroll:0];
   [self emitScroll:_onMomentumScrollEnd];
+}
+
+/**
+ * Publishes the offset to the list core. Before the core has placed the first frame the scroll view's own offset is
+ * not where the list is (the first offset arrives in the batch that completes it); publishing it would make the core
+ * abandon its staged initial jump.
+ */
+- (void)publishScroll:(CGFloat)velocity
+{
+  if (!_coreOffsetApplied) {
+    return;
+  }
+  LoomListPublish((int)self.reactTag.integerValue, [self mainOffset], velocity);
 }
 
 // The status-bar tap is a jump like any other: the core prepares the start before the offset moves (plan 9.1).

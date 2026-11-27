@@ -1177,7 +1177,8 @@ function writeRecord(key, desc, values) {
       writeProps(node.type, props);
     } else {
       if ((flags & T_DYNAMIC_PROPS) !== 0) {
-        writeDynamicEntries(node.type, node.dynamic, values);
+        // A record can carry press slots: native rows have no responder (plan 7.2 item 3).
+        writeDynamicEntries(node.type, node.dynamic, values, true);
       }
       if ((flags & T_STYLE_DYNAMIC) !== 0) {
         const style = values[plan.styleSlot];

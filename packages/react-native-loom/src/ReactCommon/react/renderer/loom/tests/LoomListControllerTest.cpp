@@ -853,5 +853,81 @@ TEST_F(LoomListControllerTest, NativeRowCreatesTheSameHostViewsAsTheEquivalentTr
   EXPECT_TRUE(plainViews.count(31) == 0) << "Fabric flattens the same layout-only child";
 }
 
+// ---------------------------------------------------------------------------------------------------------------
+// A native-only list tells JS its window once (empty), so a component that guessed the first window clears it.
+
+TEST_F(LoomListControllerTest, ANativeOnlyListSendsAnEmptyWindowOnce) {
+  process({
+      configOp(words()),
+      spliceOp(0, 0, {1, 2, 3}),
+      recordsOp({record(1, 50), record(2, 50), record(3, 50)}),
+  });
+  int windows = 0;
+  for (const auto& event : events_) {
+    if (event.payload.get_ptr("type") != nullptr && event.payload["type"].asString() == "window") {
+      windows++;
+      EXPECT_EQ(event.payload["keys"].size(), 0) << "a native row must not be asked to mount as a React cell";
+    }
+  }
+  EXPECT_EQ(windows, 1) << "the first step must tell JS the window even when it is empty";
+
+  clearCaptures();
+  process({commandOp(7, 0, 0, 0)}); // the controller's touch step
+  EXPECT_FALSE(anyEvent("window")) << "an unchanged window is not sent again";
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// initialScrollIndex with mixed row heights: the anchor row is centered in the first complete frame.
+
+TEST_F(LoomListControllerTest, InitialIndexCentersItsRowWithMixedHeights) {
+  constexpr uint32_t kCount = 1000;
+  constexpr uint32_t kAnchor = 500; // zero-based
+  const auto heightOf = [](uint32_t index) { return static_cast<double>(40 + ((index + 1) % 50)); };
+
+  std::vector<uint64_t> keys;
+  std::vector<loom_commit::ListRecord> records;
+  for (uint32_t i = 0; i < kCount; i++) {
+    keys.push_back(i + 1);
+    const bool nearAnchor = i + 24 >= kAnchor && i <= kAnchor + 24;
+    const bool edge = i < 17 || i + 17 >= kCount;
+    if (nearAnchor || edge) {
+      records.push_back(record(i + 1, heightOf(i)));
+    }
+  }
+  process({
+      configOp(words()),
+      spliceOp(0, 0, keys),
+      recordsOp(std::move(records)),
+      commandOp(1, kAnchor, 1 /* center */, 0),
+  });
+
+  // The anchor row's create carries its record height; its placement has the content `top`.
+  const double anchorHeight = heightOf(kAnchor);
+  Tag anchorRow = 0;
+  for (const auto& op : allOps()) {
+    if (op.kind == OpInfo::Kind::Create && op.tag >= kRowTagFloor && op.props != nullptr) {
+      const auto* height = op.props->get_ptr("height");
+      if (height != nullptr && height->isNumber() && height->asDouble() == anchorHeight) {
+        anchorRow = op.tag;
+      }
+    }
+  }
+  ASSERT_NE(anchorRow, 0u) << "the anchor row must be one of the created rows";
+  const folly::dynamic* top = nullptr;
+  for (const auto& op : allOps()) {
+    if (op.kind == OpInfo::Kind::Update && op.tag == anchorRow && op.props != nullptr &&
+        op.props->get_ptr("top") != nullptr) {
+      top = op.props;
+    }
+  }
+  ASSERT_NE(top, nullptr) << "the anchor row must be placed";
+  const auto* offset = listUpdateProps("loomOffset");
+  ASSERT_NE(offset, nullptr) << "a jump to the initial index must set the offset";
+  const double target = (*offset)["loomOffset"][0].asDouble();
+  const double rowTop = (*top)["top"].asDouble();
+  EXPECT_NEAR(rowTop - target, (kViewport - anchorHeight) / 2.0, 1.0)
+      << "the anchor row must be centered in the first complete frame (top " << rowTop << ", offset " << target << ")";
+}
+
 } // namespace
 } // namespace facebook::react

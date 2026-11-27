@@ -842,7 +842,8 @@ void ListController::emitEvents(LoomRenderer& renderer, const Frame& frame, doub
     }
   }
   std::sort(wanted.begin(), wanted.end());
-  if (wanted != lastWindow_) {
+  if (!windowSent_ || wanted != lastWindow_) {
+    windowSent_ = true;
     lastWindow_ = wanted;
     folly::dynamic keys = folly::dynamic::array();
     for (const auto key : wanted) {

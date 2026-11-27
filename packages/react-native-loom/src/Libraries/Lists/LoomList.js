@@ -288,8 +288,8 @@ function LoomListImpl(props: LoomListProps, ref: any): React.Node {
   let cellKeys: $ReadOnlyArray<string>;
   if (windowKeys != null) {
     cellKeys = windowKeys;
-  } else {
-    // First render: the rows around the initial anchor, before native has said anything.
+  } else if (!nativeRows) {
+    // Every row is a React row: render the rows around the initial anchor before native has said anything.
     const count = initialCount(props.estimatedItemSize ?? 64, props.horizontal === true);
     const anchor = props.initialScrollIndex ?? (props.alignItemsAtEnd === true ? Math.max(0, total - count) : 0);
     const keys: Array<string> = [];
@@ -297,6 +297,10 @@ function LoomListImpl(props: LoomListProps, ref: any): React.Node {
       keys.push(keyExtractor(data[i], i));
     }
     cellKeys = keys;
+  } else {
+    // Native decides which rows are React rows (mixed lists); until its first window event there is nothing to mount.
+    // Rendering the initial window here would pile React cells over the native rows of the same keys.
+    cellKeys = EMPTY;
   }
   const children: Array<React.Node> = [];
   if (cellKeys.length > 0) {

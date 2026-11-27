@@ -3,21 +3,21 @@
  * static, so it needs no UIManager round trip. The loom-only props (`loomListController`, `loomListState`) are read by the
  * host config and never reach native.
  *
+ * The base View attributes and generic events come from the platform's base view config (composed in by
+ * `createViewConfig`); only the list's own props and events are declared here.
+ *
  * @flow strict-local
  * @format
  */
 
 'use strict';
 
-import {__INTERNAL_VIEW_CONFIG} from '../Components/View/ViewNativeComponent';
-
 const NativeComponentRegistry = require('../NativeComponent/NativeComponentRegistry');
 
 const LoomListNativeComponent: $FlowFixMe = NativeComponentRegistry.get('LoomListView', () => ({
   uiViewClassName: 'LoomListView',
-  bubblingEventTypes: {...__INTERNAL_VIEW_CONFIG.bubblingEventTypes},
+  bubblingEventTypes: {},
   directEventTypes: {
-    ...__INTERNAL_VIEW_CONFIG.directEventTypes,
     topLoomListEvent: {registrationName: 'onLoomListEvent'},
     topScroll: {registrationName: 'onScroll'},
     topScrollBeginDrag: {registrationName: 'onScrollBeginDrag'},
@@ -26,7 +26,6 @@ const LoomListNativeComponent: $FlowFixMe = NativeComponentRegistry.get('LoomLis
     topMomentumScrollEnd: {registrationName: 'onMomentumScrollEnd'},
   },
   validAttributes: {
-    ...__INTERNAL_VIEW_CONFIG.validAttributes,
     horizontal: true,
     scrollEnabled: true,
     showsIndicator: true,

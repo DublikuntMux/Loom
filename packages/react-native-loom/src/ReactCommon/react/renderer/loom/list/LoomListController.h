@@ -167,6 +167,8 @@ class ListController {
   std::vector<Key> measuring_;
   std::unordered_map<Key, Placement> measuringPlacement_;
   std::vector<uint64_t> lastWindow_;
+  /** The first step always tells JS the window (possibly empty): a native-only list clears any cells it rendered. */
+  bool windowSent_{false};
   std::unordered_set<Key> rebindKeys_;
   /** Cell nodes already read: tag -> key (0 for a child that is not a cell). */
   std::unordered_map<Tag, Key> cellKeyOfTag_;

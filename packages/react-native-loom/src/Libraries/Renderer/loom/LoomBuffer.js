@@ -265,9 +265,20 @@ function writeStyle(style) {
   buf[countSlot] = count;
 }
 
-/** One prop's entry, as `writeProps` writes it; 1 when written, 0 for a key the type does not take or a null value. */
-function writePropEntry(type, key, value) {
-  const keyId = type.attrs[key];
+/** The props a native row reports as press slots (plan 7.2 item 3): native records only that the node is pressable. */
+const PRESS_PROPS = {onPress: true, onLongPress: true};
+
+/**
+ * One prop's entry, as `writeProps` writes it; 1 when written, 0 for a key the type does not take or a null value.
+ * With `pressSlots`, a function-valued `onPress` / `onLongPress` on a node whose type does not declare it (React
+ * Native's View ignores it) is written as `true`: a native row has no responder, so native records that the node is
+ * pressable, and a tap re-projects the item on JS to call the fresh handler.
+ */
+function writePropEntry(type, key, value, pressSlots) {
+  let keyId = type.attrs[key];
+  if (keyId === undefined && pressSlots === true && typeof value === 'function' && PRESS_PROPS[key] === true) {
+    keyId = defineKey(key);
+  }
   if (value == null || keyId === undefined || key === 'children' || key === 'style') {
     return 0;
   }
@@ -288,12 +299,12 @@ function writePropEntries(type, props) {
 }
 
 /** An element's dynamic entries in an instance: `dynamic` is `[key, slot, ...]`, its style is sent apart. */
-function writeDynamicEntries(type, dynamic, values) {
+function writeDynamicEntries(type, dynamic, values, pressSlots) {
   const countSlot = len;
   put(0);
   let written = 0;
   for (let i = 0; i < dynamic.length; i += 2) {
-    written += writePropEntry(type, dynamic[i], values[dynamic[i + 1]]);
+    written += writePropEntry(type, dynamic[i], values[dynamic[i + 1]], pressSlots);
   }
   buf[countSlot] = written;
 }

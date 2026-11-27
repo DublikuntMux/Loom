@@ -58,6 +58,8 @@ internal class LoomListView(context: Context) : ReactViewGroup(context), NestedS
   private var shiftSeq = -1
   private var animateSeq = -1
   private var hold = false
+  /** The core has set this view's scroll position at least once; before that its own position means nothing. */
+  private var coreOffsetApplied = false
 
   private val density = PixelUtil.getDisplayMetricDensity()
   private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
@@ -87,6 +89,8 @@ internal class LoomListView(context: Context) : ReactViewGroup(context), NestedS
   private var stickyFlow = 0f
   private var stickySize = 0f
   private var stickyNext = -1f
+  /** The view currently pinned; it draws above its siblings (which may have been created after it). */
+  private var stickyView: View? = null
 
   // Drag to reorder (plan 18.5).
   var reorderable = false
@@ -144,9 +148,19 @@ internal class LoomListView(context: Context) : ReactViewGroup(context), NestedS
   }
 
   private fun onScrolled() {
-    LoomListNative.publish(id, scrollPos() / density.toDouble(), lastVelocity / density.toDouble())
+    publishScroll(lastVelocity / density.toDouble())
     applySticky()
     emitScroll(ScrollEventType.SCROLL)
+  }
+
+  /**
+   * Publishes the position to the list core. Before the core has placed the first frame there is nothing to publish:
+   * the view's own position (0, or a restored one) is not where the list is, and publishing it would make the core
+   * abandon the staged initial jump. The first offset arrives in the batch that completes the first frame.
+   */
+  private fun publishScroll(velocity: Double) {
+    if (!coreOffsetApplied) return
+    LoomListNative.publish(id, scrollPos() / density.toDouble(), velocity)
   }
 
   private fun reported(): Double {
@@ -202,6 +216,7 @@ internal class LoomListView(context: Context) : ReactViewGroup(context), NestedS
   fun setOffsetCommand(offsetDip: Double, seq: Int) {
     if (seq == offsetSeq) return
     offsetSeq = seq
+    coreOffsetApplied = true
     stopFling()
     setScroll((offsetDip * density).roundToInt())
     applySticky()
@@ -212,6 +227,7 @@ internal class LoomListView(context: Context) : ReactViewGroup(context), NestedS
   fun shiftCommand(deltaDip: Double, seq: Int) {
     if (seq == shiftSeq) return
     shiftSeq = seq
+    coreOffsetApplied = true
     // Not clamped, not published: the core already knows. A fling in progress is unaffected (it runs by delta).
     setScroll(scrollPos() + (deltaDip * density).roundToInt())
     applySticky()
@@ -246,17 +262,23 @@ internal class LoomListView(context: Context) : ReactViewGroup(context), NestedS
   }
 
   private fun resetSticky() {
-    if (stickyTag != 0) {
-      findViewById<View>(stickyTag)?.let {
-        it.translationX = 0f
-        it.translationY = 0f
-      }
+    stickyView?.let {
+      it.translationX = 0f
+      it.translationY = 0f
+      it.translationZ = 0f
     }
+    stickyView = null
   }
 
   private fun applySticky() {
     if (stickyTag == 0) return
     val view = findViewById<View>(stickyTag) ?: return
+    if (stickyView !== view) {
+      resetSticky()
+      stickyView = view
+      // A pinned row sits at the viewport edge, over rows that were created after it (child order would hide it).
+      view.translationZ = 1f
+    }
     val pos = scrollPos().toFloat()
     var y = max(pos, stickyFlow)
     if (stickyNext >= 0) {
@@ -381,7 +403,7 @@ internal class LoomListView(context: Context) : ReactViewGroup(context), NestedS
             fling(velocity.roundToInt())
           } else {
             lastVelocity = 0f
-            LoomListNative.publish(id, scrollPos() / density.toDouble(), 0.0)
+            publishScroll(0.0)
           }
         }
         return true
@@ -447,7 +469,7 @@ internal class LoomListView(context: Context) : ReactViewGroup(context), NestedS
     flinging = false
     scroller.abortAnimation()
     lastVelocity = 0f
-    LoomListNative.publish(id, scrollPos() / density.toDouble(), 0.0)
+    publishScroll(0.0)
     emitScroll(ScrollEventType.MOMENTUM_END)
   }
 
@@ -580,13 +602,13 @@ internal class LoomListView(context: Context) : ReactViewGroup(context), NestedS
 
   override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
     super.onSizeChanged(w, h, oldw, oldh)
-    // The viewport changed: the core plans again around the same anchor.
-    LoomListNative.publish(id, scrollPos() / density.toDouble(), 0.0)
+    // The viewport changed: the core plans again around the same anchor (once it owns the position).
+    publishScroll(0.0)
   }
 
   override fun onAttachedToWindow() {
     super.onAttachedToWindow()
-    LoomListNative.publish(id, scrollPos() / density.toDouble(), 0.0)
+    publishScroll(0.0)
   }
 
   override fun onDetachedFromWindow() {
