@@ -30,6 +30,9 @@ internal object LoomViewPool {
     /** Creates the UI thread has not reached yet; the builder stops when the ready views cover it. */
     val wanted = AtomicInteger()
     val wantedText = AtomicInteger()
+    /** Sizes of the two queues: `ConcurrentLinkedQueue.size` walks the whole queue. */
+    val readyCount = AtomicInteger()
+    val readyTextCount = AtomicInteger()
     @Volatile var released = false
   }
 
@@ -46,11 +49,17 @@ internal object LoomViewPool {
       // Alternate the two kinds: a batch interleaves them (a row and its labels), so the UI thread
       // finds both kinds ready from its first creates on.
       while (!pool.released) {
-        val needView = pool.wanted.get() > pool.ready.size
-        val needText = pool.wantedText.get() > pool.readyText.size
+        val needView = pool.wanted.get() > pool.readyCount.get()
+        val needText = pool.wantedText.get() > pool.readyTextCount.get()
         if (!needView && !needText) break
-        if (needView) pool.ready.add(ReactViewGroup(pool.context))
-        if (needText) pool.readyText.add(PreparedLayoutTextView(pool.context))
+        if (needView) {
+          pool.ready.add(ReactViewGroup(pool.context))
+          pool.readyCount.incrementAndGet()
+        }
+        if (needText) {
+          pool.readyText.add(PreparedLayoutTextView(pool.context))
+          pool.readyTextCount.incrementAndGet()
+        }
       }
     }
   }
@@ -59,14 +68,14 @@ internal object LoomViewPool {
   fun take(surfaceId: Int): ReactViewGroup? {
     val pool = pools[surfaceId] ?: return null
     if (pool.wanted.get() > 0) pool.wanted.decrementAndGet()
-    return pool.ready.poll()
+    return pool.ready.poll()?.also { pool.readyCount.decrementAndGet() }
   }
 
   /** UI thread, where the text manager would construct a view. */
   fun takeText(surfaceId: Int): PreparedLayoutTextView? {
     val pool = pools[surfaceId] ?: return null
     if (pool.wantedText.get() > 0) pool.wantedText.decrementAndGet()
-    return pool.readyText.poll()
+    return pool.readyText.poll()?.also { pool.readyTextCount.decrementAndGet() }
   }
 
   fun release(surfaceId: Int) {
