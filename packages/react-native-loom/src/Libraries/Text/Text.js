@@ -426,6 +426,14 @@ export function loomBlockTextProps(props: {[string]: unknown}): {[string]: unkno
   return (hostTextProps(props, true): any);
 }
 
+/**
+ * The native style of a folded Text for its `style` prop, as `loomBlockTextProps` maps it. Nothing else it maps
+ * depends on the style, so a block maps a Text's other props once and only its style per instance.
+ */
+export function loomBlockTextStyle(style: unknown): unknown {
+  return hostTextStyle(style, true);
+}
+
 let overflowHiddenByDefault: ?boolean = null;
 
 /**
@@ -449,6 +457,45 @@ function styleMayNeedRewrite(style: unknown): boolean {
   }
   const layer: any = style;
   return typeof layer.fontWeight === 'number' || 'userSelect' in layer || 'verticalAlign' in layer;
+}
+
+// `hostTextStyle`: the style needs `TextImpl` (the plain path keeps the wrapper).
+const NEEDS_TEXT_IMPL = {};
+
+/** The style the host text gets: rewritten where `TextImpl` would rewrite it, under the default overflow layer. */
+function hostTextStyle(style: unknown, forBlock: boolean): unknown {
+  // Flattening allocates; only a style that has one of the three keys somewhere can need a rewrite.
+  const flat = style != null && styleMayNeedRewrite(style) ? flattenStyle<TextStyleProp>((style: any)) : null;
+  if (flat != null && (typeof flat.fontWeight === 'number' || flat.userSelect != null || flat.verticalAlign != null)) {
+    if (!forBlock) {
+      return NEEDS_TEXT_IMPL;
+    }
+    let overrides: ?{...TextStyle} = null;
+    if (typeof flat.fontWeight === 'number') {
+      overrides = ({fontWeight: String(flat.fontWeight)}: any);
+    }
+    if (flat.userSelect != null) {
+      // A selectable text is another native component (NativeSelectableText); a folded node cannot change its type.
+      if (__DEV__ && userSelectToSelectableMap[flat.userSelect] === true) {
+        console.error('Loom: a folded <Text> cannot use style.userSelect; render it outside a folded tree.');
+      }
+      overrides = overrides || ({}: any);
+      overrides.userSelect = undefined;
+    }
+    if (flat.verticalAlign != null) {
+      overrides = overrides || ({}: any);
+      overrides.textAlignVertical = verticalAlignToTextAlignVerticalMap[flat.verticalAlign];
+      overrides.verticalAlign = undefined;
+    }
+    style = [style, overrides];
+  }
+  if (overflowHiddenByDefault === null) {
+    overflowHiddenByDefault = ReactNativeFeatureFlags.defaultTextToOverflowHidden(); // fixed once read
+  }
+  if (overflowHiddenByDefault) {
+    style = [styles.default, style];
+  }
+  return style;
 }
 
 function hostTextProps(props: {[string]: unknown}, forBlock: boolean): ?{[string]: unknown} {
@@ -489,37 +536,9 @@ function hostTextProps(props: {[string]: unknown}, forBlock: boolean): ?{[string
     }
     numberOfLines = 0;
   }
-  let style = props.style;
-  // Flattening allocates; only a style that has one of the three keys somewhere can need a rewrite.
-  const flat = style != null && styleMayNeedRewrite(style) ? flattenStyle<TextStyleProp>(style) : null;
-  if (flat != null && (typeof flat.fontWeight === 'number' || flat.userSelect != null || flat.verticalAlign != null)) {
-    if (!forBlock) {
-      return null;
-    }
-    let overrides: ?{...TextStyle} = null;
-    if (typeof flat.fontWeight === 'number') {
-      overrides = ({fontWeight: String(flat.fontWeight)}: any);
-    }
-    if (flat.userSelect != null) {
-      // A selectable text is another native component (NativeSelectableText); a folded node cannot change its type.
-      if (__DEV__ && userSelectToSelectableMap[flat.userSelect] === true) {
-        console.error('Loom: a folded <Text> cannot use style.userSelect; render it outside a folded tree.');
-      }
-      overrides = overrides || ({}: any);
-      overrides.userSelect = undefined;
-    }
-    if (flat.verticalAlign != null) {
-      overrides = overrides || ({}: any);
-      overrides.textAlignVertical = verticalAlignToTextAlignVerticalMap[flat.verticalAlign];
-      overrides.verticalAlign = undefined;
-    }
-    style = [style, overrides];
-  }
-  if (overflowHiddenByDefault === null) {
-    overflowHiddenByDefault = ReactNativeFeatureFlags.defaultTextToOverflowHidden(); // fixed once read
-  }
-  if (overflowHiddenByDefault) {
-    style = [styles.default, style];
+  const style = hostTextStyle(props.style, forBlock);
+  if (style === NEEDS_TEXT_IMPL) {
+    return null;
   }
   const nativeID = props.id ?? props.nativeID;
   if (nativeID !== undefined) {

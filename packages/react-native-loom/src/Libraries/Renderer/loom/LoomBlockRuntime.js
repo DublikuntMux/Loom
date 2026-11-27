@@ -158,7 +158,8 @@ function block(desc, key, values, holes) {
   }
   if (!desc.ready) {
     if (desc.hasText) {
-      setTextMapper(require('../../Text/Text').loomBlockTextProps);
+      const Text = require('../../Text/Text');
+      setTextMapper(Text.loomBlockTextProps, Text.loomBlockTextStyle);
     }
     bindHost(desc.spec);
     desc.ready = true;

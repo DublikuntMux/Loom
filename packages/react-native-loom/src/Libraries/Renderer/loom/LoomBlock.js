@@ -44,9 +44,14 @@ const textSlot = index => {
 const hole = index => ({hole: index});
 
 let mapTextProps = null;
-/** The native props of a Text node from its resolved props (Text.js `loomBlockTextProps`); set by LoomBlockRuntime. */
-function setTextMapper(mapper) {
+let mapTextStyle = null;
+/**
+ * The native props of a Text node from its resolved props (Text.js `loomBlockTextProps`), and its native style from
+ * its `style` alone (`loomBlockTextStyle`: nothing else depends on it); set by LoomBlockRuntime.
+ */
+function setTextMapper(mapper, styleMapper) {
   mapTextProps = mapper;
+  mapTextStyle = styleMapper;
 }
 
 const OP_APPEND_TAG = 9; // OP_APPEND
@@ -112,7 +117,7 @@ function build(desc) {
     const props = child[1];
     const isText = child[6] === 1;
     const virtual = isText && (inText || (parent === null && desc.isVirtual === true));
-    const node = {kind: ELEMENT, index, type: getType(virtual ? 'RCTVirtualText' : child[0]), hostType: child[4], isText, virtual, staticProps: {}, dynamic: [], children: [], needsHandle: child[3] === true, bound: child[5] === true, parentIndex: parent === null ? -1 : parent.index, refSlot: -1, inline: false};
+    const node = {kind: ELEMENT, index, type: getType(virtual ? 'RCTVirtualText' : child[0]), hostType: child[4], isText, virtual, staticProps: {}, dynamic: [], children: [], needsHandle: child[3] === true, bound: child[5] === true, parentIndex: parent === null ? -1 : parent.index, refSlot: -1, inline: false, textStatic: null, textStyleSlot: -1};
     nodes.push(node);
     for (const key in props) {
       const value = props[key];
@@ -128,6 +133,17 @@ function build(desc) {
     }
     if (isText && node.dynamic.length === 0) {
       node.staticProps = textNodeProps(node, node.staticProps); // fully static: mapped once
+    } else if (isText && typeof mapTextStyle === 'function') {
+      const styleSlot = textStyleSlot(node);
+      if (styleSlot !== -2) {
+        // Only its style (or ref) changes: the rest is mapped once, the style per resolve (`mapTextStyle`).
+        const mapped = textNodeProps(node, {...node.staticProps, style: styleSlot >= 0 ? undefined : node.staticProps.style});
+        if (styleSlot >= 0) {
+          delete mapped.style;
+        }
+        node.textStatic = mapped;
+        node.textStyleSlot = styleSlot;
+      }
     }
     if (__DEV__ && node.dynamic.length === 0) {
       Object.freeze(node.staticProps); // shared by every instance of the block (`resolveNodeProps`)
@@ -255,6 +271,15 @@ function resolveNodeProps(node, values) {
   const dynamic = node.dynamic;
   if (dynamic.length === 0) {
     return node.staticProps; // nothing in it changes: every instance shares it (frozen in development)
+  }
+  const textStatic = node.textStatic;
+  if (textStatic !== null) {
+    if (node.textStyleSlot < 0) {
+      return textStatic; // only its ref is dynamic, and a Text's native props leave the ref out
+    }
+    const mapped = {...textStatic};
+    mapped.style = mapTextStyle(values[node.textStyleSlot]);
+    return mapped;
   }
   const props = {...node.staticProps};
   for (let i = 0; i < dynamic.length; i += 2) {
@@ -883,6 +908,23 @@ const T_SKIP = 2;
 
 const HANDLER = /^on[A-Z]/;
 
+/**
+ * A Text node whose only dynamic props are its style and ref: the slot of its style (-1: static), else -2 (another
+ * prop is dynamic, and the whole set is mapped per instance).
+ */
+function textStyleSlot(node) {
+  const dynamic = node.dynamic;
+  let slot = -1;
+  for (let i = 0; i < dynamic.length; i += 2) {
+    if (dynamic[i] === 'style') {
+      slot = dynamic[i + 1];
+    } else if (dynamic[i] !== 'ref') {
+      return -2;
+    }
+  }
+  return slot;
+}
+
 /** An element node with a handler or a ref: it gets an instance handle of its own (`BlockNode`). */
 function ownsHandle(node) {
   if (node.refSlot >= 0) {
@@ -923,7 +965,7 @@ function templateOf(desc) {
   const textSlots = [];
   const boundSlots = []; // the values of nodes that may bind a signal (the compiler could not rule it out)
   for (let i = 0; i < nodes.length; i++) {
-    plans.push({kind: T_SKIP, flags: 0, parentIndex: -1, handleSource: 0, styleSlot: -1});
+    plans.push({kind: T_SKIP, flags: 0, parentIndex: -1, handleSource: 0, styleSlot: -1, textStyle: false});
   }
   for (let i = 0; i < nodes.length; i++) {
     const node = nodes[i];
@@ -972,10 +1014,23 @@ function templateOf(desc) {
     const own = i > 0 && ownsHandle(node);
     plan.handleSource = i === 0 || own ? i : plans[plan.parentIndex].handleSource;
     let flags = own ? T_OWN_HANDLE : 0;
-    let staticStyle = node.staticProps.style;
+    let staticProps = node.staticProps;
+    let staticStyle = staticProps.style;
     if (node.isText && node.dynamic.length > 0) {
-      flags |= T_FULL_PROPS; // its props are mapped in JS (Text.js) from the whole set
-      staticStyle = undefined;
+      if (node.textStatic === null) {
+        flags |= T_FULL_PROPS; // its props are mapped in JS (Text.js) from the whole set, per instance
+        staticProps = EMPTY;
+        staticStyle = undefined;
+      } else {
+        // Its other props were mapped once (`build`); a dynamic style is mapped per instance.
+        staticProps = node.textStatic;
+        staticStyle = staticProps.style;
+        if (node.textStyleSlot >= 0) {
+          flags |= T_STYLE_DYNAMIC;
+          plan.styleSlot = node.textStyleSlot;
+          plan.textStyle = true;
+        }
+      }
     } else {
       for (let d = 0; d < node.dynamic.length; d += 2) {
         if (node.dynamic[d] === 'style') {
@@ -1004,7 +1059,7 @@ function templateOf(desc) {
       parentIndex: plan.parentIndex,
       handleSource: plan.handleSource,
       flags,
-      props: (flags & T_FULL_PROPS) !== 0 ? EMPTY : node.staticProps,
+      props: staticProps,
       style: staticStyle,
       text,
     });
@@ -1141,7 +1196,8 @@ function placeTemplate(block, placeHole, parentTag) {
         writeDynamicEntries(node.type, node.dynamic, values);
       }
       if ((flags & T_STYLE_DYNAMIC) !== 0) {
-        writeStyle(values[plan.styleSlot]);
+        const style = values[plan.styleSlot];
+        writeStyle(plan.textStyle === false ? style : props !== null ? props.style : mapTextStyle(style));
       }
     }
     if ((flags & T_DYNAMIC_TEXT) !== 0) {
