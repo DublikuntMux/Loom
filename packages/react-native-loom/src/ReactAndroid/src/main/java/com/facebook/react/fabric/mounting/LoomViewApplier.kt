@@ -586,7 +586,21 @@ internal class LoomViewApplier(
     // A big batch creates many plain views: build their `ReactViewGroup`s off the UI thread meanwhile.
     if (viewPoolEnabled) {
       var plainViews = 0
-      for (o in objects) if (o == "RCTView") plainViews++
+      if (phaseOffsets != null) {
+        // Creates and props updates come first (a create is 3 ints and 2 objects, an update 2 ints and 1).
+        var at = 0
+        var slot = 0
+        while (at < phaseOffsets[1]) {
+          if (instructions[at] == OP_CREATE) {
+            if (instructions[at + 2] != 0 && objects[slot] == "RCTView") plainViews++
+            at += 3
+            slot += 2
+          } else {
+            at += 2
+            slot += 1
+          }
+        }
+      }
       if (plainViews >= VIEW_POOL_MINIMUM) manager.context?.let { LoomViewPool.prewarm(surfaceId, it, plainViews) }
     }
     val profile = if (BuildConfig.LOOM_PROFILE) BatchProfile() else null
