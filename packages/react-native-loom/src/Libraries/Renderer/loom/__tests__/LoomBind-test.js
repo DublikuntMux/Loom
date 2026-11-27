@@ -339,6 +339,54 @@ describe('LoomBind', () => {
       global.nativeFabricUIManager = saved;
     });
 
+    it('writes one native signal bound to many views with one set, and releases its group with the last binding', async () => {
+      const fade = signal(1, {native: true});
+      const type = {id: 1, name: 'RCTView', attrs: {opacity: 1}, process: null, diffs: null};
+      const views = [];
+      for (let i = 0; i < 50; i++) {
+        const view = new Instance(10 + 2 * i, type, {}, null, {containerTag: 1});
+        view.placed = true;
+        view.currentProps = resolveProps(view, {opacity: fade});
+        views.push(view);
+      }
+      expect(observerCount(fade)).toBe(50);
+      fade.value = 0.5;
+      await settle();
+      expect(nativeSetMany).toHaveBeenCalledTimes(1);
+      expect(nativeSetMany).toHaveBeenCalledWith(1, [fade.signalId, 0.5]);
+      expect(LoomBuffer.writeUpdate).not.toHaveBeenCalled();
+      for (let i = 0; i < 25; i++) {
+        disposeBindings(views[i]);
+      }
+      expect(observerCount(fade)).toBe(25);
+      for (let i = 25; i < 50; i++) {
+        disposeBindings(views[i]);
+      }
+      expect(observerCount(fade)).toBe(0);
+      fade.value = 0.25;
+      await settle();
+      expect(nativeSetMany).toHaveBeenCalledTimes(1); // nothing bound: nothing sent
+      // A new binding starts a new group.
+      views[0].currentProps = resolveProps(views[0], {opacity: fade});
+      fade.value = 0.75;
+      await settle();
+      expect(nativeSetMany).toHaveBeenLastCalledWith(1, [fade.signalId, 0.75]);
+    });
+
+    it('moves a native binding to the JS path when native cannot take a value', async () => {
+      const fade = signal(1, {native: true});
+      const instance = makeView(4);
+      instance.currentProps = resolveProps(instance, {opacity: fade});
+      fade.value = {nested: () => {}};
+      expect(LoomBuffer.writeUpdate).toHaveBeenCalledTimes(1);
+      fade.value = 0.5; // from here the binding writes the commit buffer
+      expect(LoomBuffer.writeUpdate).toHaveBeenCalledTimes(2);
+      expect(LoomBuffer.writeUpdate.mock.calls[1][2].opacity).toBe(0.5);
+      expect(observerCount(fade)).toBe(1);
+      await settle();
+      expect(nativeSetMany).not.toHaveBeenCalled();
+    });
+
     it('keeps a key the view config does not know on the JS path', () => {
       const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
       const unknown = signal(1, {native: true});
@@ -359,7 +407,9 @@ describe('LoomBind', () => {
       await settle();
       expect(nativeSetMany).toHaveBeenLastCalledWith(1, [title.signalId, 'b']);
       expect(LoomBuffer.writeOp).not.toHaveBeenCalled();
-      expect(instance.text).toBe('b');
+      // Native owns the text: the tree keeps the value it was created with (a write is O(1), whatever the
+      // number of bound views), as it does for a native prop, until a React commit folds a write in.
+      expect(instance.text).toBe('a');
       disposeBindings(instance);
       expect(nativeUnbind).toHaveBeenCalledWith(1, instance.nativeTag);
     });

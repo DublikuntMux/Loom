@@ -5,7 +5,9 @@
  *
  * Push-dirty, pull-value. A write marks every observer DIRTY (computed values propagate the
  * mark to their own observers) and queues effects; the queue is drained once, at the outermost
- * `batch` exit, in insertion order. A computed value recomputes itself the first time it is read
+ * `batch` exit, in insertion order. Dependencies are links in two intrusive lists (a source's
+ * subscribers, an observer's dependencies), as in SolidJS 2.0 and alien-signals: linking, unlinking
+ * and walking cost no Set or Map operation and no allocation beyond the link itself. A computed value recomputes itself the first time it is read
  * while dirty, so an effect that reads a diamond of computeds sees every branch's new value and
  * runs once.
  *
@@ -32,7 +34,9 @@ const MAX_EFFECT_PASSES = 100;
 let activeObserver = null;
 let batchDepth = 0;
 let flushing = false;
-let pendingEffects = new Set();
+let pendingEffects = []; // queued effects, in order; a disposed one is skipped when its turn comes
+// Each observer run gets a fresh epoch: a source read again in the same run is linked once (`link`).
+let runEpoch = 0;
 let signalsUsed = false;
 // Names of the signals written while effects were flushing: what an effect loop reports.
 const writtenWhileFlushing = new Set();
@@ -121,23 +125,58 @@ function isSignalsUsed() {
 const nodes = new WeakMap();
 
 function link(observer, source) {
-  // The set exists once something observes the node: most signals and computed values are never observed.
-  let observers = source.observers;
-  if (observers === null) {
-    observers = source.observers = new Set();
-  } else if (observers.has(observer)) {
+  if (source.linkEpoch === observer.epoch) {
     return; // the same signal read again in one run: already linked
   }
-  observer.sources.push({node: source, version: source.version});
-  observers.add(observer);
+  source.linkEpoch = observer.epoch;
+  const tail = observer.depsTail;
+  if (tail !== null && tail.dep === source) {
+    return;
+  }
+  addLink(observer, source);
+}
+
+/** A new link from `source` to `observer`, at the end of both lists. */
+function addLink(observer, source) {
+  const l = {dep: source, sub: observer, prevSub: source.subsTail, nextSub: null, nextDep: null};
+  if (source.subsTail !== null) {
+    source.subsTail.nextSub = l;
+  } else {
+    source.subs = l;
+  }
+  source.subsTail = l;
+  source.subCount++;
+  if (observer.depsTail !== null) {
+    observer.depsTail.nextDep = l;
+  } else {
+    observer.deps = l;
+  }
+  observer.depsTail = l;
+  return l;
+}
+
+/** Takes `l` out of its source's subscriber list. */
+function removeSub(l) {
+  const source = l.dep;
+  if (l.prevSub !== null) {
+    l.prevSub.nextSub = l.nextSub;
+  } else {
+    source.subs = l.nextSub;
+  }
+  if (l.nextSub !== null) {
+    l.nextSub.prevSub = l.prevSub;
+  } else {
+    source.subsTail = l.prevSub;
+  }
+  source.subCount--;
 }
 
 function unlink(observer) {
-  const sources = observer.sources;
-  for (let i = 0; i < sources.length; i++) {
-    sources[i].node.observers.delete(observer); // linked, so the set exists
+  for (let l = observer.deps; l !== null; l = l.nextDep) {
+    removeSub(l);
   }
-  sources.length = 0;
+  observer.deps = null;
+  observer.depsTail = null;
 }
 
 /**
@@ -152,15 +191,11 @@ function markDirty(node) {
   }
   node.state = DIRTY;
   if (node.isEffect === true) {
-    pendingEffects.add(node);
+    pendingEffects.push(node);
     return;
   }
-  const observers = node.observers;
-  if (observers === null) {
-    return;
-  }
-  for (const observer of observers) {
-    markDirty(observer);
+  for (let l = node.subs; l !== null; l = l.nextSub) {
+    markDirty(l.sub);
   }
 }
 
@@ -178,9 +213,12 @@ function flush() {
   let firstError;
   try {
     let passes = 0;
-    while (pendingEffects.size !== 0) {
+    while (pendingEffects.length !== 0) {
       if (++passes > MAX_EFFECT_PASSES) {
-        pendingEffects.clear();
+        for (let i = 0; i < pendingEffects.length; i++) {
+          pendingEffects[i].state = CLEAN; // out of the queue: a later write must queue it again
+        }
+        pendingEffects = [];
         const names = Array.from(writtenWhileFlushing).slice(0, 8).join(', ');
         throw new Error(
           'Loom signals: effect loop (more than ' + MAX_EFFECT_PASSES + ' passes); a signal write keeps triggering effects' +
@@ -188,8 +226,9 @@ function flush() {
         );
       }
       const ready = pendingEffects;
-      pendingEffects = new Set();
-      for (const node of ready) {
+      pendingEffects = [];
+      for (let i = 0; i < ready.length; i++) {
+        const node = ready[i];
         if (node.disposed === true) {
           continue;
         }
@@ -226,6 +265,7 @@ function runEffect(node) {
     node.cleanup = null;
     cleanup();
   }
+  node.epoch = ++runEpoch;
   const previousObserver = activeObserver;
   activeObserver = node;
   let result;
@@ -243,8 +283,12 @@ function signal(initial, options) {
   const node = {
     value: initial,
     version: 0,
-    observers: null,
+    subs: null,
+    subsTail: null,
+    subCount: 0,
+    linkEpoch: 0,
     state: CLEAN,
+    nativeGroup: null, // the one observer of every native-lane binding of this signal (LoomBind.js)
   };
   const source = {
     get value() {
@@ -267,10 +311,8 @@ function signal(initial, options) {
       if (flushing === true && node.name !== undefined) {
         writtenWhileFlushing.add(node.name);
       }
-      if (node.observers !== null && node.observers.size !== 0) {
-        for (const observer of node.observers) {
-          markDirty(observer);
-        }
+      for (let l = node.subs; l !== null; l = l.nextSub) {
+        markDirty(l.sub);
       }
       if (batchDepth === 0) {
         flush();
@@ -321,6 +363,7 @@ function recompute(node) {
   node.computing = true;
   node.error = null;
   node.state = CLEAN;
+  node.epoch = ++runEpoch;
   const previousObserver = activeObserver;
   activeObserver = node;
   let next;
@@ -370,11 +413,17 @@ function computed(fn, options) {
     value: undefined,
     error: null,
     version: 0,
-    observers: null,
-    sources: [],
+    subs: null,
+    subsTail: null,
+    subCount: 0,
+    linkEpoch: 0,
+    deps: null,
+    depsTail: null,
+    epoch: 0,
     state: DIRTY,
     isEffect: false,
     computing: false,
+    nativeGroup: null,
   };
   const source = {
     get value() {
@@ -414,12 +463,14 @@ function effect(fn) {
   const node = {
     fn,
     cleanup: null,
-    sources: [],
+    deps: null,
+    depsTail: null,
+    epoch: 0,
     state: DIRTY,
     isEffect: true,
     disposed: false,
   };
-  pendingEffects.add(node);
+  pendingEffects.push(node);
   if (batchDepth === 0) {
     flush();
   }
@@ -427,8 +478,7 @@ function effect(fn) {
     if (node.disposed === true) {
       return;
     }
-    node.disposed = true;
-    pendingEffects.delete(node);
+    node.disposed = true; // a queued run is skipped (`flush`)
     unlink(node);
     if (node.cleanup !== null) {
       const cleanup = node.cleanup;
@@ -466,9 +516,9 @@ function subscribeBound(source, listener) {
     return source.subscribe(listener);
   }
   // A binding observes exactly one signal and never changes what it observes, so it needs none of an
-  // effect's machinery (a function, a sources list and link records, a cleanup, two closures). It is one small
-  // record in the signal's observers; a write queues it like an effect and `runListener` calls `listener`.
-  const observer = {state: CLEAN, isEffect: true, isListener: true, disposed: false, node, listener, fire: undefined};
+  // effect's machinery (a function, a dependency list, a cleanup, two closures). It is one small
+  // record and one link in the signal's subscribers; a write queues it like an effect and `runListener` calls `listener`.
+  const observer = {state: CLEAN, isEffect: true, isListener: true, disposed: false, node, listener, fire: undefined, deps: null, depsTail: null};
   register(node, observer);
   return function dispose() {
     unobserve(observer);
@@ -476,10 +526,7 @@ function subscribeBound(source, listener) {
 }
 
 function register(node, observer) {
-  if (node.observers === null) {
-    node.observers = new Set();
-  }
-  node.observers.add(observer);
+  addLink(observer, node);
   if (node.fn !== undefined) {
     // A computed value is computed (and linked to what it reads) on first use; an error is reported the
     // same way a later one is.
@@ -511,8 +558,7 @@ function unobserve(observer) {
     return;
   }
   observer.disposed = true;
-  pendingEffects.delete(observer);
-  observer.node.observers.delete(observer);
+  unlink(observer); // its one link; a queued run is skipped (`flush`)
 }
 
 function reportBoundError(node, error) {
@@ -586,14 +632,19 @@ function describeSignal(source) {
     value = '[error]';
   }
   const sources = [];
-  if (node.sources !== undefined) {
-    for (const entry of node.sources) {
-      sources.push(entry.node.name || 'unnamed');
-    }
+  for (let l = node.deps !== undefined ? node.deps : null; l !== null; l = l.nextDep) {
+    sources.push(l.dep.name || 'unnamed');
   }
   const observers = [];
-  for (const observer of node.observers || []) {
-    observers.push(observer.isEffect === true ? 'effect' : observer.name || 'computed');
+  for (let l = node.subs; l !== null; l = l.nextSub) {
+    const observer = l.sub;
+    if (observer.isGroup === true) {
+      for (let i = 0; i < observer.count; i++) {
+        observers.push('effect'); // each native-lane binding in the signal's group
+      }
+    } else {
+      observers.push(observer.isEffect === true ? 'effect' : observer.name || 'computed');
+    }
   }
   return {value, sources, observers};
 }
@@ -601,7 +652,12 @@ function describeSignal(source) {
 /** The number of nodes (bindings, effects, computed values) observing `sig`; 0 for anything else. */
 function observerCount(sig) {
   const node = nodes.get(sig);
-  return node === undefined || node.observers == null ? 0 : node.observers.size;
+  if (node === undefined) {
+    return 0;
+  }
+  // The native-lane bindings share one subscriber (their group): count them, not it.
+  const group = node.nativeGroup;
+  return group !== null && group !== undefined ? node.subCount - 1 + group.count : node.subCount;
 }
 
 /**

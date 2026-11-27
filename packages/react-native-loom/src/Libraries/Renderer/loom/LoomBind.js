@@ -181,28 +181,31 @@ function fallbackReason(instance, key, isStyle, value, nested) {
 // them, so one `loomSignalSet` is all it takes (200 bindings used to mean 200 worker jobs per write).
 const pendingNativeSets = new Map();
 
-// The writer (instance, binding, value) lets a React commit in the same tick take the value through its own
-// buffer instead (`foldNativeSets`).
-// The entry the last set went to: the bindings of one signal queue back to back, so most sets skip the lookup.
+// The entry the last set went to: consecutive sets are mostly for one signal, so most skip the lookup.
 let lastSet = null;
 
-function queueNativeSet(container, signalId, value, instance, binding) {
-  const tag = containerTagOf(container);
+/**
+ * Queues `encoded` for the signal in container `tag`. `raw` (the signal's value) and the `group` let a React commit
+ * in the same tick take the value through its own buffer instead (`foldNativeSets`).
+ */
+function queueNativeSet(tag, signalId, encoded, raw, group, loose) {
   let entry = lastSet;
   if (entry === null || entry.signalId !== signalId || entry.tag !== tag) {
     const key = tag + ':' + signalId;
     entry = pendingNativeSets.get(key);
     if (entry === undefined) {
-      entry = {tag, signalId, value, writers: [], foldable: true};
+      entry = {tag, signalId, value: encoded, raw, group, loose: null};
       pendingNativeSets.set(key, entry);
     }
     lastSet = entry;
   }
-  entry.value = value;
-  if (instance !== undefined) {
-    entry.writers.push(instance, binding, value);
-  } else {
-    entry.foldable = false;
+  entry.value = encoded;
+  entry.raw = raw;
+  if (group !== null) {
+    entry.group = group;
+  } else if (loose !== undefined) {
+    // A native binding outside a group (a placed text not yet addressed natively): folded on its own.
+    (entry.loose || (entry.loose = [])).push(loose);
   }
   scheduleFlush();
 }
@@ -211,6 +214,7 @@ function queueNativeSet(container, signalId, value, instance, binding) {
  * React is committing a tick in which native signals were also written: their new values go in the commit
  * buffer (one `loomCommit`, one native batch) instead of a native set of their own (a second batch, and
  * a second UI thread hop). Called with ops pending, so it adds nothing to a commit that was not going.
+ * The tree takes the value here (`pinned`): this is the one write path that touches every binding.
  */
 function foldNativeSets(container) {
   if (pendingNativeSets.size === 0) {
@@ -218,24 +222,188 @@ function foldNativeSets(container) {
   }
   const tag = containerTagOf(container);
   for (const [key, entry] of pendingNativeSets) {
-    if (entry.tag !== tag || entry.foldable === false) {
-      continue;
+    if (entry.tag !== tag || (entry.group === null && entry.loose === null)) {
+      continue; // nothing to write into the tree: the set goes to native as it is
     }
-    const writers = entry.writers;
     pendingNativeSets.delete(key);
     if (lastSet === entry) {
       lastSet = null;
     }
-    for (let i = 0; i < writers.length; i += 3) {
-      const binding = writers[i + 1];
-      if (binding.key === 'text' && binding.path === 'signal') {
-        binding.pinned = writers[i + 2];
-        writeTextOp(writers[i], writers[i + 2]);
-      } else {
-        binding.pinned = plainValue(writers[i + 2]);
-        writeBound(writers[i], binding, writers[i + 2]);
-      }
+    if (entry.group !== null) {
+      foldInto(entry.group.bindings, tag, entry.raw);
     }
+    if (entry.loose !== null) {
+      foldInto(entry.loose, tag, entry.raw);
+    }
+  }
+}
+
+function foldInto(bindings, tag, raw) {
+  for (let i = 0; i < bindings.length; i++) {
+    const binding = bindings[i];
+    const instance = binding.instance;
+    if (containerTagOf(instance.container) !== tag) {
+      continue;
+    }
+    if (binding.isText === true) {
+      const text = String(plainValue(raw));
+      binding.pinned = text;
+      instance.text = text;
+      writeTextOp(instance, text);
+    } else {
+      binding.pinned = plainValue(raw);
+      writeBound(instance, binding, raw);
+    }
+  }
+}
+
+/**
+ * The native lane of one signal: a single observer for every binding that native updates (the native table
+ * holds their views and fans one value out to all of them). A write encodes the value once and queues one set
+ * per surface, whatever the number of bound views: O(1) in JS. The tree keeps the values the views were created
+ * with (`pinned`) until a React commit folds a write in.
+ */
+class NativeGroup {
+  constructor(signal) {
+    this.signal = signal;
+    this.bindings = []; // members, each with `groupIndex`
+    this.count = 0;
+    this.containers = []; // [containerTag, bindingCount, ...]
+    // The encoding of the first member; `mixed` once a member encodes differently (another key or view type).
+    this.isText = false;
+    this.key = null;
+    this.isStyle = false;
+    this.type = null;
+    this.mixed = false;
+    // Observer fields (LoomSignals `observeWith`).
+    this.state = 0;
+    this.disposed = false;
+    this.node = null;
+    this.deps = null;
+    this.depsTail = null;
+  }
+
+  fire(value) {
+    groupWrite(this, value);
+  }
+}
+
+Object.assign(NativeGroup.prototype, {isEffect: true, isListener: true, isGroup: true, listener: undefined});
+
+const GROUP = Symbol('loomNativeGroup');
+
+function joinGroup(binding) {
+  const signal = binding.signal;
+  let group = signal[GROUP];
+  if (group === undefined || group === null) {
+    group = new NativeGroup(signal);
+    observeWith(signal, group);
+    group.node.nativeGroup = group;
+    signal[GROUP] = group;
+    group.isText = binding.isText === true;
+    group.key = binding.key;
+    group.isStyle = binding.isStyle;
+    group.type = binding.isStyle ? null : binding.instance.type;
+  } else if (
+    group.mixed === false &&
+    (group.isText !== (binding.isText === true) ||
+      group.key !== binding.key ||
+      group.isStyle !== binding.isStyle ||
+      (!binding.isStyle && group.type !== binding.instance.type))
+  ) {
+    group.mixed = true;
+  }
+  binding.group = group;
+  binding.groupIndex = group.bindings.length;
+  group.bindings.push(binding);
+  group.count++;
+  const tag = containerTagOf(binding.instance.container);
+  const containers = group.containers;
+  for (let i = 0; i < containers.length; i += 2) {
+    if (containers[i] === tag) {
+      containers[i + 1]++;
+      return;
+    }
+  }
+  containers.push(tag, 1);
+}
+
+function leaveGroup(binding) {
+  const group = binding.group;
+  binding.group = null;
+  const bindings = group.bindings;
+  const last = bindings.pop();
+  if (last !== binding) {
+    bindings[binding.groupIndex] = last;
+    last.groupIndex = binding.groupIndex;
+  }
+  binding.groupIndex = -1;
+  group.count--;
+  const tag = containerTagOf(binding.instance.container);
+  const containers = group.containers;
+  for (let i = 0; i < containers.length; i += 2) {
+    if (containers[i] === tag) {
+      if (--containers[i + 1] === 0) {
+        containers.splice(i, 2);
+      }
+      break;
+    }
+  }
+  if (group.count === 0) {
+    unobserve(group);
+    group.node.nativeGroup = null;
+    group.signal[GROUP] = null;
+  }
+}
+
+/** The form native takes for this binding's key, or undefined when it cannot take `value`. */
+function encodeFor(binding, value) {
+  return binding.isText === true ? String(plainValue(value)) : encodedValue(binding.instance, binding, value);
+}
+
+function groupWrite(group, value) {
+  const signalId = group.signal.signalId;
+  if (group.mixed === false) {
+    const encoded = encodeFor(group.bindings[0], value);
+    if (encoded !== undefined) {
+      const containers = group.containers;
+      for (let i = 0; i < containers.length; i += 2) {
+        queueNativeSet(containers[i], signalId, encoded, value, group);
+      }
+      return;
+    }
+  }
+  // Members that encode differently (or a value native cannot take): each one, from the end, since a member
+  // that leaves the lane is swapped out of the array.
+  const bindings = group.bindings;
+  for (let i = bindings.length - 1; i >= 0; i--) {
+    const binding = bindings[i];
+    const encoded = encodeFor(binding, value);
+    if (encoded === undefined) {
+      leaveNativeLane(binding, value);
+    } else {
+      queueNativeSet(containerTagOf(binding.instance.container), signalId, encoded, value, group);
+    }
+  }
+}
+
+/** A value native cannot take: from here the tree owns the key, through the binding's own subscription. */
+function leaveNativeLane(binding, value) {
+  leaveGroup(binding);
+  binding.native = false;
+  if (__DEV__) {
+    const reason = fallbackReason(binding.instance, binding.key, binding.isStyle, plainValue(value), false);
+    Devtools.nativeFallback(binding.signal, binding.key, reason);
+    Devtools.bindingCreated(binding.signal, binding.instance, binding.path, 'js', reason);
+  }
+  if (binding.isText === true) {
+    binding.disposed = false;
+    binding.state = 0;
+    observeWith(binding.signal, binding);
+    writeBoundText(binding.instance, binding, value);
+  } else {
+    binding.subscribe();
+    writeBound(binding.instance, binding, value);
   }
 }
 
@@ -274,7 +442,7 @@ function useNative(instance, signal, key, isStyle, value) {
   if (signal.native !== true || typeof signal.signalId !== 'number' || nativeCapabilities() !== true) {
     return false;
   }
-  return nativeValue(instance, key, isStyle, value) !== undefined;
+  return encodeKey(instance, key, isStyle, value) !== undefined; // many views bind one signal: encoded once
 }
 
 // Bound commits are collected per container and flushed once per tick, after any React render queued
@@ -345,27 +513,8 @@ function findBinding(bindings, path) {
   return null;
 }
 
-/**
- * A style path: `style.key` (a plain object) or `style[2].key` (a layer of a style array). Null for a
- * top-level prop.
- */
-function parseStylePath(path) {
-  if (path.slice(0, 6) === 'style.') {
-    return {layer: -1, key: path.slice(6)};
-  }
-  if (path.slice(0, 6) === 'style[') {
-    const close = path.indexOf('].');
-    if (close === -1) {
-      return null;
-    }
-    return {layer: Number(path.slice(6, close)), key: path.slice(close + 2)};
-  }
-  return null;
-}
-
-/** Writes one resolved path into the props copy `resolveProps` is building. */
-function writeResolved(state, path, value) {
-  const at = parseStylePath(path);
+/** Writes one resolved path into the props copy `resolveProps` is building; `at` is the path's style place, if any. */
+function writeResolved(state, path, value, at) {
   if (state.resolved === state.props) {
     state.resolved = {...state.props};
   }
@@ -440,11 +589,53 @@ function collectNested(value, prefix, depth, found) {
   return found;
 }
 
-function bindInstance(instance, state, path, key, signal, value, nested) {
+/**
+ * A bound prop or style key. A native-lane binding is a member of its signal's `NativeGroup`; any other has a
+ * subscription of its own that writes the key into the commit buffer (`applyBound`).
+ */
+class PropBinding {
+  constructor(instance, path, key, isStyle, signal, nested, at) {
+    this.instance = instance;
+    this.at = at; // the style place of the key (`{layer, key}`, layer -1 for a flat style), null for a prop
+    this.path = path;
+    this.key = key;
+    this.isStyle = isStyle;
+    this.signal = signal;
+    this.native = false;
+    this.pinned = undefined;
+    this.base = nested !== null ? nested.base : null;
+    this.original = nested !== null ? nested.original : undefined;
+    this.group = null;
+    this.groupIndex = -1;
+    this.unsubscribe = null;
+  }
+
+  subscribe() {
+    const instance = this.instance;
+    this.unsubscribe = subscribeBound(this.signal, nextValue => applyBound(instance, this, nextValue));
+  }
+
+  dispose() {
+    if (__DEV__) {
+      Devtools.bindingDisposed(this.signal, this.instance, this.path);
+    }
+    if (this.group !== null) {
+      leaveGroup(this);
+    } else if (this.unsubscribe !== null) {
+      const unsubscribe = this.unsubscribe;
+      this.unsubscribe = null;
+      unsubscribe();
+    }
+  }
+}
+
+PropBinding.prototype.isText = false;
+
+function bindInstance(instance, state, path, key, signal, value, nested, at) {
   if (state.next === null) {
     state.next = [];
   }
-  const isStyle = parseStylePath(nested === null ? path : nested.base) !== null;
+  const isStyle = at !== null;
   const previous = findBinding(instance.bindings, path);
   if (previous !== null && previous.signal === signal) {
     state.next.push(previous);
@@ -452,32 +643,23 @@ function bindInstance(instance, state, path, key, signal, value, nested) {
       previous.original = nested.original; // the element is new on every render; the signals are the same
     } else if (previous.native === true) {
       // Native owns the key: the tree keeps the value it was created with.
-      writeResolved(state, path, previous.pinned);
+      writeResolved(state, path, previous.pinned, at);
     }
     return;
   }
   if (previous !== null) {
     previous.dispose();
   }
-  const binding = {
-    path,
-    key,
-    isStyle,
-    signal,
-    dispose: null,
-    native: false,
-    pinned: undefined,
-    base: nested !== null ? nested.base : null,
-    original: nested !== null ? nested.original : undefined,
-  };
+  const binding = new PropBinding(instance, path, key, isStyle, signal, nested, at);
   if (nested === null && useNative(instance, signal, key, isStyle, value)) {
     binding.native = true;
     binding.pinned = value;
     nativeBind(containerTagOf(instance.container), instance.nativeTag, key, signal.signalId);
     instance.nativeSignalBound = true;
+    joinGroup(binding);
+  } else {
+    binding.subscribe();
   }
-  const unsubscribe = subscribeBound(signal, nextValue => applyBound(instance, binding, nextValue));
-  binding.dispose = unsubscribe;
   if (__DEV__) {
     let reason = null;
     if (signal.native === true && !binding.native) {
@@ -485,20 +667,17 @@ function bindInstance(instance, state, path, key, signal, value, nested) {
       Devtools.nativeFallback(signal, key, reason);
     }
     Devtools.bindingCreated(signal, instance, path, binding.native ? 'native' : 'js', reason);
-    binding.dispose = () => {
-      Devtools.bindingDisposed(signal, instance, path);
-      unsubscribe();
-    };
   }
   state.next.push(binding);
 }
 
 /** Binds a style value that is a signal or holds one (`transform: [{scale: sig}]`). */
-function bindStyleValue(instance, state, basePath, styleKey, styleValue) {
+function bindStyleValue(instance, state, basePath, layer, styleKey, styleValue) {
+  const at = {layer, key: styleKey};
   if (isSignal(styleValue)) {
     const value = plainValue(styleValue.peek());
-    writeResolved(state, basePath, value);
-    bindInstance(instance, state, basePath, styleKey, styleValue, value, null);
+    writeResolved(state, basePath, value, at);
+    bindInstance(instance, state, basePath, styleKey, styleValue, value, null, at);
     return;
   }
   if (styleValue === null || typeof styleValue !== 'object') {
@@ -508,9 +687,9 @@ function bindStyleValue(instance, state, basePath, styleKey, styleValue) {
   if (found.length === 0) {
     return;
   }
-  writeResolved(state, basePath, resolveNested(styleValue));
+  writeResolved(state, basePath, resolveNested(styleValue), at);
   for (let i = 0; i < found.length; i++) {
-    bindInstance(instance, state, found[i][0], styleKey, found[i][1], undefined, {base: basePath, original: styleValue});
+    bindInstance(instance, state, found[i][0], styleKey, found[i][1], undefined, {base: basePath, original: styleValue}, at);
   }
 }
 
@@ -540,7 +719,7 @@ function resolveProps(instance, props) {
             const styleValue = styles[styleKey];
             // Only an object can be or hold a signal: the path string is built for those alone.
             if (styleValue !== null && typeof styleValue === 'object') {
-              bindStyleValue(instance, state, 'style[' + layer + '].' + styleKey, styleKey, styleValue);
+              bindStyleValue(instance, state, 'style[' + layer + '].' + styleKey, layer, styleKey, styleValue);
             }
           }
         }
@@ -548,14 +727,14 @@ function resolveProps(instance, props) {
         for (const styleKey in value) {
           const styleValue = value[styleKey];
           if (styleValue !== null && typeof styleValue === 'object') {
-            bindStyleValue(instance, state, 'style.' + styleKey, styleKey, styleValue);
+            bindStyleValue(instance, state, 'style.' + styleKey, -1, styleKey, styleValue);
           }
         }
       }
     } else if (isSignal(value)) {
       const resolvedValue = plainValue(value.peek());
-      writeResolved(state, key, resolvedValue);
-      bindInstance(instance, state, key, key, value, resolvedValue, null);
+      writeResolved(state, key, resolvedValue, null);
+      bindInstance(instance, state, key, key, value, resolvedValue, null, null);
     }
   }
   const previous = instance.bindings;
@@ -581,15 +760,19 @@ let encodedType = null;
 let encoded = undefined;
 
 function encodedValue(instance, binding, value) {
-  const type = binding.isStyle ? null : instance.type;
-  if (value === encodedFor && binding.key === encodedKey && type === encodedType && value !== undefined) {
+  return encodeKey(instance, binding.key, binding.isStyle, value);
+}
+
+function encodeKey(instance, key, isStyle, value) {
+  const type = isStyle ? null : instance.type;
+  if (value === encodedFor && key === encodedKey && type === encodedType && value !== undefined) {
     return encoded;
   }
-  const result = nativeValue(instance, binding.key, binding.isStyle, plainValue(value));
+  const result = nativeValue(instance, key, isStyle, plainValue(value));
   if (typeof value !== 'object' && typeof value !== 'function') {
     // Only a primitive: an object's contents can change under the same identity.
     encodedFor = value;
-    encodedKey = binding.key;
+    encodedKey = key;
     encodedType = type;
     encoded = result;
   }
@@ -599,9 +782,10 @@ function encodedValue(instance, binding, value) {
 /** Applies one changed bound value: a direct native write, or one buffer update and a commit. */
 function applyBound(instance, binding, value) {
   if (binding.native === true) {
+    // Native-lane bindings are written by their group (`groupWrite`); this is only reached outside one.
     const encoded = encodedValue(instance, binding, value);
     if (encoded !== undefined) {
-      queueNativeSet(instance.container, binding.signal.signalId, encoded, instance, binding);
+      queueNativeSet(containerTagOf(instance.container), binding.signal.signalId, encoded, value, null, binding);
       return;
     }
     binding.native = false; // a value native cannot take: from here the tree owns the key
@@ -619,13 +803,10 @@ function writeBound(instance, binding, value) {
   const oldProps = instance.currentProps;
   const next = {...oldProps};
   let written = value;
-  let at;
+  const at = binding.at;
   if (binding.base !== null) {
     // A signal nested in a style value: rebuild that one value from the element's own.
     written = resolveNested(binding.original);
-    at = parseStylePath(binding.base);
-  } else {
-    at = parseStylePath(binding.path);
   }
   if (at === null) {
     next[binding.path] = written;
@@ -685,7 +866,7 @@ function writeBoundText(instance, binding, value) {
     return; // not created natively yet: `place` writes the text from `text`
   }
   if (binding.native === true) {
-    queueNativeSet(instance.container, binding.signal.signalId, text, instance, binding);
+    queueNativeSet(containerTagOf(instance.container), binding.signal.signalId, text, value, binding.group, binding);
     return;
   }
   writeTextOp(instance, text);
@@ -709,6 +890,10 @@ class TextBinding {
     this.state = 0; // the observer fields (LoomSignals `observeWith`)
     this.disposed = false;
     this.node = null;
+    this.deps = null;
+    this.depsTail = null;
+    this.group = null; // placed on a native signal: a member of its group, no longer an observer of its own
+    this.groupIndex = -1;
   }
 
   fire(value) {
@@ -719,12 +904,16 @@ class TextBinding {
     if (__DEV__) {
       Devtools.bindingDisposed(this.signal, this.instance, 'text');
     }
-    unobserve(this);
+    if (this.group !== null) {
+      leaveGroup(this);
+    } else {
+      unobserve(this);
+    }
   }
 }
 
 // Constant for every text binding: on the prototype, not in each one.
-Object.assign(TextBinding.prototype, {path: 'signal', key: 'text', isStyle: false, isEffect: true, isListener: true, listener: undefined});
+Object.assign(TextBinding.prototype, {path: 'signal', key: 'text', isStyle: false, isText: true, isEffect: true, isListener: true, listener: undefined});
 
 /** A text child bound to `signal`: a native signal updates the raw text natively, others write an `OP_TEXT`. */
 function bindText(instance, signal, text) {
@@ -767,7 +956,11 @@ function placedSignalText(instance) {
   const bindings = instance.bindings;
   if (bindings != null && bindings[0].native === true && instance.nativeSignalBound !== true) {
     instance.nativeSignalBound = true;
-    nativeBind(containerTagOf(instance.container), instance.nativeTag, 'text', bindings[0].signal.signalId);
+    const binding = bindings[0];
+    nativeBind(containerTagOf(instance.container), instance.nativeTag, 'text', binding.signal.signalId);
+    // Placed: native addresses the text node now, so its writes go through the signal's group.
+    unobserve(binding);
+    joinGroup(binding);
   }
 }
 
