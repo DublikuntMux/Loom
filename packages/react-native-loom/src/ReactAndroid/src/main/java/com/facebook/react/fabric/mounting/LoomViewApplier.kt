@@ -583,6 +583,12 @@ internal class LoomViewApplier(
       @Suppress("UNUSED_PARAMETER") requiresTagReplacement: Boolean,
       propsTable: LoomPropsTable?,
   ) {
+    // A big batch creates many plain views: build their `ReactViewGroup`s off the UI thread meanwhile.
+    if (viewPoolEnabled) {
+      var plainViews = 0
+      for (o in objects) if (o == "RCTView") plainViews++
+      if (plainViews >= VIEW_POOL_MINIMUM) manager.context?.let { LoomViewPool.prewarm(surfaceId, it, plainViews) }
+    }
     val profile = if (BuildConfig.LOOM_PROFILE) BatchProfile() else null
     val batchStartNanos = profile?.let { SystemClock.elapsedRealtimeNanos() } ?: 0L
     val surfaceManager = profile?.let { mountingManager.getSurfaceManager(surfaceId) }
@@ -960,7 +966,20 @@ internal class LoomViewApplier(
         else -> "UNKNOWN($opcode)"
       }
 
+  // Profiling builds: `setprop debug.loom.view_pool 0` turns the background view builder off, for A/B runs.
+  private val viewPoolEnabled =
+      !BuildConfig.LOOM_PROFILE ||
+          try {
+            Class.forName("android.os.SystemProperties").getMethod("get", String::class.java, String::class.java)
+                .invoke(null, "debug.loom.view_pool", "1") != "0"
+          } catch (e: Exception) {
+            true
+          }
+
   companion object {
+    /** Below this many plain views a batch is too small for the hand-over to pay. */
+    private const val VIEW_POOL_MINIMUM = 32
+
     const val OP_CREATE = 0
     const val OP_UPDATE_PROPS = 1
     const val OP_INSERT = 2

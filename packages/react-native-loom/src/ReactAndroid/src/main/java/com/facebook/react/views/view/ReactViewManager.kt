@@ -15,6 +15,7 @@ import com.facebook.common.logging.FLog
 import com.facebook.react.bridge.Dynamic
 import com.facebook.react.bridge.DynamicFromObject
 import com.facebook.react.bridge.JSApplicationIllegalArgumentException
+import com.facebook.react.fabric.mounting.LoomViewPool
 import com.facebook.react.bridge.ReactContext
 import com.facebook.react.bridge.ReadableArray
 import com.facebook.react.bridge.ReadableMap
@@ -562,7 +563,7 @@ public open class ReactViewManager : ReactClippingViewManager<ReactViewGroup>() 
   override fun getName(): String = REACT_CLASS
 
   public override fun createViewInstance(context: ThemedReactContext): ReactViewGroup =
-      ReactViewGroup(context)
+      LoomViewPool.take(context.surfaceId) ?: ReactViewGroup(context)
 
   override fun getCommandsMap(): MutableMap<String, Int> =
       mutableMapOf(HOTSPOT_UPDATE_KEY to CMD_HOTSPOT_UPDATE, "setPressed" to CMD_SET_PRESSED)

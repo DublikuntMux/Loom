@@ -272,6 +272,7 @@ internal constructor(
     // Prevent more views from being created, or the hierarchy from being manipulated at all. This
     // causes further operations to noop.
     isStopped = true
+    LoomViewPool.release(surfaceId)
 
     // Reset all StateWrapper objects
     // Since this can happen on any thread, is it possible to race between StateWrapper destruction

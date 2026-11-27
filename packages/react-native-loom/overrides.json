@@ -436,6 +436,12 @@
     },
     {
       "type": "platform",
+      "file": "ReactAndroid/src/main/java/com/facebook/react/fabric/mounting/LoomViewPool.kt",
+      "area": "renderer",
+      "layer": "android"
+    },
+    {
+      "type": "platform",
       "file": "ReactAndroid/src/main/java/com/facebook/react/fabric/mounting/LoomPropsTable.kt",
       "area": "renderer",
       "layer": "android"

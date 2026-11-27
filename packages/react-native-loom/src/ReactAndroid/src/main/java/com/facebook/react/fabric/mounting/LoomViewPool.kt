@@ -1,0 +1,60 @@
+/*
+ * Copyright (c) Meta Platforms, Inc. and affiliates.
+ *
+ * This source code is licensed under the MIT license found in the
+ * LICENSE file in the root directory of this source tree.
+ */
+
+package com.facebook.react.fabric.mounting
+
+import com.facebook.react.uimanager.ThemedReactContext
+import com.facebook.react.views.view.ReactViewGroup
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
+
+/**
+ * Loom: bare `ReactViewGroup`s built on a background thread while the UI thread applies a big
+ * batch. The constructor is a large share of a plain view's create cost and touches no window or
+ * hierarchy, so it can run off the UI thread; `ReactViewManager.createViewInstance` takes a built
+ * view when one is ready and constructs its own otherwise. Ids, props and state still go on the UI
+ * thread, exactly as for a view the manager constructed itself.
+ */
+internal object LoomViewPool {
+  private class Pool(val context: ThemedReactContext) {
+    val ready = ConcurrentLinkedQueue<ReactViewGroup>()
+    /** Creates the UI thread has not reached yet; the builder stops when the ready views cover it. */
+    val wanted = AtomicInteger()
+    @Volatile var released = false
+  }
+
+  private val pools = ConcurrentHashMap<Int, Pool>()
+  private val builder = Executors.newSingleThreadExecutor { r -> Thread(r, "loom-view-pool").also { it.isDaemon = true } }
+
+  /** UI thread: `count` plain views are about to be created for the surface. */
+  fun prewarm(surfaceId: Int, context: ThemedReactContext, count: Int) {
+    val pool = pools.getOrPut(surfaceId) { Pool(context) }
+    if (pool.released) return
+    pool.wanted.addAndGet(count)
+    builder.execute {
+      while (!pool.released && pool.wanted.get() > pool.ready.size) {
+        pool.ready.add(ReactViewGroup(pool.context))
+      }
+    }
+  }
+
+  /** UI thread, where the manager would construct a view. */
+  fun take(surfaceId: Int): ReactViewGroup? {
+    val pool = pools[surfaceId] ?: return null
+    if (pool.wanted.get() > 0) pool.wanted.decrementAndGet()
+    return pool.ready.poll()
+  }
+
+  fun release(surfaceId: Int) {
+    pools.remove(surfaceId)?.let {
+      it.released = true
+      it.ready.clear()
+    }
+  }
+}
