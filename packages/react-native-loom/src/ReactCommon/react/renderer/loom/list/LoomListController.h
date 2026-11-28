@@ -214,6 +214,8 @@ class ListController {
   bool released_{false};
   uint32_t lastAnchorIndex_{~0u};
   std::chrono::steady_clock::time_point lastViewableAt_{};
+  /** This step asked the core for the viewable set, so `lastViewableAt_` moves when its events are emitted. */
+  bool viewableComputed_{false};
   std::chrono::steady_clock::time_point overlayDeadline_{};
   bool overlayWaiting_{false};
   double lastScroll_{0};

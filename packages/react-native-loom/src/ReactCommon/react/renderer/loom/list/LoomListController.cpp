@@ -1,6 +1,7 @@
 /* Copyright (c) Meta Platforms, Inc. and affiliates. */
 
 #include "LoomListController.h"
+#include <unordered_set>
 
 #include <algorithm>
 #include <cmath>
@@ -1227,7 +1228,9 @@ void ListController::emitEvents(LoomRenderer& renderer, const Frame& frame, doub
     }
     emit(folly::dynamic::object("type", "viewable")("entered", std::move(entered))("left", std::move(left)));
   }
-  lastViewableAt_ = now;
+  if (viewableComputed_) {
+    lastViewableAt_ = now;
+  }
 }
 
 void ListController::step(LoomRenderer& renderer) {
@@ -1272,13 +1275,22 @@ void ListController::step(LoomRenderer& renderer) {
   input.velocity = host_->velocity.load(std::memory_order_relaxed);
   input.viewport = main;
   input.cross = cross;
-  input.wantViewable = std::chrono::steady_clock::now() - lastViewableAt_ >= kViewableInterval;
+  // Viewability (plan 9): on settle, and at most every 100 ms while scrolling. The interval runs from the last time it
+  // was computed, not from the last step, and a list at rest always gets it: nothing steps it again once it settles.
+  input.wantViewable = std::chrono::steady_clock::now() - lastViewableAt_ >= kViewableInterval ||
+      std::fabs(input.velocity) < 1.0;
+  viewableComputed_ = input.wantViewable;
   lastScroll_ = input.scroll;
 
   Frame frame;
   // A plan inside the loop can detach rows (the window moved before a layout pass), and the next round's frame no
   // longer reports them. Collect every round's detaches so none of those instances stays bound or leaks.
   std::vector<Key> detached;
+  // Each round's plan updates the core's visible set, so a later round reports only what changed since the earlier one.
+  // The net change over the whole step is what the app is told: a key that entered and stayed, one that left, and
+  // nothing for a key that entered and left (or left and came back) within the step.
+  std::unordered_set<Key> viewEntered;
+  std::unordered_set<Key> viewLeft;
   // An animated far scroll releases its pre-jump inside the loop; later rounds replace `frame`, so the pre-jump's
   // offset is kept and becomes this step's batch offset. The host animation follows once the host applied it.
   bool releasedPreJump = false;
@@ -1286,6 +1298,16 @@ void ListController::step(LoomRenderer& renderer) {
   for (int round = 0; round < kMaxRounds; ++round) {
     input.force = round == kMaxRounds - 1;
     frame = core_.plan(input);
+    for (const Key key : frame.viewable.entered) {
+      if (viewLeft.erase(key) == 0) {
+        viewEntered.insert(key);
+      }
+    }
+    for (const Key key : frame.viewable.left) {
+      if (viewEntered.erase(key) == 0) {
+        viewLeft.insert(key);
+      }
+    }
     // A staged frame keeps the old rows where they are and reports no moves, but their cross size can have changed
     // (a horizontal list whose height settles after mount, a width change mid-jump). The core has the new placement,
     // so apply the new cross size and measure at it here; otherwise the row stays pending and the jump never releases.
@@ -1398,6 +1420,9 @@ void ListController::step(LoomRenderer& renderer) {
   } else if (pendingOffset_.set && !pendingOffset_.animated) {
     host_->offset.store(pendingOffset_.offset, std::memory_order_relaxed);
   }
+
+  frame.viewable.entered.assign(viewEntered.begin(), viewEntered.end());
+  frame.viewable.left.assign(viewLeft.begin(), viewLeft.end());
 
   // The frame is final: rows that left go back to their pools, in the same batch that attaches the new ones. A key
   // that left in an earlier round and is attached again now keeps its bound instance.

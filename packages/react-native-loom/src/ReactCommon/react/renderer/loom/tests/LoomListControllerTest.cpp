@@ -819,6 +819,68 @@ TEST_F(LoomListControllerTest, ACellThatMountsAfterItsRowAttachedIsPlaced) {
 }
 
 
+// A chat that mixes native rows with React rows (a video now and then), anchored at the end: the first frame is held
+// until the React rows' cells mount, then released complete.
+TEST_F(LoomListControllerTest, AMixedEndAnchoredListReleasesItsFirstFrameAndReportsItsViewableRows) {
+  // A long chat: every key is in the store, the records near the end (the band) come with the first commit.
+  std::vector<uint64_t> keys;
+  std::vector<loom_commit::ListRecord> records;
+  for (uint64_t key = 1; key <= 5000; ++key) {
+    keys.push_back(key);
+    if (key <= 4960) {
+      continue;
+    }
+    if (key % 3 == 1) {
+      loom_commit::ListRecord react; // a React row: record without a template
+      react.key = key;
+      react.templateId = 0;
+      records.push_back(std::move(react));
+    } else {
+      records.push_back(record(key, 100));
+    }
+  }
+  auto cfg = words(0, 1, 0, 0, 90, /*alignEnd*/ true);
+  cfg[20] = 0.1; // maintainScrollAtEnd
+  process({configOp(cfg), spliceOp(0, 0, keys), recordsOp(std::move(records))});
+
+  const auto* window = eventOfType("window");
+  ASSERT_NE(window, nullptr) << "native must ask JS for the cells of its React rows";
+  // JS mounts a cell for every key of the window event, then sends the touch.
+  Tag next = 100;
+  for (const auto& key : *window->get_ptr("keys")) {
+    renderer_->createNode(
+        next,
+        "RCTView",
+        folly::dynamic::object("position", "absolute")("left", 0.0)("top", 0.0)("width", kCross)(
+            "height", 100.0)("nativeID", "loomcell:" + std::to_string(static_cast<int>(key.asDouble())))(
+            "collapsable", false));
+    ASSERT_TRUE(renderer_->insertChildTag(kList, next, 0));
+    ++next;
+  }
+  renderer_->completeRoot(kRoot, renderer_->childrenOf(kRoot));
+  process({commandOp(7, 0, 0, 0)});
+
+  bool released = false;
+  for (const auto& op : allOps()) {
+    if (op.kind == OpInfo::Kind::Update && op.tag == kList && propIsFalse(op.props, "loomHold")) {
+      released = true;
+    }
+  }
+  EXPECT_TRUE(released) << "the held first frame must be released once every cell of the window is placed";
+
+  // The viewable rows are reported although the step that found them took several plan rounds.
+  size_t entered = 0;
+  std::string seen;
+  for (const auto& event : events_) {
+    const auto* type = event.payload.get_ptr("type");
+    seen += (type != nullptr && type->isString() ? type->asString() : std::string("?")) + " ";
+    if (type != nullptr && type->isString() && type->asString() == "viewable") {
+      entered += event.payload.get_ptr("entered")->size();
+    }
+  }
+  EXPECT_GE(entered, 2u) << "the first viewable rows must reach the app; events: " << seen;
+}
+
 // ---------------------------------------------------------------------------------------------------------------
 // A splice that replaces every row is a new data set: the anchor goes to the start (or the end for a chat), not to
 // whatever index the old anchor happened to land on (plan 13).
