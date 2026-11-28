@@ -1,5 +1,5 @@
 import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
-import {FlatList, Pressable, StyleSheet, Text, View} from 'react-native';
+import {FlatList, Pressable, RefreshControl, StyleSheet, Text, View} from 'react-native';
 import {FlashList} from '@shopify/flash-list';
 import {LegendList} from '@legendapp/list/react-native';
 import {useRoute} from '@react-navigation/native';
@@ -719,6 +719,43 @@ export function LoomListSnapOffsets() {
 
 export function LoomListInset() {
   return <SnapScreen mode="inset" />;
+}
+
+// ---- Pull-to-refresh (plan 6.4): the RefreshControl element is read in JS; the host shows the spinner and emits the
+// refresh event the component turns into the element's onRefresh.
+
+export function LoomListRefresh() {
+  const route = useRoute();
+  useScreenReady(route.name, true);
+  const rows = useMemo(() => makePosts(60), []);
+  const [refreshing, setRefreshing] = useState(false);
+  const [count, setCount] = useState(0);
+  return (
+    <View style={styles.root}>
+      <Status id="ll-status">{`refresh · count ${String(count)}`}</Status>
+      <LoomListHost
+        style={styles.list}
+        data={rows}
+        keyExtractor={(item: any) => item.id}
+        renderItem={({item}: any) => <FeedRow item={item} onPress={() => {}} onLongPress={() => {}} />}
+        estimatedItemSize={96}
+        itemGap={6}
+        contentContainerStyle={{padding: 6}}
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={() => {
+              setCount(previous => previous + 1);
+              setRefreshing(true);
+              setTimeout(() => setRefreshing(false), 600);
+            }}
+            tintColor="#4f9cf9"
+            title="Refreshing…"
+          />
+        }
+      />
+    </View>
+  );
 }
 
 // ---- Self-test: a scripted sequence for the simulator (and Android), proving the interop view exists, scrolls and

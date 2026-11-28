@@ -256,6 +256,31 @@ final class LoomBenchUITests: XCTestCase {
     app.terminate()
   }
 
+  /// Pull-to-refresh on the iOS host: a pull at the top fires the RefreshControl element's onRefresh, which the bench
+  /// screen shows as a count.
+  func testLoomListRefresh() throws {
+    let env = ProcessInfo.processInfo.environment
+    let bundle = env["BENCH_BUNDLE"] ?? "com.loombenchapp.bench.js"
+    let app = XCUIApplication(bundleIdentifier: bundle)
+    app.launchArguments = ["-BenchScreen", "loomlist-refresh", "-LoomJsRenderer", "loom"]
+    app.launch()
+    let status = app.descendants(matching: .any).matching(identifier: "ll-status").firstMatch
+    XCTAssertTrue(status.waitForExistence(timeout: 15), "refresh screen did not launch")
+    // A pull-to-refresh is a slow drag past the control's threshold, not a fling.
+    let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
+    let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.85))
+    start.press(forDuration: 0.1, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.2)
+    let deadline = Date().addingTimeInterval(8)
+    var label = status.label
+    while Date() < deadline && !(label.contains("count 1") || label.contains("count 2") || label.contains("count 3")) {
+      usleep(200_000)
+      label = status.label
+    }
+    XCTAssertTrue(label.contains("count 1") || label.contains("count 2") || label.contains("count 3"),
+                  "pull did not refresh: \(label)")
+    print("LOOMLIST refresh \(label)")
+  }
+
   /// Drives the bench check screens so the host's stale-frame check (LoomList `loomTestHooks`) sees scrolling,
   /// jumps and rebinds; the counts are read from the `LoomListCheck` log lines after the run.
   func testLoomListCheck() throws {
