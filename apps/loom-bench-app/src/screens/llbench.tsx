@@ -4,6 +4,8 @@ import {LegendList} from '@legendapp/list/react-native';
 import {useRoute} from '@react-navigation/native';
 import {useScreenReady, ReadyMark} from '../components/common';
 import {launchConfig, mark} from '../bench/probe';
+// A native component that is not a View (what React Native's Image renders): a string at runtime, typed by the compiler.
+import ImageView from 'react-native/Libraries/Image/ImageViewNativeComponent';
 
 // LoomList against Legend List on heavy rows (the 4b benchmark). Both arms render the SAME row components from the
 // SAME data with the equivalent props; the arm is a launch setting (`debug.loom.bench_list_arm`), so one build, one
@@ -300,6 +302,83 @@ export function DateRow({item}: {item: BenchMessage}) {
   );
 }
 
+// ---- Generic feed rows (`loom-generic`): the same posts written the way an app with an image library splits them: a
+// memo'd header, a one-element avatar component, and the media as a native image view (no source: local numbers)
+// under the badge. One node more than the View posts (the image inside the media box).
+
+const Avatar = React.memo(function Avatar({hue, name}: {hue: string; name: string}) {
+  return (
+    <View style={[styles.avatar, {backgroundColor: hue}]}>
+      <Text style={styles.avatarText}>{name.charAt(0)}</Text>
+    </View>
+  );
+});
+
+function Photo({height, hue, views}: {height: number; hue: string; views: string}) {
+  return (
+    <View style={[styles.media, {height, backgroundColor: hue}]}>
+      <ImageView style={StyleSheet.absoluteFill} />
+      <View style={styles.mediaBadge}>
+        <Text style={styles.mediaBadgeText}>{'photo · ' + views}</Text>
+      </View>
+    </View>
+  );
+}
+
+const PostHeader = React.memo(function PostHeader({item}: {item: BenchPost}) {
+  return (
+    <View style={styles.header}>
+      <Avatar hue={item.hue} name={item.name} />
+      <View style={styles.headerText}>
+        <Text style={styles.name}>{item.name}</Text>
+        <Text style={styles.handle}>{item.handle + ' · ' + item.time}</Text>
+      </View>
+      <View style={styles.more}>
+        <View style={styles.dot} />
+        <View style={styles.dot} />
+        <View style={styles.dot} />
+      </View>
+    </View>
+  );
+});
+
+function Actions({item}: {item: BenchPost}) {
+  return (
+    <View style={styles.actions}>
+      <Action label={item.replies} fill="#6b7a90" />
+      <Action label={item.reposts} fill="#3fae6a" />
+      <Action label={item.likes} fill="#e0435f" />
+      <Action label={item.views} fill="#4f9cf9" />
+    </View>
+  );
+}
+
+export function PostGeneric({item}: {item: BenchPost}) {
+  return (
+    <View style={styles.post}>
+      <PostHeader item={item} />
+      <Text style={styles.body}>{item.body}</Text>
+      {item.kind === 'media' ? <Photo height={item.mediaHeight} hue={item.mediaHue} views={item.views} /> : null}
+      {item.kind === 'quote' ? <Quote name={item.quoteName} body={item.quoteBody} /> : null}
+      {item.kind !== 'quote' ? <Text style={styles.tags}>{item.tags}</Text> : null}
+      <Actions item={item} />
+    </View>
+  );
+}
+
+function Quote({name, body}: {name: string; body: string}) {
+  return (
+    <View style={styles.quote}>
+      <Text style={styles.quoteName}>{name}</Text>
+      <Text style={styles.quoteBody}>{body}</Text>
+    </View>
+  );
+}
+
+function renderPostGeneric({item}: {item: BenchPost}) {
+  return <PostGeneric item={item} />;
+}
+
 function renderPost({item}: {item: BenchPost}) {
   return item.kind === 'media' ? <PostMedia item={item} /> : item.kind === 'quote' ? <PostQuote item={item} /> : <PostText item={item} />;
 }
@@ -346,7 +425,10 @@ function armOptions() {
   return {
     which: name === 'legend' || LoomList == null ? 'legend' : 'loom',
     // `loom-keyed`: every row is a keyed React row. `loom-mixed`: every third item is a React row (a feed with a video now and then).
-    nativeRows: name !== 'loom-keyed' && name !== 'loom-recycled',
+    nativeRows: name !== 'loom-keyed' && name !== 'loom-recycled' && name !== 'loom-generic-react',
+    // `loom-generic`: the feed's rows split into components with a native image view (`PostGeneric`), as native rows;
+    // `loom-generic-react`: the same rows as React rows. The chat stays the plain rows in both.
+    generic: name === 'loom-generic' || name === 'loom-generic-react',
     // `loom-recycled`: every row is a React row, recycled across items (the list default). `loom-keyed` opts out of it.
     recycle: name === 'loom-keyed' ? false : undefined,
     mixed: name === 'loom-mixed',
@@ -385,7 +467,7 @@ export function LLBenchFeed() {
           data={data}
           keyExtractor={keyOf}
           getItemType={typeOf}
-          renderItem={options.mixed ? renderPostMixed : renderPost}
+          renderItem={options.generic ? renderPostGeneric : options.mixed ? renderPostMixed : renderPost}
           nativeRows={options.nativeRows}
           recycleItems={options.recycle}
           estimatedItemSize={options.estimate}

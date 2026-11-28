@@ -103,6 +103,8 @@ const JS_RENDERER_ARMS = {
   'list-legend': {build: 'js', jsRenderer: 'loom', fold: true, listArm: 'legend'},
   'list-loom-keyed': {build: 'js', jsRenderer: 'loom', fold: true, listArm: 'loom-keyed'},
   'list-loom-recycled': {build: 'js', jsRenderer: 'loom', fold: true, listArm: 'loom-recycled'},
+  'list-loom-generic': {build: 'js', jsRenderer: 'loom', fold: true, listArm: 'loom-generic'},
+  'list-loom-generic-react': {build: 'js', jsRenderer: 'loom', fold: true, listArm: 'loom-generic-react'},
   'list-loom-mixed': {build: 'js', jsRenderer: 'loom', fold: true, listArm: 'loom-mixed'},
   // The real alternative for an app that does not use Loom: Legend List on stock React Native (Fabric).
   'list-stock': {build: 'stock', listArm: 'legend'},
