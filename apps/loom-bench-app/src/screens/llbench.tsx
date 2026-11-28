@@ -346,7 +346,9 @@ function armOptions() {
   return {
     which: name === 'legend' || LoomList == null ? 'legend' : 'loom',
     // `loom-keyed`: every row is a keyed React row. `loom-mixed`: every third item is a React row (a feed with a video now and then).
-    nativeRows: name !== 'loom-keyed',
+    nativeRows: name !== 'loom-keyed' && name !== 'loom-recycled',
+    // `loom-recycled`: every row is a React row, recycled across items (`recycleItems`).
+    recycle: name === 'loom-recycled',
     mixed: name === 'loom-mixed',
     count: count ? Number(count) : 5000,
     kind: kind ?? 'all',
@@ -385,6 +387,7 @@ export function LLBenchFeed() {
           getItemType={typeOf}
           renderItem={options.mixed ? renderPostMixed : renderPost}
           nativeRows={options.nativeRows}
+          recycleItems={options.recycle}
           estimatedItemSize={options.estimate}
           onViewableItemsChanged={onViewable}
         />
@@ -423,6 +426,7 @@ export function LLBenchChat() {
           getItemType={typeOf}
           renderItem={options.mixed ? renderMessageMixed : renderMessage}
           nativeRows={options.nativeRows}
+          recycleItems={options.recycle}
           estimatedItemSize={90}
           alignItemsAtEnd
           maintainScrollAtEnd
