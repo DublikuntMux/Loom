@@ -58,6 +58,7 @@ const LoomListNativeComponent: $FlowFixMe = NativeComponentRegistry.get('LoomLis
     loomSticky: true,
     loomHold: true,
     loomListId: true,
+    loomItemCount: true,
     onLoomListEvent: true,
     onScroll: true,
     onScrollBeginDrag: true,

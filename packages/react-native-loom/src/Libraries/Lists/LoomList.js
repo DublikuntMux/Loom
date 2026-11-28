@@ -360,6 +360,9 @@ function LoomListImpl(props: LoomListProps, ref: any): React.Node {
       loomListController={controller}
       loomListState={state}
       loomListId={hashId(props.listId)}
+      // A screen reader announces the host as a list and can say how many rows it has (plan 6.4, accessibility).
+      accessibilityRole={props.accessibilityRole ?? 'list'}
+      loomItemCount={data.length}
       onLoomListEvent={(event: any) => controller.handleEvent(event.nativeEvent)}
       // The list wraps its own header, footer and empty component as rows (plan 13); they are not rendered here.
     >

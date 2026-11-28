@@ -73,6 +73,10 @@ internal class LoomListView(context: Context) : ReactViewGroup(context), NestedS
   private var animateSeq = -1
   /** The list's content is held (attached, not shown) until the core's first complete frame (plan 9.2). */
   private var hold = true
+  fun setItemCount(value: Int) {
+    itemCount = value
+  }
+
   /** The core has set this view's scroll position at least once; before that its own position means nothing. */
   private var coreOffsetApplied = false
 
@@ -109,6 +113,8 @@ internal class LoomListView(context: Context) : ReactViewGroup(context), NestedS
   private var staleContent = 0
   /** Blank area of the last batch, dip: visible rows still waiting for a size. */
   private var blankDip = 0f
+  /** Total rows (chrome and sections included): the list's CollectionInfo row count for screen readers. */
+  private var itemCount = 0
   private var blankPxFrames = 0.0
 
   // Sticky row (plan 18.4): translated here every frame, no worker round trip.

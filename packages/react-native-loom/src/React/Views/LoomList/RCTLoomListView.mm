@@ -69,6 +69,10 @@
     _scrollView.delegate = self;
     _scrollView.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentNever;
     _scrollView.scrollsToTop = NO;  // the status-bar tap goes through scrollViewShouldScrollToTop: below
+    if (@available(iOS 13.0, *)) {
+      // VoiceOver treats the rows as a list; row text and roles are the rows' own, unchanged from React rows.
+      _scrollView.accessibilityContainerType = UIAccessibilityContainerTypeList;
+    }
     [super insertSubview:_scrollView atIndex:0];
     [self setClipsToBounds:YES];
     _tap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(handleTap:)];

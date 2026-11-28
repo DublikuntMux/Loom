@@ -701,6 +701,29 @@ describe('the LoomList component', () => {
     tree.unmount();
   });
 
+  it('exposes itself to screen readers as a list with its row count', () => {
+    const {rows} = fresh();
+    const LoomList = require('../LoomList');
+    const TestRenderer = require('react-test-renderer');
+    let tree;
+    TestRenderer.act(() => {
+      tree = TestRenderer.create(
+        React.createElement(LoomList, {
+          data: make('a', 'b'),
+          keyExtractor: item => item.id,
+          renderItem: renderRow(rows),
+          ListHeaderComponent: () => React.createElement('RCTView', null),
+        }),
+      );
+    });
+    const host = tree.root.findByType('LoomListView');
+    expect(host.props.accessibilityRole).toBe('list');
+    // The count includes the chrome rows, which are rows of the list like any other.
+    expect(host.props.loomItemCount).toBe(3);
+    expect(host.props.loomItemCount).toBe(host.props.loomListState.data.length);
+    tree.unmount();
+  });
+
   it('flattens sections into rows and marks sticky section headers', () => {
     const {rows} = fresh();
     const LoomList = require('../LoomList');

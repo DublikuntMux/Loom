@@ -107,6 +107,10 @@ internal class LoomListViewManager : ReactViewManager() {
     list(view)?.setHold(value)
   }
 
+  @ReactProp(name = "loomItemCount") fun setItemCount(view: ReactViewGroup, value: Int) {
+    list(view)?.setItemCount(value)
+  }
+
   @ReactProp(name = "loomBlank") fun setBlank(view: ReactViewGroup, value: Float) {
     list(view)?.setBlankDip(value)
   }
