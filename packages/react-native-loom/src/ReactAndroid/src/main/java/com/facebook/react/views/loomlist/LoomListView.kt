@@ -59,7 +59,8 @@ internal class LoomListView(context: Context) : ReactViewGroup(context), NestedS
   private var offsetSeq = -1
   private var shiftSeq = -1
   private var animateSeq = -1
-  private var hold = false
+  /** The list's content is held (attached, not shown) until the core's first complete frame (plan 9.2). */
+  private var hold = true
   /** The core has set this view's scroll position at least once; before that its own position means nothing. */
   private var coreOffsetApplied = false
 
@@ -125,6 +126,7 @@ internal class LoomListView(context: Context) : ReactViewGroup(context), NestedS
   private var autoScroll = 0f
 
   init {
+    alpha = 0f // held until the core releases it with loomHold = false
     isHorizontalScrollBarEnabled = false
     isVerticalScrollBarEnabled = false
     nested.isNestedScrollingEnabled = true

@@ -352,7 +352,6 @@ function LoomListImpl(props: LoomListProps, ref: any): React.Node {
       horizontal={horizontal}
       loomListController={controller}
       loomListState={state}
-      loomHold={true}
       loomListId={hashId(props.listId)}
       onLoomListEvent={(event: any) => controller.handleEvent(event.nativeEvent)}
       // The list wraps its own header, footer and empty component as rows (plan 13); they are not rendered here.
