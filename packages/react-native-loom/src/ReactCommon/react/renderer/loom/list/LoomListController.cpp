@@ -634,6 +634,28 @@ std::unique_ptr<ListController::Instance> ListController::createInstance(
   return instance;
 }
 
+/**
+ * What binding a row costs the UI thread. The host measures its costs per view op, and a row is one op per node of its
+ * template (a fresh instance creates every node, a pooled one patches them), so a feed row of 25 nodes costs 25 ops.
+ */
+uint32_t ListController::bindCost(Key key) const {
+  const Record* rec = core_.record(key);
+  const auto data = rec != nullptr ? std::static_pointer_cast<const NativeRowData>(rec->payload) : nullptr;
+  const uint32_t patch = static_cast<uint32_t>(host_->costPatch.load(std::memory_order_relaxed));
+  const uint32_t attach = static_cast<uint32_t>(host_->costAttach.load(std::memory_order_relaxed));
+  if (data == nullptr || !nativeRows_) {
+    return patch + attach;
+  }
+  uint32_t perNode = patch + attach;
+  if (bound_.count(key) == 0) {
+    const auto free = pool_.find(data->templateId);
+    if (free == pool_.end() || free->second.empty()) {
+      perNode += static_cast<uint32_t>(host_->costCreate.load(std::memory_order_relaxed));
+    }
+  }
+  return static_cast<uint32_t>(std::max<size_t>(1, data->tmpl->nodes.size())) * perNode;
+}
+
 void ListController::rebind(LoomRenderer& renderer, Instance& instance, const std::shared_ptr<const NativeRowData>& data) {
   ++instance.contentVersion;
   const auto& nodes = instance.data->tmpl->nodes;
@@ -818,20 +840,7 @@ bool ListController::prepare(LoomRenderer& renderer, const Frame& frame) {
   // The per-frame apply budget (plan 8.1): the rows the viewport needs always go in; the prepare zone fills the rest,
   // nearest first. A row over budget is left for a later step (attached, not bound), so no frame blocks on a jump.
   const uint32_t budget = host_->budgetUs.load(std::memory_order_relaxed);
-  const auto budgetCost = [&](Key key, float width) -> uint32_t {
-    Record* rec = core_.mutableRecord(key);
-    const auto data = rec != nullptr ? std::static_pointer_cast<const NativeRowData>(rec->payload) : nullptr;
-    uint32_t cost = static_cast<uint32_t>(host_->costPatch.load(std::memory_order_relaxed)) +
-        static_cast<uint32_t>(host_->costAttach.load(std::memory_order_relaxed));
-    if (data != nullptr && nativeRows_ && bound_.count(key) == 0) {
-      const auto& free = pool_[data->templateId];
-      if (free.empty()) {
-        cost += static_cast<uint32_t>(host_->costCreate.load(std::memory_order_relaxed));
-      }
-    }
-    (void)width;
-    return cost;
-  };
+  const auto budgetCost = [&](Key key, float) -> uint32_t { return bindCost(key); };
   std::vector<const Placement*> order;
   order.reserve(frame.attach.size() + frame.move.size());
   const double center = lastScroll_ + lastViewport_ * 0.5;
@@ -902,7 +911,7 @@ bool ListController::placePending(LoomRenderer& renderer) {
       continue;
     }
     const bool visible = placement->start + placement->size > lastScroll_ && placement->start < lastScroll_ + lastViewport_;
-    const uint32_t cost = static_cast<uint32_t>(host_->costPatch.load()) + static_cast<uint32_t>(host_->costAttach.load());
+    const uint32_t cost = bindCost(key);
     if (!visible && budget > 0 && spent + cost > budget) {
       continue; // a later step
     }

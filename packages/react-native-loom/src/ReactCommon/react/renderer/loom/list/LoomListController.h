@@ -153,6 +153,9 @@ class ListController {
    * Reads every bound row's current layout size and corrects the core's; true when any size changed.
    */
   bool reconcileSizes(LoomRenderer& renderer);
+
+  /** What binding the row's record costs the UI thread, microseconds: the measured per-op costs times its nodes. */
+  uint32_t bindCost(Key key) const;
   void commitTree(LoomRenderer& renderer);
   void publishHostProps(LoomRenderer& renderer, const Frame& frame);
   void emitEvents(LoomRenderer& renderer, const Frame& frame, double scroll);

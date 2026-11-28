@@ -1378,6 +1378,54 @@ TEST_F(LoomListControllerTest, ApplyBudgetNeverDefersVisibleRows) {
   EXPECT_TRUE(prepareShown) << "the budget defers prepare rows, it does not drop them";
 }
 
+// A row costs the UI thread one op per template node, not one op: a 10-node row of 120 us ops is 1.2 ms, over a 1 ms
+// budget, so the first frame shows the visible rows and the prepare zone follows in later steps.
+TEST_F(LoomListControllerTest, ApplyBudgetChargesARowForEveryNodeOfItsTemplate) {
+  auto host = loom_list::ListInbox::get().add(kList);
+  host->budgetUs.store(1000);
+  host->costCreate.store(80);
+  host->costPatch.store(20);
+  host->costAttach.store(20);
+
+  loom_commit::TemplateNode root;
+  root.kind = loom_commit::TemplateNode::Element;
+  root.parentIndex = -1;
+  rowTemplate_.nodes = {root};
+  for (int i = 1; i < 10; ++i) {
+    loom_commit::TemplateNode child;
+    child.kind = loom_commit::TemplateNode::Element;
+    child.parentIndex = 0;
+    rowTemplate_.nodes.push_back(child);
+  }
+  std::vector<uint64_t> keys;
+  std::vector<loom_commit::ListRecord> records;
+  for (uint64_t key = 1; key <= 20; ++key) {
+    keys.push_back(key);
+    std::vector<loom_commit::ListRecordNode> nodes;
+    nodes.push_back(rowNode({number("height", 100)}));
+    for (int i = 1; i < 10; ++i) {
+      nodes.push_back(rowNode({number("height", 5)}));
+    }
+    records.push_back(rowRecord(key, std::move(nodes)));
+  }
+  auto cfg = words();
+  cfg[8] = 100;
+  process({configOp(cfg), spliceOp(0, 0, keys), recordsOp(std::move(records))});
+
+  std::vector<double> firstTops;
+  for (int batch = 0; batch < static_cast<int>(batches_.size()) && firstTops.empty(); batch++) {
+    for (const auto& op : hostOps(batch)) {
+      if ((op.kind == OpInfo::Kind::Create || op.kind == OpInfo::Kind::Update) && op.tag >= kRowTagFloor &&
+          op.props != nullptr && op.props->get_ptr("top") != nullptr && propIsString(op.props, "display", "flex")) {
+        firstTops.push_back(op.props->get_ptr("top")->asDouble());
+      }
+    }
+  }
+  ASSERT_FALSE(firstTops.empty());
+  EXPECT_EQ(std::find_if(firstTops.begin(), firstTops.end(), [](double top) { return top >= 200.0; }), firstTops.end())
+      << "a prepare row of 10 nodes does not fit the budget, so only the visible rows are in the first frame";
+}
+
 // ---------------------------------------------------------------------------------------------------------------
 // Far scrollToOffset uses the same windowed animation, and a splice above a destination being animated follows the
 // destination key rather than the index the command named.
