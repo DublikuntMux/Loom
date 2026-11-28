@@ -447,6 +447,50 @@ describe('the controller and the data diff', () => {
     expect(projected.sort((a, b) => a - b)).toEqual(expected.sort((a, b) => a - b));
   });
 
+  it('maps getItemType to record types and getItemSpan and isStickyItem to their flags', () => {
+    const {rows, controller} = fresh();
+    place(
+      controller,
+      listState(make('a', 'b', 'c'), {
+        renderItem: renderRow(rows),
+        getItemType: item => (item.id === 'b' ? 'b' : 'a'),
+        getItemSpan: item => (item.id === 'b' ? 'full' : 1),
+        isStickyItem: item => item.id === 'c',
+      }),
+    );
+    const splice = lastCall('splice');
+    const types = splice[5];
+    const flags = splice[6];
+    // a and c share a type; b has its own type id.
+    expect(types[0]).toBe(types[2]);
+    expect(types[1]).not.toBe(types[0]);
+    // RowFlag::FullSpan = 1, RowFlag::Sticky = 2 (LoomListTypes.h).
+    expect(flags[0]).toBe(0);
+    expect(flags[1] & 1).toBe(1);
+    expect(flags[2] & 2).toBe(2);
+  });
+
+  it('re-projects the band when extraData changes, and not when its identity is unchanged', () => {
+    const {rows, controller} = fresh();
+    const data = make(...Array.from({length: 40}, (_, i) => 'k' + String(i)));
+    const state = extra => listState(data, {renderItem: renderRow(rows), extraData: extra});
+    place(controller, state({on: false}));
+    jest.runAllTimers();
+    clearCalls();
+
+    controller.updated({}, {loomListState: state({on: true})});
+    jest.runAllTimers();
+    expect(calls('recordsHead').length).toBeGreaterThan(0);
+
+    const same = {on: true};
+    controller.updated({}, {loomListState: state(same)});
+    jest.runAllTimers();
+    clearCalls();
+    controller.updated({}, {loomListState: state(same)});
+    jest.runAllTimers();
+    expect(calls('recordsHead').length).toBe(0);
+  });
+
   it('sends a replaced data set as one whole-list splice', () => {
     const {rows, controller} = fresh();
     const state = data => listState(data, {renderItem: renderRow(rows)});
@@ -614,6 +658,176 @@ describe('the LoomList component', () => {
     expect(seen).toEqual([120]);
     expect(host.props.scrollEventThrottle).toBe(16);
     tree.unmount();
+  });
+
+  it('wraps the header and footer as chrome rows and an empty list as its empty row', () => {
+    const {rows} = fresh();
+    const LoomList = require('../LoomList');
+    const TestRenderer = require('react-test-renderer');
+    const chrome = () => React.createElement('RCTView', null);
+    let tree;
+    TestRenderer.act(() => {
+      tree = TestRenderer.create(
+        React.createElement(LoomList, {
+          data: make('a', 'b'),
+          keyExtractor: item => item.id,
+          renderItem: renderRow(rows),
+          ListHeaderComponent: chrome,
+          ListFooterComponent: chrome,
+        }),
+      );
+    });
+    let host = tree.root.findByType('LoomListView');
+    let data = host.props.loomListState.data;
+    expect(data.length).toBe(4);
+    expect(data[0].loomChrome).toBe('header');
+    expect(data[3].loomChrome).toBe('footer');
+    tree.unmount();
+
+    TestRenderer.act(() => {
+      tree = TestRenderer.create(
+        React.createElement(LoomList, {
+          data: [],
+          keyExtractor: item => item.id,
+          renderItem: renderRow(rows),
+          ListEmptyComponent: chrome,
+        }),
+      );
+    });
+    host = tree.root.findByType('LoomListView');
+    data = host.props.loomListState.data;
+    expect(data.length).toBe(1);
+    expect(data[0].loomChrome).toBe('empty');
+    tree.unmount();
+  });
+
+  it('flattens sections into rows and marks sticky section headers', () => {
+    const {rows} = fresh();
+    const LoomList = require('../LoomList');
+    const TestRenderer = require('react-test-renderer');
+    const sections = [
+      {key: 's1', data: make('a', 'b')},
+      {key: 's2', data: make('c')},
+    ];
+    let tree;
+    TestRenderer.act(() => {
+      tree = TestRenderer.create(
+        React.createElement(LoomList, {
+          sections,
+          keyExtractor: item => item.id,
+          renderItem: renderRow(rows),
+          renderSectionHeader: ({section}) => React.createElement(rows.Row, {item: {h: 20, o: 1, title: section.key}}),
+          stickySectionHeaders: true,
+        }),
+      );
+    });
+    const host = tree.root.findByType('LoomListView');
+    const state = host.props.loomListState;
+    // Two section headers and three items: one keyed sequence for the core.
+    expect(state.data.length).toBe(5);
+    expect(state.data[0].loomSection).toBe('header');
+    expect(state.data[3].loomSection).toBe('header');
+    expect(state.isStickyItem(state.data[0], 0)).toBe(true);
+    expect(state.isStickyItem(state.data[1], 1)).toBe(false);
+    expect(state.config[18]).toBe(1);
+    tree.unmount();
+  });
+
+  it('maps the layout props to the core config words', () => {
+    const {rows} = fresh();
+    const LoomList = require('../LoomList');
+    const TestRenderer = require('react-test-renderer');
+    let tree;
+    TestRenderer.act(() => {
+      tree = TestRenderer.create(
+        React.createElement(LoomList, {
+          data: make('a', 'b', 'c', 'd'),
+          keyExtractor: item => item.id,
+          renderItem: renderRow(rows),
+          numColumns: 3,
+          columnGap: 5,
+          itemGap: 7,
+          estimatedItemSize: 90,
+          reorderable: true,
+          reorderScope: 'section',
+          alignItemsAtEnd: true,
+          keepEdgesWarm: false,
+          maintainScrollAtEnd: {threshold: 0.2},
+          contentContainerStyle: {paddingTop: 4, paddingBottom: 6},
+        }),
+      );
+    });
+    const host = tree.root.findByType('LoomListView');
+    const config = host.props.loomListState.config;
+    expect(config[0]).toBe(1); // grid
+    expect(config[1]).toBe(3); // columns
+    expect(config[2]).toBe(5); // columnGap
+    expect(config[3]).toBe(7); // itemGap
+    expect(config[4]).toBe(4); // padStart from contentContainerStyle
+    expect(config[5]).toBe(6); // padEnd
+    expect(config[8]).toBe(90); // estimatedItemSize
+    expect(config[9]).toBe(1); // alignItemsAtEnd
+    expect(config[10]).toBe(0); // keepEdgesWarm: false
+    expect(config[16]).toBe(1); // reorderable
+    expect(config[17]).toBe(1); // reorderScope: section
+    expect(config[20]).toBe(0.2); // maintainScrollAtEnd threshold
+    tree.unmount();
+  });
+
+  it('forwards viewability, start-reached and end-reached events to the app callbacks', () => {
+    const {rows} = fresh();
+    const LoomList = require('../LoomList');
+    const TestRenderer = require('react-test-renderer');
+    const seen = {viewable: null, start: null, end: null};
+    let tree;
+    TestRenderer.act(() => {
+      tree = TestRenderer.create(
+        React.createElement(LoomList, {
+          data: make('a', 'b'),
+          keyExtractor: item => item.id,
+          renderItem: renderRow(rows),
+          onViewableItemsChanged: info => (seen.viewable = info),
+          onStartReached: info => (seen.start = info),
+          onEndReached: info => (seen.end = info),
+        }),
+      );
+    });
+    const host = tree.root.findByType('LoomListView');
+    // The host's placed()/updated() calls drive the controller in a real mount; this test renderer has none, so place
+    // the state by hand before delivering the native events.
+    place(host.props.loomListController, host.props.loomListState);
+    // Native sends the interned keys; the controller maps them to names before the app callback sees them.
+    const b = host.props.loomListController.interner.intern('b');
+    TestRenderer.act(() => host.props.onLoomListEvent({nativeEvent: {type: 'viewable', entered: [b], left: []}}));
+    expect(seen.viewable.viewableItems.map(entry => entry.item.id)).toEqual(['b']);
+    TestRenderer.act(() => host.props.onLoomListEvent({nativeEvent: {type: 'startReached', distance: 12}}));
+    expect(seen.start).toEqual({distanceFromStart: 12});
+    TestRenderer.act(() => host.props.onLoomListEvent({nativeEvent: {type: 'endReached', distance: 34}}));
+    expect(seen.end).toEqual({distanceFromEnd: 34});
+    tree.unmount();
+  });
+
+  it('warns once when a prop outside v1 is passed', () => {
+    global.__DEV__ = true;
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    const {rows} = fresh();
+    const LoomList = require('../LoomList');
+    const TestRenderer = require('react-test-renderer');
+    let tree;
+    TestRenderer.act(() => {
+      tree = TestRenderer.create(
+        React.createElement(LoomList, {
+          data: make('a'),
+          keyExtractor: item => item.id,
+          renderItem: renderRow(rows),
+          refreshControl: React.createElement('RCTView', null),
+        }),
+      );
+    });
+    expect(warn.mock.calls.some(call => String(call[0]).includes('refreshControl'))).toBe(true);
+    tree.unmount();
+    warn.mockRestore();
+    global.__DEV__ = false;
   });
 
   it('mounts a horizontal LoomList inside a vertical row (nested React-row lists)', () => {

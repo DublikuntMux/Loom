@@ -344,6 +344,9 @@ function LoomListImpl(props: LoomListProps, ref: any): React.Node {
     }
   }
 
+  if (__DEV__) {
+    warnUnsupportedProps(props);
+  }
   const horizontal = props.horizontal === true;
   // RN's ScrollView resolves the two named deceleration rates in JS; the hosts take a number.
   const decelerationRate =
@@ -366,6 +369,38 @@ function LoomListImpl(props: LoomListProps, ref: any): React.Node {
 }
 
 const EMPTY: $ReadOnlyArray<any> = [];
+
+// Props that are not part of v1 (plan 2, 6.4): a dev warning beats a prop that silently does nothing.
+const UNSUPPORTED_PROPS = [
+  'refreshControl',
+  'stickyHeaderIndices',
+  'viewabilityConfig',
+  'maintainVisibleContentPosition',
+  'inverted',
+  'getItemLayout',
+];
+const warnedUnsupported = new Set<string>();
+
+function warnUnsupportedProps(props: any): void {
+  for (const key of UNSUPPORTED_PROPS) {
+    if (props[key] != null && !warnedUnsupported.has(key)) {
+      warnedUnsupported.add(key);
+      console.warn(
+        `LoomList: \`${key}\` is not supported in v1 and is ignored; see plan section 2 for the supported surface.`,
+      );
+    }
+  }
+  if (props.contentContainerStyle != null && !warnedUnsupported.has('contentContainerStyle')) {
+    const style = StyleSheet.flatten(props.contentContainerStyle);
+    const dropped = Object.keys(style ?? {}).filter(key => !key.startsWith('padding'));
+    if (dropped.length > 0) {
+      warnedUnsupported.add('contentContainerStyle');
+      console.warn(
+        `LoomList: contentContainerStyle is mapped to padding only; dropped: ${dropped.join(', ')} (plan 6.4).`,
+      );
+    }
+  }
+}
 
 /** Chrome rows (header, footer, empty) are full-span and not sticky, whatever the app's callbacks say about items. */
 function chromeAware(callback: any, chromeValue: any): any {
