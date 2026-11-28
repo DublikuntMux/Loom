@@ -1,5 +1,6 @@
 const path = require('path');
 const {getDefaultConfig, mergeConfig} = require('@react-native/metro-config');
+const {getBundleModeMetroConfig} = require('react-native-worklets/bundleMode');
 const {withLoom} = require('react-native-loom/integration/metro');
 
 // LOOM_BENCH_STOCK=1 bundles stock react-native: the `stock` (Fabric) variant of bench/build.sh. Stock has
@@ -15,4 +16,7 @@ const merged = mergeConfig(getDefaultConfig(__dirname), stock
       },
     }
   : {});
-module.exports = stock ? merged : withLoom(merged, __dirname);
+// Worklets Bundle Mode: worklet code ships as Hermes bytecode in the bundle instead of source text the UI runtime
+// compiles on first use.
+const withWorklets = getBundleModeMetroConfig(merged);
+module.exports = stock ? withWorklets : withLoom(withWorklets, __dirname);
