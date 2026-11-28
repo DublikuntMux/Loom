@@ -255,10 +255,10 @@ describe('the pure-row mark (markPureRows)', () => {
     expect(rows.BranchRow.loomRow).toBe(true);
   });
 
-  it('does not mark a component with a hook or a hole', () => {
+  it('does not mark a component with a hook; a hole is marked and decided at projection', () => {
     const {rows} = fresh();
     expect(rows.HookRow.loomRow).toBeUndefined();
-    expect(rows.HoleyRow.loomRow).toBeUndefined();
+    expect(rows.HoleyRow.loomRow).toBe(true);
   });
 });
 

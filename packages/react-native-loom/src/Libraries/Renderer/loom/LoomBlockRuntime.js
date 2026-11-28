@@ -170,12 +170,131 @@ function prepare(desc) {
   }
 }
 
+/** A copy of a node tree with its dynamic slots moved up by `offset` (the values of the block it joins come first). */
+function shiftSpec(node, offset) {
+  const props = {};
+  const own = node[1];
+  for (const name in own) {
+    props[name] = isSlotValue(own[name]) ? shiftSlot(own[name], offset) : own[name];
+  }
+  const kids = node[2];
+  const children = new Array(kids.length);
+  for (let i = 0; i < kids.length; i++) {
+    const kid = kids[i];
+    children[i] = Array.isArray(kid) ? shiftSpec(kid, offset) : isSlotValue(kid) ? shiftSlot(kid, offset) : kid;
+  }
+  const out = node.slice();
+  out[1] = props;
+  out[2] = children;
+  return out;
+}
+
+function shiftSlot(value, offset) {
+  const made = slot(value.index + offset);
+  made.signal = value.signal;
+  made.text = value.text;
+  return made;
+}
+
+/** `node` with each hole replaced by its resolved subtree (or removed, for a hole that renders nothing). */
+function fillHoles(node, resolved) {
+  const kids = node[2];
+  const children = [];
+  for (let i = 0; i < kids.length; i++) {
+    const kid = kids[i];
+    if (Array.isArray(kid)) {
+      children.push(fillHoles(kid, resolved));
+    } else if (typeof kid === 'object' && !isSlotValue(kid)) {
+      const inner = resolved[kid.hole];
+      if (inner !== null) {
+        children.push(inner);
+      }
+    } else {
+      children.push(kid);
+    }
+  }
+  const out = node.slice();
+  out[2] = children;
+  return out;
+}
+
+/**
+ * A tree with holes as one native row: every hole must be nothing, or a component that is itself a pure row (marked
+ * `loomRow`) and projects. Its tree is joined into this one at the hole (what React would render there is what the
+ * hole's component returns), so the row is still one template and one record. The joined descriptor is built once per
+ * combination of components and cached on the parent; the values of the children follow the parent's.
+ */
+function projectHoles(desc, values, holes) {
+  const parts = [];
+  const ids = [];
+  for (let k = 0; k < holes.length; k++) {
+    const element = holes[k];
+    if (element === null || element === undefined || element === false || element === true) {
+      parts.push(null);
+      ids.push('-');
+      continue;
+    }
+    if (
+      desc.textHoles.indexOf(k) >= 0 ||
+      typeof element !== 'object' ||
+      typeof element.type !== 'function' ||
+      element.type.loomRow !== true
+    ) {
+      return NOT_NATIVE;
+    }
+    const child = element.type(element.props);
+    if (child == null || child === NOT_NATIVE || child.desc === undefined) {
+      return NOT_NATIVE;
+    }
+    parts.push(child);
+    ids.push(child.desc.type);
+  }
+  const id = ids.join(',');
+  if (desc.joined === undefined) {
+    desc.joined = new Map();
+  }
+  let joined = desc.joined.get(id);
+  const all = values.slice();
+  const resolved = new Array(parts.length);
+  for (let k = 0; k < parts.length; k++) {
+    const part = parts[k];
+    if (part === null) {
+      resolved[k] = null;
+      continue;
+    }
+    if (joined === undefined) {
+      resolved[k] = shiftSpec(part.desc.spec, all.length);
+    }
+    for (let i = 0; i < part.values.length; i++) {
+      all.push(part.values[i]);
+    }
+  }
+  if (joined === undefined) {
+    joined = defineJoined(desc, fillHoles(desc.spec, resolved));
+    desc.joined.set(id, joined);
+  }
+  if (joined.textValues.length !== 0 && !normalizeText(joined, all)) {
+    return NOT_NATIVE;
+  }
+  return {desc: joined, values: all};
+}
+
+function defineJoined(parent, spec) {
+  const joined = define(spec, undefined, parent.place);
+  bindTypes(joined);
+  prepare(joined);
+  return joined;
+}
+
 function project(desc, values, holes) {
   if (desc.view === null) {
     bindTypes(desc);
   }
-  if (desc.unfold || !JsxRuntime.isFolding() || (holes !== null && holes !== undefined && holes.length !== 0)) {
+  if (desc.unfold || !JsxRuntime.isFolding()) {
     return NOT_NATIVE;
+  }
+  if (holes !== null && holes !== undefined && holes.length !== 0) {
+    return projectHoles(desc, values, holes);
   }
   if (!desc.ready) {
     prepare(desc);

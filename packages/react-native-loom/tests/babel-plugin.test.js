@@ -140,7 +140,7 @@ test('signals: development names and source are injected into useLoomSignal and 
 });
 
 // LoomList's pure-row mark (plan 7.2 item 1): `Component.loomRow = true` for a hook-free component whose every return is
-// one hole-less folded block. The mark is necessary, not sufficient: whether an item is native is decided per projection.
+// one folded block (its holes are decided at projection time). The mark is necessary, not sufficient: whether an item is native is decided per projection.
 test('markPureRows: a hook-free component returning one hole-less block is marked', () => {
   const out = compile(HEAD + 'export function Row({item}) { return <View><Text>{item.title}</Text></View>; }');
   assert.match(out, /Row\.loomRow = true/);
@@ -160,12 +160,12 @@ test('markPureRows: an arrow component assigned to const is marked', () => {
   assert.match(out, /Row\.loomRow = true/);
 });
 
-test('markPureRows: a hook, a hole, a second return shape, a spread or a lowercase name is not marked', () => {
+test('markPureRows: a hook, a second return shape, a spread or a lowercase name is not marked; a hole is (decided at projection)', () => {
   const hook = compile(HEAD + 'export function Row({item}) { const v = useState(0); return <View><Text>{item.title}</Text></View>; }');
   assert.doesNotMatch(hook, /Row\.loomRow/);
 
   const hole = compile(HEAD + 'export function Row({item, children}) { return <View><Text>{item.title}</Text>{children}</View>; }');
-  assert.doesNotMatch(hole, /Row\.loomRow/);
+  assert.match(hole, /Row\.loomRow = true/);
   assert.match(hole, /_loom\.block\(_loomD1, undefined, \[item\.title\], \[children\]\)/);
 
   const twoShapes = compile(

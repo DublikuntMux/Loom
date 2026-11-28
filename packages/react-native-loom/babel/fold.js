@@ -358,21 +358,24 @@ module.exports = function foldFeature(api) {
     return t.arrowFunctionExpression([], t.arrayExpression([name('View'), name('Text')]));
   }
 
-  /** `rt.block(desc, key, values, null)`: a folded tree with no holes. */
-  function isHolelessBlock(node, rt) {
+  /** `rt.block(desc, key, values, holes)`: a folded tree. */
+  function isFoldedBlock(node, rt) {
     return (
       t.isCallExpression(node) &&
       t.isMemberExpression(node.callee) &&
       t.isIdentifier(node.callee.object, {name: rt}) &&
       t.isIdentifier(node.callee.property, {name: 'block'}) &&
-      node.arguments.length === 4 &&
-      t.isNullLiteral(node.arguments[3])
+      node.arguments.length === 4
     );
   }
 
-  /** What a pure row may return: one hole-less block, or a conditional of them (the template is chosen per branch). */
+  /**
+   * What a pure row may return: one folded block, or a conditional of them (the template is chosen per branch). Its
+   * holes are decided at projection time: a hole that is itself a pure row joins the row's template, anything else
+   * makes that row a React row.
+   */
   function isPureReturn(node, rt) {
-    if (isHolelessBlock(node, rt)) {
+    if (isFoldedBlock(node, rt)) {
       return true;
     }
     if (t.isConditionalExpression(node)) {
@@ -384,7 +387,7 @@ module.exports = function foldFeature(api) {
   const HOOK = /^use[A-Z0-9]/;
 
   /**
-   * LoomList's pure-row mark (plan 7.2 item 1): a component that calls no hook and returns one hole-less folded block
+   * LoomList's pure-row mark (plan 7.2 item 1): a component that calls no hook and returns one folded block (its holes are decided at projection time)
    * gets `Component.loomRow = true`. The mark is necessary, not sufficient: whether an item is a native row is decided
    * per call, at projection time. Anything else (a hook, a hole, a spread, a second return shape) is not marked.
    */

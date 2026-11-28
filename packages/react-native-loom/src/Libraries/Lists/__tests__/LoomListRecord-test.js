@@ -174,4 +174,83 @@ describe('a native row record', () => {
     // The handlers cannot cross to native: nothing in the side table is a function.
     expect(commit.side.every(value => typeof value !== 'function')).toBe(true);
   });
+
+  const HOLES = `
+import React from 'react';
+import {View, Text} from 'react-native';
+function Action({label, fill}) {
+  return (
+    <View style={{flexDirection: 'row'}}>
+      <View style={{backgroundColor: fill}} />
+      <Text>{label}</Text>
+    </View>
+  );
+}
+function Stateful({label}) {
+  const [on] = React.useState(false);
+  return (
+    <View>
+      <Text>{label}</Text>
+    </View>
+  );
+}
+export function Post({item}) {
+  return (
+    <View style={{padding: 4}}>
+      <Text>{item.title}</Text>
+      <View>
+        <Action label={item.a} fill="#111" />
+        {item.b ? <Action label={item.b} fill="#222" /> : null}
+      </View>
+    </View>
+  );
+}
+export function Mixed({item}) {
+  return (
+    <View>
+      <Text>{item.title}</Text>
+      <Stateful label={item.a} />
+    </View>
+  );
+}
+`;
+
+  function project(row, item) {
+    Runtime.setProjecting(true);
+    try {
+      return row({item});
+    } finally {
+      Runtime.setProjecting(false);
+    }
+  }
+
+  it('joins a pure child component into the row template and appends its values', () => {
+    const rows = evaluate(compile(HOLES));
+    const first = project(rows.Post, {title: 'T', a: 'one', b: 'two'});
+    expect(first).not.toBe(Runtime.NOT_NATIVE);
+    // The parent's values come first (title), then each child's (style, fill, label).
+    expect(first.values).toContain('T');
+    expect(first.values).toContain('one');
+    expect(first.values).toContain('two');
+    expect(first.desc.holeNodes === null || first.desc.holeNodes.length === 0).toBe(true);
+
+    const {writeRecord} = require('../../Renderer/loom/LoomBlock');
+    expect(writeRecord(1, first.desc, first.values)).toBe(true);
+
+    // The same shape again reuses the joined descriptor; a row whose conditional hole is empty is a different shape.
+    const again = project(rows.Post, {title: 'U', a: 'x', b: 'y'});
+    expect(again.desc).toBe(first.desc);
+    const fewer = project(rows.Post, {title: 'V', a: 'z', b: null});
+    expect(fewer).not.toBe(Runtime.NOT_NATIVE);
+    expect(fewer.desc).not.toBe(first.desc);
+    expect(writeRecord(2, fewer.desc, fewer.values)).toBe(true);
+  });
+
+  it('stays a React row when a hole is a component that is not a pure row', () => {
+    const rows = evaluate(compile(HOLES));
+    expect(rows.Post.loomRow).toBe(true);
+    expect(rows.Mixed.loomRow).toBe(true); // marked: the hole is decided at projection
+    const mixed = project(rows.Mixed, {title: 'T', a: 'one'});
+    expect(mixed).toBe(Runtime.NOT_NATIVE);
+  });
 });
