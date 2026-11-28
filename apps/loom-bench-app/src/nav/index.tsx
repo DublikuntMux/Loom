@@ -46,6 +46,10 @@ import {
   LoomListReorder,
   LoomListSections,
   LoomListSelfTest,
+  LoomListSnapItems,
+  LoomListSnapInterval,
+  LoomListSnapOffsets,
+  LoomListInset,
 } from '../screens/loomlist';
 import {Media, Onboarding, OnboardingDetail, MapScreen, StressMount, StressTarget} from '../screens/media';
 
@@ -139,6 +143,10 @@ const ProfileStack = makeStack([
   ['loomlist-one', LoomListOne],
   ['loomlist-100k', LoomList100K],
   ['loomlist-selftest', LoomListSelfTest],
+  ['loomlist-snap-items', LoomListSnapItems],
+  ['loomlist-snap-interval', LoomListSnapInterval],
+  ['loomlist-snap-offsets', LoomListSnapOffsets],
+  ['loomlist-inset', LoomListInset],
   ['loomlist-feed-legend', LoomListFeedLegend],
   ['loomlist-feed-flash', LoomListFeedFlash],
   ['loomlist-feed-flat', LoomListFeedFlat],

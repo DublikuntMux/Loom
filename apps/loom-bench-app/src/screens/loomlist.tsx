@@ -645,6 +645,82 @@ export function LoomListFeedFlat() {
   return <ArmScreen arm="flat" />;
 }
 
+// ---- Snapping and content insets (plan 6.4): the host snaps to the core's placed rows with no JS during the fling.
+
+function SnapScreen({mode}: {mode: 'items' | 'interval' | 'offsets' | 'inset'}) {
+  const route = useRoute();
+  useScreenReady(route.name, true);
+  const horizontal = mode === 'interval';
+  const rows = useMemo(() => makePosts(mode === 'offsets' ? 30 : mode === 'inset' ? 5 : 200), [mode]);
+  const cards = useMemo(() => makeCarousels(1, 40)[0].cards, []);
+  const data: Array<any> = horizontal ? cards : rows;
+  const listRef = useRef<any>(null);
+  const [offset, setOffset] = useState(0);
+  const [maxOffset, setMaxOffset] = useState(0);
+  useEffect(() => {
+    if (mode !== 'inset') {
+      return;
+    }
+    // A real offset change makes the host emit an event: with a top inset of 80, logical 40 reads as -40.
+    const timer = setTimeout(() => listRef.current?.scrollToOffset({offset: 40, animated: false}), 600);
+    return () => clearTimeout(timer);
+  }, [mode]);
+  return (
+    <View style={styles.root}>
+      <Status id="ll-status">
+        {`${mode} · offset ${String(Math.round(offset))} · max ${String(Math.round(maxOffset))}`}
+      </Status>
+      <LoomListHost
+        ref={listRef}
+        style={styles.list}
+        data={data}
+        horizontal={horizontal}
+        keyExtractor={(item: any) => item.id}
+        renderItem={({item}: any) =>
+          horizontal ? (
+            <View style={styles.snapCard}>
+              <Text style={styles.snapText}>{item.title}</Text>
+            </View>
+          ) : (
+            <View style={styles.snapRow}>
+              <Text style={styles.snapText}>{item.title}</Text>
+            </View>
+          )
+        }
+        estimatedItemSize={horizontal ? 120 : 100}
+        snapToItems={mode === 'items'}
+        snapToInterval={mode === 'interval' ? 120 : undefined}
+        snapToOffsets={mode === 'offsets' ? [0, 250, 700] : undefined}
+        contentInset={mode === 'inset' ? {top: 80} : undefined}
+        scrollEventThrottle={16}
+        onScroll={(event: any) => {
+          const {contentOffset, contentSize, layoutMeasurement} = event.nativeEvent;
+          setOffset(horizontal ? contentOffset.x : contentOffset.y);
+          setMaxOffset(
+            horizontal ? contentSize.width - layoutMeasurement.width : contentSize.height - layoutMeasurement.height,
+          );
+        }}
+      />
+    </View>
+  );
+}
+
+export function LoomListSnapItems() {
+  return <SnapScreen mode="items" />;
+}
+
+export function LoomListSnapInterval() {
+  return <SnapScreen mode="interval" />;
+}
+
+export function LoomListSnapOffsets() {
+  return <SnapScreen mode="offsets" />;
+}
+
+export function LoomListInset() {
+  return <SnapScreen mode="inset" />;
+}
+
 // ---- Self-test: a scripted sequence for the simulator (and Android), proving the interop view exists, scrolls and
 // reports events without touch injection. The status line is the evidence in a screenshot.
 
@@ -733,6 +809,9 @@ const styles = StyleSheet.create({
   carousel: {height: 130},
   card: {width: 110, height: 110, borderRadius: 8, padding: 8, justifyContent: 'flex-end'},
   cardText: {color: COLORS.text, fontWeight: '700'},
+  snapRow: {height: 100, backgroundColor: COLORS.card, justifyContent: 'center', paddingHorizontal: 12},
+  snapCard: {width: 120, height: 100, backgroundColor: COLORS.card, justifyContent: 'flex-end', padding: 8},
+  snapText: {color: COLORS.text, fontWeight: '700'},
   empty: {color: COLORS.sub, textAlign: 'center', marginTop: 40},
   notice: {flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24},
   noticeText: {color: COLORS.sub, fontSize: 15, textAlign: 'center'},

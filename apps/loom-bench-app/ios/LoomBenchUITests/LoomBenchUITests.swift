@@ -181,6 +181,81 @@ final class LoomBenchUITests: XCTestCase {
     app.terminate()
   }
 
+  /// Snapping and content insets on the LoomList iOS host (plan 6.4): a fling ends exactly on a placed row or on an
+  /// interval/offset target, and a top inset shows up in the event offset as -80. Matrix values come from the bench
+  /// screens: rows are 100 tall, cards 120 wide, offsets [0, 250, 700].
+  func testLoomListSnap() throws {
+    let env = ProcessInfo.processInfo.environment
+    let bundle = env["BENCH_BUNDLE"] ?? "com.loombenchapp.bench.js"
+
+    func launch(_ screen: String) -> XCUIApplication {
+      let app = XCUIApplication(bundleIdentifier: bundle)
+      app.launchArguments = ["-BenchScreen", screen, "-LoomJsRenderer", "loom"]
+      app.launch()
+      return app
+    }
+    func any(_ app: XCUIApplication, _ id: String) -> XCUIElement {
+      return app.descendants(matching: .any).matching(identifier: id).firstMatch
+    }
+    func status(_ app: XCUIApplication) -> String {
+      let node = any(app, "ll-status")
+      _ = node.waitForExistence(timeout: 15)
+      return node.label
+    }
+    func offset(_ label: String) -> Double {
+      guard let range = label.range(of: "offset ") else { return .nan }
+      let digits = label[range.upperBound...].prefix { $0.isNumber || $0 == "-" || $0 == "." }
+      return Double(digits) ?? .nan
+    }
+    func maxOffset(_ label: String) -> Double {
+      guard let range = label.range(of: "max ") else { return -1 }
+      let digits = label[range.upperBound...].prefix { $0.isNumber || $0 == "-" }
+      return Double(digits) ?? -1
+    }
+    func settled(_ app: XCUIApplication, _ predicate: (Double) -> Bool) -> Bool {
+      let deadline = Date().addingTimeInterval(6)
+      while Date() < deadline {
+        if predicate(offset(status(app))) { return true }
+        usleep(200_000)
+      }
+      return false
+    }
+
+    // Item snapping: every row is 100 tall, so the resting offset is a row top.
+    var app = launch("loomlist-snap-items")
+    _ = status(app)
+    app.swipeUp()
+    XCTAssertTrue(settled(app, { $0 > 0 && abs($0.truncatingRemainder(dividingBy: 100)) < 1 }), "item snap: \(status(app))")
+    print("LOOMLIST snap-items \(status(app))")
+    app.terminate()
+
+    // Interval snapping: cards are 120 wide with no gaps or padding.
+    app = launch("loomlist-snap-interval")
+    _ = status(app)
+    app.swipeLeft()
+    XCTAssertTrue(settled(app, { $0 > 0 && abs($0.truncatingRemainder(dividingBy: 120)) < 1 }), "interval snap: \(status(app))")
+    print("LOOMLIST snap-interval \(status(app))")
+    app.terminate()
+
+    // Offset snapping: the app's own stopping points. A slow drag projects before the last offset, so the target is
+    // 250 or 700, not the list end.
+    app = launch("loomlist-snap-offsets")
+    _ = status(app)
+    app.swipeUp(velocity: .slow)
+    XCTAssertTrue(
+      settled(app, { value in [250, 700].contains { abs(value - Double($0)) <= 1 } }),
+      "offset snap: \(status(app))")
+    print("LOOMLIST snap-offsets \(status(app))")
+    app.terminate()
+
+    // A top content inset of 80: the event offset includes it, so logical 40 reads as -40 (RN ScrollView semantics).
+    app = launch("loomlist-inset")
+    _ = status(app)
+    XCTAssertTrue(settled(app, { abs($0 + 40) < 1 }), "content inset: \(status(app))")
+    print("LOOMLIST inset \(status(app))")
+    app.terminate()
+  }
+
   /// The signals demo screen: display-only state must not re-render, a render-body read must, and
   /// the loomComponent row body must run once. Values are printed as `SIGNALS ...` for the report.
   ///   TEST_RUNNER_BENCH_BUNDLE=com.loombenchapp.bench.js xcodebuild test -only-testing:LoomBenchUITests/LoomBenchUITests/testSignals
