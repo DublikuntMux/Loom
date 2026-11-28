@@ -855,6 +855,14 @@ bool ListController::prepare(LoomRenderer& renderer, const Frame& frame) {
     const uint32_t cost = budgetCost(p->key, p->width);
     if (!visible && budget > 0 && spent + cost > budget) {
       attachPending_.insert(p->key);
+      // A React row has no instance to defer: its cell is mounted by JS, which only learns of the key through the
+      // window. Keep it in the window now, or the row never gets a cell and the step loop never settles.
+      const Record* deferred = core_.record(p->key);
+      const bool nativeRow = deferred != nullptr && deferred->payload != nullptr && nativeRows_;
+      if (!nativeRow && (reactKeys_.count(p->key) != 0 || !nativeRows_ || (deferred != nullptr && deferred->payload == nullptr))) {
+        attachedKeys_.insert(p->key);
+        reactKeys_.insert(p->key);
+      }
       continue;
     }
     spent += cost;
@@ -869,11 +877,16 @@ bool ListController::placePending(LoomRenderer& renderer) {
   uint32_t spent = 0;
   // Visible rows first, then nearest to the viewport centre: the same budget as prepare.
   std::vector<std::pair<const Placement*, Key>> order;
-  for (const Key key : attachPending_) {
-    const Placement* placement = core_.attachedPlacement(key);
-    if (placement != nullptr) {
-      order.emplace_back(placement, key);
+  for (auto it = attachPending_.begin(); it != attachPending_.end();) {
+    const Placement* placement = core_.attachedPlacement(*it);
+    if (placement == nullptr) {
+      // The row left the window while it waited (a shrinking estimate moves the edge): nothing to place any more, and
+      // keeping it would wake the controller forever.
+      it = attachPending_.erase(it);
+      continue;
     }
+    order.emplace_back(placement, *it);
+    ++it;
   }
   const double center = lastScroll_ + lastViewport_ * 0.5;
   std::stable_sort(order.begin(), order.end(), [&](const auto& a, const auto& b) {
@@ -922,14 +935,19 @@ bool ListController::placePending(LoomRenderer& renderer) {
     const auto& [placement, key] = order.front();
     const Record* rec = core_.record(key);
     const auto data = rec != nullptr ? std::static_pointer_cast<const NativeRowData>(rec->payload) : nullptr;
-    attachPending_.erase(key);
+    const auto cell = reactCells_.find(key);
     if (data != nullptr && nativeRows_) {
+      attachPending_.erase(key);
       bindNative(renderer, *placement, data);
-      if (!isMeasured(key, placement->width) && measuringPlacement_.count(key) == 0) {
-        measuring_.push_back(key);
-        measuringPlacement_[key] = *placement;
-      }
       placed = true;
+    } else if (cell != reactCells_.end()) {
+      attachPending_.erase(key);
+      applyPlacement(renderer, cell->second, cellPlacement_[cell->second], *placement);
+      placed = true;
+    }
+    if (placed && !isMeasured(key, placement->width) && measuringPlacement_.count(key) == 0) {
+      measuring_.push_back(key);
+      measuringPlacement_[key] = *placement;
     }
   }
   return placed;
@@ -1366,7 +1384,15 @@ void ListController::step(LoomRenderer& renderer) {
   publishHostProps(renderer, frame);
   commitTree(renderer);
   emitEvents(renderer, frame, frame.hasOffset() ? frame.setOffset : input.scroll);
-  if (!attachPending_.empty() && host_->wake) {
+  bool pendingProgress = false;
+  for (const Key key : attachPending_) {
+    const Record* rec = core_.record(key);
+    if ((rec != nullptr && rec->payload != nullptr && nativeRows_) || reactCells_.count(key) != 0) {
+      pendingProgress = true;
+      break;
+    }
+  }
+  if (pendingProgress && host_->wake) {
     // The apply budget left rows for later frames (plan 8.1): ask for the next step, which continues nearest-first.
     host_->wake();
   }

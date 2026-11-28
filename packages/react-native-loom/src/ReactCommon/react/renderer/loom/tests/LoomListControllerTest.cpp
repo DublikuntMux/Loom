@@ -238,6 +238,11 @@ class LoomListControllerTest : public ::testing::Test {
    *  queue would. */
   void submit(std::function<void()> work) {
     ++submits_;
+    if (submits_ > 5000) {
+      // A step that keeps queueing itself never settles: stop the run so the test can say so.
+      pending_.clear();
+      return;
+    }
     pending_.push_back(std::move(work));
     if (insideSubmit_) {
       return;
@@ -1427,6 +1432,87 @@ TEST_F(LoomListControllerTest, AnimatedFarScrollFollowsItsKeyAcrossASpliceAboveI
   EXPECT_GT(target, 20500.0 - kViewport) << "the destination key moved down by the insert";
   EXPECT_LT(target, 20500.0 + kViewport);
   EXPECT_EQ(listUpdateProps("loomOffset"), nullptr) << "no second jump";
+}
+
+// An estimate far from the real row size (either way) must settle: the list measures, re-places and stops. On a device
+// this was a worker thread at 100% CPU and a main thread applying a batch per frame, forever, with the first window
+// never reached (heavy feed rows with estimatedItemSize 300 against ~550 real, or 600 against ~230 real).
+TEST_F(LoomListControllerTest, AWrongEstimateSettlesInBoundedSteps) {
+  const std::pair<double, double> cases[] = {{230, 600}, {550, 300}, {550, 100}, {230, 64}};
+  for (const auto& c : cases) {
+    SetUp();
+    const double real = c.first;
+    const double estimate = c.second;
+    std::vector<uint64_t> keys;
+    std::vector<loom_commit::ListRecord> records;
+    for (uint64_t key = 1; key <= 400; ++key) {
+      keys.push_back(key);
+      records.push_back(record(key, real + static_cast<double>(key % 7) * 12));
+    }
+    auto cfg = words();
+    cfg[8] = estimate;
+    submits_ = 0;
+    process({configOp(cfg), spliceOp(0, 0, keys), recordsOp(std::move(records))});
+    EXPECT_LT(submits_, 400u) << "real " << real << " estimate " << estimate << ": steps keep queueing themselves";
+    EXPECT_LT(batches_.size(), 400u) << "real " << real << " estimate " << estimate << ": a batch per step, forever";
+    TearDown();
+  }
+}
+
+// The same with JS answering the way it does on a device: an initial band of records, then the rows the list asks for
+// (`need` events) one answer per round. A wrong estimate changes how many rows the first plan wants, so the list asks
+// again; each answer must lead to a settled list, not to another ask for the same rows.
+TEST_F(LoomListControllerTest, AWrongEstimateWithAnsweredNeedsSettles) {
+  const std::pair<double, double> cases[] = {{230, 600}, {550, 300}, {550, 100}, {230, 64}, {230, 230}};
+  for (const auto& c : cases) {
+    SetUp();
+    const double real = c.first;
+    const double estimate = c.second;
+    std::vector<uint64_t> keys;
+    for (uint64_t key = 1; key <= 1000; ++key) {
+      keys.push_back(key);
+    }
+    std::vector<loom_commit::ListRecord> initial;
+    for (uint64_t key = 1; key <= 12; ++key) {
+      initial.push_back(record(key, real + static_cast<double>(key % 7) * 12));
+    }
+    auto cfg = words();
+    cfg[8] = estimate;
+    submits_ = 0;
+    process({configOp(cfg), spliceOp(0, 0, keys), recordsOp(std::move(initial))});
+    size_t seen = 0;
+    int rounds = 0;
+    std::unordered_map<uint64_t, int> asked;
+    for (; rounds < 60; ++rounds) {
+      std::vector<loom_commit::ListRecord> answers;
+      for (; seen < events_.size(); ++seen) {
+        if (events_[seen].name != "topLoomListEvent" && events_[seen].payload.getDefault("type", "") != "need") {
+          continue;
+        }
+        const auto* type = events_[seen].payload.get_ptr("type");
+        if (type == nullptr || type->asString() != "need") {
+          continue;
+        }
+        for (const auto& key : *events_[seen].payload.get_ptr("keys")) {
+          const auto id = static_cast<uint64_t>(key.asDouble());
+          ++asked[id];
+          answers.push_back(record(id, real + static_cast<double>(id % 7) * 12));
+        }
+      }
+      if (answers.empty()) {
+        break;
+      }
+      process({recordsOp(std::move(answers))});
+    }
+    int most = 0;
+    for (const auto& entry : asked) {
+      most = std::max(most, entry.second);
+    }
+    EXPECT_LT(rounds, 30) << "real " << real << " estimate " << estimate << ": the list keeps asking for rows";
+    EXPECT_LE(most, 2) << "real " << real << " estimate " << estimate << ": the same row asked for again and again";
+    EXPECT_LT(submits_, 600u) << "real " << real << " estimate " << estimate << ": steps keep queueing themselves";
+    TearDown();
+  }
 }
 
 } // namespace
