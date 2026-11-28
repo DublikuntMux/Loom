@@ -1208,6 +1208,52 @@ void ListController::step(LoomRenderer& renderer) {
   for (int round = 0; round < kMaxRounds; ++round) {
     input.force = round == kMaxRounds - 1;
     frame = core_.plan(input);
+    // A staged frame keeps the old rows where they are and reports no moves, but their cross size can have changed
+    // (a horizontal list whose height settles after mount, a width change mid-jump). The core has the new placement,
+    // so apply the new cross size and measure at it here; otherwise the row stays pending and the jump never releases.
+    bool crossReconciled = false;
+    if (frame.staged) {
+      // The staged diff keeps the attached placements as they were, so the size to measure at comes from this step's
+      // layout, not from `attachedPlacement`.
+      const char* crossKey = horizontal_ ? "height" : "width";
+      const float stagedCross =
+          std::max(0.0f, cross - core_.config().padCrossStart - core_.config().padCrossEnd);
+      const auto reconcile = [&](Key key, Tag tag, folly::dynamic& last) {
+        if (isMeasured(key, stagedCross)) {
+          return;
+        }
+        if (!last.isObject()) {
+          const Placement* placement = core_.attachedPlacement(key);
+          if (placement == nullptr) {
+            return;
+          }
+          last = placementProps(*placement, true);
+          renderer.cloneNodeWithNewProps(tag, last);
+        } else {
+          const auto* applied = last.get_ptr(crossKey);
+          if (applied == nullptr || !applied->isNumber() ||
+              std::fabs(applied->asDouble() - stagedCross) >= 0.5) {
+            last[crossKey] = static_cast<double>(stagedCross);
+            renderer.cloneNodeWithNewProps(tag, folly::dynamic::object(crossKey, last[crossKey]));
+          }
+        }
+        if (measuringPlacement_.count(key) == 0) {
+          const Placement* placement = core_.attachedPlacement(key);
+          if (placement == nullptr) {
+            return;
+          }
+          measuring_.push_back(key);
+          measuringPlacement_[key] = *placement;
+        }
+        crossReconciled = true;
+      };
+      for (auto& entry : bound_) {
+        reconcile(entry.first, entry.second->base, entry.second->placement);
+      }
+      for (const auto& entry : reactCells_) {
+        reconcile(entry.first, entry.second, cellPlacement_[entry.second]);
+      }
+    }
     // The rows the frame attaches or moves: created or rebound, placed, and measured when their size is unknown. A
     // layout pass reads the sizes, and the next plan places everything from them (plan 7.2, 9.2).
     for (const Key key : frame.detach) {
@@ -1215,7 +1261,7 @@ void ListController::step(LoomRenderer& renderer) {
       detached.push_back(key);
     }
     // Rows whose content arrived after they attached need one layout pass before the next plan sees their sizes.
-    const bool layoutNeeded = prepare(renderer, frame) || pendingPlaced;
+    const bool layoutNeeded = prepare(renderer, frame) || pendingPlaced || crossReconciled;
     pendingPlaced = false;
     if (frame.hasOffset()) {
       if (animated_.active && !animated_.preJumped) {
