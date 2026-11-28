@@ -282,6 +282,10 @@ class ListCore {
 
   OffsetMap map_;
   float insetStart_{0};
+  /** A splice added rows at the end since the last plan (`maintainScrollAtEnd` decides whether to follow them). */
+  bool appendedAtEnd_{false};
+  /** The content size the last plan reported: an append is compared with where the view was before it. */
+  double lastPlannedSize_{0};
   float lastViewport_{0};
   float lastCross_{-1};
 

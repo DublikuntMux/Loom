@@ -607,6 +607,48 @@ TEST(LoomListCoreTest, WidthChangeMakesSizesEstimatesAndKeepsTheAnchor) {
 // A reference model lays the whole list out from row 0 with exact sizes. Random operations run against the core; after
 // each settle the core's rows must agree with the reference on sizes and spacing, no row is attached twice, and the
 // anchor row never moves because of a change on the far side of it.
+
+// `maintainScrollAtEnd`: a reader at the end follows rows appended there; a reader further up keeps their position.
+TEST(LoomListCoreTest, MaintainScrollAtEndFollowsAnAppendWhileAtTheEnd) {
+  Config cfg;
+  cfg.maintainThreshold = 0.2f;
+  Sim sim(cfg);
+  sim.loadRows(20);
+  sim.defaultSize = 100;
+  sim.scroll = 1400; // 20 rows of 100, viewport 600: the end
+  sim.settle();
+
+  Splice splice;
+  splice.start = 20;
+  splice.deleteCount = 0;
+  for (uint32_t i = 0; i < 3; ++i) {
+    splice.inserted.push_back({21u + i, 0, 0});
+  }
+  sim.core.splice(splice);
+  sim.settle();
+  EXPECT_DOUBLE_EQ(sim.scroll, 1700); // 23 rows * 100 - 600: still at the end
+}
+
+TEST(LoomListCoreTest, MaintainScrollAtEndKeepsThePositionOfAReaderScrolledUp) {
+  Config cfg;
+  cfg.maintainThreshold = 0.1f;
+  Sim sim(cfg);
+  sim.loadRows(20);
+  sim.defaultSize = 100;
+  sim.scroll = 300;
+  sim.settle();
+
+  Splice splice;
+  splice.start = 20;
+  splice.deleteCount = 0;
+  for (uint32_t i = 0; i < 3; ++i) {
+    splice.inserted.push_back({21u + i, 0, 0});
+  }
+  sim.core.splice(splice);
+  sim.settle();
+  EXPECT_DOUBLE_EQ(sim.scroll, 300) << "a reader away from the end must not be pulled to it";
+}
+
 TEST(LoomListCoreTest, RandomizedModelCheck) {
   for (uint32_t seed = 1; seed <= 200; ++seed) {
     std::mt19937 rng(seed);

@@ -514,6 +514,29 @@ TEST_F(LoomListControllerTest, FirstFrameCreatesPlacesAndShowsEachRowOnce) {
   EXPECT_TRUE(sawHoldFalse);
 }
 
+// A completed pull-to-refresh on the host comes back as the `refresh` list event the JS component turns into the
+// app's refreshControl.props.onRefresh.
+TEST_F(LoomListControllerTest, AHostRefreshPublishesTheRefreshEvent) {
+  std::vector<uint64_t> keys;
+  std::vector<loom_commit::ListRecord> records;
+  for (uint64_t key = 1; key <= 5; ++key) {
+    keys.push_back(key);
+    records.push_back(record(key, 100));
+  }
+  process({configOp(words()), spliceOp(0, 0, keys), recordsOp(std::move(records))});
+  events_.clear();
+  loom_list::ListInbox::get().publishRefresh(kList);
+
+  bool found = false;
+  for (const auto& event : events_) {
+    const auto* type = event.payload.isObject() ? event.payload.get_ptr("type") : nullptr;
+    if (event.name == "topLoomListEvent" && type != nullptr && type->isString() && type->getString() == "refresh") {
+      found = true;
+    }
+  }
+  EXPECT_TRUE(found) << "the refresh event was not emitted";
+}
+
 // ---------------------------------------------------------------------------------------------------------------
 // Pooling: a row that leaves is parked with display:none, and the next row of its type reuses its instance (no create).
 
@@ -1134,6 +1157,8 @@ TEST_F(LoomListControllerTest, AnimatedFarScrollJumpsOneWindowThenAnimatesTheLas
   EXPECT_TRUE(targetPlaced) << "the destination row is attached at the animated offset";
 }
 
+// A staged jump whose cross size changes mid-stage must still release: a horizontal list whose height settles after
+// mount re-measures its rows at the new cross size instead of waiting forever (the controller's staged reconcile).
 // ---------------------------------------------------------------------------------------------------------------
 // Remembered average sizes (plan 9.2): one measured average per listId carries to the next mount as its estimate.
 

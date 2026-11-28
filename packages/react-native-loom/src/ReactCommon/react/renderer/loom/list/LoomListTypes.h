@@ -182,6 +182,8 @@ struct Config {
   /** Threshold, in viewports, for start and end reached events. */
   float startThreshold{1.0f};
   float endThreshold{1.0f};
+  /** `maintainScrollAtEnd`: follow appends while within this many viewports of the end; <0 keeps the position. */
+  float maintainThreshold{-1.0f};
 };
 
 /** Input of one planning step. */

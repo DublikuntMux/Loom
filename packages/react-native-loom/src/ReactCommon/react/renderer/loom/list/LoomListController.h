@@ -45,6 +45,8 @@ struct HostState {
   std::atomic<float> pressX{0};
   std::atomic<float> pressY{0};
   std::atomic<bool> pressLong{false};
+  /** The host's pull-to-refresh released: the core reports it as a `refresh` list event (plan 6.4). */
+  std::atomic<int> refreshPending{0};
   /** Measured UI-thread cost of apply ops, in microseconds (plan 8.1): create, patch, attach. */
   std::atomic<float> costCreate{80};
   std::atomic<float> costPatch{20};
@@ -64,6 +66,8 @@ class ListInbox {
   void publish(Tag tag, double offset, double velocity);
   void publishDrag(Tag tag, int phase, uint64_t key, double center);
   void publishPress(Tag tag, float x, float y, bool longPress);
+  /** A pull-to-refresh gesture completed on the host. */
+  void publishRefresh(Tag tag);
   void publishCosts(Tag tag, float create, float patch, float attach);
   void publishBudget(Tag tag, uint32_t microseconds);
 
@@ -141,6 +145,7 @@ class ListController {
   void emitEvents(LoomRenderer& renderer, const Frame& frame, double scroll);
   void handleDrag(LoomRenderer& renderer);
   void handlePress(LoomRenderer& renderer);
+  void handleRefresh(LoomRenderer& renderer);
   Key keyOfRowTag(Tag rowTag) const;
   bool isMeasured(Key key, float width) const;
 
@@ -152,7 +157,6 @@ class ListController {
   bool recycle_{false};
   bool nativeRows_{true};
   bool reorderable_{false};
-  float maintainThreshold_{-1};
   uint32_t listId_{0};
   bool hold_{false};
   /** The first complete frame was drawn; pool pre-warm may start (plan 7.5). */

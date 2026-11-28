@@ -284,6 +284,9 @@ void ListCore::splice(const Splice& s) {
   if (del == 0 && ins == 0) {
     return;
   }
+  if (ins > 0 && start + del >= oldCount) {
+    appendedAtEnd_ = true;
+  }
   const uint32_t oldAnchor = anchorIndex_;
   const bool hadAnchor = anchorValid_ && oldCount > 0;
 
@@ -1388,6 +1391,7 @@ Frame ListCore::plan(const PlanInput& input) {
     frame.reportedOffset = map_.toReported(input.scroll);
     diffAttached(frame, {});
     placed_.clear();
+    lastPlannedSize_ = frame.contentSize;
     return frame;
   }
   if (!anchorValid_) {
@@ -1395,6 +1399,19 @@ Frame ListCore::plan(const PlanInput& input) {
       jumpToIndex(static_cast<uint32_t>(keys_.size() - 1), Align::End, 0);
     } else {
       jumpToIndex(0, Align::Start, 0);
+    }
+  }
+  // `maintainScrollAtEnd`: rows appended at the end while the view was within the threshold of it are followed, as a
+  // staged jump to the new end (the destination is prepared before anything moves). A user scrolled further up keeps
+  // their position.
+  if (appendedAtEnd_) {
+    appendedAtEnd_ = false;
+    if (cfg_.maintainThreshold >= 0 && !jump_.active && lastPlannedSize_ > 0) {
+      const double oldMax = std::max(0.0, lastPlannedSize_ - static_cast<double>(input.viewport));
+      const double threshold = static_cast<double>(cfg_.maintainThreshold) * static_cast<double>(input.viewport);
+      if (input.scroll >= oldMax - threshold) {
+        jumpToIndex(static_cast<uint32_t>(keys_.size() - 1), Align::End, 0);
+      }
     }
   }
 
@@ -1427,6 +1444,7 @@ Frame ListCore::plan(const PlanInput& input) {
       frame.reportedOffset = map_.toReported(input.scroll);
       std::vector<Placement> none;
       diffAttached(frame, none);
+      lastPlannedSize_ = frame.contentSize;
       return frame;
     }
     scroll = jump_.destScroll;
@@ -1482,6 +1500,7 @@ Frame ListCore::plan(const PlanInput& input) {
   frame.contentSize = contentSize();
   frame.map = map_;
   frame.reportedOffset = map_.toReported(released ? scroll : input.scroll + frame.shift);
+  lastPlannedSize_ = frame.contentSize;
   fillNeed(scroll, input.viewport, frame);
   computeSticky(scroll, frame);
 

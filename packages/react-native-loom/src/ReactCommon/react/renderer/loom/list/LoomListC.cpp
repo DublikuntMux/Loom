@@ -20,11 +20,16 @@ void LoomListPublishPress(int tag, float x, float y, int longPress) {
   ListInbox::get().publishPress(static_cast<facebook::react::Tag>(tag), x, y, longPress != 0);
 }
 
+void LoomListPublishRefresh(int tag) {
+  ListInbox::get().publishRefresh(static_cast<facebook::react::Tag>(tag));
+}
+
 } // extern "C"
 #else
 extern "C" {
 void LoomListPublish(int, double, double) {}
 void LoomListPublishDrag(int, int, int, double) {}
 void LoomListPublishPress(int, float, float, int) {}
+void LoomListPublishRefresh(int) {}
 }
 #endif

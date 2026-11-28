@@ -14,6 +14,8 @@ void LoomListPublish(int tag, double offset, double velocity);
 void LoomListPublishDrag(int tag, int phase, int rowTag, double center);
 /** A tap or long press at a point in content points. */
 void LoomListPublishPress(int tag, float x, float y, int longPress);
+/** The host's pull-to-refresh gesture completed. */
+void LoomListPublishRefresh(int tag);
 
 #ifdef __cplusplus
 }

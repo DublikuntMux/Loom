@@ -145,6 +145,22 @@ void ListInbox::publish(Tag tag, double offset, double velocity) {
   }
 }
 
+void ListInbox::publishRefresh(Tag tag) {
+  std::shared_ptr<HostState> state;
+  {
+    std::lock_guard lock(mutex_);
+    const auto found = states_.find(tag);
+    if (found == states_.end()) {
+      return;
+    }
+    state = found->second;
+  }
+  state->refreshPending.store(1, std::memory_order_release);
+  if (!state->queued.exchange(true) && state->wake) {
+    state->wake();
+  }
+}
+
 void ListInbox::publishDrag(Tag tag, int phase, uint64_t key, double center) {
   std::shared_ptr<HostState> state;
   {
@@ -272,6 +288,7 @@ Config ListController::makeConfig(const std::vector<double>& w) const {
   cfg.keepEdgesWarm = word(10, 1) != 0;
   cfg.startThreshold = static_cast<float>(word(11, 1));
   cfg.endThreshold = static_cast<float>(word(12, 1));
+  cfg.maintainThreshold = static_cast<float>(word(20, -1));
   return cfg;
 }
 
@@ -282,7 +299,6 @@ void ListController::configure(const std::vector<double>& words) {
   nativeRows_ = words.size() <= 15 || words[15] != 0;
   reorderable_ = words.size() > 16 && words[16] != 0;
   listId_ = words.size() > 19 ? static_cast<uint32_t>(words[19]) : 0;
-  maintainThreshold_ = words.size() > 20 ? static_cast<float>(words[20]) : -1.0f;
   hold_ = words.size() > 21 && words[21] != 0;
   testHooks_ = words.size() > 22 && words[22] != 0;
   if (listId_ != 0 && !configured_) {
@@ -1066,6 +1082,13 @@ void ListController::handlePress(LoomRenderer& renderer) {
   }
 }
 
+void ListController::handleRefresh(LoomRenderer& renderer) {
+  if (host_->refreshPending.exchange(0, std::memory_order_acquire) == 0) {
+    return;
+  }
+  renderer.emitEvent(tag_, "topLoomListEvent", folly::dynamic::object("type", "refresh"));
+}
+
 void ListController::handleDrag(LoomRenderer& renderer) {
   const int phase = host_->dragPhase.exchange(0, std::memory_order_acquire);
   const auto now = std::chrono::steady_clock::now();
@@ -1178,6 +1201,7 @@ void ListController::step(LoomRenderer& renderer) {
   bool pendingPlaced = placePending(renderer);
   handleDrag(renderer);
   handlePress(renderer);
+  handleRefresh(renderer);
 
   // Rows whose record changed are rebound in place, and re-measured.
   for (const Key key : rebindKeys_) {
