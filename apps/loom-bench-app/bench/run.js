@@ -101,6 +101,8 @@ const JS_RENDERER_ARMS = {
   // LoomList benchmark arms (llbench screens): one build, the list is chosen by a launch setting.
   'list-loom': {build: 'js', jsRenderer: 'loom', fold: true, listArm: 'loom'},
   'list-legend': {build: 'js', jsRenderer: 'loom', fold: true, listArm: 'legend'},
+  'list-loom-keyed': {build: 'js', jsRenderer: 'loom', fold: true, listArm: 'loom-keyed'},
+  'list-loom-mixed': {build: 'js', jsRenderer: 'loom', fold: true, listArm: 'loom-mixed'},
   // The real alternative for an app that does not use Loom: Legend List on stock React Native (Fabric).
   'list-stock': {build: 'stock', listArm: 'legend'},
   'loom-fold': {build: 'js', jsRenderer: 'loom', fold: true},

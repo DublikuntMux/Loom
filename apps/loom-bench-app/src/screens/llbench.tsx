@@ -308,6 +308,18 @@ function renderMessage({item}: {item: BenchMessage}) {
   return item.kind === 'date' ? <DateRow item={item} /> : item.kind === 'photo' ? <MessagePhoto item={item} /> : item.kind === 'out' ? <MessageOut item={item} /> : <MessageIn item={item} />;
 }
 
+// A hook makes a component a React row; the content it wraps is the same row.
+function ReactRow({children}: {children: React.ReactElement}) {
+  React.useState(0);
+  return children;
+}
+function renderPostMixed({item, index}: {item: BenchPost; index: number}) {
+  return index % 3 === 1 ? <ReactRow>{renderPost({item})}</ReactRow> : renderPost({item});
+}
+function renderMessageMixed({item, index}: {item: BenchMessage; index: number}) {
+  return index % 3 === 1 ? <ReactRow>{renderMessage({item})}</ReactRow> : renderMessage({item});
+}
+
 const keyOf = (item: {id: string}) => item.id;
 const typeOf = (item: {kind: string}) => item.kind;
 
@@ -331,7 +343,15 @@ function useFirstWindow(id: string) {
 // `loom`, `legend`, or a bisect form `loom:<count>:<kind>` (kind text|media|quote|all) for debugging a hang.
 function armOptions() {
   const [name, count, kind, estimate] = String(launchConfig.listArm ?? '').split(':');
-  return {which: name === 'legend' || LoomList == null ? 'legend' : 'loom', count: count ? Number(count) : 5000, kind: kind ?? 'all', estimate: estimate ? Number(estimate) : 300} as const;
+  return {
+    which: name === 'legend' || LoomList == null ? 'legend' : 'loom',
+    // `loom-keyed`: every row is a keyed React row. `loom-mixed`: every third item is a React row (a feed with a video now and then).
+    nativeRows: name !== 'loom-keyed',
+    mixed: name === 'loom-mixed',
+    count: count ? Number(count) : 5000,
+    kind: kind ?? 'all',
+    estimate: estimate ? Number(estimate) : 300,
+  } as const;
 }
 function arm(): 'loom' | 'legend' {
   return armOptions().which;
@@ -363,7 +383,8 @@ export function LLBenchFeed() {
           data={data}
           keyExtractor={keyOf}
           getItemType={typeOf}
-          renderItem={renderPost}
+          renderItem={options.mixed ? renderPostMixed : renderPost}
+          nativeRows={options.nativeRows}
           estimatedItemSize={options.estimate}
           onViewableItemsChanged={onViewable}
         />
@@ -390,6 +411,7 @@ export function LLBenchChat() {
   const onViewable = useFirstWindow(route.name);
   const data = useMemo(() => makeBenchMessages(5000), []);
   const which = arm();
+  const options = armOptions();
   return (
     <View style={styles.root}>
       {which === 'loom' ? (
@@ -399,7 +421,8 @@ export function LLBenchChat() {
           data={data}
           keyExtractor={keyOf}
           getItemType={typeOf}
-          renderItem={renderMessage}
+          renderItem={options.mixed ? renderMessageMixed : renderMessage}
+          nativeRows={options.nativeRows}
           estimatedItemSize={90}
           alignItemsAtEnd
           maintainScrollAtEnd
