@@ -830,6 +830,42 @@ describe('the LoomList component', () => {
     tree.unmount();
   });
 
+  it('reads a refreshControl element into host props and runs its onRefresh on the refresh event', () => {
+    const {rows} = fresh();
+    const LoomList = require('../LoomList');
+    const TestRenderer = require('react-test-renderer');
+    let refreshes = 0;
+    let tree;
+    TestRenderer.act(() => {
+      tree = TestRenderer.create(
+        React.createElement(LoomList, {
+          data: make('a', 'b'),
+          keyExtractor: item => item.id,
+          renderItem: renderRow(rows),
+          refreshControl: React.createElement('RefreshControl', {
+            refreshing: false,
+            onRefresh: () => {
+              refreshes++;
+            },
+            tintColor: '#ff8800',
+            title: 'Pull to refresh',
+          }),
+        }),
+      );
+    });
+    const host = tree.root.findByType('LoomListView');
+    // A real mount runs placed(); the test renderer has no native host, so place the state by hand.
+    place(host.props.loomListController, host.props.loomListState);
+    expect(host.props.refreshControl).toBeUndefined();
+    expect(host.props.loomRefresh).toBe(true);
+    expect(host.props.loomRefreshing).toBe(false);
+    expect(host.props.loomRefreshTint).toBe('#ff8800');
+    expect(host.props.loomRefreshTitle).toBe('Pull to refresh');
+    TestRenderer.act(() => host.props.onLoomListEvent({nativeEvent: {type: 'refresh'}}));
+    expect(refreshes).toBe(1);
+    tree.unmount();
+  });
+
   it('warns once when a prop outside v1 is passed', () => {
     global.__DEV__ = true;
     const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
@@ -843,11 +879,11 @@ describe('the LoomList component', () => {
           data: make('a'),
           keyExtractor: item => item.id,
           renderItem: renderRow(rows),
-          refreshControl: React.createElement('RCTView', null),
+          inverted: true,
         }),
       );
     });
-    expect(warn.mock.calls.some(call => String(call[0]).includes('refreshControl'))).toBe(true);
+    expect(warn.mock.calls.some(call => String(call[0]).includes('inverted'))).toBe(true);
     tree.unmount();
     warn.mockRestore();
     global.__DEV__ = false;

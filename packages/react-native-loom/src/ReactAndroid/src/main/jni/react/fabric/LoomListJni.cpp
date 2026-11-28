@@ -46,6 +46,10 @@ JNIEXPORT void JNICALL Java_com_facebook_react_views_loomlist_LoomListNative_pub
   ListInbox::get().publishPress(static_cast<facebook::react::Tag>(tag), x, y, longPress != JNI_FALSE);
 }
 
+JNIEXPORT void JNICALL Java_com_facebook_react_views_loomlist_LoomListNative_publishRefresh(JNIEnv*, jclass, jint tag) {
+  ListInbox::get().publishRefresh(static_cast<facebook::react::Tag>(tag));
+}
+
 JNIEXPORT void JNICALL Java_com_facebook_react_views_loomlist_LoomListNative_publishCosts(
     JNIEnv*,
     jclass,

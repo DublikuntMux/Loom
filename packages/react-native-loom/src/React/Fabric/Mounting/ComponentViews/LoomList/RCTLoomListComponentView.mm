@@ -177,6 +177,11 @@ using LoomListViewComponentDescriptor = ConcreteComponentDescriptor<LoomListView
   if (newProps.hasBlankPx) {
     _host.loomBlank = newProps.blankPx;
   }
+  _host.loomRefresh = newProps.refresh;
+  _host.loomRefreshing = newProps.refreshing;
+  _host.loomRefreshTint = newProps.refreshTint.empty() ? nil : @(newProps.refreshTint.c_str());
+  _host.loomRefreshTitle = newProps.refreshTitle.empty() ? nil : @(newProps.refreshTitle.c_str());
+  _host.loomRefreshTitleColor = newProps.refreshTitleColor.empty() ? nil : @(newProps.refreshTitleColor.c_str());
   [super updateProps:props oldProps:oldProps];
 }
 

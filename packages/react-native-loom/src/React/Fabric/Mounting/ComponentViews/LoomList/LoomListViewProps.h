@@ -80,6 +80,12 @@ class LoomListViewProps final : public ViewProps {
   std::vector<std::array<double, 5>> rowChecks;
   bool hasBlankPx{false};
   double blankPx{0};
+  /** `refreshControl` from JS: the element's props, applied by the host's UIRefreshControl. */
+  bool refresh{false};
+  bool refreshing{false};
+  std::string refreshTint;
+  std::string refreshTitle;
+  std::string refreshTitleColor;
 };
 
 } // namespace facebook::react

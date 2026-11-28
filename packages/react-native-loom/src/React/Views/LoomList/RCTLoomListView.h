@@ -45,6 +45,12 @@ NS_ASSUME_NONNULL_BEGIN
 // Bench-only stale-frame check (LoomList `loomTestHooks`): [tag, key, start, size, contentVersion] per bound row.
 @property (nonatomic, copy, nullable) NSArray<NSArray<NSNumber *> *> *loomRows;
 @property (nonatomic, assign) CGFloat loomBlank;
+// The JS component's refreshControl props (plan 6.4): the host's UIRefreshControl, no RN RefreshControl view needed.
+@property (nonatomic, assign) BOOL loomRefresh;
+@property (nonatomic, assign) BOOL loomRefreshing;
+@property (nonatomic, copy, nullable) NSString *loomRefreshTint;
+@property (nonatomic, copy, nullable) NSString *loomRefreshTitle;
+@property (nonatomic, copy, nullable) NSString *loomRefreshTitleColor;
 @property (nonatomic, copy, nullable) RCTDirectEventBlock onScroll;
 @property (nonatomic, copy, nullable) RCTDirectEventBlock onScrollBeginDrag;
 @property (nonatomic, copy, nullable) RCTDirectEventBlock onScrollEndDrag;

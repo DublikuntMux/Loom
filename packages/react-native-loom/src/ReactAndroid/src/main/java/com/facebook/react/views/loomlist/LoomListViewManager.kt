@@ -111,6 +111,18 @@ internal class LoomListViewManager : ReactViewManager() {
     list(view)?.setItemCount(value)
   }
 
+  @ReactProp(name = "loomRefresh") fun setRefresh(view: ReactViewGroup, value: Boolean) {
+    list(view)?.setRefreshEnabled(value)
+  }
+
+  @ReactProp(name = "loomRefreshing") fun setRefreshing(view: ReactViewGroup, value: Boolean) {
+    list(view)?.setRefreshing(value)
+  }
+
+  @ReactProp(name = "loomRefreshTint") fun setRefreshTint(view: ReactViewGroup, value: String?) {
+    list(view)?.setRefreshTint(value)
+  }
+
   @ReactProp(name = "loomBlank") fun setBlank(view: ReactViewGroup, value: Float) {
     list(view)?.setBlankDip(value)
   }

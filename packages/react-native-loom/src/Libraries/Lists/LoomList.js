@@ -215,6 +215,10 @@ function LoomListImpl(props: LoomListProps, ref: any): React.Node {
           toSection: event.section != null ? String(event.section) : null,
         });
         break;
+      case 'refresh':
+        // The host's pull-to-refresh: run the app's RefreshControl handler (the element itself is never mounted).
+        current.refreshControl?.props?.onRefresh?.();
+        break;
       default:
         break;
     }
@@ -348,6 +352,8 @@ function LoomListImpl(props: LoomListProps, ref: any): React.Node {
     warnUnsupportedProps(props);
   }
   const horizontal = props.horizontal === true;
+  const refreshControl = props.refreshControl;
+  const refreshProps = refreshControl != null && refreshControl.props != null ? refreshControl.props : null;
   // RN's ScrollView resolves the two named deceleration rates in JS; the hosts take a number.
   const decelerationRate =
     props.decelerationRate === 'normal' ? 0.998 : props.decelerationRate === 'fast' ? 0.99 : props.decelerationRate;
@@ -363,6 +369,13 @@ function LoomListImpl(props: LoomListProps, ref: any): React.Node {
       // A screen reader announces the host as a list and can say how many rows it has (plan 6.4, accessibility).
       accessibilityRole={props.accessibilityRole ?? 'list'}
       loomItemCount={data.length}
+      // refreshControl is read in JS: the host gets its props, never the RN element (plan 6.4).
+      refreshControl={undefined}
+      loomRefresh={refreshProps != null}
+      loomRefreshing={refreshProps != null && refreshProps.refreshing === true}
+      loomRefreshTint={refreshProps?.tintColor ?? undefined}
+      loomRefreshTitle={refreshProps?.title ?? undefined}
+      loomRefreshTitleColor={refreshProps?.titleColor ?? undefined}
       onLoomListEvent={(event: any) => controller.handleEvent(event.nativeEvent)}
       // The list wraps its own header, footer and empty component as rows (plan 13); they are not rendered here.
     >
@@ -375,7 +388,6 @@ const EMPTY: $ReadOnlyArray<any> = [];
 
 // Props that are not part of v1 (plan 2, 6.4): a dev warning beats a prop that silently does nothing.
 const UNSUPPORTED_PROPS = [
-  'refreshControl',
   'stickyHeaderIndices',
   'viewabilityConfig',
   'maintainVisibleContentPosition',

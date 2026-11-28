@@ -21,6 +21,9 @@ internal object LoomListNative {
   /** A tap or long press, at a point in content dip (the worker finds the pressable node, plan 7.2 item 3). */
   @JvmStatic external fun publishPress(tag: Int, x: Float, y: Float, longPress: Boolean)
 
+  /** A completed pull-to-refresh; the core emits the list's `refresh` event (plan 6.4). */
+  @JvmStatic external fun publishRefresh(tag: Int)
+
   /** The measured cost of applying one op of each kind, in microseconds (plan 8.1). */
   @JvmStatic external fun publishCosts(tag: Int, create: Float, patch: Float, attach: Float)
 

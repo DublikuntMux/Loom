@@ -63,6 +63,8 @@
   NSUInteger _posMismatch;
   NSUInteger _staleContent;
   double _blankPxFrames;
+  // Pull-to-refresh (plan 6.4): a plain UIRefreshControl driven by the JS component's refreshControl props.
+  UIRefreshControl *_refreshControl;
 }
 
 - (instancetype)initWithFrame:(CGRect)frame
@@ -477,6 +479,105 @@
 {
   _loomHold = hold;
   _scrollView.alpha = hold ? 0 : 1;
+}
+
+- (void)setLoomRefresh:(BOOL)value
+{
+  _loomRefresh = value;
+  if (value && _refreshControl == nil) {
+    _refreshControl = [[UIRefreshControl alloc] init];
+    [_refreshControl addTarget:self action:@selector(refreshPulled) forControlEvents:UIControlEventValueChanged];
+    _scrollView.refreshControl = _refreshControl;
+    [self applyRefreshStyle];
+  } else if (!value && _refreshControl != nil) {
+    _scrollView.refreshControl = nil;
+    [_refreshControl removeFromSuperview];
+    _refreshControl = nil;
+  }
+}
+
+- (void)setLoomRefreshing:(BOOL)value
+{
+  _loomRefreshing = value;
+  if (_refreshControl == nil) {
+    return;
+  }
+  if (value) {
+    [_refreshControl beginRefreshing];
+    // Show the spinner, as a programmatic refresh does in RN's RefreshControl.
+    [_scrollView setContentOffset:CGPointMake(0, -_scrollView.adjustedContentInset.top) animated:YES];
+  } else {
+    [_refreshControl endRefreshing];
+  }
+}
+
+- (void)setLoomRefreshTint:(NSString *)value
+{
+  _loomRefreshTint = [value copy];
+  [self applyRefreshStyle];
+}
+
+- (void)setLoomRefreshTitle:(NSString *)value
+{
+  _loomRefreshTitle = [value copy];
+  [self applyRefreshStyle];
+}
+
+- (void)setLoomRefreshTitleColor:(NSString *)value
+{
+  _loomRefreshTitleColor = [value copy];
+  [self applyRefreshStyle];
+}
+
+- (void)applyRefreshStyle
+{
+  if (_refreshControl == nil) {
+    return;
+  }
+  UIColor *tint = [self colorFromString:_loomRefreshTint];
+  if (tint != nil) {
+    _refreshControl.tintColor = tint;
+  }
+  if (_loomRefreshTitle.length > 0) {
+    UIColor *titleColor = [self colorFromString:_loomRefreshTitleColor] ?: [UIColor grayColor];
+    _refreshControl.attributedTitle = [[NSAttributedString alloc]
+        initWithString:_loomRefreshTitle
+            attributes:@{NSForegroundColorAttributeName : titleColor}];
+  } else {
+    _refreshControl.attributedTitle = nil;
+  }
+}
+
+/** `#RRGGBB`, `#RRGGBBAA` or `#AARRGGBB`; nil when it is not a color the host understands. */
+- (UIColor *)colorFromString:(NSString *)value
+{
+  if (value.length == 0) {
+    return nil;
+  }
+  NSString *hex = [value hasPrefix:@"#"] ? [value substringFromIndex:1] : value;
+  unsigned long long raw = 0;
+  NSScanner *scanner = [NSScanner scannerWithString:hex];
+  if (![scanner scanHexLongLong:&raw] || !scanner.isAtEnd) {
+    return nil;
+  }
+  if (hex.length == 6) {
+    return [UIColor colorWithRed:((raw >> 16) & 0xFF) / 255.0
+                           green:((raw >> 8) & 0xFF) / 255.0
+                            blue:(raw & 0xFF) / 255.0
+                           alpha:1];
+  }
+  if (hex.length == 8) {
+    return [UIColor colorWithRed:((raw >> 16) & 0xFF) / 255.0
+                           green:((raw >> 8) & 0xFF) / 255.0
+                            blue:(raw & 0xFF) / 255.0
+                           alpha:((raw >> 24) & 0xFF) / 255.0];
+  }
+  return nil;
+}
+
+- (void)refreshPulled
+{
+  LoomListPublishRefresh((int)self.reactTag.integerValue);
 }
 
 - (void)setLoomRows:(NSArray<NSArray<NSNumber *> *> *)rows

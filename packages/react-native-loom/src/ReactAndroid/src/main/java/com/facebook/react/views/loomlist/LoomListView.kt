@@ -77,8 +77,80 @@ internal class LoomListView(context: Context) : ReactViewGroup(context), NestedS
     itemCount = value
   }
 
+  fun setRefreshEnabled(value: Boolean) {
+    refreshEnabled = value
+    if (!value) {
+      refreshing = false
+      refreshPull = 0f
+    }
+    invalidate()
+  }
+
+  fun setRefreshing(value: Boolean) {
+    if (refreshing == value) {
+      return
+    }
+    refreshing = value
+    refreshPull = if (value) refreshThreshold else 0f
+    invalidate()
+  }
+
+  fun setRefreshTint(value: String?) {
+    refreshTint = value
+    invalidate()
+  }
+
+  /** A downward drag at the top is a pull, not an overscroll glow. */
+  private fun pullRefresh(amount: Float) {
+    if (horizontal) {
+      return
+    }
+    refreshPull = min(refreshMax, refreshPull + amount)
+    invalidate()
+  }
+
+  private fun animateRefreshTo(target: Float) {
+    refreshAnimator?.cancel()
+    refreshAnimator = ValueAnimator.ofFloat(refreshPull, target).apply {
+      duration = 180
+      interpolator = DecelerateInterpolator()
+      addUpdateListener {
+        refreshPull = it.animatedValue as Float
+        invalidate()
+      }
+      start()
+    }
+  }
+
+  /** Release of a pull: past the threshold the refresh starts; otherwise the indicator falls back. */
+  private fun endRefreshPull() {
+    if (!refreshEnabled || refreshPull <= 0f || horizontal) {
+      return
+    }
+    if (!refreshing && refreshPull >= refreshThreshold) {
+      refreshing = true
+      LoomListNative.publishRefresh(id)
+      animateRefreshTo(refreshThreshold)
+    } else if (!refreshing) {
+      animateRefreshTo(0f)
+    }
+  }
+
   /** The core has set this view's scroll position at least once; before that its own position means nothing. */
   private var coreOffsetApplied = false
+  // Pull-to-refresh (plan 6.4): enabled by the JS component when it has a refreshControl; the pull is a visual offset on
+  // top of the content, consumed only at the top and only for a drag (a fling, a nested scroll or a row drag never pull).
+  private var refreshEnabled = false
+  private var refreshing = false
+  private var refreshTint: String? = null
+  private var refreshPull = 0f
+  private var refreshAnimator: ValueAnimator? = null
+  private val refreshThreshold: Float
+  private val refreshMax: Float
+  private val refreshPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+    style = android.graphics.Paint.Style.STROKE
+    strokeCap = android.graphics.Paint.Cap.ROUND
+  }
 
   private val density = PixelUtil.getDisplayMetricDensity()
   private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
@@ -149,6 +221,9 @@ internal class LoomListView(context: Context) : ReactViewGroup(context), NestedS
     isVerticalScrollBarEnabled = false
     nested.isNestedScrollingEnabled = true
     clipChildren = true
+    refreshThreshold = 80f * density
+    refreshMax = 140f * density
+    refreshPaint.strokeWidth = 3f * density
   }
 
   // ---- Offsets
@@ -170,6 +245,10 @@ internal class LoomListView(context: Context) : ReactViewGroup(context), NestedS
   /** Moves by `delta` px, within the bounds. Returns the part that was not applied. */
   private fun scrollByInternal(delta: Int): Int {
     if (delta == 0) {
+      return 0
+    }
+    if (refreshEnabled && !horizontal && dragging && dragView == null && delta < 0 && scrollPos() <= minScroll()) {
+      pullRefresh(-delta.toFloat())
       return 0
     }
     val current = scrollPos()
@@ -647,9 +726,14 @@ internal class LoomListView(context: Context) : ReactViewGroup(context), NestedS
         startGlow.onRelease()
         endGlow.onRelease()
         stopNestedScroll()
+        val wasPulling = refreshPull > 0f
+        endRefreshPull()
         if (wasDragging) {
           emitScroll(ScrollEventType.END_DRAG)
-          if (abs(velocity) > minFling) {
+          if (wasPulling || ev.actionMasked == MotionEvent.ACTION_CANCEL) {
+            lastVelocity = 0f
+            publishScroll(0.0)
+          } else if (abs(velocity) > minFling) {
             flingAndSnap(velocity.roundToInt())
           } else {
             lastVelocity = 0f
@@ -845,6 +929,23 @@ internal class LoomListView(context: Context) : ReactViewGroup(context), NestedS
   // bench check have to live here or they never run.
   override fun dispatchDraw(canvas: android.graphics.Canvas) {
     super.dispatchDraw(canvas)
+    if (refreshEnabled && !horizontal && (refreshPull > 0f || refreshing)) {
+      val centerY = refreshPull * 0.6f
+      val radius = 9f * density
+      val progress = if (refreshing) 1f else (refreshPull / refreshThreshold).coerceIn(0f, 1f)
+      refreshPaint.color =
+          try {
+            android.graphics.Color.parseColor(refreshTint ?: "#888888")
+          } catch (error: IllegalArgumentException) {
+            android.graphics.Color.GRAY
+          }
+      val save = canvas.save()
+      canvas.translate(width / 2f, centerY)
+      canvas.drawArc(
+          -radius, -radius, radius, radius, -90f, 270f * progress, false, refreshPaint)
+      canvas.restoreToCount(save)
+      if (refreshing) invalidate()
+    }
     if (rowChecks != null) checkRows()
     if (!bounces) return
     var invalidate = false

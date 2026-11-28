@@ -45,7 +45,12 @@ LoomListViewProps::LoomListViewProps(
       animateTo(sourceProps.animateTo),
       sticky(sourceProps.sticky),
       rowChecks(sourceProps.rowChecks),
-      blankPx(sourceProps.blankPx)
+      blankPx(sourceProps.blankPx),
+      refresh(sourceProps.refresh),
+      refreshing(sourceProps.refreshing),
+      refreshTint(sourceProps.refreshTint),
+      refreshTitle(sourceProps.refreshTitle),
+      refreshTitleColor(sourceProps.refreshTitleColor)
 {
   // The `has*` flags are per-update, not inherited: they say whether this update carries a core-written key, so the
   // host applies a one-way write exactly once instead of re-asserting a default (LoomListViewProps.h).
@@ -165,6 +170,17 @@ LoomListViewProps::LoomListViewProps(
   if (const auto* value = raw.get_ptr("loomBlank"); value != nullptr && value->isNumber()) {
     hasBlankPx = true;
     blankPx = value->asDouble();
+  }
+  refresh = boolOf("loomRefresh", refresh);
+  refreshing = boolOf("loomRefreshing", refreshing);
+  if (const auto* value = raw.get_ptr("loomRefreshTint"); value != nullptr && value->isString()) {
+    refreshTint = value->getString();
+  }
+  if (const auto* value = raw.get_ptr("loomRefreshTitle"); value != nullptr && value->isString()) {
+    refreshTitle = value->getString();
+  }
+  if (const auto* value = raw.get_ptr("loomRefreshTitleColor"); value != nullptr && value->isString()) {
+    refreshTitleColor = value->getString();
   }
 }
 
