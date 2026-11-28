@@ -881,6 +881,41 @@ TEST_F(LoomListControllerTest, AMixedEndAnchoredListReleasesItsFirstFrameAndRepo
   EXPECT_GE(entered, 2u) << "the first viewable rows must reach the app; events: " << seen;
 }
 
+// A recycled React cell keeps its tag and gets a new nativeID when it is assigned to another item (plan 7.3). The list
+// must follow the nativeID, or the new item has no cell and stays blank while the old key keeps pointing at the cell.
+TEST_F(LoomListControllerTest, ARecycledCellIsPlacedForTheItemItIsAssignedTo) {
+  process({
+      configOp(words(0, 1, 0, 0, 50, false, /*nativeRows*/ false)),
+      spliceOp(0, 0, {1, 2, 3, 4}),
+  });
+  ASSERT_NE(eventOfType("window"), nullptr);
+  for (int i = 0; i < 3; ++i) {
+    const Tag tag = static_cast<Tag>(10 + i);
+    renderer_->createNode(
+        tag,
+        "RCTView",
+        folly::dynamic::object("position", "absolute")("left", 0.0)("top", 0.0)("width", kCross)(
+            "height", 50.0)("nativeID", "loomcell:" + std::to_string(i + 1))("collapsable", false));
+    ASSERT_TRUE(renderer_->insertChildTag(kList, tag, 0));
+  }
+  renderer_->completeRoot(kRoot, renderer_->childrenOf(kRoot));
+  process({commandOp(7, 0, 0, 0)});
+
+  // The cell of key 1 is reassigned to key 4 (same tag, new nativeID).
+  renderer_->cloneNodeWithNewProps(10, folly::dynamic::object("nativeID", "loomcell:4"));
+  renderer_->completeRoot(kRoot, renderer_->childrenOf(kRoot));
+  clearCaptures();
+  process({commandOp(7, 0, 0, 0)});
+
+  double top = -1;
+  for (const auto& op : allOps()) {
+    if (op.tag == 10 && op.props != nullptr && op.props->get_ptr("top") != nullptr) {
+      top = op.props->get_ptr("top")->asDouble();
+    }
+  }
+  EXPECT_DOUBLE_EQ(top, 150.0) << "the cell now holding key 4 must be placed where key 4 is";
+}
+
 // ---------------------------------------------------------------------------------------------------------------
 // A splice that replaces every row is a new data set: the anchor goes to the start (or the end for a chat), not to
 // whatever index the old anchor happened to land on (plan 13).

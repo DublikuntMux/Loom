@@ -780,15 +780,18 @@ void ListController::syncCells(LoomRenderer& renderer) {
     if (child >= kListTagBase) {
       continue;
     }
+    // The key a cell holds is its nativeID, read every time: a recycled cell keeps its tag and gets a new nativeID when
+    // it is assigned to another item (plan 7.3), so a key remembered per tag would point at the old row forever.
     Key key = kNoKey;
+    const auto id = renderer.nativeIdOf(child);
+    if (id.compare(0, kPrefix.size(), kPrefix) == 0) {
+      key = static_cast<Key>(std::strtoull(id.c_str() + kPrefix.size(), nullptr, 10));
+    }
     const auto known = cellKeyOfTag_.find(child);
-    if (known != cellKeyOfTag_.end()) {
-      key = known->second;
-    } else {
-      const auto id = renderer.nativeIdOf(child);
-      if (id.compare(0, kPrefix.size(), kPrefix) == 0) {
-        key = static_cast<Key>(std::strtoull(id.c_str() + kPrefix.size(), nullptr, 10));
-      }
+    if (known != cellKeyOfTag_.end() && known->second != key) {
+      // Reassigned: the placement last applied belonged to the old item. Forget it so the new item is placed (and
+      // measured) from the core's placement for its own key.
+      cellPlacement_.erase(child);
     }
     seen.emplace(child, key);
     if (key != kNoKey) {
