@@ -23,7 +23,7 @@ const {
   commit,
 } = require('../Renderer/loom/LoomBuffer');
 const {writeRecord} = require('../Renderer/loom/LoomBlock');
-const {NOT_NATIVE, setProjecting} = require('../Renderer/loom/LoomBlockRuntime');
+const {NOT_NATIVE, rowOf, setProjecting} = require('../Renderer/loom/LoomBlockRuntime');
 const {KeyInterner, diffData, extractKeys} = require('./LoomListDiff');
 
 // Row flags, as in LoomListTypes.h.
@@ -321,12 +321,13 @@ class LoomListController {
       next: index + 1 < data.length ? data[index + 1] : undefined,
     });
     const type = element != null && typeof element === 'object' ? element.type : null;
+    const row = rowOf(type);
     let written = false;
-    if (typeof type === 'function' && type.loomRow === true) {
+    if (row !== null) {
       let projected = null;
       setProjecting(true);
       try {
-        projected = type(element.props);
+        projected = row(element.props);
       } catch (error) {
         projected = null;
       } finally {
@@ -337,6 +338,10 @@ class LoomListController {
       }
     } else if (__DEV__) {
       reportReactRow(type);
+    }
+    if (!written && this.profile) {
+      const stats = ((globalThis: any).__llProfile = (globalThis: any).__llProfile || {items: 0, ms: 0, chunks: 0});
+      stats.react = (stats.react || 0) + 1;
     }
     if (!written) {
       // A React row: template 0 tells native the row has no record and is rendered by React.
@@ -490,14 +495,14 @@ class LoomListController {
       previous: index > 0 ? data[index - 1] : undefined,
       next: index + 1 < data.length ? data[index + 1] : undefined,
     });
-    const type = element != null && typeof element === 'object' ? element.type : null;
-    if (typeof type !== 'function' || type.loomRow !== true) {
+    const row = rowOf(element != null && typeof element === 'object' ? element.type : null);
+    if (row === null) {
       return;
     }
     let projected = null;
     setProjecting(true);
     try {
-      projected = type(element.props);
+      projected = row(element.props);
     } finally {
       setProjecting(false);
     }

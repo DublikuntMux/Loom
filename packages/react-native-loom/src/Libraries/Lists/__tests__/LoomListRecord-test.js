@@ -94,7 +94,7 @@ beforeEach(() => {
     },
   };
   const Registry = require('react-native/Libraries/Renderer/shims/ReactNativeViewConfigRegistry');
-  for (const name of ['RCTView', 'RCTText', 'RCTVirtualText']) {
+  for (const name of ['RCTView', 'RCTText', 'RCTVirtualText', 'LoomBadge']) {
     try {
       Registry.get(name);
     } catch {
@@ -105,6 +105,9 @@ beforeEach(() => {
   Runtime = require('../../Renderer/loom/LoomBlockRuntime');
 });
 
+// What `./parts` exports to the compiled sources: components the plugin cannot type, read by the runtime.
+let parts = {};
+
 function evaluate(code) {
   const module = {exports: {}};
   const needs = name => {
@@ -112,7 +115,11 @@ function evaluate(code) {
       return {
         View: require('../../Components/View/View').default,
         Text: require('../../Text/Text').default,
+        requireNativeComponent: native => native, // what React Native returns: the view config's name
       };
+    }
+    if (name === './parts') {
+      return parts;
     }
     if (name === 'react' || name === 'react/jsx-runtime') {
       return require(name);
@@ -252,5 +259,133 @@ export function Mixed({item}) {
     expect(rows.Mixed.loomRow).toBe(true); // marked: the hole is decided at projection
     const mixed = project(rows.Mixed, {title: 'T', a: 'one'});
     expect(mixed).toBe(Runtime.NOT_NATIVE);
+  });
+
+  const GENERIC = `
+import React, {memo, forwardRef} from 'react';
+import {View, Text, requireNativeComponent} from 'react-native';
+import {Native, Composite, Pure, Hooked} from './parts';
+const Badge = requireNativeComponent('LoomBadge');
+const Label = memo(function Label({text}) {
+  return (
+    <View>
+      <Text>{text}</Text>
+    </View>
+  );
+});
+const Forwarded = forwardRef(function Forwarded({text}, ref) {
+  return (
+    <View>
+      <Text>{text}</Text>
+    </View>
+  );
+});
+export function Post({item}) {
+  return (
+    <View>
+      <Badge count={item.n}>
+        <View />
+      </Badge>
+      <Native value={item.v} />
+      <Label text={item.title} />
+      <Forwarded text={item.title} />
+    </View>
+  );
+}
+export function WithComposite({item}) {
+  return (
+    <View>
+      <Text>{item.title}</Text>
+      <Composite value={item.v} />
+    </View>
+  );
+}
+export function WithPure({item}) {
+  return (
+    <View>
+      <Text>{item.title}</Text>
+      <Pure value={item.v} />
+    </View>
+  );
+}
+export function WithHooks({item}) {
+  return (
+    <View>
+      <Text>{item.title}</Text>
+      <Hooked value={item.v} />
+    </View>
+  );
+}
+export function WithBranches({item}) {
+  return (
+    <View>
+      <Text>{item.title}</Text>
+      {item.k ? <Text>{item.t}</Text> : null}
+      {item.q ? <View><Text>{item.t}</Text></View> : null}
+    </View>
+  );
+}
+export function WithHandler({item}) {
+  return (
+    <View onLayout={item.onLayout}>
+      <Text>{item.title}</Text>
+    </View>
+  );
+}
+`;
+
+  function Composite({value}) {
+    return React.createElement('RCTView', {value});
+  }
+  function Hooked({value}) {
+    React.useState(0);
+    return null;
+  }
+
+  beforeEach(() => {
+    const pure = evaluate(compile("import {View, Text} from 'react-native';\nexport function Pure({value}) { return <View><Text>{value}</Text></View>; }"));
+    parts = {Native: 'LoomBadge', Composite, Pure: pure.Pure, Hooked};
+  });
+
+  it('folds native components, a native component read at runtime and memo / forwardRef rows into one template', () => {
+    const rows = evaluate(compile(GENERIC));
+    expect(rows.Post.loomRow).toBe(true);
+    const first = project(rows.Post, {n: 3, v: 'x', title: 'T'});
+    expect(first).not.toBe(Runtime.NOT_NATIVE);
+    const {writeRecord} = require('../../Renderer/loom/LoomBlock');
+    expect(writeRecord(1, first.desc, first.values)).toBe(true); // builds the nodes: a native row is only projected
+    expect(first.desc.holeNodes.length).toBe(0); // both rows joined the template
+    const types = first.desc.nodes.filter(node => node.kind === 0).map(node => node.type.name);
+    expect(types.filter(name => name === 'LoomBadge').length).toBe(2); // the module's own and the one `./parts` names
+    expect(first.values).toEqual(expect.arrayContaining([3, 'x', 'T']));
+  });
+
+  it('a component that is not native joins when it is a pure row, else makes the item a React row', () => {
+    const rows = evaluate(compile(GENERIC));
+    expect(project(rows.WithComposite, {title: 'T', v: 1})).toBe(Runtime.NOT_NATIVE);
+    expect(project(rows.WithHooks, {title: 'T', v: 1})).toBe(Runtime.NOT_NATIVE);
+    const pure = project(rows.WithPure, {title: 'T', v: 'in'});
+    expect(pure).not.toBe(Runtime.NOT_NATIVE);
+    expect(pure.values).toEqual(expect.arrayContaining(['T', 'in']));
+  });
+
+  it('host elements in conditional branches join the row', () => {
+    const rows = evaluate(compile(GENERIC));
+    const {writeRecord} = require('../../Renderer/loom/LoomBlock');
+    const both = project(rows.WithBranches, {title: 'T', k: true, q: true, t: 'in'});
+    expect(both).not.toBe(Runtime.NOT_NATIVE);
+    expect(writeRecord(1, both.desc, both.values)).toBe(true);
+    const none = project(rows.WithBranches, {title: 'T', k: false, q: false});
+    expect(none).not.toBe(Runtime.NOT_NATIVE);
+    expect(none.desc).not.toBe(both.desc);
+  });
+
+  it('a handler a native row cannot carry makes the item a React row, instead of being dropped', () => {
+    const rows = evaluate(compile(GENERIC));
+    const {writeRecord} = require('../../Renderer/loom/LoomBlock');
+    const plain = project(rows.WithHandler, {title: 'T'});
+    expect(writeRecord(1, plain.desc, plain.values)).toBe(true);
+    const handled = project(rows.WithHandler, {title: 'T', onLayout: () => {}});
+    expect(writeRecord(2, handled.desc, handled.values)).toBe(false);
   });
 });

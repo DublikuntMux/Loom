@@ -102,7 +102,7 @@ describe('a compiled block', () => {
     const folded = make(true);
     folded.mount(folded.exports.tree(1, false));
     const created = createdLog;
-    expect(created.filter(type => type.startsWith('LoomBlock')).length).toBe(1);
+    expect(created.filter(type => type.startsWith('LoomBlock')).length).toBe(2); // the tree, and Part's one-element block
     expect(created).not.toContain('LoomSlot');
     const plain = make(false);
     plain.mount(plain.exports.tree(1, false));

@@ -964,6 +964,9 @@ function templateOf(desc) {
   const records = [];
   const textSlots = [];
   const boundSlots = []; // the values of nodes that may bind a signal (the compiler could not rule it out)
+  // The values a native row cannot carry: a ref, and a handler other than a press (a native row has no instance for
+  // either). A row whose value there is set is a React row (`writeRecord`).
+  const recordBlockers = [];
   for (let i = 0; i < nodes.length; i++) {
     plans.push({kind: T_SKIP, flags: 0, parentIndex: -1, handleSource: 0, styleSlot: -1, textStyle: false});
   }
@@ -1004,6 +1007,12 @@ function templateOf(desc) {
       continue;
     }
     plan.kind = T_ELEMENT;
+    for (let d = 0; d < node.dynamic.length; d += 2) {
+      const key = node.dynamic[d];
+      if (key === 'ref' || (HANDLER.test(key) && key !== 'onPress' && key !== 'onLongPress')) {
+        recordBlockers.push(node.dynamic[d + 1]);
+      }
+    }
     if (node.bound) {
       for (let d = 0; d < node.dynamic.length; d += 2) {
         if (node.dynamic[d] !== 'ref') {
@@ -1067,6 +1076,7 @@ function templateOf(desc) {
   desc.templatePlans = plans;
   desc.textSlots = textSlots;
   desc.boundSlots = boundSlots;
+  desc.recordBlockers = recordBlockers;
   desc.templateId = defineTemplate(records);
   return desc.templateId;
 }
@@ -1137,6 +1147,12 @@ function writeRecord(key, desc, values) {
   const id = desc.templateId !== undefined ? desc.templateId : templateOf(desc);
   if (id === 0) {
     return false;
+  }
+  const blockers = desc.recordBlockers;
+  for (let i = 0; i < blockers.length; i++) {
+    if (values[blockers[i]] != null) {
+      return false;
+    }
   }
   const textSlots = desc.textSlots;
   for (let i = 0; i < textSlots.length; i++) {

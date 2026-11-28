@@ -1,12 +1,20 @@
 'use strict';
 
 /**
- * The `fold` feature. A host tree is JSX whose elements are `View` or `Text` imported from 'react-native', nested in
- * each other. For each outermost one with at least two host elements in it, the plugin
- *   - hoists one descriptor to module scope: `const _loomD1 = _loom.define([...], () => [View, Text])`, with the static
- *     props baked in and the module's own names for the two components (checked once at runtime, see `types`);
+ * The `fold` feature. A tree is JSX rooted at a host element (`View` or `Text` imported from 'react-native', or a
+ * component the plugin knows is native) whose elements are nodes:
+ *   - `View` and `Text` of React Native;
+ *   - a native component: a module binding to `requireNativeComponent('Name')` or `codegenNativeComponent('Name')`,
+ *     in this module or exported by a relative import (`nativeNameOf`). It takes children like a View;
+ *   - any other component of module scope, as a leaf (no children): resolved once, at the first render (see
+ *     LoomBlockRuntime `bindTypes`). A string there is a native component and the node is one of the tree's host
+ *     nodes; anything else is rendered as an element at its place (in a LoomList row it joins the row when it is a pure
+ *     row itself, see `markPureRows`, and makes the item a React row otherwise).
+ * For each outermost tree with at least two nodes, the plugin
+ *   - hoists one descriptor to module scope: `const _loomD1 = _loom.define([...], () => [View, Text, ...components])`,
+ *     with the static props baked in and the module's own names for the components (read once at runtime, see `types`);
  *   - replaces the JSX with `_loom.block(_loomD1, key, [dynamic values], [holes])`.
- * Children that are not a View or a Text (a component, a fragment, any expression) are holes: they stay as they were
+ * Children that are not nodes (a component with children, a fragment, any expression) are holes: they stay as they were
  * and become the block's direct React children. Anything the plugin cannot decide leaves the JSX untouched:
  * spread props, props `View` rewrites (aria-*, id, ...), props `Text` handles itself (accessibility, press, selection),
  * a string child of a View, a key below the root. In development each such tree is reported with its reason and
@@ -38,6 +46,16 @@ const TEXT_OWN = new Set([
   'selectable', 'selectionColor', 'suppressHighlighting', 'children',
 ]);
 const SIGNAL_HOOKS = new Set(['useLoomSignal', 'useLoomComputed']);
+const NATIVE_FACTORIES = new Set(['requireNativeComponent', 'codegenNativeComponent']);
+const ROW_WRAPPERS = new Set(['memo', 'forwardRef']);
+const SOURCE_EXTENSIONS = ['.js', '.jsx', '.ts', '.tsx'];
+const PLATFORMS = ['', '.android', '.ios', '.native'];
+
+const fs = require('fs');
+const nodePath = require('path');
+
+// file -> {mtime, names}: what a module exports as native components (`nativeExports`).
+const nativeExportCache = new Map();
 
 module.exports = function foldFeature(api) {
   const t = api.types;
@@ -55,18 +73,269 @@ module.exports = function foldFeature(api) {
     return spec.node.imported.name || spec.node.imported.value;
   }
 
-  /** 'View', 'Text' or null: the element is the host component of react-native with that name. */
-  function hostKind(path) {
-    const name = path.node.openingElement.name;
-    if (!t.isJSXIdentifier(name)) {
-      return null;
+  function unwrap(node) {
+    while (
+      node != null &&
+      (t.isTSAsExpression(node) || t.isTSSatisfiesExpression(node) || t.isTypeCastExpression(node) || t.isTSNonNullExpression(node) || t.isParenthesizedExpression(node))
+    ) {
+      node = node.expression;
     }
-    const imported = importedFrom(path, name.name, 'react-native');
-    return imported === 'View' || imported === 'Text' ? imported : null;
+    return node;
   }
 
-  function isHostElement(path) {
-    return hostKind(path) !== null;
+  /**
+   * 'Name' for `requireNativeComponent('Name')`, `codegenNativeComponent('Name', ...)` or
+   * `NativeComponentRegistry.get('Name', ...)`, else null.
+   */
+  function nativeNameOfCall(node) {
+    node = unwrap(node);
+    if (!t.isCallExpression(node)) {
+      return null;
+    }
+    const callee = node.callee;
+    const name = t.isIdentifier(callee) ? callee.name : t.isMemberExpression(callee) && t.isIdentifier(callee.property) ? callee.property.name : null;
+    const registry = name === 'get' && t.isIdentifier(callee.object, {name: 'NativeComponentRegistry'});
+    const arg = node.arguments[0];
+    return (NATIVE_FACTORIES.has(name) || registry) && t.isStringLiteral(arg) ? arg.value : null;
+  }
+
+  /** A module's AST: Babel's parser, then Hermes' for the Flow it does not read (React Native's own sources). */
+  function parseModule(file) {
+    let source;
+    try {
+      source = fs.readFileSync(file, 'utf8');
+    } catch (error) {
+      return null;
+    }
+    const typescript = /\.tsx?$/.test(file);
+    try {
+      return require('@babel/parser').parse(source, {sourceType: 'module', plugins: typescript ? ['jsx', 'typescript'] : ['jsx', 'flow']});
+    } catch (error) {
+      if (typescript) {
+        return null;
+      }
+    }
+    try {
+      return require('hermes-parser').parse(source, {babel: true, sourceType: 'module'});
+    } catch (error) {
+      return null; // not typed here: the runtime still reads the component
+    }
+  }
+
+  /** `{default, named}` native names a module exports, read from its top-level statements. */
+  function readNativeExports(file) {
+    const names = {default: null, named: Object.create(null)};
+    const ast = parseModule(file);
+    if (ast === null) {
+      return names;
+    }
+    const locals = Object.create(null);
+    const declare = declaration => {
+      if (t.isVariableDeclaration(declaration)) {
+        for (const declarator of declaration.declarations) {
+          if (t.isIdentifier(declarator.id)) {
+            locals[declarator.id.name] = nativeNameOfCall(declarator.init);
+          }
+        }
+      }
+    };
+    for (const statement of ast.program.body) {
+      declare(statement);
+      if (t.isExportNamedDeclaration(statement) && statement.declaration != null) {
+        declare(statement.declaration);
+      }
+    }
+    for (const statement of ast.program.body) {
+      if (t.isExportDefaultDeclaration(statement)) {
+        const value = unwrap(statement.declaration);
+        names.default = t.isIdentifier(value) ? locals[value.name] || null : nativeNameOfCall(value);
+      } else if (t.isExportNamedDeclaration(statement)) {
+        if (statement.declaration != null && t.isVariableDeclaration(statement.declaration)) {
+          for (const declarator of statement.declaration.declarations) {
+            if (t.isIdentifier(declarator.id)) {
+              names.named[declarator.id.name] = locals[declarator.id.name];
+            }
+          }
+        }
+        if (statement.source == null) {
+          for (const specifier of statement.specifiers) {
+            if (t.isExportSpecifier(specifier) && t.isIdentifier(specifier.local)) {
+              const exported = t.isIdentifier(specifier.exported) ? specifier.exported.name : specifier.exported.value;
+              names.named[exported] = locals[specifier.local.name] || null;
+              if (exported === 'default') {
+                names.default = names.named[exported];
+              }
+            }
+          }
+        }
+      } else if (
+        t.isExpressionStatement(statement) &&
+        t.isAssignmentExpression(statement.expression) &&
+        t.isMemberExpression(statement.expression.left) &&
+        t.isIdentifier(statement.expression.left.object, {name: 'module'}) &&
+        t.isIdentifier(statement.expression.left.property, {name: 'exports'})
+      ) {
+        const value = unwrap(statement.expression.right);
+        names.default = t.isIdentifier(value) ? locals[value.name] || null : nativeNameOfCall(value);
+      }
+    }
+    return names;
+  }
+
+  function nativeExports(file) {
+    let mtime;
+    try {
+      mtime = fs.statSync(file).mtimeMs;
+    } catch (error) {
+      return null;
+    }
+    const cached = nativeExportCache.get(file);
+    if (cached !== undefined && cached.mtime === mtime) {
+      return cached.names;
+    }
+    const names = readNativeExports(file);
+    nativeExportCache.set(file, {mtime, names});
+    return names;
+  }
+
+  /** The path of a module without its extension and platform (`a/B.android.js` -> `a/B`), or null. */
+  function moduleBase(source, from) {
+    if (source.startsWith('.')) {
+      return nodePath.resolve(nodePath.dirname(from), source);
+    }
+    let file;
+    try {
+      file = require.resolve(source, {paths: [nodePath.dirname(from)]});
+    } catch (error) {
+      return null; // a module only Metro resolves (a platform file without a plain one, an alias): not typed here
+    }
+    return file.replace(/(\.(android|ios|native))?\.(js|jsx|ts|tsx)$/, '');
+  }
+
+  /**
+   * The native name an import binding names, when every platform variant of its module exports the same native
+   * component under that name; else null. Only a hint: the runtime reads the component itself (`bindTypes`).
+   */
+  function importedNativeName(binding, state) {
+    const spec = binding.path;
+    const source = spec.parent.source.value;
+    const from = state.file.opts.filename;
+    if (typeof source !== 'string' || typeof from !== 'string' || source === 'react-native') {
+      return null;
+    }
+    const exported = spec.isImportDefaultSpecifier() ? 'default' : spec.isImportSpecifier() ? spec.node.imported.name || spec.node.imported.value : null;
+    if (exported === null) {
+      return null;
+    }
+    const base = moduleBase(source, from);
+    if (base === null) {
+      return null;
+    }
+    let found = null;
+    for (const platform of PLATFORMS) {
+      for (const extension of SOURCE_EXTENSIONS) {
+        const names = nativeExports(base + platform + extension);
+        if (names === null) {
+          continue;
+        }
+        const name = exported === 'default' ? names.default : names.named[exported] || null;
+        if (name === null || (found !== null && found !== name)) {
+          return null;
+        }
+        found = name;
+      }
+    }
+    return found;
+  }
+
+  /** The native name a module-scope binding is known to hold, or null. */
+  function nativeNameOf(binding, state) {
+    if (binding.kind === 'module') {
+      return importedNativeName(binding, state);
+    }
+    if ((binding.kind === 'const' || binding.kind === 'let' || binding.kind === 'var') && binding.path.isVariableDeclarator()) {
+      return nativeNameOfCall(binding.path.node.init);
+    }
+    return null;
+  }
+
+  /** A binding of module scope that is never reassigned: the runtime reads it once, where JSX reads it per render. */
+  function isModuleScope(binding) {
+    return binding !== undefined && binding.scope.path.isProgram() && binding.constant;
+  }
+
+  /**
+   * What an element is to the fold: `{kind: 'View' | 'Text'}`, `{kind: 'native', name, ref}`, `{kind: 'component',
+   * ref}` or null (a hole). `ref` is the expression the module names the component by (an identifier, or a member
+   * expression such as `Animated.View`), read by the runtime at the first render.
+   */
+  function classify(path, state) {
+    const name = path.node.openingElement.name;
+    if (t.isJSXIdentifier(name)) {
+      const imported = importedFrom(path, name.name, 'react-native');
+      if (imported === 'View' || imported === 'Text') {
+        return {kind: imported};
+      }
+      if (!/^[A-Z]/.test(name.name)) {
+        return null;
+      }
+      const binding = path.scope.getBinding(name.name);
+      if (!isModuleScope(binding)) {
+        return null;
+      }
+      const native = nativeNameOf(binding, state);
+      return {kind: native !== null ? 'native' : 'component', name: native, ref: name.name};
+    }
+    if (t.isJSXMemberExpression(name)) {
+      let root = name;
+      while (t.isJSXMemberExpression(root)) {
+        root = root.object;
+      }
+      if (!t.isJSXIdentifier(root) || !isModuleScope(path.scope.getBinding(root.name))) {
+        return null;
+      }
+      const parts = [];
+      for (let at = name; t.isJSXMemberExpression(at); at = at.object) {
+        parts.unshift(at.property.name);
+      }
+      parts.unshift(root.name);
+      return {kind: 'component', name: null, ref: parts.join('.')};
+    }
+    return null;
+  }
+
+  /** A node that is a host element for sure (it may take children and counts for the tree). */
+  function isHost(info) {
+    return info !== null && info.kind !== 'component';
+  }
+
+  function refExpression(ref) {
+    const parts = ref.split('.');
+    let expression = t.identifier(parts[0]);
+    for (let i = 1; i < parts.length; i++) {
+      expression = t.memberExpression(expression, t.identifier(parts[i]));
+    }
+    return expression;
+  }
+
+  /** The index of a component in the `types` thunk (after View and Text). */
+  function refIndex(ctx, ref) {
+    let index = ctx.refs.indexOf(ref);
+    if (index < 0) {
+      index = ctx.refs.length;
+      ctx.refs.push(ref);
+    }
+    return index + 2;
+  }
+
+  /** Whether the element has children JSX keeps (whitespace between lines does not count). */
+  function hasChildren(path) {
+    return path.node.children.some(child => {
+      if (t.isJSXText(child)) {
+        return t.react.buildChildren({children: [child]}).length !== 0;
+      }
+      return !(t.isJSXExpressionContainer(child) && t.isJSXEmptyExpression(child.expression));
+    });
   }
 
   /** Whether the expression is a signal the plugin can see: a `const` bound to `useLoomSignal(...)` or `useLoomComputed(...)`. */
@@ -181,16 +450,21 @@ module.exports = function foldFeature(api) {
    * Describes one View or Text element. Returns `{spec, handled}` (the node array AST), or `{reason}` when it cannot
    * be a node. `ctx` collects the dynamic values and the holes of the whole tree.
    */
-  function describe(path, ctx, isRoot) {
+  function describe(path, ctx, isRoot, info) {
     const element = path.node;
-    const isText = hostKind(path) === 'Text';
-    // The module's own name for the component: `define` checks at runtime that it is still React Native's.
-    const kind = isText ? 'Text' : 'View';
-    const local = element.openingElement.name.name;
-    if (ctx.locals[kind] === undefined) {
-      ctx.locals[kind] = local;
-    } else if (ctx.locals[kind] !== local) {
-      return {reason: 'two names for ' + kind};
+    const kind = info.kind;
+    const isText = kind === 'Text';
+    const isView = kind === 'View';
+    if (isText || isView) {
+      // The module's own name for the component: `define` checks at runtime that it is still React Native's.
+      const local = element.openingElement.name.name;
+      if (ctx.locals[kind] === undefined) {
+        ctx.locals[kind] = local;
+      } else if (ctx.locals[kind] !== local) {
+        return {reason: 'two names for ' + kind};
+      }
+    } else if (kind === 'component' && hasChildren(path)) {
+      return {reason: 'children of a component'};
     }
     const props = [];
     let handled = false;
@@ -207,7 +481,7 @@ module.exports = function foldFeature(api) {
       if (name === '__self' || name === '__source') {
         continue; // development metadata the JSX transform adds itself
       }
-      if (isText ? TEXT_OWN.has(name) : REWRITTEN.has(name)) {
+      if (isText ? TEXT_OWN.has(name) : isView && REWRITTEN.has(name)) {
         return {reason: 'the prop "' + name + '" is ' + (isText ? 'handled' : 'rewritten') + ' by ' + (isText ? 'Text' : 'View')};
       }
       let value = attribute.value;
@@ -257,7 +531,7 @@ module.exports = function foldFeature(api) {
           continue; // whitespace between lines: JSX drops it
         }
         if (!isText) {
-          return {reason: 'a string child of a View'};
+          return {reason: 'a string child of a ' + (isView ? 'View' : 'native component')};
         }
         children.push(cleaned[0]);
         continue;
@@ -268,7 +542,7 @@ module.exports = function foldFeature(api) {
           continue;
         }
         if (!isText && (t.isStringLiteral(expression) || t.isNumericLiteral(expression) || t.isTemplateLiteral(expression))) {
-          return {reason: 'a string child of a View'};
+          return {reason: 'a string child of a ' + (isView ? 'View' : 'native component')};
         }
         if (t.isStringLiteral(expression) || t.isNumericLiteral(expression) || (t.isTemplateLiteral(expression) && expression.expressions.length === 0)) {
           children.push(
@@ -294,14 +568,17 @@ module.exports = function foldFeature(api) {
         children.push(addHole(ctx, expression));
         continue;
       }
-      if (t.isJSXElement(node) && isHostElement(child) && !(isText && hostKind(child) === 'View')) {
-        const mark = {items: ctx.items.length, values: ctx.values, holes: ctx.holes, views: ctx.views};
-        const inner = describe(child, ctx, false);
+      const childInfo = t.isJSXElement(node) ? classify(child, ctx.state) : null;
+      // A Text holds Texts only: anything else in it is a hole (an inline view keeps the real component).
+      if (childInfo !== null && (!isText || childInfo.kind === 'Text')) {
+        const mark = {items: ctx.items.length, values: ctx.values, holes: ctx.holes, views: ctx.views, refs: ctx.refs.length};
+        const inner = describe(child, ctx, false, childInfo);
         if (inner.reason !== undefined) {
           ctx.items.length = mark.items; // what the failed element collected goes back; the element itself is a hole
           ctx.values = mark.values;
           ctx.holes = mark.holes;
           ctx.views = mark.views;
+          ctx.refs.length = mark.refs;
         } else {
           children.push(inner.spec);
           handled = handled || inner.handled;
@@ -311,9 +588,15 @@ module.exports = function foldFeature(api) {
       }
       children.push(addHole(ctx, node)); // a component, a fragment, or an element the plugin cannot decide
     }
+    if (kind === 'component') {
+      // Resolved at the first render: a native component is a node (with the handle and signal flags of one), anything
+      // else an element at this place, whose ref and handlers go to it as props.
+      const spec = t.arrayExpression([t.nullLiteral(), t.objectExpression(props), t.arrayExpression([]), t.booleanLiteral(handled), t.numericLiteral(0), t.booleanLiteral(bound), t.numericLiteral(2), t.numericLiteral(refIndex(ctx, info.ref))]);
+      return {spec, handled: false, key};
+    }
     const needsHandle = handled || children.some(child => child.needsHandle === true);
     const parts = [
-      t.stringLiteral(isText ? 'RCTText' : 'RCTView'),
+      t.stringLiteral(isText ? 'RCTText' : isView ? 'RCTView' : info.name),
       t.objectExpression(props),
       t.arrayExpression(children),
       t.booleanLiteral(needsHandle),
@@ -322,6 +605,8 @@ module.exports = function foldFeature(api) {
     ];
     if (isText) {
       parts.push(t.numericLiteral(1));
+    } else if (!isView) {
+      parts.push(t.numericLiteral(0), t.numericLiteral(refIndex(ctx, info.ref))); // the runtime reads the component itself
     }
     const spec = t.arrayExpression(parts);
     spec.needsHandle = needsHandle;
@@ -333,12 +618,12 @@ module.exports = function foldFeature(api) {
     return t.callExpression(t.memberExpression(t.identifier(ctx.rt), t.identifier('h')), [t.numericLiteral(ctx.holes++)]);
   }
 
-  /** Whether the tree has a descendant View or Text (a single host element gains nothing from being a block). */
-  function hasInnerHost(path) {
+  /** Whether the tree has a descendant node (a single host element gains nothing from being a block). */
+  function hasInnerNode(path, state) {
     let found = false;
     path.traverse({
       JSXElement(inner) {
-        if (isHostElement(inner)) {
+        if (classify(inner, state) !== null) {
           found = true;
           inner.stop();
         }
@@ -348,14 +633,14 @@ module.exports = function foldFeature(api) {
   }
 
   /**
-   * `() => [View, Text]` with the module's names for the two components (`undefined` for one the tree does not use).
-   * Read at the first render, after every import of the module resolved: another Babel plugin may have pointed the
-   * names at its own components (Unistyles' Program exit rewrites the 'react-native' import), and the runtime then
-   * renders the tree unfolded with them.
+   * `() => [View, Text, ...components]` with the module's names for the components (`undefined` for View or Text when
+   * the tree does not use it). Read at the first render, after every import of the module resolved: another Babel
+   * plugin may have pointed the names at its own components (Unistyles' Program exit rewrites the 'react-native'
+   * import), and the runtime then renders the tree unfolded with them.
    */
-  function types(locals) {
+  function types(locals, refs) {
     const name = kind => (locals[kind] === undefined ? t.identifier('undefined') : t.identifier(locals[kind]));
-    return t.arrowFunctionExpression([], t.arrayExpression([name('View'), name('Text')]));
+    return t.arrowFunctionExpression([], t.arrayExpression([name('View'), name('Text'), ...refs.map(refExpression)]));
   }
 
   /** `rt.block(desc, key, values, holes)`: a folded tree. */
@@ -381,10 +666,74 @@ module.exports = function foldFeature(api) {
     if (t.isConditionalExpression(node)) {
       return isPureReturn(node.consequent, rt) && isPureReturn(node.alternate, rt);
     }
+    if (t.isSequenceExpression(node)) {
+      // `_v = a, _v2 = b, rt.block(...)`: the values a hole precedes, evaluated in source order first (see `hoist`).
+      const last = node.expressions.length - 1;
+      return node.expressions.every((expression, i) => (i === last ? isPureReturn(expression, rt) : t.isAssignmentExpression(expression) && t.isIdentifier(expression.left)));
+    }
     return false;
   }
 
   const HOOK = /^use[A-Z0-9]/;
+
+  function wrapperName(callee) {
+    return t.isIdentifier(callee) ? callee.name : t.isMemberExpression(callee) && t.isIdentifier(callee.property) ? callee.property.name : null;
+  }
+
+  /**
+   * `{name, statement}` when the function is a component of module scope: a capitalized function declaration, or a
+   * function assigned to a capitalized const, also through `memo` and `forwardRef`; else null.
+   */
+  function componentOf(fn) {
+    let name = null;
+    let statement = null;
+    // `memo(fn)`, `forwardRef(fn)` and `memo(forwardRef(fn))` (also as `React.memo`): the mark goes on what the
+    // module names; the runtime unwraps it (LoomBlockRuntime `rowOf`).
+    let outer = fn;
+    while (outer.parentPath.isCallExpression() && outer.parentPath.node.arguments[0] === outer.node && ROW_WRAPPERS.has(wrapperName(outer.parentPath.node.callee))) {
+      outer = outer.parentPath;
+    }
+    if (fn.isFunctionDeclaration() && fn.node.id != null) {
+      name = fn.node.id.name;
+      statement = fn.parentPath.isExportNamedDeclaration() || fn.parentPath.isExportDefaultDeclaration() ? fn.parentPath : fn;
+    } else if (outer.parentPath.isVariableDeclarator() && t.isIdentifier(outer.parent.id)) {
+      name = outer.parent.id.name;
+      const declaration = outer.parentPath.parentPath;
+      statement = declaration.parentPath.isExportNamedDeclaration() ? declaration.parentPath : declaration;
+    }
+    if (name === null || !/^[A-Z]/.test(name) || !statement.parentPath.isProgram()) {
+      return null;
+    }
+    return {name, statement};
+  }
+
+  /**
+   * Whether the element is what a component of module scope returns (directly, or as a branch of a conditional): a
+   * single host element there is folded too, so the component can be a pure row (a wrapper of one image or one Text).
+   */
+  function isComponentReturn(path) {
+    let at = path;
+    while (at.parentPath.isConditionalExpression() && at.parentKey !== 'test') {
+      at = at.parentPath;
+    }
+    let fn = null;
+    if (at.parentPath.isReturnStatement()) {
+      fn = at.parentPath.getFunctionParent();
+    } else if (at.parentPath.isArrowFunctionExpression() && at.parentKey === 'body') {
+      fn = at.parentPath;
+    }
+    return fn !== null && componentOf(fn) !== null;
+  }
+
+  /**
+   * Whether the element is a branch of a conditional (`a ? <X /> : null`, `a && <X />`): a hole of the tree around it,
+   * which a LoomList row joins when it is a block (LoomBlockRuntime `projectHoles`). A single host element there is
+   * folded too, so the row stays native.
+   */
+  function isBranch(path) {
+    const parent = path.parentPath;
+    return (parent.isConditionalExpression() && path.parentKey !== 'test') || (parent.isLogicalExpression() && path.parentKey === 'right');
+  }
 
   /**
    * LoomList's pure-row mark (plan 7.2 item 1): a component that calls no hook and returns one folded block (its holes are decided at projection time)
@@ -395,19 +744,11 @@ module.exports = function foldFeature(api) {
     const marks = [];
     program.traverse({
       Function(fn) {
-        let name = null;
-        let statement = null;
-        if (fn.isFunctionDeclaration() && fn.node.id != null) {
-          name = fn.node.id.name;
-          statement = fn.parentPath.isExportNamedDeclaration() ? fn.parentPath : fn;
-        } else if (fn.parentPath.isVariableDeclarator() && t.isIdentifier(fn.parent.id)) {
-          name = fn.parent.id.name;
-          const declaration = fn.parentPath.parentPath;
-          statement = declaration.parentPath.isExportNamedDeclaration() ? declaration.parentPath : declaration;
-        }
-        if (name === null || !/^[A-Z]/.test(name) || !statement.parentPath.isProgram()) {
+        const component = componentOf(fn);
+        if (component === null) {
           return;
         }
+        const {name, statement} = component;
         let hookFree = true;
         let returns = 0;
         let pure = true;
@@ -481,7 +822,7 @@ module.exports = function foldFeature(api) {
               t.identifier(entry.id),
               t.callExpression(
                 t.memberExpression(t.identifier(fold.rt), t.identifier('define')),
-                development ? [entry.spec, types(entry.locals), t.stringLiteral(entry.place)] : [entry.spec, types(entry.locals)],
+                development ? [entry.spec, types(entry.locals, entry.refs), t.stringLiteral(entry.place)] : [entry.spec, types(entry.locals, entry.refs)],
               ),
             ),
           ]),
@@ -497,23 +838,29 @@ module.exports = function foldFeature(api) {
       path.unshiftContainer('body', decls);
     },
     jsxElement(path, state) {
-      if (!isHostElement(path) || !hasInnerHost(path)) {
+      const info = classify(path, state);
+      if (!isHost(info)) {
+        return;
+      }
+      const single = !hasInnerNode(path, state);
+      const returned = isComponentReturn(path) || isBranch(path);
+      if (single && !returned) {
         return;
       }
       const fold = state.loomFold;
-      const ctx = {rt: fold.rt, items: [], values: 0, holes: 0, views: 1, locals: {}};
-      const result = describe(path, ctx, true);
-      if (result.reason === undefined && ctx.views < 2) {
+      const ctx = {rt: fold.rt, state, items: [], values: 0, holes: 0, views: 1, locals: {}, refs: []};
+      const result = describe(path, ctx, true, info);
+      if (result.reason === undefined && ctx.views < 2 && !returned) {
         return; // the Views below are inside holes: nothing to absorb here
       }
       if (result.reason !== undefined) {
-        if (development) {
+        if (development && !single) {
           fold.reports.push({reason: result.reason, place: place(path, state)});
         }
         return;
       }
       const id = '_loomD' + (fold.descs.length + 1);
-      fold.descs.push({id, spec: result.spec, locals: ctx.locals, place: place(path, state)});
+      fold.descs.push({id, spec: result.spec, locals: ctx.locals, refs: ctx.refs, place: place(path, state)});
       // Values and holes go in two arrays, but JSX evaluates its expressions in source order. When a value follows a
       // hole, the expressions that are not plain names or literals are evaluated into temporaries first, in order.
       const first = ctx.items.findIndex(item => item.kind === 'h');

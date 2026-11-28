@@ -35,17 +35,18 @@ function convertNode(node, runtime) {
   return [node[0], props, children, ...node.slice(3)];
 }
 
-// The tests mock 'react-native' with host type strings: the module's names are not checked here (LoomBlock-test
-// covers a replaced component through the runtime directly).
+// The tests mock 'react-native' with host type strings: the module's View and Text are not checked here (LoomBlock-test
+// covers a replaced component through the runtime directly). Its other components are: the runtime reads them.
 function define(spec, types, place) {
-  return {spec, place, made: new WeakMap()};
+  const named = types === undefined ? undefined : () => [undefined, undefined, ...types().slice(2)];
+  return {spec, types: named, place, made: new WeakMap()};
 }
 
 function current(raw) {
   const runtime = require(RUNTIME);
   let desc = raw.made.get(runtime);
   if (desc === undefined) {
-    desc = runtime.define(convertNode(raw.spec, runtime), undefined, raw.place);
+    desc = runtime.define(convertNode(raw.spec, runtime), raw.types, raw.place);
     raw.made.set(runtime, desc);
   }
   return {runtime, desc};

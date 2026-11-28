@@ -4,8 +4,12 @@
  * `LoomBlock` element holding a flat array of the dynamic values and the holes (components and expressions), with
  * the static props already inside the descriptor. Nothing is analysed at runtime.
  *
- * A descriptor is `[name, props, children, needsHandle, host, bound]` per node (see LoomBlock.js `defineBlock`):
- * a prop value is `s(n)` for the n-th dynamic value, a child is a node, `h(k)` for the k-th hole or a string.
+ * A descriptor is `[name, props, children, needsHandle, host, bound, kind, component]` per node (see LoomBlock.js
+ * `defineBlock`): a prop value is `s(n)` for the n-th dynamic value, a child is a node, `h(k)` for the k-th hole or a
+ * string. `kind` is 1 for a Text and 2 for a component the plugin could not type; `component` is the index of the
+ * node's component in the module's `types` (a native component, or that component), read at the first render
+ * (`bindTypes`): a string there is a native component and the node one of the tree's host nodes, anything else is
+ * rendered as an element at the node's place, like a hole (`placeComponents`).
  *
  * Without the Loom JS renderer, or with `jsFold` off, `block` builds the host elements the JSX would have made,
  * so the same compiled code runs under every renderer. It does the same for good when the module's `View` or `Text`
@@ -42,6 +46,12 @@ function define(spec, types, place) {
   desc.textValues = [];
   desc.textHoles = [];
   desc.hasText = false;
+  desc.holeCount = 0; // the plugin's holes; the components that are not native come after them
+  desc.typed = []; // {node, parent, at}: the nodes whose component is read at the first render
+  desc.components = null; // {hole, type, props}: those that are not native
+  if (spec[7] !== undefined) {
+    desc.typed.push({node: spec, parent: null, at: -1});
+  }
   scan(spec, desc, false);
   return desc;
 }
@@ -53,13 +63,19 @@ function scan(node, desc, inText) {
   for (let i = 0; i < children.length; i++) {
     const child = children[i];
     if (Array.isArray(child)) {
+      if (child[7] !== undefined) {
+        desc.typed.push({node: child, parent: node, at: i});
+      }
       scan(child, desc, isText);
     } else if (isSlotValue(child)) {
       if (child.text) {
         desc.textValues.push(child.index);
       }
-    } else if (isText && typeof child === 'object') {
-      desc.textHoles.push(child.hole);
+    } else if (typeof child === 'object') {
+      desc.holeCount = Math.max(desc.holeCount, child.hole + 1);
+      if (isText) {
+        desc.textHoles.push(child.hole);
+      }
     }
   }
 }
@@ -72,7 +88,7 @@ function load() {
 
 function bindHost(node) {
   // The host type an unfolded render passes for the node: what its snapshot record carries.
-  node[4] = node[6] === 1 ? 'LoomText' : NativeView;
+  node[4] = node[6] === 1 ? 'LoomText' : typeof node[8] === 'string' ? node[8] : NativeView;
   const children = node[2];
   for (let i = 0; i < children.length; i++) {
     if (Array.isArray(children[i])) {
@@ -93,6 +109,89 @@ function bindTypes(desc) {
   if (__DEV__ && desc.unfold) {
     Devtools.foldCompileFallback('View or Text is replaced by another module', desc.place);
   }
+  const typed = desc.typed;
+  for (let i = 0; i < typed.length; i++) {
+    const {node, parent, at} = typed[i];
+    const component = named === undefined ? undefined : named[node[7]];
+    node[7] = undefined; // read once: a joined tree that copies the node finds it resolved
+    if (typeof component === 'string') {
+      // A native component (what `requireNativeComponent` returns): a host node of the tree, of that view config.
+      node[0] = component;
+      node[6] = 0;
+      node[8] = component;
+    } else if (node[6] === 2) {
+      if (desc.components === null) {
+        desc.components = [];
+      }
+      const index = desc.holeCount++;
+      parent[2][at] = hole(index);
+      desc.components.push({hole: index, type: component, props: node[1]});
+    } else {
+      // The plugin read a native component with children, which the module no longer names: render it as it is.
+      node[8] = component;
+      desc.unfold = true;
+      if (__DEV__) {
+        Devtools.foldCompileFallback('a native component is not native at runtime', desc.place);
+      }
+    }
+  }
+  desc.typed = none;
+}
+
+/**
+ * The elements of the components that are not native, at their holes: `holes` is the plugin's fresh array (or null
+ * when it has none), so it takes them in place.
+ */
+function placeComponents(desc, values, holes) {
+  const components = desc.components;
+  const all = holes === null || holes === undefined ? new Array(desc.holeCount) : holes;
+  for (let i = 0; i < components.length; i++) {
+    const component = components[i];
+    const own = component.props;
+    const props = {};
+    for (const name in own) {
+      props[name] = isSlotValue(own[name]) ? values[own[name].index] : own[name];
+    }
+    all[component.hole] = JsxRuntime.jsx(component.type, props, undefined);
+  }
+  return all;
+}
+
+const MEMO = Symbol.for('react.memo');
+const FORWARD_REF = Symbol.for('react.forward_ref');
+
+/**
+ * The plain function of a pure row (marked `loomRow` by the plugin), unwrapping `memo` and `forwardRef` (a forwarded
+ * ref is null: a native row has no instance to point it at), or null.
+ */
+function rowOf(type) {
+  if (typeof type === 'function') {
+    return type.loomRow === true ? type : null;
+  }
+  if (type === null || typeof type !== 'object' || type.loomRow !== true) {
+    return null;
+  }
+  if (type.loomRender !== undefined) {
+    return type.loomRender;
+  }
+  let inner = type;
+  let render = null;
+  while (inner !== null && typeof inner === 'object') {
+    if (inner.$$typeof === MEMO) {
+      inner = inner.type;
+    } else if (inner.$$typeof === FORWARD_REF) {
+      const forwarded = inner.render;
+      render = props => forwarded(props, null);
+      break;
+    } else {
+      break;
+    }
+  }
+  if (render === null && typeof inner === 'function') {
+    render = inner;
+  }
+  type.loomRender = render;
+  return render;
 }
 
 /** The element of a hole-less or holey tree, as the JSX would have made it: `jsx` for one child, `jsxs` for a list. */
@@ -102,7 +201,7 @@ function interpret(desc, node, values, holes, key) {
   for (const name in own) {
     props[name] = isSlotValue(own[name]) ? values[own[name].index] : own[name];
   }
-  const type = node[6] === 1 ? desc.text : desc.view;
+  const type = node[6] === 1 ? desc.text : node[8] !== undefined ? node[8] : desc.view;
   const kids = node[2];
   if (kids.length === 0) {
     return JsxRuntime.jsx(type, props, key);
@@ -234,15 +333,19 @@ function projectHoles(desc, values, holes) {
       ids.push('-');
       continue;
     }
-    if (
-      desc.textHoles.indexOf(k) >= 0 ||
-      typeof element !== 'object' ||
-      typeof element.type !== 'function' ||
-      element.type.loomRow !== true
-    ) {
+    if (typeof element !== 'object' || element === NOT_NATIVE || desc.textHoles.indexOf(k) >= 0) {
       return NOT_NATIVE;
     }
-    const child = element.type(element.props);
+    let child;
+    if (element.desc !== undefined) {
+      child = element; // a folded branch (`a ? <View>...</View> : null`): already projected where it was evaluated
+    } else {
+      const row = rowOf(element.type);
+      if (row === null) {
+        return NOT_NATIVE;
+      }
+      child = row(element.props);
+    }
     if (child == null || child === NOT_NATIVE || child.desc === undefined) {
       return NOT_NATIVE;
     }
@@ -293,6 +396,9 @@ function project(desc, values, holes) {
   if (desc.unfold || !JsxRuntime.isFolding()) {
     return NOT_NATIVE;
   }
+  if (desc.components !== null) {
+    holes = placeComponents(desc, values, holes);
+  }
   if (holes !== null && holes !== undefined && holes.length !== 0) {
     return projectHoles(desc, values, holes);
   }
@@ -312,6 +418,9 @@ function block(desc, key, values, holes) {
   }
   if (desc.view === null) {
     bindTypes(desc);
+  }
+  if (desc.components !== null) {
+    holes = placeComponents(desc, values, holes);
   }
   if (desc.unfold || !JsxRuntime.isFolding()) {
     if (__DEV__) {
@@ -342,4 +451,4 @@ function fallback(reason, place) {
   }
 }
 
-module.exports = {define, block, fallback, NOT_NATIVE, setProjecting, s: slot, ss: signalSlot, x: textSlot, h: hole, none};
+module.exports = {define, block, fallback, rowOf, NOT_NATIVE, setProjecting, s: slot, ss: signalSlot, x: textSlot, h: hole, none};

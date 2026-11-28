@@ -41,6 +41,15 @@ jest.mock('../../../Text/Text', () => ({__esModule: true, default: function Text
 
 const {setup} = require('../../../../../tests/helpers/eventsHarness');
 
+// Components of module scope: the plugin makes nodes of them (see 'any element is a node').
+function requireNativeComponent(name) {
+  return name; // what React Native returns: the view config's name
+}
+const Badge = requireNativeComponent('LoomBadge');
+function Child({label}) {
+  return <View label={label} />;
+}
+
 const OP_TEXT = 8;
 const OP_APPEND = 9;
 const OP_INSERT = 10;
@@ -130,6 +139,32 @@ describe('a folded block', () => {
     const View = require('../../../Components/View/View').default;
     const desc = Runtime.define(['RCTView', {}, [['RCTView', {}, [], false, 0, false]], false, 0, false], () => [View, undefined]);
     expect(isBlock(Runtime.block(desc, undefined, Runtime.none, null))).toBe(true);
+  });
+
+  it('any element is a node: a native component is a host node of the block, another component an element at its place', async () => {
+    const Registry = require('react-native/Libraries/Renderer/shims/ReactNativeViewConfigRegistry');
+    Registry.register('LoomBadge', () => ({uiViewClassName: 'LoomBadge', validAttributes: {count: true}}));
+    const tree = label => (
+      <View>
+        <Badge count={1}>
+          <View />
+        </Badge>
+        <Child label={label} />
+      </View>
+    );
+    const element = tree('a');
+    expect(isBlock(element)).toBe(true);
+    expect(holesOf(element)[0].type).toBe(Child);
+    h.mount(element);
+    // The block's three nodes, then what the component rendered, inside the block's root.
+    const calls = h.Buffer.writeCreate.mock.calls;
+    expect(calls.map(call => call[1])).toEqual(['RCTView', 'LoomBadge', 'RCTView', 'RCTView']);
+    expect(calls[2][3]).toBe(calls[1][0]);
+    expect(calls[3][3]).toBe(calls[0][0]);
+    h.clear();
+    h.update(tree('b'));
+    expect(h.Buffer.writeCreate).not.toHaveBeenCalled(); // the component is the same fiber, updated
+    expect(h.Buffer.writeUpdate).toHaveBeenCalled();
   });
 
   it('writes every inner node once on mount, each linked to its parent', async () => {
