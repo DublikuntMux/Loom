@@ -394,6 +394,10 @@ object BenchProbe {
         cursor = maxOf(cursor, to)
       }
       val blank = list.height - covered
+      if (blank > 0) {
+        android.os.Trace.beginSection("lb.blank px=$blank")
+        android.os.Trace.endSection()
+      }
       for (st in stats) st.add(if (blank > 0) blank else 0, list.height)
     }
 
@@ -402,11 +406,14 @@ object BenchProbe {
       for (i in 0 until group.childCount) {
         val child = group.getChildAt(i)
         if (child.visibility != View.VISIBLE || child.alpha < 0.05f || child.width <= 0 || child.height <= 0) continue
+        val shift = child.translationY.toInt()
         if (depth < 2 && child is ViewGroup && height > 0 && child.height >= height * 0.8) {
+          // A wrapper spanning most of the container holds the rows. A single row can also be that tall (a media post is
+          // most of a viewport): it covers its own area when it paints a background, so count it as well as its children.
+          if (child.background != null) out.add(intArrayOf(child.top + shift, child.bottom + shift))
           collectRows(child, height, out, depth + 1)
           continue
         }
-        val shift = child.translationY.toInt()
         out.add(intArrayOf(child.top + shift, child.bottom + shift))
       }
     }
