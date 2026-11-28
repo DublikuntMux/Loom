@@ -64,6 +64,123 @@ final class LoomBenchUITests: XCTestCase {
     XCTAssertTrue(updated.waitForExistence(timeout: 8), "inline tap did not update the counter")
   }
 
+  /// The LoomList iOS host scenarios (plan 17 item 8): a jump, a press, a prepend above the viewport, sticky
+  /// headers, a 50k-row jump and a reorder drop, all through real touches. Run directly:
+  ///   TEST_RUNNER_BENCH_BUNDLE=com.loombenchapp.bench.js xcodebuild test -only-testing:LoomBenchUITests/LoomBenchUITests/testLoomListHost
+  func testLoomListHost() throws {
+    let env = ProcessInfo.processInfo.environment
+    let bundle = env["BENCH_BUNDLE"] ?? "com.loombenchapp.bench.js"
+
+    func launch(_ screen: String) -> XCUIApplication {
+      let app = XCUIApplication(bundleIdentifier: bundle)
+      app.launchArguments = ["-BenchScreen", screen, "-LoomJsRenderer", "loom"]
+      app.launch()
+      return app
+    }
+    func any(_ app: XCUIApplication, _ id: String) -> XCUIElement {
+      return app.descendants(matching: .any).matching(identifier: id).firstMatch
+    }
+    func status(_ app: XCUIApplication) -> String {
+      let node = any(app, "ll-status")
+      _ = node.waitForExistence(timeout: 15)
+      return node.label
+    }
+    func statusWhere(_ app: XCUIApplication, _ predicate: (String) -> Bool, _ timeout: TimeInterval = 10) -> Bool {
+      let deadline = Date().addingTimeInterval(timeout)
+      while Date() < deadline {
+        if predicate(status(app)) { return true }
+        usleep(200_000)
+      }
+      return false
+    }
+    func offset(_ label: String) -> Double {
+      guard let range = label.range(of: "offset ") else { return -1 }
+      let rest = label[range.upperBound...]
+      let digits = rest.prefix { $0.isNumber || $0 == "." }
+      return Double(digits) ?? -1
+    }
+    func postText(_ app: XCUIApplication) -> XCUIElement {
+      return app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Post ")).firstMatch
+    }
+    func hittablePost(_ app: XCUIApplication) -> XCUIElement? {
+      return app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Post "))
+        .allElementsBoundByIndex.first(where: { $0.isHittable })
+    }
+
+    // A jump inside the window: the rows of the new anchor are placed and the host shows them, not a blank hold.
+    var app = launch("loomlist-selftest")
+    XCTAssertTrue(statusWhere(app, { $0.contains("step 1") && offset($0) > 20000 }, 15), "selftest jump: \(status(app))")
+    XCTAssertTrue(postText(app).waitForExistence(timeout: 8), "selftest rows not visible after the jump")
+    print("LOOMLIST selftest \(status(app))")
+    app.terminate()
+
+    // A toolbar jump, a row press, then a data replacement: the host must keep showing rows through all three.
+    app = launch("loomlist-feed")
+    _ = status(app)
+    any(app, "ll-mid").tap()
+    XCTAssertTrue(statusWhere(app, { offset($0) > 10000 }), "feed jump: \(status(app))")
+    XCTAssertTrue(postText(app).waitForExistence(timeout: 8), "feed rows not visible after the jump")
+    guard let pressRow = hittablePost(app) else {
+      XCTFail("feed: no hittable row after the jump")
+      return
+    }
+    pressRow.tap()
+    XCTAssertTrue(statusWhere(app, { $0.contains("press 1/") }), "feed row press: \(status(app))")
+    // A held touch is a long press, not a tap: the second counter moves.
+    guard let longRow = hittablePost(app) else {
+      XCTFail("feed: no hittable row for the long press")
+      return
+    }
+    longRow.press(forDuration: 1.2)
+    XCTAssertTrue(statusWhere(app, { $0.contains("press 1/1") }), "feed row long press: \(status(app))")
+    any(app, "ll-replace").tap()
+    XCTAssertTrue(statusWhere(app, { _ in postText(app).exists }), "feed replace: \(status(app))")
+    print("LOOMLIST feed \(status(app))")
+    app.terminate()
+
+    // A prepend above the viewport: the list stays anchored at the end and the count grows.
+    app = launch("loomlist-chat")
+    let before = status(app)
+    any(app, "ll-prepend").tap()
+    XCTAssertTrue(statusWhere(app, { $0.contains("rows 320") && $0.contains("prepends 1") }), "chat prepend: \(status(app)) (was \(before))")
+    print("LOOMLIST chat \(status(app))")
+    app.terminate()
+
+    // Sticky section headers: after scrolling, a header is pinned at the top of the list.
+    app = launch("loomlist-sections")
+    _ = status(app)
+    XCTAssertTrue(app.staticTexts["Day 1"].waitForExistence(timeout: 10), "sections: Day 1 header missing")
+    app.swipeUp()
+    app.swipeUp()
+    app.swipeUp()
+    let header = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Day ")).firstMatch
+    XCTAssertTrue(header.exists, "sections: no header visible after scrolling")
+    // The header is pinned at the list's top edge, which is right below the status line.
+    let listTop = status(app).isEmpty ? header.frame.minY : any(app, "ll-status").frame.maxY
+    XCTAssertLessThan(header.frame.minY, listTop + 24, "sections: header not pinned (\(header.frame))")
+    print("LOOMLIST sections \(status(app))")
+    app.terminate()
+
+    // A jump over 50000 rows: the destination window is prepared before the offset moves.
+    app = launch("loomlist-100k")
+    _ = status(app)
+    any(app, "ll-mid").tap()
+    XCTAssertTrue(statusWhere(app, { offset($0) > 4_000_000 }, 15), "100k jump: \(status(app))")
+    XCTAssertTrue(app.staticTexts["Post 50000"].waitForExistence(timeout: 10), "100k rows not visible after the jump")
+    print("LOOMLIST 100k \(status(app))")
+    app.terminate()
+
+    // A drag to reorder: long press a row, drag it down a few rows, drop; the app receives one reorder.
+    app = launch("loomlist-reorder")
+    _ = status(app)
+    let rows = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Post "))
+    XCTAssertTrue(rows.firstMatch.waitForExistence(timeout: 10), "reorder rows missing")
+    rows.element(boundBy: 0).press(forDuration: 0.9, thenDragTo: rows.element(boundBy: 3))
+    XCTAssertTrue(statusWhere(app, { $0.contains("drops 1") }, 12), "reorder drop: \(status(app))")
+    print("LOOMLIST reorder \(status(app))")
+    app.terminate()
+  }
+
   /// The signals demo screen: display-only state must not re-render, a render-body read must, and
   /// the loomComponent row body must run once. Values are printed as `SIGNALS ...` for the report.
   ///   TEST_RUNNER_BENCH_BUNDLE=com.loombenchapp.bench.js xcodebuild test -only-testing:LoomBenchUITests/LoomBenchUITests/testSignals
