@@ -43,7 +43,9 @@ LoomListViewProps::LoomListViewProps(
       offset(sourceProps.offset),
       shift(sourceProps.shift),
       animateTo(sourceProps.animateTo),
-      sticky(sourceProps.sticky)
+      sticky(sourceProps.sticky),
+      rowChecks(sourceProps.rowChecks),
+      blankPx(sourceProps.blankPx)
 {
   // The `has*` flags are per-update, not inherited: they say whether this update carries a core-written key, so the
   // host applies a one-way write exactly once instead of re-asserting a default (LoomListViewProps.h).
@@ -147,6 +149,22 @@ LoomListViewProps::LoomListViewProps(
     for (const auto& item : *value) {
       sticky.push_back(item.asDouble());
     }
+  }
+  if (const auto* value = raw.get_ptr("loomRows"); value != nullptr && value->isArray()) {
+    hasRowChecks = true;
+    rowChecks.clear();
+    rowChecks.reserve(value->size());
+    for (const auto& item : *value) {
+      if (!item.isArray() || item.size() < 5) {
+        continue;
+      }
+      rowChecks.push_back(
+          {item[0].asDouble(), item[1].asDouble(), item[2].asDouble(), item[3].asDouble(), item[4].asDouble()});
+    }
+  }
+  if (const auto* value = raw.get_ptr("loomBlank"); value != nullptr && value->isNumber()) {
+    hasBlankPx = true;
+    blankPx = value->asDouble();
   }
 }
 

@@ -42,6 +42,9 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, copy, nullable) NSArray<NSNumber *> *loomAnimateTo;
 @property (nonatomic, copy, nullable) NSArray<NSNumber *> *loomSticky;
 @property (nonatomic, assign) BOOL loomHold;
+// Bench-only stale-frame check (LoomList `loomTestHooks`): [tag, key, start, size, contentVersion] per bound row.
+@property (nonatomic, copy, nullable) NSArray<NSArray<NSNumber *> *> *loomRows;
+@property (nonatomic, assign) CGFloat loomBlank;
 @property (nonatomic, copy, nullable) RCTDirectEventBlock onScroll;
 @property (nonatomic, copy, nullable) RCTDirectEventBlock onScrollBeginDrag;
 @property (nonatomic, copy, nullable) RCTDirectEventBlock onScrollEndDrag;

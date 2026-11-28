@@ -56,6 +56,13 @@
   // ScrollView surface (plan 6.4).
   BOOL _automaticallyAdjustContentInsetsValue;
   NSString *_contentInsetAdjustmentBehaviorValue;
+  // Bench-only stale-frame check (LoomList `loomTestHooks`), the same check the Android host runs in dispatchDraw.
+  NSDictionary<NSNumber *, NSArray<NSNumber *> *> *_rowChecks;
+  NSMutableDictionary<NSNumber *, NSNumber *> *_lastVersions;
+  NSUInteger _checkFrames;
+  NSUInteger _posMismatch;
+  NSUInteger _staleContent;
+  double _blankPxFrames;
 }
 
 - (instancetype)initWithFrame:(CGRect)frame
@@ -160,6 +167,7 @@
     [self applyShift:_pendingShift];
   }
   [self applySticky];
+  [self checkRows];
   // The viewport changed: the core plans again around the same anchor (once it owns the position).
   [self publishScroll:0];
 }
@@ -471,6 +479,77 @@
   _scrollView.alpha = hold ? 0 : 1;
 }
 
+- (void)setLoomRows:(NSArray<NSArray<NSNumber *> *> *)rows
+{
+  _loomRows = [rows copy];
+  if (rows.count == 0) {
+    _rowChecks = nil;
+    _lastVersions = nil;
+    return;
+  }
+  NSMutableDictionary<NSNumber *, NSArray<NSNumber *> *> *checks = [NSMutableDictionary dictionary];
+  for (NSArray<NSNumber *> *row in rows) {
+    if (row.count < 5) {
+      continue;
+    }
+    // [start, version]: the placement the core says this row has, and its content version.
+    checks[row[0]] = @[ row[2], row[4] ];
+  }
+  _rowChecks = checks;
+  if (_lastVersions == nil) {
+    _lastVersions = [NSMutableDictionary dictionary];
+  }
+}
+
+- (void)setLoomBlank:(CGFloat)value
+{
+  _loomBlank = value;
+}
+
+/** Bench-only: a drawn (or laid-out) frame whose visible row sits at a stale start, or whose content changed on screen.
+ */
+- (void)checkRows
+{
+  if (_rowChecks == nil) {
+    return;
+  }
+  _checkFrames++;
+  _blankPxFrames += _loomBlank;
+  const CGFloat scroll = [self mainOffset];
+  const CGFloat viewport = [self mainViewport];
+  NSMutableDictionary<NSNumber *, NSNumber *> *visibleNow = [NSMutableDictionary dictionary];
+  for (UIView *row in _scrollView.subviews) {
+    NSArray<NSNumber *> *check = _rowChecks[@(row.tag)];
+    if (check == nil) {
+      continue;
+    }
+    // Layer position and bounds, not `frame`: a sticky row's transform must not look like a stale placement.
+    const CGSize bounds = row.layer.bounds.size;
+    const CGPoint center = row.layer.position;
+    const CGFloat start = (_horizontal ? center.x : center.y) - (_horizontal ? bounds.width : bounds.height) * 0.5;
+    const CGFloat size = _horizontal ? bounds.width : bounds.height;
+    if (fabs(start - check[0].doubleValue) > 2) {
+      _posMismatch++;
+    }
+    if (start + size > scroll && start < scroll + viewport) {
+      const NSInteger version = check[1].integerValue;
+      NSNumber *before = _lastVersions[@(row.tag)];
+      if (before != nil && before.integerValue != version) {
+        _staleContent++;
+      }
+      visibleNow[@(row.tag)] = @(version);
+    }
+  }
+  _lastVersions = visibleNow;
+  if (_checkFrames % 30 == 0) {
+    NSLog(@"LoomListCheck frames=%lu posMismatch=%lu staleContent=%lu blankPxFrames=%.0f",
+          (unsigned long)_checkFrames,
+          (unsigned long)_posMismatch,
+          (unsigned long)_staleContent,
+          _blankPxFrames);
+  }
+}
+
 - (void)setLoomSticky:(NSArray<NSNumber *> *)values
 {
   if (_stickyTag != 0) {
@@ -624,6 +703,7 @@
   }
   _lastScrollDispatch = now;
   [self emitScroll:_onScroll];
+  [self checkRows];
 }
 
 - (void)scrollViewWillBeginDragging:(UIScrollView *)scrollView

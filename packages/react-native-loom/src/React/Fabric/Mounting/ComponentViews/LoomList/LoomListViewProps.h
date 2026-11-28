@@ -75,6 +75,11 @@ class LoomListViewProps final : public ViewProps {
   /** [present, tag, flowStart, size, nextStart]. */
   std::vector<double> sticky;
   bool hasSticky{false};
+  /** Bench-only stale-frame check (LoomList `loomTestHooks`): [tag, key, start, size, contentVersion] per bound row. */
+  bool hasRowChecks{false};
+  std::vector<std::array<double, 5>> rowChecks;
+  bool hasBlankPx{false};
+  double blankPx{0};
 };
 
 } // namespace facebook::react

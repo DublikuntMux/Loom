@@ -256,6 +256,50 @@ final class LoomBenchUITests: XCTestCase {
     app.terminate()
   }
 
+  /// Drives the bench check screens so the host's stale-frame check (LoomList `loomTestHooks`) sees scrolling,
+  /// jumps and rebinds; the counts are read from the `LoomListCheck` log lines after the run.
+  func testLoomListCheck() throws {
+    let env = ProcessInfo.processInfo.environment
+    let bundle = env["BENCH_BUNDLE"] ?? "com.loombenchapp.bench.js"
+
+    func launch(_ screen: String) -> XCUIApplication {
+      let app = XCUIApplication(bundleIdentifier: bundle)
+      app.launchArguments = ["-BenchScreen", screen, "-LoomJsRenderer", "loom"]
+      app.launch()
+      return app
+    }
+    func any(_ app: XCUIApplication, _ id: String) -> XCUIElement {
+      return app.descendants(matching: .any).matching(identifier: id).firstMatch
+    }
+    func status(_ app: XCUIApplication) -> String {
+      let node = any(app, "ll-status")
+      _ = node.waitForExistence(timeout: 15)
+      return node.label
+    }
+
+    var app = launch("loomlist-check-feed")
+    _ = status(app)
+    for _ in 0..<6 {
+      app.swipeUp(velocity: .fast)
+      usleep(400_000)
+    }
+    for _ in 0..<3 {
+      app.swipeDown(velocity: .fast)
+      usleep(400_000)
+    }
+    print("LOOMLIST check-feed \(status(app))")
+    app.terminate()
+
+    app = launch("loomlist-check-chat")
+    _ = status(app)
+    for _ in 0..<4 {
+      app.swipeUp(velocity: .fast)
+      usleep(400_000)
+    }
+    print("LOOMLIST check-chat \(status(app))")
+    app.terminate()
+  }
+
   /// The signals demo screen: display-only state must not re-render, a render-body read must, and
   /// the loomComponent row body must run once. Values are printed as `SIGNALS ...` for the report.
   ///   TEST_RUNNER_BENCH_BUNDLE=com.loombenchapp.bench.js xcodebuild test -only-testing:LoomBenchUITests/LoomBenchUITests/testSignals

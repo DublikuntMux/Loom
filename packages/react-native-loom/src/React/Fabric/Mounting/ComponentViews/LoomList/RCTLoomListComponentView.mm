@@ -166,6 +166,17 @@ using LoomListViewComponentDescriptor = ConcreteComponentDescriptor<LoomListView
   if (newProps.hasHold) {
     _host.loomHold = newProps.hold;
   }
+  if (newProps.hasRowChecks) {
+    NSMutableArray<NSArray<NSNumber *> *> *rows =
+        [NSMutableArray arrayWithCapacity:newProps.rowChecks.size()];
+    for (const auto& row : newProps.rowChecks) {
+      [rows addObject:@[ @(row[0]), @(row[1]), @(row[2]), @(row[3]), @(row[4]) ]];
+    }
+    _host.loomRows = rows;
+  }
+  if (newProps.hasBlankPx) {
+    _host.loomBlank = newProps.blankPx;
+  }
   [super updateProps:props oldProps:oldProps];
 }
 
