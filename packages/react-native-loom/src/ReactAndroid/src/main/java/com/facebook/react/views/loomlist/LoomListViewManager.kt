@@ -47,6 +47,32 @@ internal class LoomListViewManager : ReactViewManager() {
     list(view)?.snapToItems = value
   }
 
+  @ReactProp(name = "snapToOffsets") fun setSnapToOffsets(view: ReactViewGroup, value: ReadableArray?) {
+    val values = value?.let { array -> FloatArray(array.size()) { array.getDouble(it).toFloat() } }
+    list(view)?.setSnapToOffsets(values)
+  }
+
+  @ReactProp(name = "snapToAlignment") fun setSnapToAlignment(view: ReactViewGroup, value: String?) {
+    list(view)?.setSnapToAlignment(value)
+  }
+
+  @ReactProp(name = "pagingEnabled") fun setPagingEnabled(view: ReactViewGroup, value: Boolean) {
+    list(view)?.setPagingEnabled(value)
+  }
+
+  @ReactProp(name = "decelerationRate") fun setDecelerationRate(view: ReactViewGroup, value: Float) {
+    list(view)?.setDecelerationRate(value)
+  }
+
+  @ReactProp(name = "keyboardDismissMode") fun setKeyboardDismissMode(view: ReactViewGroup, value: String?) {
+    list(view)?.keyboardDismissMode = value
+  }
+
+  @ReactProp(name = "keyboardShouldPersistTaps")
+  fun setKeyboardShouldPersistTaps(view: ReactViewGroup, value: String?) {
+    list(view)?.keyboardShouldPersistTaps = value
+  }
+
   @ReactProp(name = "scrollEventThrottle") fun setScrollEventThrottle(view: ReactViewGroup, value: Int) {
     list(view)?.scrollEventThrottle = value
   }

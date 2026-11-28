@@ -16,6 +16,7 @@ import android.view.View
 import android.view.ViewConfiguration
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.animation.DecelerateInterpolator
+import android.view.inputmethod.InputMethodManager
 import android.widget.EdgeEffect
 import android.widget.OverScroller
 import androidx.core.view.NestedScrollingChild3
@@ -30,8 +31,11 @@ import com.facebook.react.views.scroll.ScrollEvent
 import com.facebook.react.views.scroll.ScrollEventType
 import com.facebook.react.views.view.ReactViewGroup
 import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.round
 import kotlin.math.roundToInt
 
 /**
@@ -50,6 +54,14 @@ internal class LoomListView(context: Context) : ReactViewGroup(context), NestedS
   var snapToInterval = 0f
   var snapToItems = false
   var scrollEventThrottle = 0
+  /** Snap offsets in reported (app-facing) dip; null or empty disables them (plan 6.4). */
+  private var snapToOffsets: FloatArray? = null
+  /** -1 disabled, 0 start, 1 centre, 2 end (RN's values). */
+  private var snapToAlignment = -1
+  private var pagingEnabled = false
+  private var decelerationRate = 0.998f
+  var keyboardDismissMode: String? = null
+  var keyboardShouldPersistTaps: String? = null
 
   /** Content size on the main axis, dip (the core's estimate, exact once an edge is placed). */
   private var contentDip = 0f
@@ -228,6 +240,168 @@ internal class LoomListView(context: Context) : ReactViewGroup(context), NestedS
     mapBias = bias
   }
 
+  // ---- Snapping (plan 6.4): computed here from the placed rows, as RN's own ScrollView does, so scrolling never runs
+  // JS and the fling lands on its target in one deceleration.
+
+  fun setSnapToOffsets(values: FloatArray?) {
+    snapToOffsets = values
+  }
+
+  fun setSnapToAlignment(value: String?) {
+    snapToAlignment =
+        when (value) {
+          "center" -> 1
+          "end" -> 2
+          "start" -> 0
+          else -> -1
+        }
+  }
+
+  fun setPagingEnabled(value: Boolean) {
+    pagingEnabled = value
+  }
+
+  fun setDecelerationRate(value: Float) {
+    decelerationRate = value
+    scroller.setFriction((1.0f - value).coerceIn(0.001f, 1.0f))
+  }
+
+  private fun nativeToReported(native: Double): Double =
+      if (native >= mapX0 || mapX0 <= 0.0) native + mapBias else native * (mapX0 + mapBias) / mapX0
+
+  private fun nativeForReported(reported: Double): Double {
+    val scale = if (mapX0 > 0) (mapX0 + mapBias) / mapX0 else 1.0
+    return if (mapX0 <= 0.0 || reported >= mapX0 + mapBias) reported - mapBias
+    else if (scale > 0) reported / scale else reported
+  }
+
+  /** Where a fling would land without snapping, px. The same friction as the real fling (RN predicts this way too). */
+  private fun projectFling(velocity: Int): Int {
+    val scratch = OverScroller(context)
+    scratch.setFriction((1.0f - decelerationRate).coerceIn(0.001f, 1.0f))
+    if (horizontal) {
+      scratch.fling(scrollPos(), 0, velocity, 0, 0, maxScroll(), 0, 0, viewportPx() / 2, 0)
+    } else {
+      scratch.fling(0, scrollPos(), 0, velocity, 0, 0, 0, maxScroll(), 0, viewportPx() / 2)
+    }
+    return if (horizontal) scratch.finalX else scratch.finalY
+  }
+
+  /**
+   * The target for a fling that ends at `projectedPx`, or null when no snapping applies. `snapToOffsets` and
+   * `snapToInterval` are app-facing reported dip; item snapping uses the placed rows' frames in px, exactly like RN's
+   * `flingAndSnap` (a `snapToAlignment` without an interval or offsets snaps to items, as it does in RN).
+   */
+  private fun snapTargetPx(projectedPx: Int, velocity: Int): Int? {
+    val vpPx = viewportPx()
+    val max = maxScroll()
+    val hasOffsets = snapToOffsets != null && snapToOffsets!!.isNotEmpty()
+    val itemsMode =
+        snapToItems || (snapToAlignment >= 0 && !hasOffsets && snapToInterval <= 0f && !pagingEnabled)
+    if (itemsMode) {
+      var smaller = 0
+      var larger = max
+      var smallerChild = max
+      var largerChild = 0
+      var sawChild = false
+      for (i in 0 until childCount) {
+        val child = getChildAt(i)
+        if (child.visibility != View.VISIBLE) continue
+        val start = if (horizontal) child.left else child.top
+        val size = if (horizontal) child.width else child.height
+        val aligned =
+            when (snapToAlignment) {
+              1 -> start - (vpPx - size) / 2
+              2 -> start - (vpPx - size)
+              else -> start
+            }
+        val item = aligned.coerceIn(0, max)
+        sawChild = true
+        if (item <= projectedPx && projectedPx - item < projectedPx - smaller) smaller = item
+        if (item >= projectedPx && item - projectedPx < larger - projectedPx) larger = item
+        smallerChild = minOf(smallerChild, item)
+        largerChild = maxOf(largerChild, item)
+      }
+      if (!sawChild) return null
+      smaller = maxOf(smaller, smallerChild)
+      larger = minOf(larger, largerChild)
+      val nearest = if (projectedPx - smaller < larger - projectedPx) smaller else larger
+      return when {
+        velocity > 0 -> larger
+        velocity < 0 -> smaller
+        else -> nearest
+      }.coerceIn(0, max)
+    }
+
+    val projectedReported = nativeToReported(projectedPx.toDouble() / density)
+    val minReported = nativeToReported(0.0)
+    val maxReported = nativeToReported(max.toDouble() / density)
+    fun toPx(reported: Double): Int = (nativeForReported(reported) * density).roundToInt().coerceIn(0, max)
+    val offsets = snapToOffsets
+    if (offsets != null && offsets.isNotEmpty()) {
+      var smaller = minReported
+      var larger = maxReported
+      for (offset in offsets) {
+        val value = offset.toDouble().coerceIn(minReported, maxReported)
+        if (value <= projectedReported && projectedReported - value < projectedReported - smaller) smaller = value
+        if (value >= projectedReported && value - projectedReported < larger - projectedReported) larger = value
+      }
+      val nearest = if (projectedReported - smaller < larger - projectedReported) smaller else larger
+      val chosen =
+          when {
+            velocity > 0 -> larger
+            velocity < 0 -> smaller
+            else -> nearest
+          }
+      return toPx(chosen)
+    }
+    val vp = vpPx.toDouble() / density
+    val interval =
+        when {
+          snapToInterval > 0f -> snapToInterval.toDouble()
+          pagingEnabled -> vp
+          else -> 0.0
+        }
+    if (interval <= 0) return null
+    // RN's interval+alignment formula: the interval's cell is aligned to the viewport's start, centre or end.
+    val alignmentOffset =
+        when (snapToAlignment) {
+          1 -> vp * 0.5 + interval * 0.5
+          2 -> vp
+          else -> 0.0
+        }
+    val fractional = (projectedReported + alignmentOffset) / interval
+    val snapIndex =
+        when {
+          velocity > 0 -> ceil(fractional)
+          velocity < 0 -> floor(fractional)
+          else -> round(fractional)
+        }
+    return toPx(snapIndex * interval - alignmentOffset)
+  }
+
+  private fun dismissKeyboard() {
+    val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager ?: return
+    imm.hideSoftInputFromWindow(windowToken, 0)
+  }
+
+  private fun dismissKeyboardForDrag() {
+    if (keyboardDismissMode == "on-drag" || keyboardDismissMode == "interactive") dismissKeyboard()
+  }
+
+  private fun dismissKeyboardForTap() {
+    val persist = keyboardShouldPersistTaps
+    if (persist == "always" || persist == "handled") return
+    dismissKeyboard()
+  }
+
+  /** A small drag that ends without a fling: settle onto the snap target with the host's own animation. */
+  private fun snapAfterDrag() {
+    val target = snapTargetPx(scrollPos(), 0) ?: return
+    if (abs(target - scrollPos()) < 1) return
+    animateTo(target)
+  }
+
   /** A jump, or an edge correction that sets the offset (the core's `setOffset`). */
   fun setOffsetCommand(offsetDip: Double, seq: Int) {
     if (seq == offsetSeq) return
@@ -379,6 +553,7 @@ internal class LoomListView(context: Context) : ReactViewGroup(context), NestedS
         val moved = abs((if (horizontal) ev.x else ev.y) - startTouch)
         if (!dragging && !longPressSent && moved <= touchSlop && dragView == null) {
           // A tap: native rows have no JS responder, so the worker finds the pressable node under the point.
+          dismissKeyboardForTap()
           LoomListNative.publishPress(id, pressX / density, pressY / density, false)
         }
       }
@@ -436,6 +611,7 @@ internal class LoomListView(context: Context) : ReactViewGroup(context), NestedS
         lastTouch = position
         if (!dragging && abs(delta) > 0) {
           dragging = true
+          dismissKeyboardForDrag()
           emitScroll(ScrollEventType.BEGIN_DRAG)
         }
         if (dispatchNestedPreScroll(
@@ -468,10 +644,11 @@ internal class LoomListView(context: Context) : ReactViewGroup(context), NestedS
         if (wasDragging) {
           emitScroll(ScrollEventType.END_DRAG)
           if (abs(velocity) > minFling) {
-            fling(velocity.roundToInt())
+            flingAndSnap(velocity.roundToInt())
           } else {
             lastVelocity = 0f
             publishScroll(0.0)
+            snapAfterDrag()
           }
         }
         return true
@@ -496,15 +673,39 @@ internal class LoomListView(context: Context) : ReactViewGroup(context), NestedS
 
   // ---- Fling by delta (plan 6.1)
 
-  private fun fling(velocity: Int) {
+  /** A fling whose snapping lands on `target` in one deceleration; without a target it runs to its natural end. */
+  private fun flingAndSnap(velocity: Int) {
+    val projected = projectFling(velocity)
+    val target = snapTargetPx(projected, velocity)
+    if (target == null) {
+      fling(velocity)
+      return
+    }
+    // RN nudges the velocity toward the chosen target so the deceleration reaches it instead of the free-fling end.
+    val start = scrollPos()
+    val adjusted =
+        when {
+          target > start -> velocity + ((target - projected) * 10)
+          target < start -> velocity - ((projected - target) * 10)
+          else -> velocity
+        }
+    flingTo(if (adjusted != 0) adjusted else target - start, target)
+  }
+
+  private fun fling(velocity: Int) = flingTo(velocity, null)
+
+  private fun flingTo(velocity: Int, target: Int?) {
     flinging = true
     lastFlingPos = scrollPos()
     lastVelocity = velocity.toFloat()
     emitScroll(ScrollEventType.MOMENTUM_BEGIN)
+    val minMain = target ?: (Int.MIN_VALUE / 2)
+    val maxMain = target ?: (Int.MAX_VALUE / 2)
+    val over = if (target != null && (target == 0 || target == maxScroll())) viewportPx() / 2 else 0
     if (horizontal) {
-      scroller.fling(lastFlingPos, 0, velocity, 0, Int.MIN_VALUE / 2, Int.MAX_VALUE / 2, 0, 0)
+      scroller.fling(lastFlingPos, 0, velocity, 0, minMain, maxMain, 0, 0, over, 0)
     } else {
-      scroller.fling(0, lastFlingPos, 0, velocity, 0, 0, Int.MIN_VALUE / 2, Int.MAX_VALUE / 2)
+      scroller.fling(0, lastFlingPos, 0, velocity, 0, 0, minMain, maxMain, 0, over)
     }
     postOnAnimation(flingStep)
   }

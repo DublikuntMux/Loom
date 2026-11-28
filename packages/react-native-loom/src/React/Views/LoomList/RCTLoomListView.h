@@ -20,6 +20,21 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, assign) BOOL showsIndicator;
 @property (nonatomic, assign) BOOL bounces;
 @property (nonatomic, assign) BOOL reorderable;
+// The ScrollView surface (plan 6.4). Snapping is computed here from the placed rows; no JS runs while scrolling.
+@property (nonatomic, assign) CGFloat snapToInterval;
+@property (nonatomic, assign) BOOL snapToItems;
+@property (nonatomic, copy, nullable) NSArray<NSNumber *> *snapToOffsets;
+/** -1 disabled, 0 start, 1 centre, 2 end. */
+@property (nonatomic, assign) NSInteger snapToAlignment;
+@property (nonatomic, assign) BOOL pagingEnabled;
+@property (nonatomic, assign) CGFloat decelerationRate;
+@property (nonatomic, copy, nullable) NSString *keyboardDismissMode;
+@property (nonatomic, copy, nullable) NSString *keyboardShouldPersistTaps;
+@property (nonatomic, assign) UIEdgeInsets contentInset;
+@property (nonatomic, assign) UIEdgeInsets scrollIndicatorInsets;
+@property (nonatomic, copy, nullable) NSString *contentInsetAdjustmentBehavior;
+@property (nonatomic, assign) BOOL automaticallyAdjustContentInsets;
+@property (nonatomic, assign) CGFloat scrollEventThrottle;
 @property (nonatomic, assign) CGFloat loomContentSize;
 @property (nonatomic, copy, nullable) NSArray<NSNumber *> *loomMap;
 @property (nonatomic, copy, nullable) NSArray<NSNumber *> *loomOffset;

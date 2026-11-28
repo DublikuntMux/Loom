@@ -24,9 +24,18 @@ LoomListViewProps::LoomListViewProps(
       showsIndicator(sourceProps.showsIndicator),
       bounces(sourceProps.bounces),
       reorderable(sourceProps.reorderable),
-      centerContent(sourceProps.centerContent),
       snapToInterval(sourceProps.snapToInterval),
       snapToItems(sourceProps.snapToItems),
+      snapToOffsets(sourceProps.snapToOffsets),
+      snapToAlignment(sourceProps.snapToAlignment),
+      pagingEnabled(sourceProps.pagingEnabled),
+      decelerationRate(sourceProps.decelerationRate),
+      keyboardDismissMode(sourceProps.keyboardDismissMode),
+      keyboardShouldPersistTaps(sourceProps.keyboardShouldPersistTaps),
+      contentInset(sourceProps.contentInset),
+      scrollIndicatorInsets(sourceProps.scrollIndicatorInsets),
+      contentInsetAdjustmentBehavior(sourceProps.contentInsetAdjustmentBehavior),
+      automaticallyAdjustContentInsets(sourceProps.automaticallyAdjustContentInsets),
       scrollEventThrottle(sourceProps.scrollEventThrottle),
       hold(sourceProps.hold),
       contentSize(sourceProps.contentSize),
@@ -65,10 +74,59 @@ LoomListViewProps::LoomListViewProps(
   showsIndicator = boolOf("showsIndicator", showsIndicator);
   bounces = boolOf("bounces", bounces);
   reorderable = boolOf("reorderable", reorderable);
-  centerContent = boolOf("centerContent", centerContent);
   snapToInterval = numberOf("snapToInterval", snapToInterval);
   snapToItems = boolOf("snapToItems", snapToItems);
+  pagingEnabled = boolOf("pagingEnabled", pagingEnabled);
+  decelerationRate = numberOf("decelerationRate", decelerationRate);
   scrollEventThrottle = static_cast<float>(numberOf("scrollEventThrottle", scrollEventThrottle));
+
+  if (const auto* value = raw.get_ptr("snapToOffsets"); value != nullptr && value->isArray()) {
+    hasSnapToOffsets = true;
+    snapToOffsets.clear();
+    snapToOffsets.reserve(value->size());
+    for (const auto& item : *value) {
+      snapToOffsets.push_back(item.asDouble());
+    }
+  }
+  if (const auto* value = raw.get_ptr("snapToAlignment"); value != nullptr && value->isString()) {
+    const auto& word = value->getString();
+    snapToAlignment = word == "center" ? 1 : word == "end" ? 2 : word == "start" ? 0 : -1;
+  }
+  if (const auto* value = raw.get_ptr("keyboardDismissMode"); value != nullptr && value->isString()) {
+    keyboardDismissMode = value->getString();
+    keyboardDismissModePresent = true;
+  }
+  if (const auto* value = raw.get_ptr("keyboardShouldPersistTaps"); value != nullptr && value->isString()) {
+    keyboardShouldPersistTaps = value->getString();
+  }
+  const auto insetsOf = [&](const char* key, std::array<double, 4>& into) {
+    const auto* value = raw.get_ptr(key);
+    if (value == nullptr || !value->isObject()) {
+      return false;
+    }
+    const auto read = [&](const char* edge, size_t index) {
+      if (const auto* number = value->get_ptr(edge); number != nullptr && number->isNumber()) {
+        into[index] = number->asDouble();
+      }
+    };
+    read("top", 0);
+    read("left", 1);
+    read("bottom", 2);
+    read("right", 3);
+    return true;
+  };
+  hasContentInset = insetsOf("contentInset", contentInset);
+  hasScrollIndicatorInsets = insetsOf("scrollIndicatorInsets", scrollIndicatorInsets);
+  if (const auto* value = raw.get_ptr("contentInsetAdjustmentBehavior");
+      value != nullptr && value->isString()) {
+    contentInsetAdjustmentBehavior = value->getString();
+    contentInsetAdjustmentBehaviorPresent = true;
+  }
+  if (const auto* value = raw.get_ptr("automaticallyAdjustContentInsets");
+      value != nullptr && value->isBool()) {
+    automaticallyAdjustContentInsets = value->asBool();
+    automaticallyAdjustContentInsetsPresent = true;
+  }
 
   if (raw.get_ptr("loomHold") != nullptr) {
     hold = boolOf("loomHold", hold);

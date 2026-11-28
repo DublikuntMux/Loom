@@ -29,9 +29,27 @@ class LoomListViewProps final : public ViewProps {
   bool showsIndicator{true};
   bool bounces{true};
   bool reorderable{false};
-  bool centerContent{false};
+  // The ScrollView surface (plan 6.4): snapping, paging, deceleration, insets and the keyboard.
   double snapToInterval{0};
   bool snapToItems{false};
+  bool hasSnapToOffsets{false};
+  std::vector<double> snapToOffsets;
+  /** -1 disabled, 0 start, 1 centre, 2 end. */
+  int snapToAlignment{-1};
+  bool pagingEnabled{false};
+  /** UIScrollView's normal rate (0.998). */
+  double decelerationRate{0.998};
+  bool keyboardDismissModePresent{false};
+  std::string keyboardDismissMode{"none"};
+  std::string keyboardShouldPersistTaps{"never"};
+  bool hasContentInset{false};
+  std::array<double, 4> contentInset{};
+  bool hasScrollIndicatorInsets{false};
+  std::array<double, 4> scrollIndicatorInsets{};
+  bool contentInsetAdjustmentBehaviorPresent{false};
+  std::string contentInsetAdjustmentBehavior{"never"};
+  bool automaticallyAdjustContentInsetsPresent{false};
+  bool automaticallyAdjustContentInsets{true};
   float scrollEventThrottle{0};
 
   // The static store (plan 8: the state) and the core's commands. A JS commit rebuilds this props object from the

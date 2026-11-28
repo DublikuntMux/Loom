@@ -41,6 +41,7 @@
   CGFloat _stickySize;
   CGFloat _stickyNext;
   NSTimeInterval _lastDispatch;
+  CFTimeInterval _lastScrollDispatch;
   // A tap or long press is published to the core by point: native rows have no JS responder (plan 7.2, 18.5).
   UITapGestureRecognizer *_tap;
   UILongPressGestureRecognizer *_longPress;
@@ -52,6 +53,9 @@
   CGFloat _dragTranslation;
   CGFloat _autoScroll;
   CADisplayLink *_reorderLink;
+  // ScrollView surface (plan 6.4).
+  BOOL _automaticallyAdjustContentInsetsValue;
+  NSString *_contentInsetAdjustmentBehaviorValue;
 }
 
 - (instancetype)initWithFrame:(CGRect)frame
@@ -108,9 +112,22 @@
   return _horizontal;
 }
 
+/** The scroll view's offset includes the content inset; the core works in content coordinates. */
+- (CGFloat)mainInset
+{
+  return _horizontal ? _scrollView.contentInset.left : _scrollView.contentInset.top;
+}
+
+- (CGFloat)mainVisibleViewport
+{
+  UIEdgeInsets insets = _scrollView.contentInset;
+  CGFloat mainInsets = _horizontal ? insets.left + insets.right : insets.top + insets.bottom;
+  return MAX(0, [self mainViewport] - mainInsets);
+}
+
 - (CGFloat)mainOffset
 {
-  return _horizontal ? _scrollView.contentOffset.x : _scrollView.contentOffset.y;
+  return (_horizontal ? _scrollView.contentOffset.x : _scrollView.contentOffset.y) + [self mainInset];
 }
 
 - (CGFloat)mainViewport
@@ -120,7 +137,8 @@
 
 - (void)setMainOffset:(CGFloat)offset
 {
-  _scrollView.contentOffset = _horizontal ? CGPointMake(offset, 0) : CGPointMake(0, offset);
+  CGFloat native = offset - [self mainInset];
+  _scrollView.contentOffset = _horizontal ? CGPointMake(native, 0) : CGPointMake(0, native);
 }
 
 - (void)layoutSubviews
@@ -176,6 +194,222 @@
 {
   _bounces = value;
   _scrollView.bounces = value;
+}
+
+#pragma mark - ScrollView surface (plan 6.4)
+
+- (void)setSnapToInterval:(CGFloat)value
+{
+  _snapToInterval = value;
+  [self applyPaging];
+}
+
+- (void)setSnapToItems:(BOOL)value
+{
+  _snapToItems = value;
+  [self applyPaging];
+}
+
+- (void)setSnapToOffsets:(NSArray<NSNumber *> *)value
+{
+  _snapToOffsets = [value copy];
+  [self applyPaging];
+}
+
+- (void)setPagingEnabled:(BOOL)value
+{
+  _pagingEnabled = value;
+  [self applyPaging];
+}
+
+/** Native paging only when no other snapping is configured: two snappers would fight over the target. */
+- (void)applyPaging
+{
+  const BOOL other = _snapToItems || _snapToOffsets.count > 0 || _snapToInterval > 0;
+  _scrollView.pagingEnabled = _pagingEnabled && !other;
+}
+
+- (void)setDecelerationRate:(CGFloat)value
+{
+  _decelerationRate = value;
+  _scrollView.decelerationRate = value;
+}
+
+- (void)setKeyboardDismissMode:(NSString *)value
+{
+  _keyboardDismissMode = [value copy];
+  if ([value isEqualToString:@"on-drag"]) {
+    _scrollView.keyboardDismissMode = UIScrollViewKeyboardDismissModeOnDrag;
+  } else if ([value isEqualToString:@"interactive"]) {
+    _scrollView.keyboardDismissMode = UIScrollViewKeyboardDismissModeInteractive;
+  } else {
+    _scrollView.keyboardDismissMode = UIScrollViewKeyboardDismissModeNone;
+  }
+}
+
+- (void)setContentInset:(UIEdgeInsets)insets
+{
+  _contentInset = insets;
+  _scrollView.contentInset = insets;
+}
+
+- (void)setScrollIndicatorInsets:(UIEdgeInsets)insets
+{
+  _scrollIndicatorInsets = insets;
+  _scrollView.scrollIndicatorInsets = insets;
+}
+
+- (void)setContentInsetAdjustmentBehavior:(NSString *)value
+{
+  _contentInsetAdjustmentBehaviorValue = [value copy];
+  [self applyInsetBehavior];
+}
+
+- (void)setAutomaticallyAdjustContentInsets:(BOOL)value
+{
+  _automaticallyAdjustContentInsetsValue = value;
+  [self applyInsetBehavior];
+}
+
+- (void)applyInsetBehavior
+{
+  if (!_automaticallyAdjustContentInsetsValue) {
+    _scrollView.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentNever;
+    return;
+  }
+  NSString *value = _contentInsetAdjustmentBehaviorValue;
+  if ([value isEqualToString:@"automatic"]) {
+    _scrollView.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentAutomatic;
+  } else if ([value isEqualToString:@"scrollableAxes"]) {
+    _scrollView.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentScrollableAxes;
+  } else if ([value isEqualToString:@"always"]) {
+    _scrollView.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentAlways;
+  } else {
+    _scrollView.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentNever;
+  }
+}
+
+/** RN's fling target snap, over the core's placed rows: one deceleration, no JS, no worker round trip. */
+- (void)scrollViewWillEndDragging:(UIScrollView *)scrollView
+                     withVelocity:(CGPoint)velocity
+              targetContentOffset:(inout CGPoint *)targetContentOffset
+{
+  const BOOL itemsMode =
+      _snapToItems ||
+      (_snapToAlignment >= 0 && _snapToOffsets.count == 0 && _snapToInterval <= 0 && !_pagingEnabled);
+  const BOOL intervalMode = !itemsMode && _snapToInterval > 0;
+  const BOOL offsetsMode = !itemsMode && !intervalMode && _snapToOffsets.count > 0;
+  if (!itemsMode && !intervalMode && !offsetsMode) {
+    return;
+  }
+  const CGFloat inset = [self mainInset];
+  const CGFloat targetCore = (_horizontal ? targetContentOffset->x : targetContentOffset->y) + inset;
+  const double projected = [self reportedForCore:targetCore];
+  const CGFloat vp = [self mainViewport];
+  const CGFloat visibleVp = [self mainVisibleViewport];
+  const CGFloat velocityMain = _horizontal ? velocity.x : velocity.y;
+  const double maxCore = MAX(0, _contentSize - vp);
+
+  if (itemsMode) {
+    double smaller = 0;
+    double larger = maxCore;
+    double smallerChild = maxCore;
+    double largerChild = 0;
+    BOOL sawRow = NO;
+    for (UIView *row in _scrollView.subviews) {
+      if (row.hidden || row.alpha == 0) {
+        continue;
+      }
+      const CGFloat start = _horizontal ? row.frame.origin.x : row.frame.origin.y;
+      const CGFloat size = _horizontal ? row.frame.size.width : row.frame.size.height;
+      CGFloat aligned = start;
+      if (_snapToAlignment == 1) {
+        aligned = start - (visibleVp - size) * 0.5;
+      } else if (_snapToAlignment == 2) {
+        aligned = start - (visibleVp - size);
+      }
+      const double item = MIN(MAX(aligned, 0), maxCore);
+      sawRow = YES;
+      if (item <= targetCore && targetCore - item < targetCore - smaller) {
+        smaller = item;
+      }
+      if (item >= targetCore && item - targetCore < larger - targetCore) {
+        larger = item;
+      }
+      smallerChild = MIN(smallerChild, item);
+      largerChild = MAX(largerChild, item);
+    }
+    if (!sawRow) {
+      return;
+    }
+    smaller = MAX(smaller, smallerChild);
+    larger = MIN(larger, largerChild);
+    const double nearest = targetCore - smaller < larger - targetCore ? smaller : larger;
+    double chosen = nearest;
+    if (velocityMain > 0) {
+      chosen = larger;
+    } else if (velocityMain < 0) {
+      chosen = smaller;
+    }
+    const CGFloat native = chosen - inset;
+    if (_horizontal) {
+      targetContentOffset->x = native;
+    } else {
+      targetContentOffset->y = native;
+    }
+    return;
+  }
+
+  double smaller = _mapX0 <= 0 ? 0 : [self reportedForCore:0];
+  double larger = [self reportedForCore:maxCore];
+  if (offsetsMode) {
+    for (NSNumber *offset in _snapToOffsets) {
+      const double value = MIN(MAX(offset.doubleValue, smaller), larger);
+      if (value <= projected && projected - value < projected - smaller) {
+        smaller = value;
+      }
+      if (value >= projected && value - projected < larger - projected) {
+        larger = value;
+      }
+    }
+  } else {
+    // RN's interval formula: the interval's cell is aligned to the viewport's start, centre or end.
+    const double interval = _snapToInterval;
+    double alignmentOffset = 0;
+    if (_snapToAlignment == 1) {
+      alignmentOffset = visibleVp * 0.5 + interval * 0.5;
+    } else if (_snapToAlignment == 2) {
+      alignmentOffset = visibleVp;
+    }
+    const double fractional = (projected + alignmentOffset) / interval;
+    const double index =
+        velocityMain > 0 ? ceil(fractional) : velocityMain < 0 ? floor(fractional) : round(fractional);
+    const double target = index * interval - alignmentOffset;
+    smaller = target;
+    larger = target;
+  }
+  const double nearest = projected - smaller < larger - projected ? smaller : larger;
+  double chosen = nearest;
+  if (velocityMain > 0) {
+    chosen = larger;
+  } else if (velocityMain < 0) {
+    chosen = smaller;
+  }
+  const CGFloat native = [self coreForReported:chosen] - inset;
+  if (_horizontal) {
+    targetContentOffset->x = native;
+  } else {
+    targetContentOffset->y = native;
+  }
+}
+
+- (void)dismissKeyboardForTap
+{
+  NSString *persist = _keyboardShouldPersistTaps;
+  if ([persist isEqualToString:@"always"] || [persist isEqualToString:@"handled"]) {
+    return;
+  }
+  [self.window endEditing:YES];
 }
 
 - (void)setLoomContentSize:(CGFloat)size
@@ -334,8 +568,21 @@
 
 - (double)reportedOffset
 {
-  double x = [self mainOffset];
-  return (x >= _mapX0 || _mapX0 <= 0) ? x + _mapBias : x * (_mapX0 + _mapBias) / _mapX0;
+  return [self reportedForCore:[self mainOffset]];
+}
+
+- (double)reportedForCore:(double)core
+{
+  return (core >= _mapX0 || _mapX0 <= 0) ? core + _mapBias : core * (_mapX0 + _mapBias) / _mapX0;
+}
+
+- (double)coreForReported:(double)reported
+{
+  if (_mapX0 <= 0 || reported >= _mapX0 + _mapBias) {
+    return reported - _mapBias;
+  }
+  const double scale = (_mapX0 + _mapBias) / _mapX0;
+  return scale > 0 ? reported / scale : reported;
 }
 
 - (void)emitScroll:(RCTDirectEventBlock)block
@@ -343,7 +590,8 @@
   if (block == nil) {
     return;
   }
-  double offset = [self reportedOffset];
+  // The app sees the native content offset, which includes the content inset (RN ScrollView semantics).
+  double offset = [self reportedOffset] - [self mainInset];
   CGSize viewport = _scrollView.bounds.size;
   block(@{
     @"contentOffset" : @{@"x" : @(_horizontal ? offset : 0), @"y" : @(_horizontal ? 0 : offset)},
@@ -365,6 +613,12 @@
   _lastOffset = offset;
   [self publishScroll:_velocity];
   [self applySticky];
+  // `scrollEventThrottle`: the same 16 ms floor the Android host uses; begin/end and momentum events always go out.
+  if (_scrollEventThrottle > 0 && _onScroll != nil &&
+      now - _lastScrollDispatch < MAX(0.017, _scrollEventThrottle / 1000.0)) {
+    return;
+  }
+  _lastScrollDispatch = now;
   [self emitScroll:_onScroll];
 }
 
@@ -422,6 +676,7 @@
   if (gesture.state != UIGestureRecognizerStateEnded || _reorderActive) {
     return;
   }
+  [self dismissKeyboardForTap];
   // Points in content coordinates: the core compares them with the row placements (LoomListController handlePress).
   CGPoint point = [gesture locationInView:_scrollView];
   LoomListPublishPress((int)self.reactTag.integerValue, point.x, point.y, 0);

@@ -345,11 +345,15 @@ function LoomListImpl(props: LoomListProps, ref: any): React.Node {
   }
 
   const horizontal = props.horizontal === true;
+  // RN's ScrollView resolves the two named deceleration rates in JS; the hosts take a number.
+  const decelerationRate =
+    props.decelerationRate === 'normal' ? 0.998 : props.decelerationRate === 'fast' ? 0.99 : props.decelerationRate;
   return (
     <LoomListNativeComponent
       {...(props: any)}
       style={[styles.list, horizontal ? styles.horizontal : null, props.style]}
       horizontal={horizontal}
+      decelerationRate={decelerationRate}
       loomListController={controller}
       loomListState={state}
       loomListId={hashId(props.listId)}

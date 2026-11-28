@@ -105,7 +105,40 @@ using LoomListViewComponentDescriptor = ConcreteComponentDescriptor<LoomListView
   _host.showsIndicator = newProps.showsIndicator;
   _host.bounces = newProps.bounces;
   _host.reorderable = newProps.reorderable;
-  // Snap and scroll-event throttling are not implemented by this host yet (the previous manager did not either).
+  // The ScrollView surface (plan 6.4): snapping, paging, deceleration, insets and the keyboard.
+  _host.snapToInterval = newProps.snapToInterval;
+  _host.snapToItems = newProps.snapToItems;
+  if (newProps.hasSnapToOffsets) {
+    NSMutableArray<NSNumber *> *offsets = [NSMutableArray arrayWithCapacity:newProps.snapToOffsets.size()];
+    for (const double value : newProps.snapToOffsets) {
+      [offsets addObject:@(value)];
+    }
+    _host.snapToOffsets = offsets;
+  }
+  _host.snapToAlignment = newProps.snapToAlignment;
+  _host.pagingEnabled = newProps.pagingEnabled;
+  _host.decelerationRate = newProps.decelerationRate;
+  _host.keyboardDismissMode =
+      newProps.keyboardDismissModePresent ? @(newProps.keyboardDismissMode.c_str()) : nil;
+  _host.keyboardShouldPersistTaps = @(newProps.keyboardShouldPersistTaps.c_str());
+  _host.scrollEventThrottle = newProps.scrollEventThrottle;
+  if (newProps.hasContentInset) {
+    _host.contentInset = UIEdgeInsetsMake(
+        newProps.contentInset[0], newProps.contentInset[1], newProps.contentInset[2], newProps.contentInset[3]);
+  }
+  if (newProps.hasScrollIndicatorInsets) {
+    _host.scrollIndicatorInsets = UIEdgeInsetsMake(
+        newProps.scrollIndicatorInsets[0],
+        newProps.scrollIndicatorInsets[1],
+        newProps.scrollIndicatorInsets[2],
+        newProps.scrollIndicatorInsets[3]);
+  }
+  if (newProps.contentInsetAdjustmentBehaviorPresent) {
+    _host.contentInsetAdjustmentBehavior = @(newProps.contentInsetAdjustmentBehavior.c_str());
+  }
+  if (newProps.automaticallyAdjustContentInsetsPresent) {
+    _host.automaticallyAdjustContentInsets = newProps.automaticallyAdjustContentInsets;
+  }
   // The loom fields are one-way writes from the list core; a JS commit reparses them from the JS-side tree without
   // them, so apply only what this update carries (LoomListViewProps has*).
   if (newProps.hasContentSize) {
