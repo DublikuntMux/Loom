@@ -181,7 +181,32 @@ object BenchProbe {
 
   // ---- content marks -----------------------------------------------------------------------------
 
+  private var listAttached = false
+  private var listFirstRow = false
+  private var listFilled = false
+
+  /** The list's first mount: the first pre-draw with a row in the viewport, and the first with the viewport covered. */
+  private fun markListMount(root: View) {
+    val list = ReactFindViewUtil.findView(root, "bench-list") as? ViewGroup ?: return
+    if (!list.isAttachedToWindow) return
+    if (!listAttached) {
+      listAttached = true
+      line("list_attached t=${since()} h=${list.height}")
+    }
+    if (list.height <= 0) return
+    val blank = BlankSampler.blankPx(list)
+    if (!listFirstRow && blank < list.height) {
+      listFirstRow = true
+      line("list_first_row t=${since()}")
+    }
+    if (!listFilled && blank == 0) {
+      listFilled = true
+      line("list_filled t=${since()}")
+    }
+  }
+
   private fun onPreDraw(root: View) {
+    if (!listFilled) markListMount(root)
     if (armed.isEmpty()) {
       return
     }
@@ -375,6 +400,16 @@ object BenchProbe {
         for (st in stats) st.noList++
         return
       }
+      val blank = blankPx(list)
+      if (blank > 0) {
+        android.os.Trace.beginSection("lb.blank px=$blank")
+        android.os.Trace.endSection()
+      }
+      for (st in stats) st.add(if (blank > 0) blank else 0, list.height)
+    }
+
+    /** Viewport pixels of `list` that no visible opaque row covers. */
+    fun blankPx(list: ViewGroup): Int {
       val viewportTop = list.scrollY
       val viewportBottom = viewportTop + list.height
       var content: ViewGroup = list
@@ -393,12 +428,7 @@ object BenchProbe {
         if (to > from) covered += to - from
         cursor = maxOf(cursor, to)
       }
-      val blank = list.height - covered
-      if (blank > 0) {
-        android.os.Trace.beginSection("lb.blank px=$blank")
-        android.os.Trace.endSection()
-      }
-      for (st in stats) st.add(if (blank > 0) blank else 0, list.height)
+      return list.height - covered
     }
 
     // Rows are the visible, opaque children; a child that spans most of the container is a wrapper.

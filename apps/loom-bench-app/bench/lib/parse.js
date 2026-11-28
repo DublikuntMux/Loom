@@ -38,7 +38,7 @@ function parseLines(lines) {
       try { progress.push(JSON.parse(m[1])); } catch {}
     } else if (/^\[bench\] done/.test(line)) done = true;
     else if ((m = line.match(/^\[bench\] error (.*)/))) error = m[1];
-    else if ((m = line.match(/^(mark|arm|content_in_window|content_drawn|frame_committed|down|frames|cpu|blank|mem|window_start|launched)\b(.*)/))) {
+    else if ((m = line.match(/^(mark|arm|content_in_window|content_drawn|frame_committed|list_attached|list_first_row|list_filled|down|frames|cpu|blank|mem|window_start|launched)\b(.*)/))) {
       const f = kv(m[2]);
       let kind = m[1];
       if (kind === 'mark') kind = f.name = m[2].trim().split(' ')[0];
@@ -59,6 +59,7 @@ function buildMetrics(parsed, extra = {}) {
   const frameCounts = {};
   const navStarts = {};
   const startMarks = {};
+  let hostMounted = -1;
   let lastResponse = -1; // the data server's replies carry real network jitter; the render after the last one does not
   for (const e of parsed.events) {
     if (e.kind === 'response') lastResponse = e.t;
@@ -70,8 +71,18 @@ function buildMetrics(parsed, extra = {}) {
       if (e.prewarm !== undefined) add('startup.prewarm', Number(e.prewarm));
       if (e.premain !== undefined) add('startup.pre_main', Number(e.premain));
       if (e.didfinish !== undefined) add('startup.did_finish_launching', Number(e.didfinish));
+    } else if (['list_attached', 'list_first_row', 'list_filled'].includes(e.kind)) {
+      // The list's own mount, from the native view tree: the list attached, its first row in the viewport, the viewport
+      // covered by rows. First of each per launch; the second metric is relative to the JS host mounting, so the app's
+      // own startup is out of it.
+      const name = e.kind.replace('list_', '');
+      if (!out.has(`list.${name}`)) {
+        add(`list.${name}`, e.t);
+        if (hostMounted >= 0) add(`list.${name}_after_host`, e.t - hostMounted);
+      }
     } else if (['js_module_eval_end', 'nav_ready', 'host_mounted', 'ui_runtime_ready', 'content_appeared'].includes(e.kind)) {
       if (!out.has(`startup.${e.kind}`)) add(`startup.${e.kind}`, e.t);
+      if (e.kind === 'host_mounted' && hostMounted < 0) hostMounted = e.t;
     } else if (e.kind === 'js_ready') {
       // JS's view of readiness is secondary: only the first one per id, for cold launches.
       if (!out.has(`js_ready.${e.id}`)) add(`js_ready.${e.id}`, e.t);
