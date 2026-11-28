@@ -1515,5 +1515,46 @@ TEST_F(LoomListControllerTest, AWrongEstimateWithAnsweredNeedsSettles) {
   }
 }
 
+// A row's layout can change after the list measured it (a rebound instance's text is measured after its first
+// layout). The core must follow the row's current size, or the next row stays where the old size put it: a hole
+// when the row shrank, an overlap when it grew.
+TEST_F(LoomListControllerTest, ARowThatChangesSizeAfterBeingMeasuredMovesTheRowsAfterIt) {
+  std::vector<uint64_t> keys;
+  std::vector<loom_commit::ListRecord> records;
+  for (uint64_t key = 1; key <= 10; ++key) {
+    keys.push_back(key);
+    records.push_back(record(key, 100));
+  }
+  process({configOp(words()), spliceOp(0, 0, keys), recordsOp(std::move(records))});
+
+  const auto lastTopOf = [&](Tag tag) {
+    double top = -1;
+    for (const auto& op : allOps()) {
+      if (op.tag == tag && op.props != nullptr && op.props->get_ptr("top") != nullptr) {
+        top = op.props->get_ptr("top")->asDouble();
+      }
+    }
+    return top;
+  };
+  Tag first = 0;
+  Tag second = 0;
+  for (const Tag row : createdRowTags()) {
+    if (lastTopOf(row) == 0) {
+      first = row;
+    } else if (lastTopOf(row) == 100) {
+      second = row;
+    }
+  }
+  ASSERT_NE(first, 0);
+  ASSERT_NE(second, 0);
+
+  // The first row grows after it was measured, outside any bind or measure of the list.
+  renderer_->cloneNodeWithNewProps(first, folly::dynamic::object("height", 160.0));
+  renderer_->completeRoot(kRoot, renderer_->childrenOf(kRoot));
+  clearCaptures();
+  publish(1);
+  EXPECT_DOUBLE_EQ(lastTopOf(second), 160.0) << "the row after a row that changed size must follow its new size";
+}
+
 } // namespace
 } // namespace facebook::react

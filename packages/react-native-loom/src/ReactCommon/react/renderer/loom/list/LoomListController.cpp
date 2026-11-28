@@ -970,6 +970,25 @@ void ListController::measure(LoomRenderer& renderer) {
   measuringPlacement_.clear();
 }
 
+bool ListController::reconcileSizes(LoomRenderer& renderer) {
+  bool changed = false;
+  for (const auto& entry : bound_) {
+    const Record* rec = core_.record(entry.first);
+    float w = 0;
+    float h = 0;
+    if (rec == nullptr || !rec->measured || !renderer.layoutSizeOf(entry.second->base, w, h)) {
+      continue;
+    }
+    const float main = horizontal_ ? w : h;
+    const float cross = horizontal_ ? h : w;
+    if (std::fabs(rec->size - main) > 0.5f) {
+      core_.setRowSize(entry.first, main, cross);
+      changed = true;
+    }
+  }
+  return changed;
+}
+
 void ListController::commitTree(LoomRenderer& renderer) {
   const Tag root = renderer.rootTag();
   if (root != 0) {
@@ -1235,6 +1254,7 @@ void ListController::step(LoomRenderer& renderer) {
   }
   rebindKeys_.clear();
 
+  reconcileSizes(renderer);
   PlanInput input;
   input.scroll = host_->offset.load(std::memory_order_relaxed);
   input.velocity = host_->velocity.load(std::memory_order_relaxed);
@@ -1384,6 +1404,13 @@ void ListController::step(LoomRenderer& renderer) {
   publishHostProps(renderer, frame);
   commitTree(renderer);
   emitEvents(renderer, frame, frame.hasOffset() ? frame.setOffset : input.scroll);
+  if (reconcileSizes(renderer)) {
+    // A row's layout settled after the plan that placed it: place everything from the corrected sizes next.
+    dirty_ = true;
+    if (host_->wake) {
+      host_->wake();
+    }
+  }
   bool pendingProgress = false;
   for (const Key key : attachPending_) {
     const Record* rec = core_.record(key);

@@ -147,6 +147,12 @@ class ListController {
   /** Rows whose content arrived after the core attached them: bind or place them at the core's placement. */
   bool placePending(LoomRenderer& renderer);
   void measure(LoomRenderer& renderer);
+  /**
+   * A row's layout can still change after it was measured (its text is measured after the first layout of a rebound
+   * instance). The core keeps the size it was told, so a stale one leaves a hole or an overlap until the row leaves.
+   * Reads every bound row's current layout size and corrects the core's; true when any size changed.
+   */
+  bool reconcileSizes(LoomRenderer& renderer);
   void commitTree(LoomRenderer& renderer);
   void publishHostProps(LoomRenderer& renderer, const Frame& frame);
   void emitEvents(LoomRenderer& renderer, const Frame& frame, double scroll);
