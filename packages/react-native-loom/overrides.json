@@ -1651,6 +1651,30 @@
     },
     {
       "type": "platform",
+      "file": "React/Fabric/Mounting/ComponentViews/LoomList/LoomListViewProps.h",
+      "area": "lists",
+      "layer": "ios"
+    },
+    {
+      "type": "platform",
+      "file": "React/Fabric/Mounting/ComponentViews/LoomList/LoomListViewProps.mm",
+      "area": "lists",
+      "layer": "ios"
+    },
+    {
+      "type": "platform",
+      "file": "React/Fabric/Mounting/ComponentViews/LoomList/RCTLoomListComponentView.h",
+      "area": "lists",
+      "layer": "ios"
+    },
+    {
+      "type": "platform",
+      "file": "React/Fabric/Mounting/ComponentViews/LoomList/RCTLoomListComponentView.mm",
+      "area": "lists",
+      "layer": "ios"
+    },
+    {
+      "type": "platform",
       "file": "React/Views/LoomList/RCTLoomListView.h",
       "area": "lists",
       "layer": "core"

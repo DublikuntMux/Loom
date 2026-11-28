@@ -1,5 +1,5 @@
 import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
-import {FlatList, Platform, Pressable, StyleSheet, Text, View} from 'react-native';
+import {FlatList, Pressable, StyleSheet, Text, View} from 'react-native';
 import {FlashList} from '@shopify/flash-list';
 import {LegendList} from '@legendapp/list/react-native';
 import {useRoute} from '@react-navigation/native';
@@ -13,22 +13,8 @@ import {makeCarousels, makeMessages, makePosts, makeSections, type Post, type Se
 
 const LoomList = require('react-native/Libraries/Lists/LoomList');
 
-/**
- * Until the iOS LoomList host exists (a Fabric component view, plan 17 item 8), the classic view-manager host produces
- * no view on iOS. Say so loudly instead of leaving an empty area that looks like a list of zero rows.
- */
-const LoomListHost =
-  Platform.OS === 'ios'
-    ? React.forwardRef(function LoomListUnavailable(_props: any, _ref: any) {
-        return (
-          <View style={styles.notice}>
-            <Text testID="loomlist-unavailable" style={styles.noticeText}>
-              LoomList host unavailable on this platform yet
-            </Text>
-          </View>
-        );
-      })
-    : LoomList;
+/** Both platforms have a LoomList host now (iOS: RCTLoomListComponentView, plan 17 item 8). */
+const LoomListHost = LoomList;
 const {useRowState} = require('react-native/Libraries/Lists/LoomListHooks');
 
 const COLORS = {bg: '#101318', card: '#1b2029', text: '#eef2f7', sub: '#8b98a9', accent: '#4f9cf9'};

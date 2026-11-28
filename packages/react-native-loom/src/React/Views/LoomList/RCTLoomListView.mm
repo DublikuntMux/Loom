@@ -12,7 +12,7 @@
 #import <React/UIView+React.h>
 #import <react/renderer/loom/list/LoomListC.h>
 
-@interface RCTLoomListView () <UIScrollViewDelegate>
+@interface RCTLoomListView () <UIScrollViewDelegate, UIGestureRecognizerDelegate>
 @end
 
 @implementation RCTLoomListView {
@@ -41,6 +41,17 @@
   CGFloat _stickySize;
   CGFloat _stickyNext;
   NSTimeInterval _lastDispatch;
+  // A tap or long press is published to the core by point: native rows have no JS responder (plan 7.2, 18.5).
+  UITapGestureRecognizer *_tap;
+  UILongPressGestureRecognizer *_longPress;
+  // Drag to reorder: the finger's main-axis content coordinate and the row's centre move together.
+  BOOL _reorderActive;
+  UIView *_dragView;
+  CGFloat _dragStartContent;
+  CGFloat _dragCenter;
+  CGFloat _dragTranslation;
+  CGFloat _autoScroll;
+  CADisplayLink *_reorderLink;
 }
 
 - (instancetype)initWithFrame:(CGRect)frame
@@ -56,6 +67,15 @@
     _scrollView.scrollsToTop = NO;  // the status-bar tap goes through scrollViewShouldScrollToTop: below
     [super insertSubview:_scrollView atIndex:0];
     [self setClipsToBounds:YES];
+    _tap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(handleTap:)];
+    _tap.cancelsTouchesInView = NO;
+    [_scrollView addGestureRecognizer:_tap];
+    _longPress = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(handleLongPress:)];
+    _longPress.minimumPressDuration = 0.5;
+    _longPress.cancelsTouchesInView = NO;
+    [_scrollView addGestureRecognizer:_longPress];
+    // A held touch is a long press, a quick one a tap: never both (the Android host's longPressSent/touch-slop rule).
+    [_tap requireGestureRecognizerToFail:_longPress];
   }
   return self;
 }
@@ -252,8 +272,9 @@
 
 - (UIView *)rowWithReactTag:(NSInteger)tag
 {
+  // Fabric component views carry their tag in `tag` (RCTComponentViewRegistry); `reactTag` is only set on paper views.
   for (UIView *view in _scrollView.subviews) {
-    if (view.reactTag.integerValue == tag) {
+    if (view.tag == tag) {
       return view;
     }
   }
@@ -394,16 +415,161 @@
   return NO;
 }
 
-#pragma mark - Taps (native rows have no JS responder)
+#pragma mark - Taps and long presses (native rows have no JS responder)
 
-- (void)touchesEnded:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event
+- (void)handleTap:(UITapGestureRecognizer *)gesture
 {
-  [super touchesEnded:touches withEvent:event];
-  UITouch *touch = touches.anyObject;
-  if (touch != nil && !_scrollView.isDragging && !_scrollView.isDecelerating) {
-    CGPoint point = [touch locationInView:_scrollView];
-    LoomListPublishPress((int)self.reactTag.integerValue, point.x, point.y, 0);
+  if (gesture.state != UIGestureRecognizerStateEnded || _reorderActive) {
+    return;
   }
+  // Points in content coordinates: the core compares them with the row placements (LoomListController handlePress).
+  CGPoint point = [gesture locationInView:_scrollView];
+  LoomListPublishPress((int)self.reactTag.integerValue, point.x, point.y, 0);
+}
+
+- (void)handleLongPress:(UILongPressGestureRecognizer *)gesture
+{
+  CGPoint point = [gesture locationInView:_scrollView];
+  switch (gesture.state) {
+    case UIGestureRecognizerStateBegan:
+      if (_reorderable) {
+        [self beginReorderAtPoint:point];
+      } else {
+        LoomListPublishPress((int)self.reactTag.integerValue, point.x, point.y, 1);
+      }
+      break;
+    case UIGestureRecognizerStateChanged:
+      if (_reorderActive) {
+        [self moveReorderToPoint:point];
+      }
+      break;
+    case UIGestureRecognizerStateEnded:
+      if (_reorderActive) {
+        [self endReorder:NO];
+      }
+      break;
+    case UIGestureRecognizerStateCancelled:
+    case UIGestureRecognizerStateFailed:
+      if (_reorderActive) {
+        [self endReorder:YES];
+      }
+      break;
+    default:
+      break;
+  }
+}
+
+#pragma mark - Drag to reorder (plan 18.5)
+
+- (UIView *)rowAtPoint:(CGPoint)point
+{
+  for (UIView *view in _scrollView.subviews.reverseObjectEnumerator) {
+    if (!view.hidden && CGRectContainsPoint(view.frame, point)) {
+      return view;
+    }
+  }
+  return nil;
+}
+
+- (void)beginReorderAtPoint:(CGPoint)point
+{
+  UIView *view = [self rowAtPoint:point];
+  if (view == nil || view.tag == 0) {
+    return;
+  }
+  _reorderActive = YES;
+  _dragView = view;
+  _dragStartContent = _horizontal ? point.x : point.y;
+  _dragCenter = _horizontal ? CGRectGetMidX(view.frame) : CGRectGetMidY(view.frame);
+  _dragTranslation = 0;
+  view.layer.zPosition = 10;
+  // The drag owns the touch until it ends; scrolling is the core's own command while it lasts.
+  _scrollView.panGestureRecognizer.enabled = NO;
+  LoomListPublishDrag((int)self.reactTag.integerValue, 1, (uint64_t)view.tag, 0);
+}
+
+- (void)moveReorderToPoint:(CGPoint)point
+{
+  CGFloat finger = _horizontal ? point.x : point.y;
+  [self setDragTranslation:finger - _dragStartContent];
+  [self publishDragCenter];
+  [self updateAutoScroll:point];
+}
+
+- (void)setDragTranslation:(CGFloat)translation
+{
+  _dragTranslation = translation;
+  _dragView.transform =
+      _horizontal ? CGAffineTransformMakeTranslation(translation, 0) : CGAffineTransformMakeTranslation(0, translation);
+}
+
+- (void)publishDragCenter
+{
+  if (_dragView == nil) {
+    return;
+  }
+  LoomListPublishDrag((int)self.reactTag.integerValue, 2, (uint64_t)_dragView.tag, _dragCenter + _dragTranslation);
+}
+
+/** Autoscroll near the edges, faster the closer the finger is to them (the Android host's 15% band and cap). */
+- (void)updateAutoScroll:(CGPoint)point
+{
+  CGFloat viewport = [self mainViewport];
+  CGFloat position = (_horizontal ? point.x : point.y) - [self mainOffset];
+  CGFloat edge = viewport * 0.15;
+  if (position < edge) {
+    _autoScroll = -((edge - position) / edge) * 18.0;
+  } else if (position > viewport - edge) {
+    _autoScroll = ((position - (viewport - edge)) / edge) * 18.0;
+  } else {
+    _autoScroll = 0;
+  }
+  if (_autoScroll != 0 && _reorderLink == nil) {
+    _reorderLink = [CADisplayLink displayLinkWithTarget:self selector:@selector(reorderAutoScrollStep:)];
+    [_reorderLink addToRunLoop:[NSRunLoop mainRunLoop] forMode:NSRunLoopCommonModes];
+  } else if (_autoScroll == 0 && _reorderLink != nil) {
+    [_reorderLink invalidate];
+    _reorderLink = nil;
+  }
+}
+
+- (void)reorderAutoScrollStep:(CADisplayLink *)link
+{
+  if (!_reorderActive || _autoScroll == 0) {
+    return;
+  }
+  CGFloat max = MAX(0, _contentSize - [self mainViewport]);
+  CGFloat next = MIN(MAX([self mainOffset] + _autoScroll, 0), max);
+  CGFloat applied = next - [self mainOffset];
+  if (applied == 0) {
+    return;
+  }
+  [self setMainOffset:next];
+  // The dragged row stays under the finger while the content moves.
+  [self setDragTranslation:_dragTranslation + applied];
+  [self publishDragCenter];
+}
+
+- (void)endReorder:(BOOL)cancelled
+{
+  UIView *view = _dragView;
+  if (view == nil) {
+    return;
+  }
+  _dragView = nil;
+  _reorderActive = NO;
+  _autoScroll = 0;
+  [_reorderLink invalidate];
+  _reorderLink = nil;
+  _scrollView.panGestureRecognizer.enabled = YES;
+  [UIView animateWithDuration:0.16
+                   animations:^{
+                     view.transform = CGAffineTransformIdentity;
+                   }
+                   completion:^(BOOL finished) {
+                     view.layer.zPosition = 0;
+                   }];
+  LoomListPublishDrag((int)self.reactTag.integerValue, cancelled ? 4 : 3, (uint64_t)view.tag, 0);
 }
 
 #pragma mark - Accessibility
@@ -418,9 +584,19 @@
   return YES;
 }
 
+- (void)willMoveToWindow:(UIWindow *)newWindow
+{
+  // A host that goes away mid-drag must not leave the core in an overlay: the app never receives the drop.
+  if (newWindow == nil && _reorderActive) {
+    [self endReorder:YES];
+  }
+  [super willMoveToWindow:newWindow];
+}
+
 - (void)dealloc
 {
   [self stopMomentum];
+  [_reorderLink invalidate];
 }
 
 @end
