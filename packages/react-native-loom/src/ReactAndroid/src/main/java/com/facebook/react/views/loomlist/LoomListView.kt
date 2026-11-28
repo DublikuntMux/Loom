@@ -167,6 +167,9 @@ internal class LoomListView(context: Context) : ReactViewGroup(context), NestedS
   private var flinging = false
   private var lastFlingPos = 0
   private var lastVelocity = 0f
+  // The finger's real speed while dragging, px/s, not clamped to the platform fling maximum: a swipe that crosses a
+  // viewport in 60 ms is faster than that, and the prepare zone ahead of it has to be sized for what the finger does.
+  private var dragVelocity = 0f
   private var lastDispatch = 0L
   private var animator: ValueAnimator? = null
   private val startGlow = EdgeEffect(context)
@@ -262,7 +265,7 @@ internal class LoomListView(context: Context) : ReactViewGroup(context), NestedS
   }
 
   private fun onScrolled() {
-    publishScroll(lastVelocity / density.toDouble())
+    publishScroll((if (dragging) dragVelocity else lastVelocity) / density.toDouble())
     applySticky()
     emitScroll(ScrollEventType.SCROLL)
   }
@@ -716,8 +719,9 @@ internal class LoomListView(context: Context) : ReactViewGroup(context), NestedS
             if (horizontal) delta else 0, if (horizontal) 0 else delta, nestedConsumed, nestedOffset)) {
           delta -= if (horizontal) nestedConsumed[0] else nestedConsumed[1]
         }
-        tracker.computeCurrentVelocity(1000, maxFling)
-        lastVelocity = -(if (horizontal) tracker.xVelocity else tracker.yVelocity)
+        tracker.computeCurrentVelocity(1000)
+        dragVelocity = -(if (horizontal) tracker.xVelocity else tracker.yVelocity)
+        lastVelocity = dragVelocity.coerceIn(-maxFling, maxFling)
         val unapplied = scrollByInternal(delta)
         if (unapplied != 0 && bounces) {
           pullEdge(unapplied, ev)
