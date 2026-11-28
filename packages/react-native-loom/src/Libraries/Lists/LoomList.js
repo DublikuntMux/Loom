@@ -110,7 +110,7 @@ function configWords(props: LoomListProps, nativeRows: boolean, hasSections: boo
     props.onStartReachedThreshold ?? 1, // 11
     props.onEndReachedThreshold ?? 1, // 12
     horizontal ? 1 : 0, // 13
-    props.recycleItems === true ? 1 : 0, // 14
+    props.recycleItems !== false ? 1 : 0, // 14
     nativeRows ? 1 : 0, // 15
     props.reorderable === true ? 1 : 0, // 16
     props.reorderScope === 'section' ? 1 : 0, // 17
@@ -160,7 +160,9 @@ function LoomListImpl(props: LoomListProps, ref: any): React.Node {
   };
 
   const nativeRows = props.nativeRows !== false;
-  const recycle = props.recycleItems === true;
+  // React rows recycle by default (plan 7.3): a fixed set of cells is reassigned as rows leave and enter the window.
+  // `recycleItems={false}` keys cells by item instead, for rows that must keep their own state or a native player.
+  const recycle = props.recycleItems !== false;
   const anchorRef = React.useRef<any>(null);
   const propsRef = React.useRef<LoomListProps>(props);
   propsRef.current = props;

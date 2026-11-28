@@ -347,8 +347,8 @@ function armOptions() {
     which: name === 'legend' || LoomList == null ? 'legend' : 'loom',
     // `loom-keyed`: every row is a keyed React row. `loom-mixed`: every third item is a React row (a feed with a video now and then).
     nativeRows: name !== 'loom-keyed' && name !== 'loom-recycled',
-    // `loom-recycled`: every row is a React row, recycled across items (`recycleItems`).
-    recycle: name === 'loom-recycled',
+    // `loom-recycled`: every row is a React row, recycled across items (the list default). `loom-keyed` opts out of it.
+    recycle: name === 'loom-keyed' ? false : undefined,
     mixed: name === 'loom-mixed',
     count: count ? Number(count) : 5000,
     kind: kind ?? 'all',
