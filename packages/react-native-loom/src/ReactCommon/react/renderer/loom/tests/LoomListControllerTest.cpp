@@ -1159,6 +1159,49 @@ TEST_F(LoomListControllerTest, AnimatedFarScrollJumpsOneWindowThenAnimatesTheLas
 
 // A staged jump whose cross size changes mid-stage must still release: a horizontal list whose height settles after
 // mount re-measures its rows at the new cross size instead of waiting forever (the controller's staged reconcile).
+// The staged cross-size fix (3244021): a horizontal list whose cross axis changes while a staged frame is open must
+// re-measure the rows bound at the old cross and release the jump. The test hook stops the jump's first step after one
+// plan round, so the height change lands between rounds, as it does when the outer layout settles after mount.
+TEST_F(LoomListControllerTest, AStagedJumpReleasesWhenTheCrossSizeChangesMidStage) {
+  std::vector<uint64_t> keys;
+  for (uint64_t key = 1; key <= 1000; ++key) {
+    keys.push_back(key);
+  }
+  std::vector<loom_commit::ListRecord> initial;
+  for (uint64_t key = 1; key <= 30; ++key) {
+    // A horizontal row: the main-axis size is its width; the placement owns its height (the cross).
+    initial.push_back(record(key, 50, {number("width", 100.0)}));
+  }
+  std::vector<loom_commit::ListRecord> destination;
+  for (uint64_t key = 450; key <= 550; ++key) {
+    destination.push_back(record(key, 50, {number("width", 100.0)}));
+  }
+  auto horizontal = words();
+  horizontal.resize(23, 0.0);
+  horizontal[13] = 1; // horizontal
+  horizontal[22] = 1; // test hooks: the controller honours testStopAfterRounds
+  process({configOp(horizontal), spliceOp(0, 0, keys), recordsOp(std::move(initial))});
+  process({recordsOp(std::move(destination))});
+
+  loom_list::ListController::testStopAfterRounds.store(1);
+  clearCaptures();
+  process({commandOp(1, 500, /*start*/ 0, 0)});
+  loom_list::ListController::testStopAfterRounds.store(0);
+  // One round ran: the destination rows are placed and bound at the old cross, and the jump is still staged.
+  EXPECT_EQ(listUpdateProps("loomOffset"), nullptr) << "the stopped step must not release the jump";
+
+  // The list's height is this horizontal list's cross axis; it settles while the jump is staged.
+  renderer_->cloneNodeWithNewProps(kList, folly::dynamic::object("height", 500.0));
+  renderer_->completeRoot(kRoot, {kList});
+
+  // The next step must re-measure the bound rows at the new cross and release the jump. Without the staged reconcile
+  // the rows stay pending at the new width and no offset ever reaches the host.
+  publish(0);
+  const auto* jump = listUpdateProps("loomOffset");
+  ASSERT_NE(jump, nullptr) << "the staged jump must release after a cross-size change";
+  EXPECT_GT((*jump)["loomOffset"][0].asDouble(), 40000.0);
+}
+
 // ---------------------------------------------------------------------------------------------------------------
 // Remembered average sizes (plan 9.2): one measured average per listId carries to the next mount as its estimate.
 

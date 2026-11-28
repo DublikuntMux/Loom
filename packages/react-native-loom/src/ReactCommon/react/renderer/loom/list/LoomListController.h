@@ -96,6 +96,13 @@ class ListController {
 
   /** One step: read the host state, plan, prepare and place rows, emit one commit and the events. */
   void step(LoomRenderer& renderer);
+#ifdef LOOM_TEST_HOOKS
+  /**
+   * Test-only (LOOM_TEST_HOOKS plus the list's `testHooks` word): stop a step after this many plan rounds, so a test
+   * can change the viewport between rounds and hold a staged frame open across the change. 0 runs the whole loop.
+   */
+  static std::atomic<int> testStopAfterRounds;
+#endif
   bool wantsStep() const {
     return dirty_;
   }

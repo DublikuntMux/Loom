@@ -9,6 +9,10 @@
 
 #if LOOM_RENDERER
 namespace facebook::react::loom_list {
+
+#ifdef LOOM_TEST_HOOKS
+std::atomic<int> ListController::testStopAfterRounds{0};
+#endif
 namespace {
 
 using loom_commit::Entry;
@@ -1321,6 +1325,12 @@ void ListController::step(LoomRenderer& renderer) {
     if (animated_.active && animated_.preJumped && tryFinishAnimatedScroll()) {
       break;
     }
+#ifdef LOOM_TEST_HOOKS
+    const int stopAfter = testStopAfterRounds.load(std::memory_order_relaxed);
+    if (testHooks_ && stopAfter > 0 && round + 1 >= stopAfter) {
+      break;
+    }
+#endif
   }
 
   if (releasedPreJump && !frame.hasOffset()) {
