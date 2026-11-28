@@ -34,6 +34,18 @@ function warnIfPluginMissing(projectRoot) {
  *   const {withLoom} = require('react-native-loom/integration/metro');
  *   module.exports = withLoom(mergeConfig(getDefaultConfig(__dirname), {...}), __dirname);
  */
+/** A hash of the Babel plugin's sources (babel/*.js). */
+function babelPluginHash() {
+  const fs = require('fs');
+  const dir = path.join(__dirname, '..', 'babel');
+  const hash = require('crypto').createHash('sha1');
+  for (const name of fs.readdirSync(dir).filter(file => file.endsWith('.js')).sort()) {
+    hash.update(name);
+    hash.update(fs.readFileSync(path.join(dir, name)));
+  }
+  return hash.digest('hex').slice(0, 12);
+}
+
 function withLoom(config, projectRoot) {
   warnIfPluginMissing(projectRoot);
   const {materialize, materializedDir} = require('../lib/materialize');
@@ -61,6 +73,9 @@ function withLoom(config, projectRoot) {
 
   return withDevtoolsPanel({
     ...config,
+    // Metro's transform cache keys on the Babel config, not on the plugins' sources: a new Loom compiler must not
+    // reuse a module compiled by the old one (a row the old one could not mark stays a React row).
+    cacheVersion: [config.cacheVersion || '', 'loom-babel-' + babelPluginHash()].join(':'),
     transformer: {
       ...transformer,
       getTransformOptions: withRendererRequiresKept(transformer.getTransformOptions, rendererDir),
