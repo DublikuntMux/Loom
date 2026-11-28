@@ -637,6 +637,7 @@ std::unique_ptr<ListController::Instance> ListController::createInstance(
 /**
  * What binding a row costs the UI thread. The host measures its costs per view op, and a row is one op per node of its
  * template (a fresh instance creates every node, a pooled one patches them), so a feed row of 25 nodes costs 25 ops.
+ * Before the first frame is released that is what is charged; afterwards a row is charged as one op.
  */
 uint32_t ListController::bindCost(Key key) const {
   const Record* rec = core_.record(key);
@@ -653,7 +654,9 @@ uint32_t ListController::bindCost(Key key) const {
       perNode += static_cast<uint32_t>(host_->costCreate.load(std::memory_order_relaxed));
     }
   }
-  return static_cast<uint32_t>(std::max<size_t>(1, data->tmpl->nodes.size())) * perNode;
+  // Per node only until the first frame is released: that frame must hold just the visible rows. While scrolling, a
+  // prepare row is cheap to defer wrongly (the viewport reaches it first), so it keeps the one-op-per-row charge.
+  return released_ ? perNode : static_cast<uint32_t>(std::max<size_t>(1, data->tmpl->nodes.size())) * perNode;
 }
 
 void ListController::rebind(LoomRenderer& renderer, Instance& instance, const std::shared_ptr<const NativeRowData>& data) {
