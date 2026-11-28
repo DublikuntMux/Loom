@@ -1,5 +1,5 @@
 import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
-import {FlatList, Pressable, RefreshControl, StyleSheet, Text, View} from 'react-native';
+import {FlatList, Pressable, RefreshControl, StyleSheet, Text, TextInput, View} from 'react-native';
 import {FlashList} from '@shopify/flash-list';
 import {LegendList} from '@legendapp/list/react-native';
 import {useRoute} from '@react-navigation/native';
@@ -378,15 +378,21 @@ export function LoomListCarousels() {
   const route = useRoute();
   useScreenReady(route.name, true);
   const carousels = useMemo(() => makeCarousels(60, 20), []);
+  const [outerOffset, setOuterOffset] = useState(0);
+  const [innerOffset, setInnerOffset] = useState(0);
   return (
     <View style={styles.root}>
-      <Status id="ll-status">{`carousels ${carousels.length} × ${carousels[0].cards.length} · outer React rows`}</Status>
+      <Status id="ll-status">
+        {`carousels ${carousels.length} × ${carousels[0].cards.length} · outer ${String(Math.round(outerOffset))} · inner ${String(Math.round(innerOffset))}`}
+      </Status>
       <LoomListHost
         style={styles.list}
         data={carousels}
         nativeRows={false}
         keyExtractor={(item: any) => item.id}
-        renderItem={({item}: any) => (
+        onScroll={(event: any) => setOuterOffset(event.nativeEvent.contentOffset.y)}
+        scrollEventThrottle={16}
+        renderItem={({item, index}: any) => (
           <View style={styles.carouselRow}>
             <Text style={styles.carouselTitle}>{item.title}</Text>
             <LoomListHost
@@ -398,6 +404,9 @@ export function LoomListCarousels() {
               estimatedItemSize={120}
               itemGap={8}
               contentContainerStyle={{padding: 8}}
+              // Every inner list reports: a nested gesture check can tell whether one moved at all.
+              onScroll={(event: any) => setInnerOffset(event.nativeEvent.contentOffset.x)}
+              scrollEventThrottle={16}
             />
           </View>
         )}
@@ -758,6 +767,47 @@ export function LoomListRefresh() {
   );
 }
 
+// ---- Keyboard behaviour (plan 6.4): a keyboardDismissMode drag and keyboardShouldPersistTaps on the rows.
+
+function KeyboardScreen({persist}: {persist: boolean}) {
+  const route = useRoute();
+  useScreenReady(route.name, true);
+  const rows = useMemo(() => makePosts(60), []);
+  const [text, setText] = useState('');
+  const [press, onPress] = usePress();
+  return (
+    <View style={styles.root}>
+      <Status id="ll-status">{`keyboard ${persist ? 'always' : 'never'} · press ${press.count}`}</Status>
+      <TextInput
+        testID="ll-input"
+        style={styles.input}
+        value={text}
+        onChangeText={setText}
+        placeholder="type here"
+        placeholderTextColor="#8b98a9"
+      />
+      <LoomListHost
+        style={styles.list}
+        data={rows}
+        keyExtractor={(item: any) => item.id}
+        renderItem={({item}: any) => <FeedRow item={item} onPress={onPress} onLongPress={() => {}} />}
+        estimatedItemSize={96}
+        itemGap={6}
+        keyboardDismissMode="on-drag"
+        keyboardShouldPersistTaps={persist ? 'always' : 'never'}
+      />
+    </View>
+  );
+}
+
+export function LoomListKeyboard() {
+  return <KeyboardScreen persist={false} />;
+}
+
+export function LoomListKeyboardPersist() {
+  return <KeyboardScreen persist />;
+}
+
 // ---- Self-test: a scripted sequence for the simulator (and Android), proving the interop view exists, scrolls and
 // reports events without touch injection. The status line is the evidence in a screenshot.
 
@@ -847,6 +897,7 @@ const styles = StyleSheet.create({
   card: {width: 110, height: 110, borderRadius: 8, padding: 8, justifyContent: 'flex-end'},
   cardText: {color: COLORS.text, fontWeight: '700'},
   snapRow: {height: 100, backgroundColor: COLORS.card, justifyContent: 'center', paddingHorizontal: 12},
+  input: {backgroundColor: COLORS.card, color: COLORS.text, marginHorizontal: 8, marginVertical: 6, paddingHorizontal: 10, paddingVertical: 8, borderRadius: 6},
   snapCard: {width: 120, height: 100, backgroundColor: COLORS.card, justifyContent: 'flex-end', padding: 8},
   snapText: {color: COLORS.text, fontWeight: '700'},
   empty: {color: COLORS.sub, textAlign: 'center', marginTop: 40},

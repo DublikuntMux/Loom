@@ -51,6 +51,8 @@ import {
   LoomListSnapOffsets,
   LoomListInset,
   LoomListRefresh,
+  LoomListKeyboard,
+  LoomListKeyboardPersist,
 } from '../screens/loomlist';
 import {Media, Onboarding, OnboardingDetail, MapScreen, StressMount, StressTarget} from '../screens/media';
 
@@ -149,6 +151,8 @@ const ProfileStack = makeStack([
   ['loomlist-snap-offsets', LoomListSnapOffsets],
   ['loomlist-inset', LoomListInset],
   ['loomlist-refresh', LoomListRefresh],
+  ['loomlist-keyboard', LoomListKeyboard],
+  ['loomlist-keyboard-persist', LoomListKeyboardPersist],
   ['loomlist-feed-legend', LoomListFeedLegend],
   ['loomlist-feed-flash', LoomListFeedFlash],
   ['loomlist-feed-flat', LoomListFeedFlat],

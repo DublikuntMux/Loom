@@ -50,6 +50,8 @@ export const SCREEN_TAB: Record<string, TabName> = {
   'loomlist-snap-offsets': 'ProfileTab',
   'loomlist-inset': 'ProfileTab',
   'loomlist-refresh': 'ProfileTab',
+  'loomlist-keyboard': 'ProfileTab',
+  'loomlist-keyboard-persist': 'ProfileTab',
   'loomlist-feed-legend': 'ProfileTab',
   'loomlist-feed-flash': 'ProfileTab',
   'loomlist-feed-flat': 'ProfileTab',
