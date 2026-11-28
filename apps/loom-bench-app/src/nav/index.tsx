@@ -22,6 +22,7 @@ import {Settings, Profile} from '../screens/settings';
 import {CommitsScreen} from '../screens/commits';
 import {SignalsCostScreen} from '../screens/signalsCost';
 import {LongList} from '../screens/longlist';
+import {LLBenchChat, LLBenchFeed} from '../screens/llbench';
 import {
   LoomList100K,
   LoomListCarousels,
@@ -131,6 +132,8 @@ const ProfileStack = makeStack([
   ['stress-mount', StressMount],
   ['commits', CommitsScreen],
   ['signals-cost', SignalsCostScreen],
+  ['ll-feed', LLBenchFeed],
+  ['ll-chat', LLBenchChat],
   ['longlist', LongList],
   ['longlist-center', LongList],
   ['loomlist-chat', LoomListChat],

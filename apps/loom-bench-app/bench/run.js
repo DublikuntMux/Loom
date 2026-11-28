@@ -98,6 +98,11 @@ function expandCases(suites) {
 const JS_RENDERER_ARMS = {
   'fabric-js': {build: 'js', jsRenderer: 'fabric'},
   'loom-js': {build: 'js', jsRenderer: 'loom'},
+  // LoomList benchmark arms (llbench screens): one build, the list is chosen by a launch setting.
+  'list-loom': {build: 'js', jsRenderer: 'loom', fold: true, listArm: 'loom'},
+  'list-legend': {build: 'js', jsRenderer: 'loom', fold: true, listArm: 'legend'},
+  // The real alternative for an app that does not use Loom: Legend List on stock React Native (Fabric).
+  'list-stock': {build: 'stock', listArm: 'legend'},
   'loom-fold': {build: 'js', jsRenderer: 'loom', fold: true},
   'loom-fold-prof': {build: 'jsprof', jsRenderer: 'loom', fold: true},
   'fabric-prof': {build: 'jsprof', jsRenderer: 'fabric'},
@@ -124,7 +129,7 @@ function gitInfo() {
 // Runs one case on one variant. Resolves {valid, reason, metrics, parsed}.
 async function runCase(dev, args, variant, c, ctx) {
   await server.reset(args.port, args.network);
-  const request = {...c, suite: c.suite.startsWith('tti') ? 'tti' : c.suite, allVariants: [...new Set(args.variants.map(buildOf))], jsRenderer: JS_RENDERER_ARMS[variant]?.jsRenderer, fold: JS_RENDERER_ARMS[variant]?.fold === true};
+  const request = {...c, suite: c.suite.startsWith('tti') ? 'tti' : c.suite, allVariants: [...new Set(args.variants.map(buildOf))], jsRenderer: JS_RENDERER_ARMS[variant]?.jsRenderer, fold: JS_RENDERER_ARMS[variant]?.fold === true, listArm: JS_RENDERER_ARMS[variant]?.listArm};
   const session = dev.launch(buildOf(variant), request, {port: args.port, network: args.network, host: args.host, timeoutSec: args.timeout});
   const deadline = Date.now() + args.timeout * 1000;
   const handled = new Set();

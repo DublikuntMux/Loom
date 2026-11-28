@@ -11,11 +11,19 @@ import {makeCarousels, makeMessages, makePosts, makeSections, type Post, type Se
 // the self-test timeline, plus the Legend List / FlashList / FlatList arms on the same data. Deterministic data, no
 // network. Nothing here is a benchmark.
 
-const LoomList = require('react-native/Libraries/Lists/LoomList');
+// Stock React Native has no LoomList: the requires are optional (Metro skips a require inside try), so the stock
+// benchmark build still bundles this file; its LoomList screens are never opened there.
+let LoomList: any = null;
+try {
+  LoomList = require('react-native/Libraries/Lists/LoomList');
+} catch {}
 
 /** Both platforms have a LoomList host now (iOS: RCTLoomListComponentView, plan 17 item 8). */
 const LoomListHost = LoomList;
-const {useRowState} = require('react-native/Libraries/Lists/LoomListHooks');
+let useRowState: any = React.useState;
+try {
+  useRowState = require('react-native/Libraries/Lists/LoomListHooks').useRowState;
+} catch {}
 
 const COLORS = {bg: '#101318', card: '#1b2029', text: '#eef2f7', sub: '#8b98a9', accent: '#4f9cf9'};
 const hue = (h: number) => `hsl(${String(h)}, 55%, 32%)`;

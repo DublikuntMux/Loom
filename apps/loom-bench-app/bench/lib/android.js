@@ -72,6 +72,7 @@ class AndroidDevice {
     // The JS renderer is read at app startup, so the property is set before the cold start.
     if (request.jsRenderer) this.sh(`setprop debug.loom.js_renderer ${request.jsRenderer}`);
     this.sh(`setprop debug.loom.js_fold ${request.fold ? 1 : 0}`);
+    this.sh(`setprop debug.loom.bench_list_arm ${request.listArm || 'none'}`);
     // The feed paginates from the network; a persisted query cache from an earlier run would serve it without requests.
     if (request.suite === 'feed') this.trySh(`pm clear ${this.pkg(variant)}`);
     this.adb(30_000, 'logcat', '-b', 'all', '-c');
@@ -155,8 +156,10 @@ class AndroidDevice {
       }
       case 'fling':
         for (let i = 0; i < (need.count ?? 1); i++) {
-          const [y0, y1] = need.dir === 'up' ? [0.75, 0.25] : [0.25, 0.75];
-          this.sh(`input swipe ${w / 2} ${Math.round(h * y0)} ${w / 2} ${Math.round(h * y1)} 110`);
+          // `span` (share of the screen height) and `ms` make a faster fling: the default is half a screen in 110 ms.
+          const span = need.span ?? 0.5;
+          const [y0, y1] = need.dir === 'up' ? [0.5 + span / 2, 0.5 - span / 2] : [0.5 - span / 2, 0.5 + span / 2];
+          this.sh(`input swipe ${w / 2} ${Math.round(h * y0)} ${w / 2} ${Math.round(h * y1)} ${need.ms ?? 110}`);
           if (i < (need.count ?? 1) - 1) sleep(need.gapMs ?? 600);
         }
         break;

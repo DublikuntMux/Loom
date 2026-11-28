@@ -222,6 +222,34 @@ export const SUITES: Record<string, Suite> = {
     ],
   },
 
+  // LoomList vs Legend List on heavy rows (bench/run.js variants list-loom, list-legend, list-stock). Frame, CPU and
+  // blank windows around each step. A fast fling is a quarter of a second over 70% of the screen; a normal one is the
+  // runner's default. The blank sampler (BenchProbe) reads the list with nativeID bench-list in every window.
+  'll-feed': {
+    id: 'll-feed',
+    description: 'Heavy feed posts: settle, normal flings, fast flings down and back up, a long continuous fling burst.',
+    start: 'll-feed',
+    steps: [
+      {action: 'wait', ms: 1500},
+      {action: 'repeat', times: 6, steps: [{action: 'fling', dir: 'up', until: {ms: 700}, measure: {frames: true}, name: 'fling-normal'}]},
+      {action: 'repeat', times: 6, steps: [{action: 'fling', dir: 'up', span: 0.7, ms: 60, until: {ms: 700}, measure: {frames: true}, name: 'fling-fast'}]},
+      {action: 'fling', dir: 'up', count: 14, gapMs: 120, span: 0.7, ms: 60, until: {ms: 1500}, measure: {frames: true}, name: 'burst-fast'},
+      {action: 'fling', dir: 'down', count: 14, gapMs: 120, span: 0.7, ms: 60, until: {ms: 1500}, measure: {frames: true}, name: 'burst-back'},
+    ],
+  },
+  'll-chat': {
+    id: 'll-chat',
+    description: 'Long chat opened at the newest message: scroll back through history with normal, fast and burst flings.',
+    start: 'll-chat',
+    steps: [
+      {action: 'wait', ms: 1500},
+      {action: 'repeat', times: 6, steps: [{action: 'fling', dir: 'down', until: {ms: 700}, measure: {frames: true}, name: 'fling-normal'}]},
+      {action: 'repeat', times: 6, steps: [{action: 'fling', dir: 'down', span: 0.7, ms: 60, until: {ms: 700}, measure: {frames: true}, name: 'fling-fast'}]},
+      {action: 'fling', dir: 'down', count: 14, gapMs: 120, span: 0.7, ms: 60, until: {ms: 1500}, measure: {frames: true}, name: 'burst-fast'},
+      {action: 'fling', dir: 'up', count: 14, gapMs: 120, span: 0.7, ms: 60, until: {ms: 1500}, measure: {frames: true}, name: 'burst-back'},
+    ],
+  },
+
   feed: {
     id: 'feed',
     description: 'Scroll the feed: 5 flings, paginate 10 pages, jump to item 1,500 and back, pull-to-refresh.',

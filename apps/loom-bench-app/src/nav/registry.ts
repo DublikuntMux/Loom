@@ -32,6 +32,8 @@ export const SCREEN_TAB: Record<string, TabName> = {
   'signals-cost': 'ProfileTab',
   longlist: 'ProfileTab',
   'longlist-center': 'ProfileTab',
+  'll-feed': 'ProfileTab',
+  'll-chat': 'ProfileTab',
   'loomlist-chat': 'ProfileTab',
   'loomlist-feed': 'ProfileTab',
   'loomlist-feed-mixed': 'ProfileTab',
