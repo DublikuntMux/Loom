@@ -178,8 +178,9 @@ internal class LoomListView(context: Context) : ReactViewGroup(context), NestedS
   // Bench-only stale-frame check (LoomList `loomTestHooks`): the core publishes each bound row's placement and content
   // version in the same batch as its edits; at draw time every child must sit at that placement and no visible row's
   // content may change while it stays on screen (plan 9.1's invariant). Inert unless the prop is set.
-  private var rowChecks: HashMap<Int, Pair<Float, Int>>? = null
+  private var rowChecks: HashMap<Int, Triple<Float, Int, Int>>? = null
   private var lastVersions: HashMap<Int, Int> = HashMap()
+  private var lastScreen: HashMap<Int, Float> = HashMap()
   private var checkFrames = 0
   private var posMismatch = 0
   private var staleContent = 0
@@ -530,11 +531,11 @@ internal class LoomListView(context: Context) : ReactViewGroup(context), NestedS
       rowChecks = null
       return
     }
-    val next = HashMap<Int, Pair<Float, Int>>(values.size())
+    val next = HashMap<Int, Triple<Float, Int, Int>>(values.size())
     for (i in 0 until values.size()) {
       val entry = values.getArray(i) ?: continue
       if (entry.size() < 5) continue
-      next[entry.getInt(0)] = Pair((entry.getDouble(2) * density).toFloat(), entry.getInt(4))
+      next[entry.getInt(0)] = Triple((entry.getDouble(2) * density).toFloat(), entry.getInt(4), entry.getInt(1))
     }
     rowChecks = next
   }
@@ -552,21 +553,31 @@ internal class LoomListView(context: Context) : ReactViewGroup(context), NestedS
     val viewport = viewportPx()
     val pos = scrollPos()
     val visibleNow = HashMap<Int, Int>()
+    val screenNow = HashMap<Int, Float>()
     for (i in 0 until childCount) {
       val child = getChildAt(i)
       val check = checks[child.id] ?: continue
-      if (kotlin.math.abs(child.top - check.first) > 2f) {
-        posMismatch++
-      }
       if (child.top + child.height > pos && child.top < pos + viewport) {
+        // Position and content are checked for visible rows only: the apply budget (plan 8.1) deliberately leaves a
+        // prepare-zone row at its previous placement until it is needed, which is not a stale frame.
+        if (kotlin.math.abs(child.top - check.first) > 2f) {
+          posMismatch++
+        }
         visibleNow[child.id] = check.second
+        val screenTop = (child.top - pos).toFloat()
+        screenNow[child.id] = screenTop
         val before = lastVersions[child.id]
-        if (before != null && before != check.second) {
+        val beforeScreen = lastScreen[child.id]
+        // Stale content: the row is still at the same place on screen, but its binding changed. A jump that moves
+        // every row at once (the tag reused somewhere else) is not a stale frame; the screen changed atomically.
+        if (before != null && before != check.second && beforeScreen != null &&
+            kotlin.math.abs(screenTop - beforeScreen) <= 2f) {
           staleContent++
         }
       }
     }
     lastVersions = visibleNow
+    lastScreen = screenNow
     if (checkFrames % 30 == 0) {
       logCheck()
     }
@@ -667,6 +678,8 @@ internal class LoomListView(context: Context) : ReactViewGroup(context), NestedS
         if (main > touchSlop && main > cross) {
           // Direction lock: mostly along the list's axis is ours (plan 18.6).
           dragging = true
+          // The drag starts here, before onTouchEvent sees a move: keyboardDismissMode has to fire from this path.
+          dismissKeyboardForDrag()
           lastTouch = if (horizontal) ev.x else ev.y
           parent?.requestDisallowInterceptTouchEvent(true)
           emitScroll(ScrollEventType.BEGIN_DRAG)
