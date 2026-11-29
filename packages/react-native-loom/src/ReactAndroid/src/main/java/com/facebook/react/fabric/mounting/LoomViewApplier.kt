@@ -563,7 +563,7 @@ internal class LoomViewApplier(
           System.nanoTime() - jankStart, instructions.size)
     }
     if (replayBatchApplied) {
-      // The replayed tree has been applied: its first frame is drawn at the next vsync, so a native
+      // The replayed tree has been placed: its first frame is drawn at the next vsync, so a native
       // splash may hide there instead of waiting for JavaScript (LoomSnapshotEvents).
       replayBatchApplied = false
       android.view.Choreographer.getInstance().postFrameCallback {
@@ -693,7 +693,6 @@ internal class LoomViewApplier(
       when (op) {
         OP_CREATE -> {
           val tag = instructions[index++]
-          if (tag >= 1_000_000_000) replayBatchApplied = true
           val isLayoutable = instructions[index++] != 0
           val componentName = objects[objectIndex++] as String
           val propsSlot = objectIndex++
@@ -759,6 +758,9 @@ internal class LoomViewApplier(
           val parentTag = instructions[index++]
           val tag = instructions[index++]
           val position = instructions[index++]
+          // A replayed view placed in the tree: this batch shows the replay. Creating one is not enough, a big
+          // commit sends its creates ahead in a batch of their own (emitEarlyCreates) while it lays out.
+          if (tag >= 1_000_000_000) replayBatchApplied = true
           val attachStart = System.nanoTime()
           profileTimed(profile, "insert") { manager.addViewAt(parentTag, tag, position) }
           costAttachUs = noteCost(costAttachUs, attachStart)
