@@ -39,7 +39,7 @@ export function Media() {
           </Pressable>
         }
         renderItem={({item, index}) => (
-          <RemoteImage url={item.url} size={256} ratio={item.ratio} onLoaded={index < 6 ? hit : undefined} style={{aspectRatio: item.ratio, margin: 1}} />
+          <RemoteImage url={item.url} size={256} ratio={item.ratio} onLayout={index < 6 ? hit : undefined} style={{aspectRatio: item.ratio, margin: 1}} />
         )}
       />
       <ReadyMark id="media" />

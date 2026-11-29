@@ -119,6 +119,8 @@ const JS_RENDERER_ARMS = {
   'list-stock-images': {build: 'stock', listArm: 'legend-images'},
   'list-stock-fastimage': {build: 'stock', listArm: 'legend-fastimage'},
   'loom-fold': {build: 'js', jsRenderer: 'loom', fold: true},
+  // First-screen snapshots on (the store keeps the capture between launches; the first launch of a case captures).
+  'loom-snap': {build: 'js', jsRenderer: 'loom', fold: true, snapshot: true},
   'loom-fold-prof': {build: 'jsprof', jsRenderer: 'loom', fold: true},
   'fabric-prof': {build: 'jsprof', jsRenderer: 'fabric'},
   'loom-prof': {build: 'jsprof', jsRenderer: 'loom'},
@@ -144,7 +146,7 @@ function gitInfo() {
 // Runs one case on one variant. Resolves {valid, reason, metrics, parsed}.
 async function runCase(dev, args, variant, c, ctx) {
   await server.reset(args.port, args.network);
-  const request = {...c, suite: c.suite.startsWith('tti') ? 'tti' : c.suite, allVariants: [...new Set(args.variants.map(buildOf))], jsRenderer: JS_RENDERER_ARMS[variant]?.jsRenderer, fold: JS_RENDERER_ARMS[variant]?.fold === true, listArm: JS_RENDERER_ARMS[variant]?.listArm};
+  const request = {...c, suite: c.suite.startsWith('tti') ? 'tti' : c.suite, allVariants: [...new Set(args.variants.map(buildOf))], jsRenderer: JS_RENDERER_ARMS[variant]?.jsRenderer, fold: JS_RENDERER_ARMS[variant]?.fold === true, listArm: JS_RENDERER_ARMS[variant]?.listArm, snapshot: JS_RENDERER_ARMS[variant]?.snapshot === true};
   const session = dev.launch(buildOf(variant), request, {port: args.port, network: args.network, host: args.host, timeoutSec: args.timeout});
   const deadline = Date.now() + args.timeout * 1000;
   const handled = new Set();
@@ -210,7 +212,8 @@ async function main() {
   console.log(srv.attached ? `attached to the data server on :${args.port}` : `started the data server on :${args.port}`);
   if (!(await server.healthy(args.port))) throw new Error('data server is not reachable');
   await server.setProfile(args.port, args.network);
-  if (args.platform === 'android') dev.reverse(args.port);
+  // `--host <Mac LAN ip>`: the device reaches the server over Wi-Fi instead of the adb reverse tunnel.
+  if (args.platform === 'android' && !args.host) dev.reverse(args.port);
   dev.prepare();
 
   if (!args.noInstall) {

@@ -57,19 +57,22 @@ export function useScreenReady(id: string, cond: boolean) {
 export function useReadyAfter(id: string, needed: number, enabled = true): () => void {
   const count = useRef(0);
   const [ok, setOk] = React.useState(false);
+  const hideSplash = useApp(s => s.hideSplash);
   const hit = React.useCallback(() => {
     count.current++;
     if (count.current <= needed) {
       mark('ready_progress', `${id}:${count.current}/${needed}`);
       if (count.current === 1) {
-        // The first row is laid out natively and its handlers are attached: the screen takes input.
+        // The first row is laid out natively and its handlers are attached: the screen takes input, and
+        // the splash goes (images and the rest of the viewport fill in behind it, as in a real app).
         mark('screen_interactive', id);
+        hideSplash();
       }
     }
     if (count.current === needed) {
       setOk(true);
     }
-  }, [needed, id]);
+  }, [needed, id, hideSplash]);
   useScreenReady(id, ok && enabled);
   return hit;
 }
@@ -80,12 +83,14 @@ export const RemoteImage = memo(function RemoteImage({
   ratio = 1,
   style,
   onLoaded,
+  onLayout,
 }: {
   url: string;
   size: number;
   ratio?: number;
   style?: StyleProp<ViewStyle>;
   onLoaded?: () => void;
+  onLayout?: () => void;
 }) {
   const {colors} = useTheme();
   const source = {url: img(url, size, ratio)};
@@ -103,7 +108,7 @@ export const RemoteImage = memo(function RemoteImage({
     }
   }, [image, onLoaded]);
   return (
-    <View style={[{backgroundColor: colors.border}, style]}>
+    <View style={[{backgroundColor: colors.border}, style]} onLayout={onLayout}>
       {launchConfig.plainImages ? (
         <Image source={{uri: source.url}} style={StyleSheet.absoluteFill} onLoad={onLoaded} />
       ) : image ? (

@@ -80,7 +80,10 @@ function buildMetrics(parsed, extra = {}) {
         add(`list.${name}`, e.t);
         if (hostMounted >= 0) add(`list.${name}_after_host`, e.t - hostMounted);
       }
-    } else if (['js_module_eval_end', 'nav_ready', 'host_mounted', 'ui_runtime_ready', 'content_appeared'].includes(e.kind)) {
+    } else if (e.kind === 'snapshot_replayed') {
+      // 1 when the launch replayed a first-screen snapshot, 0 when it rendered normally (a miss or snapshots off).
+      if (!out.has('startup.snapshot_replayed')) add('startup.snapshot_replayed', Number(e.id));
+    } else if (['js_module_eval_end', 'nav_ready', 'host_mounted', 'ui_runtime_ready', 'content_appeared', 'splash_hidden', 'screen_interactive'].includes(e.kind)) {
       if (!out.has(`startup.${e.kind}`)) add(`startup.${e.kind}`, e.t);
       if (e.kind === 'host_mounted' && hostMounted < 0) hostMounted = e.t;
     } else if (e.kind === 'js_ready') {

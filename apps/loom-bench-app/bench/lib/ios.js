@@ -13,6 +13,7 @@ function armArgs(request) {
   const args = [];
   if (request.jsRenderer) args.push('-LoomJsRenderer', request.jsRenderer);
   args.push('-LoomJsFold', request.fold ? 'YES' : 'NO');
+  args.push('-LoomSnapshot', request.snapshot ? '1' : '0');
   if (request.listArm) args.push('-BenchListArm', request.listArm);
   return args;
 }
