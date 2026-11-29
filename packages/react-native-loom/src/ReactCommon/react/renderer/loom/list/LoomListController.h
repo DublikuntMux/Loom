@@ -2,17 +2,22 @@
 
 #pragma once
 
-// LoomList on the renderer (plan 3, 7, 8): one controller per list node. It owns the list core, the native-row
-// instances and their pools, and turns each core frame into ordinary renderer edits (create, props, insert, commit), so
-// the rows reach the host in the same mount batch as everything else. Worker thread only, except the inbox.
+// LoomList on the renderer (v2 plan 7.2): one controller per list node. Rows are recycled React cells, a small pool
+// per item type. The controller binds an item into a cell by evaluating the cell's binding programs over the item's
+// fields (LoomListBind.h) and patching only what changed, lays the cell out on the worker (`layoutRow`) as the core
+// places it, and sends everything in one commit per step. JS is not involved while scrolling: it sends data (fields),
+// cells (once each) and signal writes, and hears about pool growth, values-mode assignments and the list events.
+// Worker thread only, except the inbox and the cell-to-key table.
 
 #if LOOM_RENDERER
 
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <string>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -22,12 +27,13 @@
 #include <react/renderer/loom/binding/LoomCommitFormat.h>
 #include <react/renderer/loom/core/LoomRenderer.h>
 
+#include "LoomListBind.h"
 #include "LoomListCore.h"
 
 namespace facebook::react::loom_list {
 
-/** Native-row instances use tags above everything JS allocates (plan 7.2 item 3). Never reused, never shared with JS. */
-constexpr Tag kListTagBase = 1500000000;
+/** The most cells one list can have (all types together). */
+constexpr size_t kMaxCells = 1024;
 
 /** What the host publishes for one list, readable from any thread. The worker takes a snapshot at each step. */
 struct HostState {
@@ -40,11 +46,6 @@ struct HostState {
   std::atomic<int> dragPhase{0};
   std::atomic<uint64_t> dragKey{0};
   std::atomic<double> dragCenter{0};
-  /** A tap or long press waiting for the worker: the point in content dip. */
-  std::atomic<int> pressPending{0};
-  std::atomic<float> pressX{0};
-  std::atomic<float> pressY{0};
-  std::atomic<bool> pressLong{false};
   /** The host's pull-to-refresh released: the core reports it as a `refresh` list event (plan 6.4). */
   std::atomic<int> refreshPending{0};
   /** Measured UI-thread cost of apply ops, in microseconds (plan 8.1): create, patch, attach. */
@@ -53,6 +54,11 @@ struct HostState {
   std::atomic<float> costAttach{20};
   /** The per-frame UI apply budget in microseconds (plan 8.1); 0 disables the budget. */
   std::atomic<uint32_t> budgetUs{4000};
+  /**
+   * The item key each cell shows, by cell slot (v2 plan 3.2): written by the worker on every bind, read by JS before
+   * an event reaches a cell (the catch-up render). 0 while a cell shows nothing.
+   */
+  std::array<std::atomic<uint64_t>, kMaxCells> cellKeys{};
   std::function<void()> wake;
 };
 
@@ -65,22 +71,19 @@ class ListInbox {
   /** Any thread. Stores the offset and queues one step when none is queued. */
   void publish(Tag tag, double offset, double velocity);
   void publishDrag(Tag tag, int phase, uint64_t key, double center);
+  /** Kept for the hosts' tap path; cells are React views, so taps reach JS through the normal touch dispatch. */
   void publishPress(Tag tag, float x, float y, bool longPress);
   /** A pull-to-refresh gesture completed on the host. */
   void publishRefresh(Tag tag);
   void publishCosts(Tag tag, float create, float patch, float attach);
   void publishBudget(Tag tag, uint32_t microseconds);
+  /** JS thread: the key the cell in `slot` shows now (0 for none or an unknown list). */
+  uint64_t cellKey(Tag tag, uint32_t slot);
 
  private:
+  std::shared_ptr<HostState> find(Tag tag);
   std::mutex mutex_;
   std::unordered_map<Tag, std::shared_ptr<HostState>> states_;
-};
-
-/** One projected native row: the template and the entries of each of its nodes. Shared with the core's record. */
-struct NativeRowData {
-  const loom_commit::Template* tmpl{nullptr};
-  uint32_t templateId{0};
-  std::vector<loom_commit::ListRecordNode> nodes;
 };
 
 class ListController {
@@ -91,119 +94,149 @@ class ListController {
   // From the commit (worker, in the order JS wrote them).
   void configure(const std::vector<double>& words);
   void splice(const loom_commit::ListOp& op);
-  void records(loom_commit::ListOp& op);
+  void fields(loom_commit::ListOp& op);
+  void templates(const loom_commit::ListOp& op);
+  void cell(const loom_commit::ListOp& op);
+  void signal(const loom_commit::ListOp& op);
   void command(const std::vector<double>& words);
 
-  /** One step: read the host state, plan, prepare and place rows, emit one commit and the events. */
+  /** One step: read the host state, plan (binding and measuring rows as they are placed), emit one commit. */
   void step(LoomRenderer& renderer);
-#ifdef LOOM_TEST_HOOKS
-  /**
-   * Test-only (LOOM_TEST_HOOKS plus the list's `testHooks` word): stop a step after this many plan rounds, so a test
-   * can change the viewport between rounds and hold a staged frame open across the change. 0 runs the whole loop.
-   */
-  static std::atomic<int> testStopAfterRounds;
-#endif
   bool wantsStep() const {
     return dirty_;
   }
   void markDirty() {
     dirty_ = true;
   }
-  /** The row instances' nodes are dropped with the list. */
   Tag tag() const {
     return tag_;
   }
 
+  /** Tests: the cell slot bound to `key`, or -1. */
+  int32_t cellOf(Key key) const;
+  /** Tests: the number of binds that patched something, since the controller was created. */
+  uint32_t bindCount() const {
+    return bindCount_;
+  }
+
  private:
-  struct Instance {
-    Tag base{0};
-    uint32_t templateId{0};
-    std::shared_ptr<const NativeRowData> data;
-    std::vector<folly::dynamic> props;
-    std::vector<std::string> text;
-    folly::dynamic placement;
+  struct Binding {
+    /** The node the binding writes: a view, or a raw text node for a text binding. */
+    Tag target{0};
+    bool text{false};
+    /** The prop it writes (a flat style key or a prop). */
+    std::string key;
+    uint32_t program{0};
+    /** Writing it can change the cell's size (anything but a paint prop). */
+    bool layout{true};
+    folly::dynamic last{nullptr};
+    bool hasLast{false};
+  };
+
+  struct Cell {
+    bool live{false};
+    Tag tag{0};
+    uint32_t type{0};
+    /** Values mode: JS renders the cell for each item native assigns (v2 plan 7.2). */
+    bool values{false};
+    std::vector<Binding> bindings;
+    /** The item the cell's views show now (bound mode), or the one assigned to it (values mode). */
     Key key{kNoKey};
-    bool visible{false};
-    /** Bumped on every rebind; published to the host only when `testHooks_` is on (the stale-frame check). */
+    /** Values mode: the item JS last rendered the cell with. */
+    Key renderedKey{kNoKey};
+    /** Attached to a row of the core (not free). */
+    bool attached{false};
+    /** Its placement props, as last applied. */
+    folly::dynamic placement{nullptr};
+    bool shown{false};
     uint32_t contentVersion{0};
+    /** Its cell-scoped signals (`scope: 'cell'`), `{id: value}`: cleared whenever it binds another item. */
+    folly::dynamic signals{nullptr};
   };
 
   // setup
   Config makeConfig(const std::vector<double>& words) const;
 
-  // rows
-  Instance* bindNative(LoomRenderer& renderer, const Placement& placement, const std::shared_ptr<const NativeRowData>& data);
-  std::unique_ptr<Instance> createInstance(LoomRenderer& renderer, const std::shared_ptr<const NativeRowData>& data);
-  void rebind(LoomRenderer& renderer, Instance& instance, const std::shared_ptr<const NativeRowData>& data);
-  void release(LoomRenderer& renderer, Key key);
-  void trimPools(LoomRenderer& renderer);
-  Tag rootTagOf(Key key) const;
+  // binding
+  EvalContext contextFor(Key key, int64_t index, const Cell* cell = nullptr) const;
+  /** Evaluates the cell's bindings for `key` and patches what changed. True when a layout-affecting value changed. */
+  bool bindCell(LoomRenderer& renderer, uint32_t slot, Key key);
+  /** Rebinds a bound row in place after its fields or signals changed; its size is measured again when needed. */
+  void rebindRow(LoomRenderer& renderer, Key key);
+  /** The cell for `key`: the one it has, a free one of its type (one still showing it first), or a stolen one. */
+  int32_t ensureCell(LoomRenderer& renderer, Key key, bool mustFill);
+  int32_t takeFree(uint32_t type, Key key);
+  int32_t stealCell(uint32_t type);
+  void releaseRow(LoomRenderer& renderer, Key key);
+  void hideCell(LoomRenderer& renderer, Cell& cell);
+  void publishCellKey(uint32_t slot, Key key);
+  /** The core's measurer: bind a cell for `key`, lay it out at `width`, report its size. */
+  bool measure(LoomRenderer& renderer, Key key, float width, bool mustFill, float& size);
   folly::dynamic placementProps(const Placement& placement, bool visible) const;
-  void applyPlacement(LoomRenderer& renderer, Tag tag, folly::dynamic& last, const Placement& placement);
+  void applyPlacement(LoomRenderer& renderer, Cell& cell, const Placement& placement);
+  void applyCross(LoomRenderer& renderer, Cell& cell, float width);
 
   // frame handling
-  void syncCells(LoomRenderer& renderer);
-  bool prepare(LoomRenderer& renderer, const Frame& frame);
-  /** Rows whose content arrived after the core attached them: bind or place them at the core's placement. */
-  bool placePending(LoomRenderer& renderer);
-  void measure(LoomRenderer& renderer);
-  /**
-   * A row's layout can still change after it was measured (its text is measured after the first layout of a rebound
-   * instance). The core keeps the size it was told, so a stale one leaves a hole or an overlap until the row leaves.
-   * Reads every bound row's current layout size and corrects the core's; true when any size changed.
-   */
-  bool reconcileSizes(LoomRenderer& renderer);
-
-  /** What binding the row's record costs the UI thread, microseconds: the measured per-op costs times its nodes. */
-  uint32_t bindCost(Key key) const;
+  void applyFrame(LoomRenderer& renderer, const Frame& frame);
   void commitTree(LoomRenderer& renderer);
   void publishHostProps(LoomRenderer& renderer, const Frame& frame);
   void emitEvents(LoomRenderer& renderer, const Frame& frame, double scroll);
+  void requestCells(LoomRenderer& renderer);
   void handleDrag(LoomRenderer& renderer);
-  void handlePress(LoomRenderer& renderer);
   void handleRefresh(LoomRenderer& renderer);
   Key keyOfRowTag(Tag rowTag) const;
-  bool isMeasured(Key key, float width) const;
+  Tag rootTagOf(Key key) const;
 
   Tag tag_;
   std::shared_ptr<HostState> host_;
   ListCore core_;
   Config config_;
   bool horizontal_{false};
-  bool recycle_{false};
-  bool nativeRows_{true};
   bool reorderable_{false};
   uint32_t listId_{0};
   bool hold_{false};
-  /** The first complete frame was drawn; pool pre-warm may start (plan 7.5). */
-  bool warm_{false};
   /** Bench-only (LoomList `loomTestHooks`): publish each bound row's placement and content version to the host. */
   bool testHooks_{false};
   bool dirty_{false};
   bool configured_{false};
 
-  // rows
-  std::unordered_map<Key, std::unique_ptr<Instance>> bound_;
-  std::unordered_map<uint32_t, std::vector<std::unique_ptr<Instance>>> pool_;
-  std::unordered_map<uint32_t, uint32_t> peak_;
-  std::unordered_map<Key, Tag> reactCells_;
-  std::unordered_set<Key> reactKeys_;
-  std::unordered_set<Key> attachedKeys_;
-  std::unordered_set<Key> needRecords_;
-  std::unordered_set<Key> requestedRecords_;
-  /** Rows attached before their content existed (a record or a React cell that arrived later). */
-  std::unordered_set<Key> attachPending_;
-  std::vector<Key> measuring_;
-  std::unordered_map<Key, Placement> measuringPlacement_;
-  std::vector<uint64_t> lastWindow_;
-  /** The first step always tells JS the window (possibly empty): a native-only list clears any cells it rendered. */
-  bool windowSent_{false};
-  std::unordered_set<Key> rebindKeys_;
-  /** Cell nodes already read: tag -> key (0 for a child that is not a cell). */
-  std::unordered_map<Tag, Key> cellKeyOfTag_;
-  /** The placement props last applied to each React cell. */
-  std::unordered_map<Tag, folly::dynamic> cellPlacement_;
-  uint32_t maxAttachedNative_{0};
+  // bindings and data
+  std::vector<Expr> programs_;
+  std::vector<bool> programReadsNeighbour_;
+  bool anyNeighbourReads_{false};
+  std::unordered_map<Key, FieldRow> fields_;
+  std::unordered_map<Key, folly::dynamic> signals_;
+  /** Rows whose fields or signals changed since the last step. */
+  std::unordered_set<Key> changed_;
+
+  // cells
+  std::vector<Cell> cells_;
+  /** Free cells per type, most recently freed last. */
+  std::unordered_map<uint32_t, std::vector<uint32_t>> free_;
+  /** Row key -> the slot of its cell. */
+  std::unordered_map<Key, uint32_t> rows_;
+  /** Cells registered since the last layout: the renderer has not prepared their nodes yet. */
+  bool unpreparedCells_{false};
+  /** Per type: rows that found no cell in this step, and cells asked from JS and not yet registered. */
+  std::unordered_map<uint32_t, std::vector<Key>> starved_;
+  std::unordered_map<uint32_t, uint32_t> requested_;
+  /** Placed rows whose cell was taken for a visible row: they bind again when a cell is free. */
+  std::vector<Key> orphans_;
+  /** Values-mode assignments to send to JS: (slot, key). */
+  std::vector<std::pair<uint32_t, Key>> assignments_;
+  /** Keys whose fields JS has not sent (a row the core placed before its fields arrived). */
+  std::unordered_set<Key> needFields_;
+  std::unordered_set<Key> requestedFields_;
+  /** Lead rows bound in this step: off-screen binds are spread over steps (the UI apply budget, plan 8.1). */
+  uint32_t leadBinds_{0};
+  uint32_t leadBudget_{32};
+  /** A layoutRow could not run (unprepared nodes): the step commits, then runs again. */
+  bool layoutRetry_{false};
+  bool releasedRows_{false};
+  /** Measuring for an animated scroll's destination: off-screen rows are measured too. */
+  bool measureAll_{false};
+  LoomRenderer* renderer_{nullptr};
+  uint32_t bindCount_{0};
 
   // host props bookkeeping
   uint32_t offsetSeq_{0};
@@ -214,13 +247,14 @@ class ListController {
   bool released_{false};
   uint32_t lastAnchorIndex_{~0u};
   std::chrono::steady_clock::time_point lastViewableAt_{};
-  /** This step asked the core for the viewable set, so `lastViewableAt_` moves when its events are emitted. */
   bool viewableComputed_{false};
   std::chrono::steady_clock::time_point overlayDeadline_{};
   bool overlayWaiting_{false};
   double lastScroll_{0};
   float lastViewport_{0};
   float lastCross_{0};
+  /** `onItemsShown`: keys that entered the viewport since the scroll last settled. */
+  std::vector<Key> shownPending_;
 
   // pending commands
   struct PendingOffset {
@@ -231,17 +265,15 @@ class ListController {
 
   /**
    * An animated scroll (plan 9.1). A close target is one host animation to its exact offset. A far target first jumps
-   * (staged) to one viewport before it, then the host animates the last viewport once those rows are measured.
+   * to one viewport before it, then the host animates the last viewport once those rows are measured.
    */
   struct AnimatedScroll {
     bool active{false};
     bool preJumped{false};
     uint32_t index{0};
-    /** The destination key: a splice above it moves its index while the animation is prepared. */
     Key key{kNoKey};
     Align align{Align::Start};
     float offset{0};
-    /** A final offset that is not an index's (scrollToOffset): animate exactly there. */
     bool hasFinal{false};
     double final{0};
   } animated_;
@@ -249,8 +281,6 @@ class ListController {
   void beginAnimatedScroll(uint32_t index, Align align, float offset, bool hasFinal, double final);
   /** Stores the list's measured average row size for its `listId` (plan 9.2; averages only, no per-key sizes). */
   void rememberAverage();
-  /** After the first paint, creates a few spare instances per template in idle steps (plan 7.5 pre-warm). */
-  void prewarm(LoomRenderer& renderer);
   /** Sends the host animation when the destination's visible rows have sizes; true when it did. */
   bool tryFinishAnimatedScroll();
 };
@@ -267,6 +297,8 @@ class ListManager : public std::enable_shared_from_this<ListManager> {
   void process(LoomRenderer& renderer, loom_commit::Commit& commit);
   /** Nodes the renderer dropped: their lists are disposed. */
   void forget(const std::vector<Tag>& tags);
+  /** Tests. */
+  ListController* controller(Tag tag);
 
  private:
   ListController& controllerFor(Tag tag);
@@ -278,6 +310,6 @@ class ListManager : public std::enable_shared_from_this<ListManager> {
   std::unordered_map<Tag, std::unique_ptr<ListController>> controllers_;
 };
 
-}  // namespace facebook::react::loom_list
+} // namespace facebook::react::loom_list
 
-#endif  // LOOM_RENDERER
+#endif // LOOM_RENDERER

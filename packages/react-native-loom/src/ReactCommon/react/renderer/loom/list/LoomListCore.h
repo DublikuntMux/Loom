@@ -5,7 +5,8 @@
 // The LoomList core: keyed store, anchor-relative layout (list, grid, masonry), window, virtual offset, jumps, sticky
 // rows and the drag overlay. One instance per list, used from one thread (the worker). It knows nothing about views:
 // it decides which keys are placed where, and the controller (LoomListController) turns a `Frame` into mount ops.
-// Spec: .local/loom-list-plan.md.
+// Each row is measured as it is placed (`setMeasurer`), so a plan is final: no rounds, no staged jumps.
+// Spec: .local/loom-list-v2-plan.md 7.1, .local/loom-list-plan.md 5, 9, 18.
 
 #include <deque>
 #include <unordered_map>
@@ -25,6 +26,10 @@ class ListCore {
   }
   /** Changes the layout settings; the placed rows are laid out again around the same anchor. */
   void setConfig(const Config& config);
+  /** The controller's measure-as-placed callback (see `Measurer`). Without one every unmeasured row is pending. */
+  void setMeasurer(Measurer measurer) {
+    measurer_ = std::move(measurer);
+  }
 
   // ---- Data (plan 4)
   void splice(const Splice& splice);
@@ -44,8 +49,8 @@ class ListCore {
   void setRowInfo(const RowInfo& info);
 
   /**
-   * A row's measured main-axis size at cross width `width`. Returns true when the layout around it changed (the row is
-   * placed and its size differs, or it was pending), so the caller should plan again.
+   * A row's measured main-axis size at cross width `width`, from outside a plan. Returns true when the layout around it
+   * changed (the row is placed and its size differs, or it was pending), so the caller should plan again.
    */
   bool setRowSize(Key key, float size, float width);
   /** The row's content changed: its size is unknown again (and the layout around it is re-placed). */
@@ -55,10 +60,6 @@ class ListCore {
   /** The diff against the previous frame, for the offset in `input` (plan 5.1, 5.3, 8). */
   Frame plan(const PlanInput& input);
 
-  /**
-   * Starts a jump (plan 9.1): the destination is laid out and prepared first, and nothing visible changes until
-   * `plan` returns a frame with `staged == false`. `offset` is extra pixels toward the alignment.
-   */
   /** The average row advance (estimate + gap): the animated far scroll's window size (plan 9.1). */
   float averageAdvance() const;
   /** The average main-axis size of the rows measured so far, or 0 when none (the remembered-size value, plan 9.2). */
@@ -71,9 +72,13 @@ class ListCore {
    */
   bool offsetOfIndex(uint32_t index, Align align, float offset, float viewport, double& out);
 
+  /**
+   * A jump (plan 9.1): the next plan places and measures the destination and returns it in one frame that detaches the
+   * old rows and sets the offset. `offset` is extra pixels toward the alignment.
+   */
   void jumpToIndex(uint32_t index, Align align, float offset = 0);
   void jumpToKey(Key key, Align align, float offset = 0);
-  /** The first mount: the anchor and its alignment before anything is placed. No staging, there is nothing to hide. */
+  /** The first mount: the anchor and its alignment before anything is placed. */
   void setInitialAnchor(uint32_t index, Align align, float offset = 0);
   bool jumpPending() const {
     return jump_.active;
@@ -98,9 +103,9 @@ class ListCore {
     return map_;
   }
   float contentSize() const;
-  /** Bench: main-axis pixels of visible rows still waiting for a size (the blank area of this frame). */
+  /** Bench: main-axis pixels of visible rows that could not be measured (the blank area of this frame). */
   float visiblePendingPx(double scroll, float viewport) const;
-  /** True when a placed row intersecting [start, end) still waits for a size (the animated scroll's readiness). */
+  /** True when a placed row intersecting [start, end) could not be measured (the animated scroll's readiness). */
   bool anyPendingInRange(double start, double end) const;
 
   // ---- Drag overlay (plan 18.5)
@@ -142,13 +147,6 @@ class ListCore {
   uint32_t lastWorkUnits() const {
     return workUnits_;
   }
-  bool staging() const {
-    return jump_.active && jump_.staged;
-  }
-  /** Keys the destination of the jump (or the first mount) needs sized, nearest first. */
-  const std::vector<Key>& pendingKeys() const {
-    return needScratch_;
-  }
 
  private:
   struct Placed {
@@ -163,12 +161,8 @@ class ListCore {
 
   struct JumpState {
     bool active{false};
-    bool staged{false};
     Align align{Align::Start};
     float offset{0};
-    double destScroll{0};
-    bool destKnown{false};
-    // The old attached rows keep their place until the jump is applied.
   };
 
   struct Attached {
@@ -193,7 +187,16 @@ class ListCore {
   uint32_t unitFirstOf(uint32_t index) const;
   uint32_t unitLastOf(uint32_t first) const;
   uint32_t nextFullAfter(uint32_t index) const;
-  float rowSize(uint32_t index, float width, bool& pending) const;
+  /** The row's size at `width`: its cached size, or measured now through the measurer (`mustFill` for visible rows). */
+  float rowSize(uint32_t index, float width, bool mustFill, bool& pending);
+  /** Whether a row starting at `start` (forward) or ending at `start` (backward) intersects this plan's viewport. */
+  bool inViewport(float start, bool forward) const;
+  /** Records a size measured while placing: the running sums take it like `setRowSize`, without re-placing. */
+  void applyMeasured(uint32_t index, Record& record, float size, float width);
+  /** Applies `pendingShift_` (rows above the anchor changed size): the placed rows and the offset move together. */
+  void applyPendingShift(Frame& frame, double& scroll);
+  /** Rows placed while they could not be measured are placed again (the measurer may succeed now). */
+  void retryPending();
 
   // sums and averages
   void countRow(uint32_t index, Record& record, bool add);
@@ -227,7 +230,7 @@ class ListCore {
   void trimTo(double keepStart, double keepEnd, Frame& frame);
   void fixEdges(Frame& frame, double& scroll);
   void composeMap(double reportedBefore, double scrollAfter);
-  void fillNeed(double scroll, float viewport, Frame& frame);
+  void countPending(double scroll, float viewport, Frame& frame) const;
   void computeSticky(double scroll, Frame& frame);
   void computeViewable(double scroll, float viewport, Frame& frame);
   void computeEdgeEvents(double scroll, float viewport, Frame& frame);
@@ -237,7 +240,8 @@ class ListCore {
 
   // jump
   void beginJumpAt(uint32_t index);
-  bool stageJump(const PlanInput& input, Frame& frame);
+  /** Places the jump's destination around its anchor and returns the offset that shows it at its alignment. */
+  double placeJump(const PlanInput& input);
 
   // store
   void rebuildIndexMap() const;
@@ -310,8 +314,12 @@ class ListCore {
   float stickyHomeStart_{0};
 
   uint32_t workUnits_{0};
-  std::vector<Key> needScratch_;
   std::vector<Placed> unitScratch_;
+
+  Measurer measurer_;
+  /** The scroll offset and viewport of the plan in progress: which rows must be measured (`inViewport`). */
+  double planScroll_{0};
+  float planViewport_{0};
 };
 
 }  // namespace facebook::react::loom_list

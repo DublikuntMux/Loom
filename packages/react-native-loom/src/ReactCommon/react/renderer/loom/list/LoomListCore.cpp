@@ -99,19 +99,51 @@ float ListCore::advanceOf(const Record& record) const {
   return (estimateOf(record) + cfg_.gap) * lineScale;
 }
 
-float ListCore::rowSize(uint32_t index, float width, bool& pending) const {
+float ListCore::rowSize(uint32_t index, float width, bool mustFill, bool& pending) {
   const auto found = records_.find(keys_[index]);
   if (found == records_.end()) {
     pending = true;
     return cfg_.estimated;
   }
-  const Record& record = found->second;
+  Record& record = found->second;
   if (record.measured && std::fabs(record.sizeWidth - width) < kWidthEpsilon) {
     pending = false;
     return record.size;
   }
+  float measured = 0;
+  if (measurer_ && measurer_(keys_[index], width, mustFill, measured)) {
+    applyMeasured(index, record, measured, width);
+    pending = false;
+    return measured;
+  }
   pending = true;
   return estimateOf(record);
+}
+
+bool ListCore::inViewport(float start, bool forward) const {
+  if (planViewport_ <= 0) {
+    return true; // nothing known about the viewport yet (a test plan without one): everything is visible
+  }
+  return forward ? start < planScroll_ + planViewport_ : start > planScroll_;
+}
+
+void ListCore::applyMeasured(uint32_t index, Record& rec, float size, float width) {
+  if (rec.measured) {
+    noteMeasured(rec, false);
+  }
+  rec.measured = true;
+  rec.size = size;
+  rec.sizeWidth = width;
+  noteMeasured(rec, true);
+  const float counted = advanceOf(rec);
+  const float delta = counted - rec.counted;
+  rec.counted = counted;
+  if (index < anchorIndex_) {
+    above_ += delta;
+    pendingShift_ += delta; // the rows above grew away from the anchor: one shift keeps the top edge at the origin
+  } else {
+    below_ += delta;
+  }
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -467,8 +499,8 @@ void ListCore::replaceAll(const std::vector<RowInfo>& rows) {
   }
   const bool survived = hadAnchor && anchorKey_ == previousAnchor;
   if (!survived) {
-    // A new data set: back to the start, or the end for a chat (plan 13). One staged jump, so the old rows are
-    // never drawn at the new position.
+    // A new data set: back to the start, or the end for a chat (plan 13). One jump, so the old rows are never drawn
+    // at the new position.
     if (cfg_.alignAtEnd) {
       jumpToIndex(static_cast<uint32_t>(keys_.size() - 1), Align::End, 0);
     } else {
@@ -621,7 +653,8 @@ void ListCore::layoutUnit(uint32_t first, uint32_t last, bool forward, bool isAn
     Placed row;
     const float width = widthFor(index);
     bool pending = false;
-    const float size = rowSize(index, width, pending);
+    const bool mustFill = isAnchor || (forward ? inViewport(fwdEdge_ + gap, true) : inViewport(bwdEdge_ - gap, false));
+    const float size = rowSize(index, width, mustFill, pending);
     row.p.key = keys_[index];
     row.p.index = index;
     row.p.width = width;
@@ -649,12 +682,13 @@ void ListCore::layoutUnit(uint32_t first, uint32_t last, bool forward, bool isAn
   if (cfg_.kind == LayoutKind::Grid) {
     float extent = 0;
     out.reserve(last - first + 1);
+    const bool lineMustFill = isAnchor || (forward ? inViewport(fwdEdge_ + gap, true) : inViewport(bwdEdge_ - gap, false));
     for (uint32_t index = first; index <= last; ++index) {
       Placed row;
       const bool full = isFull(index);
       const float width = widthFor(index);
       bool pending = false;
-      const float size = rowSize(index, width, pending);
+      const float size = rowSize(index, width, lineMustFill, pending);
       row.p.key = keys_[index];
       row.p.index = index;
       row.p.width = width;
@@ -692,7 +726,9 @@ void ListCore::layoutUnit(uint32_t first, uint32_t last, bool forward, bool isAn
   const bool full = isFull(index);
   const float width = widthFor(index);
   bool pending = false;
-  const float size = rowSize(index, width, pending);
+  const bool laneMustFill =
+      isAnchor || (forward ? inViewport(forwardFrontier() + gap, true) : inViewport(backwardFrontier() - gap, false));
+  const float size = rowSize(index, width, laneMustFill, pending);
   Record& rec = records_[keys_[index]];
   row.p.key = keys_[index];
   row.p.index = index;
@@ -899,9 +935,6 @@ void ListCore::shiftPlaced(double delta) {
     lane += d;
   }
   stickyHomeStart_ += d;
-  if (jump_.active) {
-    jump_.destScroll += delta;
-  }
 }
 
 void ListCore::moveAnchorForward() {
@@ -1079,24 +1112,66 @@ Placement ListCore::output(const Placed& placed) const {
 // ---------------------------------------------------------------------------------------------------------------
 // Frame pieces
 
-void ListCore::fillNeed(double scroll, float viewport, Frame& frame) {
-  struct Candidate {
-    Key key;
-    double distance;
-  };
-  std::vector<Candidate> pending;
-  const double center = scroll + viewport * 0.5;
+void ListCore::countPending(double scroll, float viewport, Frame& frame) const {
   for (const auto& row : placed_) {
-    if (row.p.pending) {
-      const double mid = row.p.start + row.p.size * 0.5;
-      pending.push_back({row.p.key, std::fabs(mid - center)});
+    if (!row.p.pending) {
+      continue;
+    }
+    ++frame.pendingRows;
+    const double start = row.p.start + insetStart_;
+    if (start + row.p.size > scroll && start < scroll + viewport) {
+      ++frame.pendingVisible;
     }
   }
-  std::sort(pending.begin(), pending.end(), [](const Candidate& a, const Candidate& b) { return a.distance < b.distance; });
-  frame.need.reserve(pending.size());
-  for (const auto& c : pending) {
-    frame.need.push_back(c.key);
+}
+
+// Rows that were placed while they could not be measured go back: placing them again asks the measurer again. Only the
+// nearest pending row on each side of the anchor matters, everything beyond it is placed again with it.
+void ListCore::retryPending() {
+  if (!measurer_ || placed_.empty()) {
+    return;
   }
+  const uint32_t anchorUnit = unitFirstOf(anchorIndex_);
+  bool below = false;
+  uint32_t belowIndex = 0;
+  bool above = false;
+  uint32_t aboveIndex = 0;
+  for (const auto& row : placed_) {
+    if (!row.p.pending) {
+      continue;
+    }
+    if (row.unitFirst >= anchorUnit) {
+      if (!below) {
+        below = true;
+        belowIndex = row.p.index;
+      }
+    } else {
+      above = true;
+      aboveIndex = row.p.index; // the last one above is the nearest
+    }
+  }
+  if (below) {
+    dropBeyond(belowIndex);
+  }
+  if (above && !placed_.empty() && aboveIndex >= placed_.front().p.index) {
+    dropBeyond(aboveIndex);
+  }
+}
+
+void ListCore::applyPendingShift(Frame& frame, double& scroll) {
+  if (pendingShift_ == 0) {
+    return;
+  }
+  const double d = pendingShift_;
+  pendingShift_ = 0;
+  if (placed_.empty()) {
+    return;
+  }
+  const double reportedBefore = map_.toReported(scroll);
+  shiftPlaced(d);
+  scroll += d;
+  frame.shift += d;
+  composeMap(reportedBefore, scroll);
 }
 
 void ListCore::computeSticky(double scroll, Frame& frame) {
@@ -1113,7 +1188,7 @@ void ListCore::computeSticky(double scroll, Frame& frame) {
   const uint32_t index = *(it - 1);
   bool pending = false;
   const float width = widthFor(index);
-  const float size = rowSize(index, width, pending);
+  const float size = rowSize(index, width, true, pending);
   const Key key = keys_[index];
   StickyInfo info;
   info.present = true;
@@ -1134,9 +1209,6 @@ void ListCore::computeSticky(double scroll, Frame& frame) {
     if (const Placed* next = placedAt(*it)) {
       info.nextStart = next->p.start + insetStart_;
     }
-  }
-  if (pending && std::find(frame.need.begin(), frame.need.end(), key) == frame.need.end()) {
-    frame.need.push_back(key);
   }
   frame.sticky = info;
 }
@@ -1205,19 +1277,16 @@ const Placement* ListCore::attachedPlacement(Key key) const {
 
 void ListCore::diffAttached(Frame& frame, const std::vector<Placement>& extra) {
   ++stamp_;
-  const bool staging = frame.staged;
   const auto visit = [&](const Placement& placement) {
     auto found = attached_.find(placement.key);
     if (found == attached_.end()) {
       attached_[placement.key] = Attached{placement, stamp_};
       frame.attach.push_back(placement);
     } else {
-      if (!staging && !found->second.p.sameGeometry(placement)) {
+      if (!found->second.p.sameGeometry(placement) || found->second.p.pending != placement.pending) {
         frame.move.push_back(placement);
-        found->second.p = placement;
-      } else if (!staging) {
-        found->second.p = placement;
       }
+      found->second.p = placement;
       found->second.stamp = stamp_;
     }
   };
@@ -1226,13 +1295,6 @@ void ListCore::diffAttached(Frame& frame, const std::vector<Placement>& extra) {
   }
   for (const auto& placement : extra) {
     visit(placement);
-  }
-  if (staging) {
-    // The old rows keep their place until the jump is applied; mark every old row as still wanted.
-    for (auto& entry : attached_) {
-      entry.second.stamp = stamp_;
-    }
-    return;
   }
   for (auto it = attached_.begin(); it != attached_.end();) {
     if (it->second.stamp != stamp_) {
@@ -1316,10 +1378,8 @@ void ListCore::jumpToIndex(uint32_t index, Align align, float offset) {
     return;
   }
   jump_.active = true;
-  jump_.staged = true;
   jump_.align = align;
   jump_.offset = offset;
-  jump_.destKnown = false;
   beginJumpAt(index);
 }
 
@@ -1334,14 +1394,14 @@ void ListCore::setInitialAnchor(uint32_t index, Align align, float offset) {
   jumpToIndex(index, align, offset);
 }
 
-// One planning step of a staged jump: lay out the destination, say which rows it still needs sized, and when every
-// visible row is known, release the jump.
-bool ListCore::stageJump(const PlanInput& input, Frame& frame) {
+// The destination of a jump: its anchor unit is placed (and measured) first, which gives the offset that shows it at
+// its alignment; the window around that offset is filled by the plan like any other.
+double ListCore::placeJump(const PlanInput& input) {
+  planViewport_ = 0; // the anchor is always measured; where the viewport is follows from its size
   if (placed_.empty()) {
     placeAnchorUnit();
   }
   const Placed* anchorRow = placedAt(anchorIndex_);
-  bool anchorPending = anchorRow == nullptr || anchorRow->p.pending;
   const float size = anchorRow != nullptr ? anchorRow->p.size : cfg_.estimated;
   float y = jump_.offset;
   if (jump_.align == Align::Center) {
@@ -1349,21 +1409,8 @@ bool ListCore::stageJump(const PlanInput& input, Frame& frame) {
   } else if (jump_.align == Align::End) {
     y = input.viewport - size - jump_.offset;
   }
-  jump_.destScroll = cAnchor_ - y;
-  jump_.destKnown = true;
-  const double wantStart = jump_.destScroll - cfg_.backZone * input.viewport;
-  const double wantEnd = jump_.destScroll + input.viewport * (1.0 + cfg_.minLead);
-  uint32_t budget = kMaxUnitsPerPlan;
-  extendTo(wantStart, wantEnd, budget);
-  // Any visible row without a size holds the jump (unless forced): it would show blank, or shift when sized.
-  bool visiblePending = anchorPending;
-  for (const auto& row : placed_) {
-    if (row.p.pending && row.p.start + row.p.size > jump_.destScroll && row.p.start < jump_.destScroll + input.viewport) {
-      visiblePending = true;
-      break;
-    }
-  }
-  return !visiblePending || input.force;
+  jump_.active = false;
+  return cAnchor_ - y;
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -1402,8 +1449,7 @@ Frame ListCore::plan(const PlanInput& input) {
     }
   }
   // `maintainScrollAtEnd`: rows appended at the end while the view was within the threshold of it are followed, as a
-  // staged jump to the new end (the destination is prepared before anything moves). A user scrolled further up keeps
-  // their position.
+  // jump to the new end. A user scrolled further up keeps their position.
   if (appendedAtEnd_) {
     appendedAtEnd_ = false;
     if (cfg_.maintainThreshold >= 0 && !jump_.active && lastPlannedSize_ > 0) {
@@ -1416,39 +1462,16 @@ Frame ListCore::plan(const PlanInput& input) {
   }
 
   double scroll = input.scroll;
-  if (pendingShift_ != 0) {
-    const double d = pendingShift_;
-    pendingShift_ = 0;
-    if (!placed_.empty()) {
-      if (jump_.active) {
-        shiftPlaced(d);  // the destination moves with its anchor; the rows on screen are the old ones
-      } else {
-        const double reportedBefore = map_.toReported(scroll);
-        shiftPlaced(d);
-        scroll += d;
-        frame.shift += d;
-        composeMap(reportedBefore, scroll);
-      }
-    }
+  const bool released = jump_.active;
+  if (released) {
+    // The destination is placed and measured here, and shown in this frame with the old rows detached.
+    scroll = placeJump(input);
+  } else {
+    applyPendingShift(frame, scroll);
+    retryPending();
   }
-  bool released = false;
-  if (jump_.active) {
-    released = stageJump(input, frame);
-    if (!released) {
-      frame.staged = true;
-      scroll = jump_.destScroll;
-      fillNeed(scroll, input.viewport, frame);
-      needScratch_ = frame.need;
-      frame.contentSize = contentSize();
-      frame.map = map_;
-      frame.reportedOffset = map_.toReported(input.scroll);
-      std::vector<Placement> none;
-      diffAttached(frame, none);
-      lastPlannedSize_ = frame.contentSize;
-      return frame;
-    }
-    scroll = jump_.destScroll;
-  }
+  planScroll_ = scroll;
+  planViewport_ = input.viewport;
 
   if (placed_.empty()) {
     placeAnchorUnit();
@@ -1471,18 +1494,24 @@ Frame ListCore::plan(const PlanInput& input) {
   } else if (input.velocity == 0) {
     ahead = std::max<double>(back, cfg_.minLead * input.viewport);
   }
-  const double wantStart = scroll - behind;
-  const double wantEnd = scroll + input.viewport + ahead;
   uint32_t budget = kMaxUnitsPerPlan;
-  extendTo(wantStart, wantEnd, budget);
+  extendTo(scroll - behind, scroll + input.viewport + ahead, budget);
+  // Rows above the anchor measured while placing: the placed rows and the offset move together, in this frame.
+  applyPendingShift(frame, scroll);
   fixEdges(frame, scroll);
-  if (placed_.front().p.index == 0 || placed_.back().p.index + 1 == keys_.size()) {
-    // Edge rows were placed: the content size and the reachable range are now exact on that side.
-    const double maxScroll = maxScrollFor(input.viewport);
-    if (released || jump_.active) {
-      scroll = std::clamp(scroll, 0.0, maxScroll);
+  if (released && (placed_.front().p.index == 0 || placed_.back().p.index + 1 == keys_.size())) {
+    // A jump near an edge: the reachable range is exact on that side now, and the window follows the clamped offset.
+    const double clamped = std::clamp(scroll, 0.0, maxScrollFor(input.viewport));
+    if (clamped != scroll) {
+      scroll = clamped;
+      planScroll_ = scroll;
+      extendTo(scroll - behind, scroll + input.viewport + ahead, budget);
+      applyPendingShift(frame, scroll);
+      fixEdges(frame, scroll);
     }
   }
+  const double wantStart = scroll - behind;
+  const double wantEnd = scroll + input.viewport + ahead;
   const double hysteresis = cfg_.hysteresis * input.viewport;
   trimTo(wantStart - hysteresis, wantEnd + hysteresis, frame);
   applyEndInset(input.viewport);
@@ -1491,8 +1520,6 @@ Frame ListCore::plan(const PlanInput& input) {
     frame.jump = true;
     frame.setOffset = scroll;
     frame.shift = 0;
-    jump_.active = false;
-    jump_.staged = false;
     map_.x0 = 0;
     map_.bias = 0;
   }
@@ -1501,7 +1528,6 @@ Frame ListCore::plan(const PlanInput& input) {
   frame.map = map_;
   frame.reportedOffset = map_.toReported(released ? scroll : input.scroll + frame.shift);
   lastPlannedSize_ = frame.contentSize;
-  fillNeed(scroll, input.viewport, frame);
   computeSticky(scroll, frame);
 
   std::vector<Placement> extra;
@@ -1517,6 +1543,7 @@ Frame ListCore::plan(const PlanInput& input) {
     extra.push_back(placement);
   }
   diffAttached(frame, extra);
+  countPending(scroll, input.viewport, frame);
   frame.rowsPlaced = workUnits_;
   if (input.wantViewable) {
     computeViewable(scroll, input.viewport, frame);

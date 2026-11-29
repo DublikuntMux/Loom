@@ -50,6 +50,15 @@ function plainValue(value) {
   return current;
 }
 
+/**
+ * An item-scoped signal of a LoomList cell (LoomListBind.js): the list binds it natively for whichever item the cell
+ * shows, so it is never bound here. A JS binding would keep writing the item the cell was rendered with after native
+ * recycled the cell for another one.
+ */
+function listOwned(signal) {
+  return signal.loomItem !== undefined;
+}
+
 function containerTagOf(container) {
   return typeof container === 'number' ? container : container.containerTag;
 }
@@ -712,7 +721,9 @@ function bindStyleValue(instance, state, basePath, layer, styleKey, styleValue) 
   if (isSignal(styleValue)) {
     const value = plainValue(styleValue.peek());
     writeResolved(state, basePath, value, at);
-    bindInstance(instance, state, basePath, styleKey, styleValue, value, null, at);
+    if (!listOwned(styleValue)) {
+      bindInstance(instance, state, basePath, styleKey, styleValue, value, null, at);
+    }
     return;
   }
   if (styleValue === null || typeof styleValue !== 'object') {
@@ -769,7 +780,9 @@ function resolveProps(instance, props) {
     } else if (isSignal(value)) {
       const resolvedValue = plainValue(value.peek());
       writeResolved(state, key, resolvedValue, null);
-      bindInstance(instance, state, key, key, value, resolvedValue, null, null);
+      if (!listOwned(value)) {
+        bindInstance(instance, state, key, key, value, resolvedValue, null, null);
+      }
     }
   }
   const previous = instance.bindings;
@@ -989,7 +1002,7 @@ function createSignalText(props, container, hostContext, fiber) {
 function adoptSignalText(instance, signal, text) {
   instance.hostType = 'LoomSignalText';
   instance.signalText = true;
-  if (isSignal(signal)) {
+  if (isSignal(signal) && !listOwned(signal)) {
     instance.bindings = [bindText(instance, signal, text)];
   }
 }
@@ -1047,6 +1060,14 @@ function repointSignalText(instance, signal) {
   if (binding != null) {
     disposeBindings(instance);
   }
+  if (isSignal(signal) && listOwned(signal)) {
+    const text = String(plainValue(signal.peek()));
+    if (instance.text !== text) {
+      instance.text = text;
+      writeTextOp(instance, text);
+    }
+    return;
+  }
   if (isSignal(signal)) {
     const next = bindText(instance, signal, String(plainValue(signal.peek())));
     instance.bindings = [next];
@@ -1057,6 +1078,7 @@ function repointSignalText(instance, signal) {
 }
 
 module.exports = {
+  nativeValue,
   resolveProps,
   applyBound,
   disposeBindings,

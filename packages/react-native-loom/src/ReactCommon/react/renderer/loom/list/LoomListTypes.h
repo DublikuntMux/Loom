@@ -3,11 +3,12 @@
 #pragma once
 
 // LoomList core types. Platform-free: nothing here knows about the renderer, Yoga or a host.
-// Spec: .local/loom-list-plan.md (sections 4, 5, 9 and 18).
+// Spec: .local/loom-list-v2-plan.md (rows) and .local/loom-list-plan.md (layout, sections 5, 9 and 18).
 
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <functional>
 #include <limits>
 #include <memory>
 #include <vector>
@@ -57,9 +58,15 @@ struct Record {
   float counted{0};
   /** Sticky placement for grid and masonry (plan 18.2): the lane the row was first placed in, -1 when never. */
   int16_t lane{-1};
-  /** The controller's data for the row (native row entries). Opaque to the core. */
-  std::shared_ptr<const void> payload;
 };
+
+/**
+ * Measures a row as the core places it (v2 plan 7.1): the controller binds a cell for `key`, lays it out at `width`
+ * and writes its main-axis size. `mustFill` is true for a row that intersects the viewport: it is always measured.
+ * False means the row cannot be shown yet (no free cell, no fields, a values-mode cell waiting for JS); the core
+ * places it at its estimate as pending and asks again on the next plan.
+ */
+using Measurer = std::function<bool(Key key, float width, bool mustFill, float& size)>;
 
 /** A row the core wants attached, with its geometry in content space. */
 struct Placement {
@@ -74,7 +81,7 @@ struct Placement {
   /** Main-axis size. */
   float size{0};
   uint8_t flags{0};
-  /** The row has no measured size yet: its slot is blank at its estimate. */
+  /** The row could not be measured yet: its slot is blank at its estimate. */
   bool pending{false};
 
   bool sameGeometry(const Placement& o) const {
@@ -130,8 +137,6 @@ struct Frame {
   std::vector<Placement> move;
   /** Rows leaving the placed range. */
   std::vector<Key> detach;
-  /** Rows the core needs a size for, nearest first: their records or a measure. */
-  std::vector<Key> need;
   /** The native offset to set in this batch (a jump, an edge correction), or NaN. Applied last (plan 9.1). */
   double setOffset{std::numeric_limits<double>::quiet_NaN()};
   /** The content size on the main axis (estimated total, plan 5.5). */
@@ -140,8 +145,10 @@ struct Frame {
   StickyInfo sticky;
   /** The frame is a jump: the old rows are detached in the same batch that attaches the destination. */
   bool jump{false};
-  /** A jump is being prepared: its rows may be attached (off screen), but nothing visible changes until `staged` is false. */
-  bool staged{false};
+  /** Rows of the frame that could not be measured (pending): the controller steps again. */
+  uint32_t pendingRows{0};
+  /** Of those, rows that intersect the viewport. */
+  uint32_t pendingVisible{0};
   /** An edge correction: add this to the host's current offset, in the same batch as the moved rows (plan 5.5). */
   double shift{0};
   bool startReached{false};
@@ -199,8 +206,6 @@ struct PlanInput {
   float frameSeconds{1.0f / 60.0f};
   /** Work out the viewable set too (the controller asks at most every 100 ms). */
   bool wantViewable{false};
-  /** Do not hold a jump for unmeasured rows: apply it now with estimates (the controller's round limit was reached). */
-  bool force{false};
 };
 
 }  // namespace facebook::react::loom_list

@@ -61,6 +61,9 @@ function evaluate(code, h) {
     if (name === 'react/jsx-runtime') {
       return h.real;
     }
+    if (name.endsWith('LoomListBind')) {
+      return require('../../../Lists/LoomListBind');
+    }
     return require('../LoomBlockRuntime');
   };
   new Function('module', 'exports', 'require', code)(module, module.exports, needs);

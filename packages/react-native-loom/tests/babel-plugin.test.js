@@ -11,7 +11,8 @@ function compile(source, options, env) {
     babelrc: false,
     configFile: false,
     envName: env || 'development',
-    plugins: [[path.join(__dirname, '../babel'), options || {}], ['@babel/plugin-transform-react-jsx', {runtime: 'automatic'}]],
+    // The fold tests run without the list analysis (its added props are covered by the listBind tests below).
+    plugins: [[path.join(__dirname, '../babel'), {listBind: false, ...(options || {})}], ['@babel/plugin-transform-react-jsx', {runtime: 'automatic'}]],
   }).code;
 }
 
@@ -139,56 +140,6 @@ test('signals: development names and source are injected into useLoomSignal and 
   assert.doesNotMatch(compile(src, {signals: false}), /source:/);
 });
 
-// LoomList's pure-row mark (plan 7.2 item 1): `Component.loomRow = true` for a hook-free component whose every return is
-// one folded block (its holes are decided at projection time). The mark is necessary, not sufficient: whether an item is native is decided per projection.
-test('markPureRows: a hook-free component returning one hole-less block is marked', () => {
-  const out = compile(HEAD + 'export function Row({item}) { return <View><Text>{item.title}</Text></View>; }');
-  assert.match(out, /Row\.loomRow = true/);
-  assert.match(out, /_loom\.block\(_loomD1, undefined, \[item\.title\], null\)/);
-});
-
-test('markPureRows: a conditional between hole-less blocks is marked', () => {
-  const out = compile(
-    HEAD +
-      'export function Row({a}) { return a ? <View><Text>a</Text></View> : <View><Text>b</Text></View>; }',
-  );
-  assert.match(out, /Row\.loomRow = true/);
-});
-
-test('markPureRows: an arrow component assigned to const is marked', () => {
-  const out = compile(HEAD + 'export const Row = ({item}) => <View><Text>{item.title}</Text></View>;');
-  assert.match(out, /Row\.loomRow = true/);
-});
-
-test('markPureRows: a hook, a second return shape, a spread or a lowercase name is not marked; a hole is (decided at projection)', () => {
-  const hook = compile(HEAD + 'export function Row({item}) { const v = useState(0); return <View><Text>{item.title}</Text></View>; }');
-  assert.doesNotMatch(hook, /Row\.loomRow/);
-
-  const hole = compile(HEAD + 'export function Row({item, children}) { return <View><Text>{item.title}</Text>{children}</View>; }');
-  assert.match(hole, /Row\.loomRow = true/);
-  assert.match(hole, /_loom\.block\(_loomD1, undefined, \[item\.title\], \[children\]\)/);
-
-  const twoShapes = compile(
-    HEAD +
-      'export function Row({a}) { if (a) { return <View><Text>a</Text></View>; } return null; }',
-  );
-  assert.doesNotMatch(twoShapes, /Row\.loomRow/);
-
-  const spread = compile(HEAD + 'export function Row({item}) { return <View><Text {...item}>{item.title}</Text></View>; }');
-  assert.match(spread, /Row\.loomRow = true/); // the Text with a spread is a hole, which makes it a React row at projection
-
-  const lowercase = compile(HEAD + 'export function row({item}) { return <View><Text>{item.title}</Text></View>; }');
-  assert.doesNotMatch(lowercase, /row\.loomRow/);
-});
-
-test('markPureRows: a component nested in another component is not marked', () => {
-  const out = compile(
-    HEAD +
-      'export function Screen() { function Row({item}) { return <View><Text>{item.title}</Text></View>; } return <View />; }',
-  );
-  assert.doesNotMatch(out, /Row\.loomRow/);
-});
-
 // Any element is a node: View and Text, native components the plugin can see, and other components as leaves the
 // runtime reads at the first render.
 test('a native component of the module is a node that takes children, named in types', () => {
@@ -228,26 +179,16 @@ test('a View with two component leaves folds; a local or lowercase component is 
   assert.match(local, /_loom\.h\(0\)/);
 });
 
-test('markPureRows: memo, forwardRef and export default rows are marked', () => {
-  const memo = compile(HEAD + "import {memo, forwardRef} from 'react';\nexport const Row = memo(function Row({item}) { return <View><Text>{item.t}</Text></View>; });\nexport const Ref = React.memo(forwardRef((p, ref) => <View><Text>{p.t}</Text></View>));");
-  assert.match(memo, /Row\.loomRow = true/);
-  assert.match(memo, /Ref\.loomRow = true/);
-  const def = compile(HEAD + 'export default function Row({item}) { return <View><Text>{item.t}</Text></View>; }');
-  assert.match(def, /Row\.loomRow = true/);
-});
-
-test("a component's single host element folds, so the component can be a pure row", () => {
+test("a component's single host element folds", () => {
   const text = compile(HEAD + 'export const Label = ({t}) => <Text>{t}</Text>;');
   assert.match(text, /_loom\.block\(_loomD1, undefined, \[t\], null\)/);
-  assert.match(text, /Label\.loomRow = true/);
   const native = babel.transformSync("import ImageView from 'react-native/Libraries/Image/ImageViewNativeComponent';\nexport function Photo({h}) { return <ImageView style={{height: h}} />; }", {
     filename: path.join(__dirname, 'Photo.js'), // resolves the installed react-native
     babelrc: false,
     configFile: false,
-    plugins: [[path.join(__dirname, '../babel'), {}], ['@babel/plugin-transform-react-jsx', {runtime: 'automatic'}]],
+    plugins: [[path.join(__dirname, '../babel'), {listBind: false}], ['@babel/plugin-transform-react-jsx', {runtime: 'automatic'}]],
   }).code;
   assert.match(native, /\["RCTImageView", \{/); // a package module, read through NativeComponentRegistry.get
-  assert.match(native, /Photo\.loomRow = true/);
   const wrapper = compile("import Other from './Other';\nexport function W(p) { return <Other {...p} />; }");
   assert.doesNotMatch(wrapper, /_loom/); // a component root is never a block
 });
@@ -263,8 +204,7 @@ test('a single host element that is a branch of a conditional folds (a row joins
   assert.match(out, /item\.q && _loom\.block\(/);
 });
 
-test('markPureRows: a row whose values are evaluated through temporaries (a value after a hole) is marked', () => {
+test('values after a hole are evaluated through temporaries, in source order', () => {
   const out = compile(HEAD + 'export function Row({item}) { return <View>{item.a ? <Foo /> : null}<Text>{item.t}</Text></View>; }');
   assert.match(out, /_v\d* = /);
-  assert.match(out, /Row\.loomRow = true/);
 });

@@ -141,13 +141,11 @@ module.exports = {
   get LoomList() {
     return require('react-native/Libraries/Lists/LoomList');
   },
-  get useRowState() {
-    return require('react-native/Libraries/Lists/LoomListHooks').useRowState;
+  // Makes a library component (an image view) bindable in LoomList rows: see LoomListBind.js `registerListAdapter`.
+  get registerListAdapter() {
+    return require('react-native/Libraries/Lists/LoomListBind').registerListAdapter;
   },
-  get useRowEffect() {
-    return require('react-native/Libraries/Lists/LoomListHooks').useRowEffect;
-  },
-  get useRowKey() {
-    return require('react-native/Libraries/Lists/LoomListHooks').useRowKey;
+  get registerListProcessor() {
+    return require('react-native/Libraries/Lists/LoomListBind').registerProcessor;
   },
 };

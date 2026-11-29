@@ -708,6 +708,12 @@ class LoomRenderer final {
   bool isCommitting() const;
   /** LoomList: a node's laid-out size (its Yoga box), or false when it has none yet. */
   bool layoutSizeOf(Tag tag, float& width, float& height) const;
+  /**
+   * LoomList (v2 plan 7.2): lays out one cell subtree on its own, at `crossSize` on the cross axis, and reads its
+   * size. The props patched since the last commit are synced into Yoga and its texts are rebuilt first, so the size
+   * is the one the next commit lays the cell out at. False when the subtree has not been through a commit yet.
+   */
+  bool layoutRow(Tag tag, float crossSize, bool horizontal, float& width, float& height);
   /** LoomList: the node's `nativeID` prop, or empty. */
   std::string nativeIdOf(Tag tag) const;
   /** LoomList: a boolean prop (a handler prop is `true`, see LoomBuffer.js `writeEntry`). */
@@ -1603,6 +1609,8 @@ class LoomRenderer final {
   }
 
   void syncYogaNode(Node& node);
+  /** `layoutRow`: syncs a prepared subtree's patched styles and texts into Yoga; false for an unprepared node. */
+  bool syncRowForLayout(Node& node);
   void syncYogaChildren(Node& node);
   /** Recomputes the retained tree's layout. Emits nothing. */
   void layoutTree();

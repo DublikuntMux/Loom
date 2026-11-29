@@ -96,6 +96,12 @@
     },
     {
       "type": "platform",
+      "file": "Libraries/Renderer/loom/LoomListHost.js",
+      "area": "js-renderer",
+      "layer": "core"
+    },
+    {
+      "type": "platform",
       "file": "Libraries/Renderer/loom/LoomBlock.js",
       "area": "js-renderer",
       "layer": "core"
@@ -1520,7 +1526,7 @@
     },
     {
       "type": "platform",
-      "file": "Libraries/Lists/LoomListHooks.js",
+      "file": "Libraries/Lists/LoomListBind.js",
       "area": "lists",
       "layer": "core"
     },
@@ -1538,20 +1544,7 @@
     },
     {
       "type": "platform",
-      "file": "Libraries/Lists/LoomListSlots.js",
-      "area": "lists",
-      "layer": "core"
-    },
-    {
-      "type": "platform",
       "file": "Libraries/Lists/__tests__/LoomListDiff-test.js",
-      "area": "lists",
-      "layer": "core",
-      "devOnly": true
-    },
-    {
-      "type": "platform",
-      "file": "Libraries/Lists/__tests__/LoomListSlots-test.js",
       "area": "lists",
       "layer": "core",
       "devOnly": true
@@ -1578,6 +1571,18 @@
     {
       "type": "platform",
       "file": "ReactCommon/react/renderer/loom/list/LoomListCore.cpp",
+      "area": "lists",
+      "layer": "core"
+    },
+    {
+      "type": "platform",
+      "file": "ReactCommon/react/renderer/loom/list/LoomListBind.h",
+      "area": "lists",
+      "layer": "core"
+    },
+    {
+      "type": "platform",
+      "file": "ReactCommon/react/renderer/loom/list/LoomListBind.cpp",
       "area": "lists",
       "layer": "core"
     },
@@ -1690,6 +1695,20 @@
       "file": "React/Views/LoomList/RCTLoomListViewManager.mm",
       "area": "lists",
       "layer": "core"
+    },
+    {
+      "type": "patch",
+      "file": "Libraries/Image/Image.android.js",
+      "area": "lists",
+      "layer": "core",
+      "baseHash": "ec3b444d02488d436d7b3af0a3866bdbfc3ff904679fd8e1845fb24180b17656"
+    },
+    {
+      "type": "patch",
+      "file": "Libraries/Image/Image.ios.js",
+      "area": "lists",
+      "layer": "core",
+      "baseHash": "18fe1106553daed73ee6e72ceef3eb94c632a825920023d853bc2b5fcc8a46fd"
     }
   ]
 }

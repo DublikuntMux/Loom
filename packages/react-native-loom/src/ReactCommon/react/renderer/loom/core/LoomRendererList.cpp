@@ -5,6 +5,8 @@
 #include "LoomRenderer.h"
 #include "LoomRendererInternals.h"
 
+#include <yoga/node/Node.h>
+
 #if LOOM_RENDERER
 namespace facebook::react {
 
@@ -15,6 +17,47 @@ bool LoomRenderer::layoutSizeOf(Tag tag, float& width, float& height) const {
   }
   width = YGNodeLayoutGetWidth(node->yogaNode);
   height = YGNodeLayoutGetHeight(node->yogaNode);
+  return true;
+}
+
+bool LoomRenderer::syncRowForLayout(Node& node) {
+  if (node.virtualNode) {
+    return true; // a span: its paragraph rebuilds the text
+  }
+  if (node.yogaNode == nullptr || !node.preparedOnce) {
+    return false;
+  }
+  if (node.styleDirty) {
+    syncYogaNode(node);
+  }
+  for (const Tag childTag : node.children) {
+    if (auto* child = find(childTag); child != nullptr && !syncRowForLayout(*child)) {
+      return false;
+    }
+  }
+  if (node.textRoot && node.textDirty) {
+    buildTextContent(node);
+  }
+  return true;
+}
+
+bool LoomRenderer::layoutRow(Tag tag, float crossSize, bool horizontal, float& width, float& height) {
+  auto* node = find(tag);
+  if (node == nullptr || !syncRowForLayout(*node)) {
+    return false;
+  }
+  YGNodeCalculateLayout(
+      node->yogaNode,
+      horizontal ? YGUndefined : crossSize,
+      horizontal ? crossSize : YGUndefined,
+      isRTL_ ? YGDirectionRTL : YGDirectionLTR);
+  width = YGNodeLayoutGetWidth(node->yogaNode);
+  height = YGNodeLayoutGetHeight(node->yogaNode);
+  // The next commit places the cell among its siblings: the list's layout runs again (the cell's own result is reused
+  // from Yoga's cache when its constraints match), so the position this root pass gave it is never the one shown.
+  if (const auto owner = YGNodeGetOwner(node->yogaNode); owner != nullptr) {
+    static_cast<yoga::Node*>(owner)->markDirtyAndPropagate();
+  }
   return true;
 }
 

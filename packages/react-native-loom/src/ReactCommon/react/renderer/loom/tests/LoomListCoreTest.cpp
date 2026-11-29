@@ -35,7 +35,22 @@ struct Sim {
   int startReachedCount{0};
   int endReachedCount{0};
 
-  explicit Sim(Config config = {}) : core(config) {}
+  /** Rows the measurer refuses (no free cell): they stay pending until it accepts them. */
+  std::unordered_map<Key, bool> refuse;
+  uint32_t measured{0};
+  std::vector<std::pair<Key, bool>> asked;
+
+  explicit Sim(Config config = {}) : core(config) {
+    core.setMeasurer([this](Key key, float, bool mustFill, float& size) {
+      asked.emplace_back(key, mustFill);
+      if (refuse.count(key) != 0) {
+        return false;
+      }
+      ++measured;
+      size = sizeOf(key);
+      return true;
+    });
+  }
 
   float sizeOf(Key key) const {
     const auto found = sizes.find(key);
@@ -69,29 +84,15 @@ struct Sim {
     scroll += frame.shift;
   }
 
-  // The controller's loop: plan, size what the frame needs, plan again, until nothing is pending.
+  // The controller's step: one plan, every row measured as it is placed.
   Frame settle() {
-    Frame last;
-    for (rounds = 0; rounds < 12; ++rounds) {
-      Frame frame = core.plan(input());
-      apply(frame);
-      startReachedCount += frame.startReached ? 1 : 0;
-      endReachedCount += frame.endReached ? 1 : 0;
-      last = frame;
-      bool changed = false;
-      for (const Key key : frame.need) {
-        const Record* rec = core.record(key);
-        const float width = rec != nullptr ? width_(key) : kCross;
-        changed |= core.setRowSize(key, sizeOf(key), width);
-      }
-      if (!frame.staged && frame.need.empty()) {
-        break;
-      }
-      if (!changed && !frame.staged) {
-        break;
-      }
-    }
-    return last;
+    Frame frame = core.plan(input());
+    apply(frame);
+    startReachedCount += frame.startReached ? 1 : 0;
+    endReachedCount += frame.endReached ? 1 : 0;
+    rounds = 1;
+    EXPECT_EQ(frame.pendingRows, 0u);
+    return frame;
   }
 
   // The width the core measures a row at: the column's, or the whole cross extent for a list or a full-span row.
@@ -149,7 +150,7 @@ TEST(LoomListCoreTest, FirstMountFillsTheViewportAtTheOrigin) {
   Sim sim;
   sim.loadRows(1000);
   const Frame frame = sim.settle();
-  EXPECT_FALSE(frame.staged);
+  EXPECT_EQ(frame.pendingVisible, 0u);
   ASSERT_FALSE(sim.host.empty());
   EXPECT_EQ(sim.host.begin()->second.index, 0u);
   EXPECT_NEAR(sim.host.begin()->second.start, 0, 0.01);
@@ -161,13 +162,36 @@ TEST(LoomListCoreTest, FirstMountFillsTheViewportAtTheOrigin) {
   EXPECT_LE(sim.core.contentSize(), 1000 * 64 + 1);
 }
 
-TEST(LoomListCoreTest, FirstMountUsesOneBatchForTheRowsItNeeds) {
+TEST(LoomListCoreTest, FirstMountMeasuresEachRowAsItIsPlacedInOneFrame) {
   Sim sim;
   sim.loadRows(100);
   Frame first = sim.core.plan(sim.input());
-  EXPECT_TRUE(first.staged);  // nothing visible is released until the rows are sized
+  sim.apply(first);
   EXPECT_TRUE(first.detach.empty());
-  EXPECT_FALSE(first.need.empty());
+  EXPECT_EQ(first.pendingRows, 0u);
+  EXPECT_EQ(sim.measured, sim.host.size()); // each placed row measured exactly once
+  sim.expectContiguous();
+  uint32_t mustFill = 0;
+  for (const auto& entry : sim.asked) {
+    mustFill += entry.second ? 1 : 0;
+  }
+  EXPECT_EQ(mustFill, 12u); // the visible rows must fill; the lead zone's may wait
+}
+
+TEST(LoomListCoreTest, ARowThatCannotBeMeasuredIsPendingAndPlacedAgainLater) {
+  Sim sim;
+  sim.loadRows(100);
+  sim.refuse[5] = true; // index 4: visible
+  Frame first = sim.core.plan(sim.input());
+  sim.apply(first);
+  EXPECT_EQ(first.pendingVisible, 1u);
+  EXPECT_TRUE(sim.host.at(5).pending);
+  sim.refuse.clear();
+  Frame next = sim.core.plan(sim.input());
+  sim.apply(next);
+  EXPECT_EQ(next.pendingRows, 0u);
+  EXPECT_FALSE(sim.host.at(5).pending);
+  sim.expectContiguous();
 }
 
 TEST(LoomListCoreTest, PrependAboveTheAnchorMovesNothingOnScreen) {
@@ -221,29 +245,15 @@ TEST(LoomListCoreTest, JumpAttachesTheDestinationAndDetachesTheOldRowsInOneFrame
   sim.settle();
   const auto oldKeys = sim.host;
   sim.core.jumpToIndex(4000, Align::Start, 0);
-  bool sawJump = false;
-  for (int round = 0; round < 8; ++round) {
-    Frame frame = sim.core.plan(sim.input());
-    if (frame.staged) {
-      // While the destination is prepared, no old row is detached and the offset is not set.
-      EXPECT_TRUE(frame.detach.empty());
-      EXPECT_FALSE(frame.hasOffset());
-    }
-    sim.apply(frame);
-    for (const Key key : frame.need) {
-      sim.core.setRowSize(key, sim.sizeOf(key), kCross);
-    }
-    if (frame.jump) {
-      sawJump = true;
-      EXPECT_TRUE(frame.hasOffset());
-      // Every old row left in this same frame.
-      for (const auto& entry : oldKeys) {
-        EXPECT_EQ(sim.host.count(entry.first), 0u);
-      }
-      break;
-    }
+  // One frame: the destination measured as placed, the old rows detached, the offset set.
+  Frame frame = sim.core.plan(sim.input());
+  sim.apply(frame);
+  EXPECT_TRUE(frame.jump);
+  EXPECT_TRUE(frame.hasOffset());
+  EXPECT_EQ(frame.pendingRows, 0u);
+  for (const auto& entry : oldKeys) {
+    EXPECT_EQ(sim.host.count(entry.first), 0u);
   }
-  EXPECT_TRUE(sawJump);
   const auto visible = sim.visibleRows();
   ASSERT_FALSE(visible.empty());
   EXPECT_EQ(sim.host.at(visible.front().first).index, 4000u);
@@ -281,9 +291,6 @@ TEST(LoomListCoreTest, RowZeroInTheWindowCorrectsTheEstimateWithOneShift) {
     sim.velocity = -3000;
     Frame frame = sim.core.plan(sim.input());
     sim.apply(frame);
-    for (const Key key : frame.need) {
-      sim.core.setRowSize(key, sim.sizeOf(key), kCross);
-    }
     totalShift += frame.shift;
     const double reportedAfter = frame.reportedOffset;
     // The reported offset moves with the scroll and never jumps by the correction.
@@ -312,9 +319,6 @@ TEST(LoomListCoreTest, ReportedOffsetIsExactlyZeroAtTheTop) {
     sim.velocity = -2000;
     Frame frame = sim.core.plan(sim.input());
     sim.apply(frame);
-    for (const Key key : frame.need) {
-      sim.core.setRowSize(key, sim.sizeOf(key), kCross);
-    }
     if (sim.scroll == 0) {
       break;
     }
@@ -339,9 +343,6 @@ TEST(LoomListCoreTest, PerFrameWorkDoesNotGrowWithListLength) {
       sim.velocity = 2400;
       Frame frame = sim.core.plan(sim.input());
       sim.apply(frame);
-      for (const Key key : frame.need) {
-        sim.core.setRowSize(key, sim.sizeOf(key), kCross);
-      }
       worst = std::max(worst, sim.core.lastWorkUnits());
     }
     (count == 1000 ? small : large) = worst;
@@ -359,9 +360,6 @@ TEST(LoomListCoreTest, EachRowIsAttachedOnceAndDetachedOnceWhileScrolling) {
     sim.velocity = 3000;
     Frame frame = sim.core.plan(sim.input());
     sim.apply(frame);  // apply() checks attach/detach consistency
-    for (const Key key : frame.need) {
-      sim.core.setRowSize(key, sim.sizeOf(key), kCross);
-    }
   }
   EXPECT_LE(sim.host.size(), 40u);  // the window plus its hysteresis, not the list
   sim.expectContiguous();
@@ -514,7 +512,6 @@ TEST(LoomListCoreTest, MasonryOpenedInTheMiddleNeverMovesAVisibleRowBetweenLanes
     sim.velocity = 2200;
     Frame frame = sim.core.plan(sim.input());
     sim.apply(frame);
-    for (const Key key : frame.need) sim.core.setRowSize(key, sim.sizeOf(key), kCross);
   }
   for (const auto& e : sim.host) {
     const auto it = crossBefore.find(e.first);
@@ -599,8 +596,10 @@ TEST(LoomListCoreTest, WidthChangeMakesSizesEstimatesAndKeepsTheAnchor) {
   const Key anchorKey = sim.core.anchor().key;
   PlanInput in = sim.input();
   in.cross = 200;
+  const uint32_t before = sim.measured;
   Frame frame = sim.core.plan(in);
-  EXPECT_FALSE(frame.need.empty());  // measured at 360, now pending at 200
+  EXPECT_GT(sim.measured, before); // measured at 360, measured again at 200 as it is placed
+  EXPECT_EQ(frame.pendingRows, 0u);
   EXPECT_EQ(sim.core.anchor().key, anchorKey);
 }
 
@@ -615,6 +614,7 @@ TEST(LoomListCoreTest, MaintainScrollAtEndFollowsAnAppendWhileAtTheEnd) {
   Sim sim(cfg);
   sim.loadRows(20);
   sim.defaultSize = 100;
+  sim.settle(); // the first mount starts at the top
   sim.scroll = 1400; // 20 rows of 100, viewport 600: the end
   sim.settle();
 
@@ -635,6 +635,7 @@ TEST(LoomListCoreTest, MaintainScrollAtEndKeepsThePositionOfAReaderScrolledUp) {
   Sim sim(cfg);
   sim.loadRows(20);
   sim.defaultSize = 100;
+  sim.settle(); // the first mount starts at the top
   sim.scroll = 300;
   sim.settle();
 
@@ -679,7 +680,6 @@ TEST(LoomListCoreTest, RandomizedModelCheck) {
         sim.velocity = static_cast<int>(rng() % 4000) - 2000;
         Frame frame = sim.core.plan(sim.input());
         sim.apply(frame);
-        for (const Key key : frame.need) sim.core.setRowSize(key, sim.sizeOf(key), kCross);
         anchorPlaced = false;  // the anchor moved with the scroll
       } else if (op == 1 && !model.empty()) {  // prepend
         Splice s;

@@ -12,6 +12,7 @@
 
 #include "../core/LoomMarks.h"
 #include "../core/LoomSnapshot.h"
+#include "../list/LoomListController.h"
 #include <react/renderer/runtimescheduler/LoomSettings.h>
 
 #include <cstdio>
@@ -924,6 +925,23 @@ jsi::Value LoomBinding::get(
                 renderer.setSignalValues(values);
               });
           return jsi::Value::undefined();
+        });
+  }
+  if (method == "loomListCellKey") {
+    // LoomList (v2 plan 3.2): the item a cell shows now, read before an event reaches the cell (the catch-up render).
+    return jsi::Function::createFromHostFunction(
+        runtime,
+        name,
+        2,
+        [](jsi::Runtime& rt,
+           const jsi::Value&,
+           const jsi::Value* arguments,
+           size_t count) -> jsi::Value {
+          requireArguments(rt, "loomListCellKey", 2, count);
+          const auto key = loom_list::ListInbox::get().cellKey(
+              static_cast<Tag>(arguments[0].asNumber()),
+              static_cast<uint32_t>(arguments[1].asNumber()));
+          return jsi::Value(static_cast<double>(key));
         });
   }
   if (method == "loomSignalSet") {

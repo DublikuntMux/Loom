@@ -51,11 +51,20 @@ enum Opcode : int {
   ListConfig = 17,
   /** LoomList: rows replaced at `start` (`[18, tag, start, deleteCount, count, (key, type, flags)...]`). */
   ListSplice = 18,
-  /** LoomList: native-row records (`[19, tag, count, (key, templateId, values...)...]`; template 0 is a React row). */
-  ListRecords = 19,
+  /**
+   * LoomList: item fields, merged (`[19, tag, count, (key, n, (slot, kind, value) * n)...]`). `kind` is a `FieldKind`:
+   * a number or a boolean is the word itself, a string or an object is a side index.
+   */
+  ListFields = 19,
   /** LoomList: a command (`[20, tag, command, a, b, c]`). */
   ListCommand = 20,
-  OpcodeCount = 21,
+  /** LoomList: binding programs (`[21, tag, firstIndex, side]`; the side value is an array of programs). */
+  ListTemplate = 21,
+  /** LoomList: one cell (`[22, tag, slot, cellTag, type, mode, side]`; the side value lists its bindings). */
+  ListCell = 22,
+  /** LoomList: an item-scoped signal write (`[23, tag, key, side]`; the side value is `[id, value]`). */
+  ListSignal = 23,
+  OpcodeCount = 24,
 };
 
 // Template node flags (LoomBuffer.js `defineTemplate`, LoomBlock.js `templateOf`).
@@ -133,32 +142,15 @@ struct Template {
   std::vector<TemplateNode> nodes;
 };
 
-/**
- * One node of a native row's record: the entries its template node ends up with (static ones plus what the record sent),
- * resolved once on the JS thread. Native rows have no instance handle, so nothing here refers to a fiber.
- */
-struct ListRecordNode {
-  /** The node's host type, resolved on the JS thread (the worker never reads the type table). Null for a skipped node. */
-  std::shared_ptr<const std::string> typeName;
-  std::vector<Entry> props;
-  std::vector<Entry> style;
-  std::string text;
-};
+/** How a `ListFields` value is written. */
+enum class FieldKind : uint8_t { Null = 0, Number = 1, Boolean = 2, Side = 3 };
 
-/** A native row's record (LoomList plan 4.3): its template and one entry set per template node, in template order. */
-struct ListRecord {
-  uint64_t key{0};
-  uint32_t templateId{0};
-  /** Borrowed from the tables: templates are immutable once defined and never move. Null for a React row. */
-  const Template* tmpl{nullptr};
-  std::vector<ListRecordNode> nodes;
-};
-
-/** One decoded list op (`ListConfig`, `ListSplice`, `ListRecords`, `ListCommand`). */
+/** One decoded list op (`ListConfig`, `ListSplice`, `ListFields`, `ListCommand`, `ListTemplate`, `ListCell`, `ListSignal`). */
 struct ListOp {
   Opcode code{Opcode::ListConfig};
   Tag tag{0};
-  /** ListConfig: the settings; ListCommand: `command, a, b, c`. */
+  /** ListConfig: the settings; ListCommand: `command, a, b, c`; ListCell: `slot, cellTag, type, mode`; ListTemplate:
+   * `firstIndex`; ListSignal: `key`. */
   std::vector<double> words;
   /** ListSplice. */
   uint32_t start{0};
@@ -169,8 +161,10 @@ struct ListOp {
     uint8_t flags;
   };
   std::vector<Row> rows;
-  /** ListRecords. */
-  std::vector<ListRecord> records;
+  /** ListFields: per item, the fields that changed, as (path slot, value). */
+  std::vector<std::pair<uint64_t, std::vector<std::pair<uint32_t, folly::dynamic>>>> fields;
+  /** ListTemplate: the programs; ListCell: the bindings; ListSignal: `[id, value]`. */
+  folly::dynamic payload{nullptr};
 };
 
 /** What the reader needs to parse the props of components that have a descriptor of their own. */

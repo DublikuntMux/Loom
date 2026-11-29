@@ -27,6 +27,8 @@ jest.mock('react-native/Libraries/Utilities/NativePlatformConstantsIOS', () => (
   __esModule: true,
   default: {getConstants: () => ({isTesting: true, reactNativeVersion: {major: 0, minor: 89, patch: 0}, osVersion: '1', interfaceIdiom: 'phone', forceTouchAvailable: false, systemName: 'iOS'})},
 }));
+// A component with a conditional return is registered for LoomList rows by the compiler.
+jest.mock('react-native/Libraries/Lists/LoomListBind', () => require('../../../Lists/LoomListBind'), {virtual: true});
 jest.mock('react-native/Libraries/Components/TextInput/TextInputState', () => ({__esModule: true, default: {}}));
 jest.mock('react-native/Libraries/Components/View/ViewNativeComponent', () => ({__esModule: true, default: 'RCTView'}));
 jest.mock('../../../../../../../node_modules/react-native/src/private/webapis/dom/nodes/specs/NativeDOM', () => ({
@@ -155,6 +157,14 @@ function Part({n}) {
       <Text>inner {n}</Text>
     </View>
   );
+}
+
+/** What a hole holds: a View, or a Text in its place. */
+function HoleContent({kind}) {
+  if (kind === 'view') {
+    return <View name="a" />;
+  }
+  return <Text>t</Text>;
 }
 
 /** A screen with Text, nested Text, a hole followed by a static node, and a list hole. */
@@ -304,11 +314,87 @@ describe('a launch that replays a snapshot', () => {
     expect(press).toHaveBeenCalledTimes(1);
   });
 
-  it('falls back to a client render when a hole renders other nodes than the capture recorded', () => {
+  it('shows a LoomList host\'s replayed rows as placeholders until its cells mount, and starts its controller', () => {
+    // LoomList's render rule (Lists/LoomList.js): no cells while hydrating, the cells in the next commit.
+    const make = (h, controller, rows) => {
+      const React = h.React;
+      function List() {
+        const [hydrating] = React.useState(h.Snapshot.isHydrating);
+        const [revealed, setRevealed] = React.useState(false);
+        React.useLayoutEffect(() => {
+          if (hydrating && !revealed) {
+            setRevealed(true);
+          }
+        }, [hydrating, revealed]);
+        const cells = hydrating && !revealed ? [] : rows.map(row => React.createElement('RCTView', {key: row, name: row}));
+        return React.createElement('LoomListView', {loomListController: controller}, ...cells);
+      }
+      require('react-native/Libraries/Renderer/shims/ReactNativeViewConfigRegistry').register('LoomListView', () => ({
+        uiViewClassName: 'LoomListView',
+        validAttributes: {},
+      }));
+      return React.createElement('RCTView', null, React.createElement(List));
+    };
+    const capture = build({fold: true});
+    const fakeController = () => ({placed: jest.fn(), updated: jest.fn(), disposed: jest.fn()});
+    capture.mount(make(capture, fakeController(), ['a', 'b']));
+    capture.Snapshot.capture('route');
+    const tree = nativeTree(capture, capture.captured[0].list);
+    const listEntry = tree[0][5][0];
+    expect(listEntry[1]).toBe('LoomListView');
+    const rowTags = listEntry[5].map(entry => entry[0]);
+    expect(rowTags.length).toBe(2);
+
+    const h = build({fold: true, replay: tree});
+    const controller = fakeController();
+    h.mount(make(h, controller, ['c', 'd', 'e']));
+    expect(h.calls.mismatch).toEqual([]);
+    expect(h.calls.hydrated).toEqual([1]);
+    expect(controller.placed).toHaveBeenCalledTimes(1);
+    expect(controller.placed.mock.calls[0][0].nativeTag).toBe(listEntry[0]);
+    expect(h.ops(OP_REMOVE)).toEqual(rowTags.map(tag => [OP_REMOVE, listEntry[0], tag]));
+    expect(h.Buffer.writeCreate.mock.calls.filter(call => call[3] === listEntry[0]).length).toBe(3);
+  });
+
+  it('hydrates a Text whose hole holds an empty string', () => {
+    function Sub({children}) {
+      return <Text style={{fontSize: 13}}>{children}</Text>;
+    }
+    const make = tags => (
+      <View>
+        <Sub>
+          {'2d'} {tags.join(' ')}
+        </Sub>
+      </View>
+    );
+    const {tree} = captureOf(() => make([]), true);
+    const h = build({fold: true, replay: tree});
+    h.mount(make([]));
+    expect(h.calls.mismatch).toEqual([]);
+    expect(h.Buffer.writeCreate).not.toHaveBeenCalled();
+  });
+
+  it('drops the replayed nodes a hole no longer renders, as a plain parent drops its unclaimed children', () => {
     const {tree} = captureOf(() => screen('hello', 1, ['a', 'b']), true);
     const h = build({fold: true, replay: tree});
-    const error = jest.spyOn(console, 'error').mockImplementation(() => {});
     h.mount(screen('hello', 1, ['a']));
+    const list = tree[0][5][2];
+    expect(h.calls.mismatch).toEqual([]);
+    expect(h.Buffer.writeCreate).not.toHaveBeenCalled();
+    expect(h.ops(OP_REMOVE)).toEqual([[OP_REMOVE, list[0], list[5][1][0]]]);
+    expect(h.calls.hydrated).toEqual([1]);
+  });
+
+  it('falls back to a client render when a hole renders other nodes than the capture recorded', () => {
+    const make = kind => (
+      <View>
+        <HoleContent kind={kind} />
+      </View>
+    );
+    const {tree} = captureOf(() => make('view'), true);
+    const h = build({fold: true, replay: tree});
+    const error = jest.spyOn(console, 'error').mockImplementation(() => {});
+    h.mount(make('text'));
     error.mockRestore();
     expect(h.calls.mismatch.length + h.Buffer.writeCreate.mock.calls.length).toBeGreaterThan(0);
   });

@@ -12,7 +12,32 @@
 const React = require('react');
 const {signal, computed, effect, observerCount, setRenderProbe, callSite} = require('./LoomSignals');
 
-const {useDebugValue, useEffect, useMemo, useRef, useSyncExternalStore} = React;
+const {useContext, useDebugValue, useEffect, useMemo, useRef, useSyncExternalStore} = React;
+
+// LoomList cells (Lists/LoomListBind.js): inside a cell, a signal belongs to the item the cell shows.
+let ListBind = null;
+function listBind() {
+  if (ListBind === null) {
+    ListBind = require('../../Lists/LoomListBind');
+  }
+  return ListBind;
+}
+
+/**
+ * The cell this component renders in and this hook's site in it: inside a LoomList cell, with the call site id the
+ * Babel plugin injects (`loomId`). The occurrence is fixed at mount, so every cell of a type (and every render) gives
+ * the same id. `cellScope`: the signal belongs to the cell (`scope: 'cell'`), reset when it shows another item.
+ */
+function useItemSite(options, ref) {
+  const cell = useContext(listBind().ItemScope);
+  if (cell == null || options == null || options.loomId === undefined) {
+    return null;
+  }
+  if (ref.current === null || ref.current.site === undefined) {
+    ref.current = {site: cell.siteFor(options.loomId)};
+  }
+  return {cell, site: ref.current.site, cellScope: options.scope === 'cell'};
+}
 
 // Development only (LoomDevtools.js); production bundles drop the require.
 const Devtools = __DEV__ ? require('./LoomDevtools') : null;
@@ -40,6 +65,19 @@ function debugValue(sig) {
  */
 function useLoomSignal(initial, options) {
   const ref = useRef(null);
+  const scope = useItemSite(options, ref);
+  if (scope !== null) {
+    // Per item: the item's signal, whichever cell shows it (`options.loomInit` is the initial value as a program). Per
+    // cell with `scope: 'cell'`: the cell's own, starting over when it shows another item.
+    const value = typeof initial === 'function' ? initial() : initial;
+    const sig = scope.cellScope
+      ? listBind().cellSignal(scope.cell, scope.site, value, options.loomInit)
+      : listBind().itemSignal(scope.cell, scope.site, value, options.loomInit);
+    if (__DEV__) {
+      useDebugValue(sig, debugValue); // eslint-disable-line react-hooks/rules-of-hooks
+    }
+    return sig;
+  }
   if (ref.current === null) {
     ref.current = signal(typeof initial === 'function' ? initial() : initial, options);
   }
@@ -54,6 +92,15 @@ function useLoomComputed(fn, options) {
   const ref = useRef(null);
   const latest = useRef(fn);
   latest.current = fn;
+  const scope = useItemSite(options, ref);
+  if (scope !== null) {
+    // Per item; native evaluates `options.loomProgram`, the compiler's translation of `fn`.
+    const sig = listBind().itemComputed(scope.cell, scope.site, fn, options.loomProgram);
+    if (__DEV__) {
+      useDebugValue(sig, debugValue); // eslint-disable-line react-hooks/rules-of-hooks
+    }
+    return sig;
+  }
   if (ref.current === null) {
     ref.current = computed(() => latest.current(), options);
   }

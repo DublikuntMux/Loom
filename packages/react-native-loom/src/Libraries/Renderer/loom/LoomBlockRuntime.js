@@ -157,43 +157,6 @@ function placeComponents(desc, values, holes) {
   return all;
 }
 
-const MEMO = Symbol.for('react.memo');
-const FORWARD_REF = Symbol.for('react.forward_ref');
-
-/**
- * The plain function of a pure row (marked `loomRow` by the plugin), unwrapping `memo` and `forwardRef` (a forwarded
- * ref is null: a native row has no instance to point it at), or null.
- */
-function rowOf(type) {
-  if (typeof type === 'function') {
-    return type.loomRow === true ? type : null;
-  }
-  if (type === null || typeof type !== 'object' || type.loomRow !== true) {
-    return null;
-  }
-  if (type.loomRender !== undefined) {
-    return type.loomRender;
-  }
-  let inner = type;
-  let render = null;
-  while (inner !== null && typeof inner === 'object') {
-    if (inner.$$typeof === MEMO) {
-      inner = inner.type;
-    } else if (inner.$$typeof === FORWARD_REF) {
-      const forwarded = inner.render;
-      render = props => forwarded(props, null);
-      break;
-    } else {
-      break;
-    }
-  }
-  if (render === null && typeof inner === 'function') {
-    render = inner;
-  }
-  type.loomRender = render;
-  return render;
-}
-
 /** The element of a hole-less or holey tree, as the JSX would have made it: `jsx` for one child, `jsxs` for a list. */
 function interpret(desc, node, values, holes, key) {
   const props = {};
@@ -244,18 +207,6 @@ function normalizeText(desc, values) {
 
 const none = Object.freeze([]);
 
-/**
- * Projection mode (LoomList native rows): `block` returns the plain `{desc, values}` of a folded, hole-less tree instead
- * of an element, or `NOT_NATIVE` wherever it would unfold or carry holes. The row component's own JS runs, once per
- * item at data time, and native keeps the result (plan 7.2).
- */
-const NOT_NATIVE = Object.freeze({notNative: true});
-let projecting = false;
-
-function setProjecting(on) {
-  projecting = on;
-}
-
 /** Once per tree: the text mapper and the host types an element render would use. */
 function prepare(desc) {
   if (desc.hasText) {
@@ -269,153 +220,8 @@ function prepare(desc) {
   }
 }
 
-/** A copy of a node tree with its dynamic slots moved up by `offset` (the values of the block it joins come first). */
-function shiftSpec(node, offset) {
-  const props = {};
-  const own = node[1];
-  for (const name in own) {
-    props[name] = isSlotValue(own[name]) ? shiftSlot(own[name], offset) : own[name];
-  }
-  const kids = node[2];
-  const children = new Array(kids.length);
-  for (let i = 0; i < kids.length; i++) {
-    const kid = kids[i];
-    children[i] = Array.isArray(kid) ? shiftSpec(kid, offset) : isSlotValue(kid) ? shiftSlot(kid, offset) : kid;
-  }
-  const out = node.slice();
-  out[1] = props;
-  out[2] = children;
-  return out;
-}
-
-function shiftSlot(value, offset) {
-  const made = slot(value.index + offset);
-  made.signal = value.signal;
-  made.text = value.text;
-  return made;
-}
-
-/** `node` with each hole replaced by its resolved subtree (or removed, for a hole that renders nothing). */
-function fillHoles(node, resolved) {
-  const kids = node[2];
-  const children = [];
-  for (let i = 0; i < kids.length; i++) {
-    const kid = kids[i];
-    if (Array.isArray(kid)) {
-      children.push(fillHoles(kid, resolved));
-    } else if (typeof kid === 'object' && !isSlotValue(kid)) {
-      const inner = resolved[kid.hole];
-      if (inner !== null) {
-        children.push(inner);
-      }
-    } else {
-      children.push(kid);
-    }
-  }
-  const out = node.slice();
-  out[2] = children;
-  return out;
-}
-
-/**
- * A tree with holes as one native row: every hole must be nothing, or a component that is itself a pure row (marked
- * `loomRow`) and projects. Its tree is joined into this one at the hole (what React would render there is what the
- * hole's component returns), so the row is still one template and one record. The joined descriptor is built once per
- * combination of components and cached on the parent; the values of the children follow the parent's.
- */
-function projectHoles(desc, values, holes) {
-  const parts = [];
-  const ids = [];
-  for (let k = 0; k < holes.length; k++) {
-    const element = holes[k];
-    if (element === null || element === undefined || element === false || element === true) {
-      parts.push(null);
-      ids.push('-');
-      continue;
-    }
-    if (typeof element !== 'object' || element === NOT_NATIVE || desc.textHoles.indexOf(k) >= 0) {
-      return NOT_NATIVE;
-    }
-    let child;
-    if (element.desc !== undefined) {
-      child = element; // a folded branch (`a ? <View>...</View> : null`): already projected where it was evaluated
-    } else {
-      const row = rowOf(element.type);
-      if (row === null) {
-        return NOT_NATIVE;
-      }
-      child = row(element.props);
-    }
-    if (child == null || child === NOT_NATIVE || child.desc === undefined) {
-      return NOT_NATIVE;
-    }
-    parts.push(child);
-    ids.push(child.desc.type);
-  }
-  const id = ids.join(',');
-  if (desc.joined === undefined) {
-    desc.joined = new Map();
-  }
-  let joined = desc.joined.get(id);
-  const all = values.slice();
-  const resolved = new Array(parts.length);
-  for (let k = 0; k < parts.length; k++) {
-    const part = parts[k];
-    if (part === null) {
-      resolved[k] = null;
-      continue;
-    }
-    if (joined === undefined) {
-      resolved[k] = shiftSpec(part.desc.spec, all.length);
-    }
-    for (let i = 0; i < part.values.length; i++) {
-      all.push(part.values[i]);
-    }
-  }
-  if (joined === undefined) {
-    joined = defineJoined(desc, fillHoles(desc.spec, resolved));
-    desc.joined.set(id, joined);
-  }
-  if (joined.textValues.length !== 0 && !normalizeText(joined, all)) {
-    return NOT_NATIVE;
-  }
-  return {desc: joined, values: all};
-}
-
-function defineJoined(parent, spec) {
-  const joined = define(spec, undefined, parent.place);
-  bindTypes(joined);
-  prepare(joined);
-  return joined;
-}
-
-function project(desc, values, holes) {
-  if (desc.view === null) {
-    bindTypes(desc);
-  }
-  if (desc.unfold || !JsxRuntime.isFolding()) {
-    return NOT_NATIVE;
-  }
-  if (desc.components !== null) {
-    holes = placeComponents(desc, values, holes);
-  }
-  if (holes !== null && holes !== undefined && holes.length !== 0) {
-    return projectHoles(desc, values, holes);
-  }
-  if (!desc.ready) {
-    prepare(desc);
-  }
-  if (desc.textValues.length !== 0 && !normalizeText(desc, values)) {
-    return NOT_NATIVE;
-  }
-  return {desc, values};
-}
-
 /** The element for one render of a compiled tree. `holes` is null when the tree has none. */
 function block(desc, key, values, holes) {
-  if (projecting) {
-    return project(desc, values, holes);
-  }
   if (desc.view === null) {
     bindTypes(desc);
   }
@@ -451,4 +257,4 @@ function fallback(reason, place) {
   }
 }
 
-module.exports = {define, block, fallback, rowOf, NOT_NATIVE, setProjecting, s: slot, ss: signalSlot, x: textSlot, h: hole, none};
+module.exports = {define, block, fallback, s: slot, ss: signalSlot, x: textSlot, h: hole, none};

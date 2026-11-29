@@ -1,7 +1,8 @@
 /**
- * LoomList's JS controller: the data diff as splice ops, native-row projection and its fallbacks, the background band,
- * the record writer's contract (same entries as a template instance, no handles) and the component's mount. The commit
- * buffer is mocked and records every write, so the assertions are about the words LoomList hands to native.
+ * LoomList v2 in JS (.local/loom-list-v2-plan.md 5): the binding runtime (LoomListBind.js), the pool and the cells, the
+ * fields native evaluates bindings over, item-scoped signals, values mode and the events native sends. Rows are compiled
+ * by the Loom Babel plugin exactly as an app's are. The commit buffer is mocked and records every write, so assertions
+ * are about the ops LoomList hands to native.
  *
  * @format
  */
@@ -15,12 +16,7 @@ global.__fbBatchedBridgeConfig = {remoteModuleConfig: [], localModulesConfig: []
 const mockCalls = [];
 
 jest.mock('../../Renderer/loom/LoomBuffer', () => {
-  let templateId = 0;
   const record = name => jest.fn((...args) => mockCalls.push([name, ...args]));
-  const writeProps = jest.fn((type, props) => {
-    mockCalls.push(['props', type, props]);
-    return 1;
-  });
   return {
     OP_CREATE: 5,
     OP_CREATE_TEXT: 6,
@@ -32,34 +28,28 @@ jest.mock('../../Renderer/loom/LoomBuffer', () => {
     OP_UNHIDE: 13,
     OP_ADOPT: 14,
     sideIndex: value => value,
-    writeProps,
+    writeProps: jest.fn(() => 1),
     writeUpdate: jest.fn(),
     writeOp: jest.fn(),
     writeCreate: jest.fn(),
     writeCreateText: jest.fn(),
-    writeWord: record('word'),
-    writeStyle: record('style'),
-    writeDynamicEntries: record('dynamic'),
+    writeWord: jest.fn(),
+    writeStyle: jest.fn(),
+    writeDynamicEntries: jest.fn(),
     sameProps: () => false,
-    defineTemplate: jest.fn(() => ++templateId),
-    writeInstantiate: record('instantiate'),
-    writeListRecordHead: record('recordHead'),
+    defineTemplate: jest.fn(() => 0),
+    writeInstantiate: jest.fn(),
     writeListConfig: record('config'),
     writeListSplice: record('splice'),
-    writeListRecordsHead: jest.fn((...args) => {
-      mockCalls.push(['recordsHead', ...args]);
-      return mockCalls.length;
-    }),
-    setListCount: record('count'),
-    dropListRecordsHead: record('drop'),
+    writeListFields: record('fields'),
+    writeListTemplate: record('template'),
+    writeListCell: record('cell'),
+    writeListSignal: record('signal'),
     writeListCommand: record('command'),
-    listWordCount: jest.fn(() => 0),
-    truncateTo: jest.fn(),
     hasOps: () => true,
     commit: record('commit'),
-    defineKey: name => name,
-    defineType: name => name,
-    styleTable: {attrs: {}, process: {}},
+    processValue: (process, value) => process(value),
+    styleTable: {attrs: {backgroundColor: 1, height: 2, display: 3, color: 4, opacity: 5, width: 6}, process: {backgroundColor: value => (value === 'red' ? 0xffff0000 : 7), color: value => 9}},
   };
 });
 
@@ -69,34 +59,13 @@ jest.mock('react-native/Libraries/Utilities/NativePlatformConstantsIOS', () => (
   default: {getConstants: () => ({isTesting: true, reactNativeVersion: {major: 0, minor: 89, patch: 0}, osVersion: '1', interfaceIdiom: 'phone', forceTouchAvailable: false, systemName: 'iOS'})},
 }));
 jest.mock('react-native/Libraries/Components/TextInput/TextInputState', () => ({__esModule: true, default: {}}));
-jest.mock('../../Components/View/View', () => {
-  const jsx = require('react/jsx-runtime').jsx;
-  function View(props) {
-    return jsx('RCTView', props);
-  }
-  return {__esModule: true, default: View, loomHostViewProps: props => props};
-}, {virtual: true});
-jest.mock('../../Components/View/ViewNativeComponent', () => ({__esModule: true, default: 'RCTView'}), {virtual: true});
-jest.mock('../../Text/TextNativeComponent', () => ({NativeText: 'RCTText', NativeVirtualText: 'RCTVirtualText'}), {virtual: true});
-jest.mock('../../Text/Text', () => {
-  const jsx = require('react/jsx-runtime').jsx;
-  function Text(props) {
-    return jsx('LoomText', props);
-  }
-  return {
-    __esModule: true,
-    default: Text,
-    loomHostTextProps: props => props,
-    loomBlockTextProps: props => ({...props}),
-    loomBlockTextStyle: style => style,
-  };
-}, {virtual: true});
 jest.mock('react-native', () => {
-  const View = require('../../Components/View/View').default;
-  const Text = require('../../Text/Text').default;
+  const jsx = require('react/jsx-runtime').jsx;
   return {
-    View,
-    Text,
+    View: props => jsx('RCTView', props),
+    Text: props => jsx('RCTText', props),
+    // What RN's Image renders: its native view with the source in an array and the source's size before the style.
+    Image: props => jsx('RCTImageView', {...props, source: [props.source], style: [{}, null, props.style]}),
     StyleSheet: {
       create: styles => styles,
       flatten: style => (Array.isArray(style) ? Object.assign({}, ...style.filter(Boolean)) : style),
@@ -105,33 +74,55 @@ jest.mock('react-native', () => {
     Dimensions: {get: () => ({width: 400, height: 800})},
   };
 });
+jest.mock('react-native/Libraries/Image/Image', () => ({__esModule: true, default: require('react-native').Image}), {virtual: true});
+jest.mock(
+  'react-native/Libraries/Image/resolveAssetSource',
+  () => ({__esModule: true, default: source => (typeof source === 'number' ? {uri: 'asset:' + source, width: 8, height: 8} : source)}),
+  {virtual: true},
+);
 jest.mock('../LoomListNativeComponent', () => ({__esModule: true, default: 'LoomListView'}), {virtual: true});
 
 const babel = require('@babel/core');
 const path = require('node:path');
 const React = require('react');
 
-/**
- * A module of LoomList rows, compiled the way an app's rows are: the Babel plugin folds the View/Text trees and marks
- * hook-free, hole-free components `loomRow` (plan 7.2 items 1-2).
- */
+/** Rows the way an app writes them; the plugin compiles them (fold off: test-renderer hosts are plain elements). */
 const SOURCE = `
-import React, {useState} from 'react';
+import React from 'react';
 import {View, Text} from 'react-native';
-export function Row({item}) {
-  return <View style={{height: item.h}} opacity={item.o}><Text>{item.title}</Text></View>;
+import {useLoomSignal, useLoomComputed} from 'react-native-loom';
+export function Action({label, fill}) {
+  return <View style={{backgroundColor: fill}}><Text>{label}</Text></View>;
 }
-export function BranchRow({item}) {
-  return item.big
-    ? <View style={{height: 2}}><Text>{item.title}</Text></View>
-    : <View style={{height: 1}}><Text>{item.title}</Text></View>;
+export function Row({item, previous}) {
+  return (
+    <View style={{height: item.h}}>
+      <Text>{item.title + '!'}</Text>
+      {previous?.day !== item.day ? <Text>{item.day}</Text> : null}
+      <Action label={item.likes} fill="red" />
+    </View>
+  );
 }
-export function HookRow({item}) {
-  const [value] = useState(item.title);
-  return <Text>{value}</Text>;
+export function Like({item}) {
+  const liked = useLoomSignal(item.liked);
+  const tint = useLoomComputed(() => (liked.value ? 'red' : 'blue'));
+  return <View style={{backgroundColor: tint}}><Text>{item.title}</Text></View>;
 }
-export function HoleyRow({item, children}) {
-  return <View><Text>{item.title}</Text>{children}</View>;
+export function Helper({item}) {
+  const [title] = React.useState(item.title);
+  return <View><Text>{format(title)}</Text></View>;
+}
+function format(x) {
+  return String(x);
+}
+export function renderRow({item, previous}) {
+  return <Row item={item} previous={previous} />;
+}
+export function renderLike({item}) {
+  return <Like item={item} />;
+}
+export function renderHelper({item}) {
+  return <Helper item={item} />;
 }
 `;
 
@@ -141,7 +132,7 @@ function compile(source) {
     babelrc: false,
     configFile: false,
     plugins: [
-      [path.join(__dirname, '../../../../babel'), {signals: false}],
+      [path.join(__dirname, '../../../../babel'), {signals: false, fold: false}],
       ['@babel/plugin-transform-react-jsx', {runtime: 'automatic'}],
       '@babel/plugin-transform-modules-commonjs',
     ],
@@ -157,90 +148,28 @@ function evaluate(code) {
     if (name === 'react' || name === 'react/jsx-runtime') {
       return require(name);
     }
+    if (name === 'react-native-loom') {
+      return require('../../Renderer/loom/LoomHooks');
+    }
+    if (name.endsWith('LoomListBind')) {
+      return require('../LoomListBind');
+    }
     return require('../../Renderer/loom/LoomBlockRuntime');
   };
   new Function('module', 'exports', 'require', code)(module, module.exports, needs);
   return module.exports;
 }
 
-
-function lastCall(name) {
-  for (let i = mockCalls.length - 1; i >= 0; i--) {
-    if (mockCalls[i][0] === name) {
-      return mockCalls[i];
-    }
-  }
-  return null;
-}
-
 function calls(name) {
   return mockCalls.filter(call => call[0] === name);
 }
-
-function clearCalls() {
-  mockCalls.length = 0;
-}
-
-const CONFIG = [0, 1, 0, 0, 0, 0, 0, 0, 64, 0, 1, 1, 1, 0, 0, 1, 0, 0, 0, 0, -1, 1];
-
-function listState(data, overrides) {
-  return {
-    data,
-    keyExtractor: item => item.id,
-    renderItem: () => null,
-    getItemType: undefined,
-    getItemSpan: undefined,
-    isStickyItem: undefined,
-    extraData: undefined,
-    config: CONFIG,
-    nativeRows: true,
-    initialScrollIndex: undefined,
-    initialScrollKey: undefined,
-    initialScrollAlign: undefined,
-    initialScrollOffset: undefined,
-    estimatedItemSize: 64,
-    onEvent: () => {},
-    ...overrides,
-  };
-}
-
-function place(controller, state) {
-  controller.placed({
-    nativeTag: 5,
-    container: {containerTag: 1},
-    currentProps: {loomListState: state},
-  });
-}
-
-const make = (...ids) => ids.map(id => ({id}));
-
-function fresh({fold = true} = {}) {
-  global.nativeFabricUIManager = {loomSettings: {jsRenderer: 'loom', jsFold: fold}, loomCommit: () => {}};
-  const Registry = require('react-native/Libraries/Renderer/shims/ReactNativeViewConfigRegistry');
-  for (const name of ['RCTView', 'RCTText', 'RCTVirtualText']) {
-    try {
-      Registry.get(name);
-    } catch {
-      Registry.register(name, () => ({uiViewClassName: name, validAttributes: {}}));
-    }
-  }
-  const LoomListController = require('../LoomListController').LoomListController;
-  return {
-    rows: evaluate(compile(SOURCE)),
-    Runtime: require('../../Renderer/loom/LoomBlockRuntime'),
-    writeRecord: require('../../Renderer/loom/LoomBlock').writeRecord,
-    LoomListController,
-    controller: new LoomListController(),
-  };
-}
-
-const renderRow = rows => info => React.createElement(rows.Row, {item: info.item});
 
 beforeEach(() => {
   jest.resetModules();
   jest.useFakeTimers();
   global.__DEV__ = false;
-  clearCalls();
+  mockCalls.length = 0;
+  global.nativeFabricUIManager = {loomSettings: {jsRenderer: 'loom'}, loomCommit: () => {}};
 });
 
 afterEach(() => {
@@ -248,711 +177,490 @@ afterEach(() => {
   jest.useRealTimers();
 });
 
-describe('the pure-row mark (markPureRows)', () => {
-  it('marks a hook-free, hole-free folded component, including a conditional of blocks', () => {
-    const {rows} = fresh();
-    expect(rows.Row.loomRow).toBe(true);
-    expect(rows.BranchRow.loomRow).toBe(true);
+const make = (n, extra) => Array.from({length: n}, (_, i) => ({id: 'k' + i, h: 10 + i, title: 't' + i, day: i < 2 ? 'mon' : 'tue', likes: i * 100, liked: i === 1, ...(extra ? extra(i) : null)}));
+
+/**
+ * Mounts a LoomList with the test renderer and does what the Loom host config does with its host views: each view of a
+ * cell registers its `loomBind` with the cell (fake tags), the cell roots attach. Returns the list's controller.
+ */
+function mount(element) {
+  const TestRenderer = require('react-test-renderer');
+  const LoomListHost = require('../../Renderer/loom/LoomListHost');
+  let tree;
+  TestRenderer.act(() => {
+    tree = TestRenderer.create(element);
+  });
+  const host = tree.root.findByType('LoomListView');
+  const controller = host.props.loomListController;
+  const register = () => {
+    let tag = 100;
+    for (const node of tree.root.findAll(n => typeof n.type === 'string')) {
+      tag += 4;
+      if (node.props.loomCell != null) {
+        node.props.loomCell.attachRoot(tag);
+      }
+      // A host type that takes every prop (the view configs are not loaded here).
+      LoomListHost.registerHostBind(tag, tag + 2, node.props, {process: null, attrs: new Proxy({}, {get: () => true})});
+    }
+  };
+  register();
+  controller.placed({nativeTag: 5, container: {containerTag: 1}, currentProps: host.props});
+  return {tree, host, controller, register, LoomListHost};
+}
+
+describe('the binding runtime', () => {
+  it('resolves a prop with provenance to an item path and folds what is constant', () => {
+    const {hb} = require('../LoomListBind');
+    const cell = {values: false, fail: jest.fn()};
+    const lp = {cell, args: {item: ['p', 0, []]}};
+    const out = hb(lp, [['text', ['+', ['get', ['a', 'item', 0], 'title'], ['v', 1]]], ['style.height', ['v', 1]]], [{}, '!'], [], 0);
+    expect(out.cell).toBe(cell);
+    expect(out.entries).toEqual([['text', ['+', ['p', 0, ['title']], ['l', '!']]]]); // the constant height is dropped
+    expect(hb(undefined, [['text', ['a', 'x', 0]]], ['v'], [], 0)).toBeUndefined(); // outside a cell: nothing
   });
 
-  it('does not mark a component with a hook; a hole is marked and decided at projection', () => {
-    const {rows} = fresh();
-    expect(rows.HookRow.loomRow).toBeUndefined();
-    expect(rows.HoleyRow.loomRow).toBe(true);
+  it('passes provenance to a compiled child and makes an unknown one a values-mode reason', () => {
+    const {lp, mark} = require('../LoomListBind');
+    const cell = {values: false, fail: jest.fn()};
+    const parent = {cell, args: {item: ['p', 0, []]}};
+    const Child = mark(function Child() {}, {label: true, __root: true});
+    const child = lp(parent, [['label', ['get', ['a', 'item', 0], 'likes']]], [{}], [], Child, 0);
+    expect(child).toEqual({cell, args: {label: ['p', 0, ['likes']]}, show: undefined});
+    function Library() {}
+    expect(lp(parent, [['label', ['a', 'item', 0]]], [{}], [], Library, 0)).toBeUndefined();
+    expect(cell.fail).toHaveBeenCalledWith(expect.stringContaining('not compiled for LoomList'));
+    const Strict = mark(function Strict() {}, {label: 'it decides control flow at Row.js:3'});
+    lp(parent, [['label', ['a', 'item', 0]]], [{}], [], Strict, 0);
+    expect(cell.fail).toHaveBeenLastCalledWith('`Strict`: it decides control flow at Row.js:3');
+  });
+
+  it("forwards a parent's visibility to a root view, and a native component gets host provenance", () => {
+    const {hb, lp} = require('../LoomListBind');
+    const cell = {values: false, fail: jest.fn()};
+    const shown = {cell, args: {}, show: ['p', 0, ['media']]};
+    expect(hb(shown, [], [], [], 1).entries).toEqual([['style.display', ['?', ['p', 0, ['media']], ['l', 'flex'], ['l', 'none']]]]);
+    expect(hb(shown, [], [], [], 0)).toBeUndefined(); // not a root: the parent's visibility is not its own
+    const native = lp({cell, args: {item: ['p', 0, []]}}, [['tint', ['get', ['a', 'item', 0], 'c']]], [{}], [], 'RCTImageView', 0);
+    expect(native.host).toBe(true);
   });
 });
 
-describe('projection mode', () => {
-  it('returns the descriptor and values of a folded tree', () => {
-    const {rows, Runtime} = fresh();
-    Runtime.setProjecting(true);
-    try {
-      const projected = rows.Row({item: {h: 40, o: 1, title: 'hi'}});
-      expect(projected).not.toBe(Runtime.NOT_NATIVE);
-      expect(projected.desc).toBeDefined();
-      expect(Array.isArray(projected.values)).toBe(true);
-    } finally {
-      Runtime.setProjecting(false);
-    }
+/** Programs with each field slot written as its path key, for reading. */
+function namedPrograms(controller, programs) {
+  const name = node =>
+    Array.isArray(node)
+      ? node[0] === 'p' && typeof node[2] === 'number'
+        ? ['p', node[1], controller.pathList[node[2]].key]
+        : node.map(name)
+      : node;
+  return JSON.stringify(name(programs));
+}
+
+/** One item's `[slot, value, ...]` fields as `{pathKey: value}`. */
+function namedFields(controller, change) {
+  const out = {};
+  for (let i = 0; i < change.length; i += 2) {
+    out[controller.pathList[change[i]].key] = change[i + 1];
+  }
+  return out;
+}
+
+describe('the pool and the first commit', () => {
+  it('renders the first cells with real items and sends programs, fields and cells in one commit', () => {
+    const rows = evaluate(compile(SOURCE));
+    const LoomList = require('../LoomList');
+    const {controller, LoomListHost} = mount(
+      React.createElement(LoomList, {data: make(5), keyExtractor: item => item.id, renderItem: rows.renderRow}),
+    );
+    expect(controller.cells.length).toBe(5); // one per row of the first window (spares come when native asks)
+    expect(calls('config').length).toBe(1);
+    expect(calls('splice')[0].slice(2, 4)).toEqual([0, 0]);
+    LoomListHost.flushLists({containerTag: 1});
+    const template = calls('template')[0];
+    const programs = namedPrograms(controller, template[3]);
+    expect(programs).toContain('["+",["p",0,"title"],["l","!"]]');
+    expect(programs).toContain('["p",0,"h"]');
+    expect(programs).toContain('["!==",["p",1,"day"],["p",0,"day"]]'); // previous-based grouping
+    expect(programs).toContain('["p",0,"likes"]'); // through Action's label
+    // Fields: only the paths the bindings read, for every item.
+    const fields = calls('fields')[0];
+    expect(fields[2]).toEqual(['k0', 'k1', 'k2', 'k3', 'k4'].map(name => controller.interner.intern(name)));
+    expect(namedFields(controller, fields[3][1])).toEqual({title: 't1', h: 11, day: 'mon', likes: 100});
+    // Cells: their root, type, bound mode, the key they rendered and their bindings.
+    const cell = calls('cell')[0];
+    expect(cell[5]).toBe(0);
+    expect(cell[6].k).toBe(controller.interner.intern('k0'));
+    expect(cell[6].b.length).toBeGreaterThan(3);
+    expect(cell[6].b.some(binding => binding[1] === 1)).toBe(true); // a text binding
+    // The constant fill of Action is processed once, never a binding.
+    expect(programs).not.toContain('"red"');
   });
 
-  it('returns NOT_NATIVE when folding is off', () => {
-    // A fresh registry with `jsFold` off: projection must refuse rather than return something native cannot expand.
-    const {rows, Runtime} = fresh({fold: false});
-    Runtime.setProjecting(true);
-    try {
-      expect(rows.Row({item: {h: 40, o: 1, title: 'hi'}})).toBe(Runtime.NOT_NATIVE);
-    } finally {
-      Runtime.setProjecting(false);
-    }
+  it('sends only the fields that changed when an item changes, and a splice for new items', () => {
+    const rows = evaluate(compile(SOURCE));
+    const LoomList = require('../LoomList');
+    const data = make(4);
+    const {tree, controller, LoomListHost} = mount(React.createElement(LoomList, {data, keyExtractor: item => item.id, renderItem: rows.renderRow}));
+    LoomListHost.flushLists({containerTag: 1});
+    mockCalls.length = 0;
+    const next = data.slice();
+    next[2] = {...next[2], title: 'changed'};
+    next.push({id: 'k9', h: 1, title: 'new', day: 'wed', likes: 0});
+    const TestRenderer = require('react-test-renderer');
+    TestRenderer.act(() => {
+      tree.update(React.createElement(LoomList, {data: next, keyExtractor: item => item.id, renderItem: rows.renderRow}));
+    });
+    controller.updated(null, {loomListState: tree.root.findByType('LoomListView').props.loomListState});
+    LoomListHost.flushLists({containerTag: 1});
+    expect(calls('splice').map(call => call.slice(2, 4))).toEqual([[4, 0]]);
+    const fields = calls('fields')[0];
+    const byKey = new Map(fields[2].map((key, i) => [controller.interner.nameOf(key), namedFields(controller, fields[3][i])]));
+    expect(byKey.get('k2')).toEqual({title: 'changed'}); // the other paths of k2 are unchanged
+    expect(byKey.get('k9')).toEqual({title: 'new', h: 1, day: 'wed', likes: 0});
+    expect(byKey.has('k0')).toBe(false);
   });
 
-  it('returns NOT_NATIVE for holes, an unfolded tree, or an element in a text slot', () => {
-    const {rows, Runtime} = fresh();
-    Runtime.setProjecting(true);
-    try {
-      expect(rows.HoleyRow({item: {title: 'hi'}, children: React.createElement('RCTView', {})})).toBe(Runtime.NOT_NATIVE);
-      const element = rows.Row({item: {h: 40, o: 1, title: 'hi'}});
-      expect(Runtime.block(element.desc, undefined, element.values, [{}])).toBe(Runtime.NOT_NATIVE);
-      const values = element.values.slice();
-      // The title is the dynamic text value of the Text child (the last value of this tree).
-      values[values.length - 1] = React.createElement('RCTView', {});
-      expect(Runtime.block(element.desc, undefined, values, null)).toBe(Runtime.NOT_NATIVE);
-      element.desc.unfold = true;
-      expect(Runtime.block(element.desc, undefined, element.values, null)).toBe(Runtime.NOT_NATIVE);
-    } finally {
-      Runtime.setProjecting(false);
-    }
+  it('grows the pool when native asks, rendered with the keys it waits for', () => {
+    const rows = evaluate(compile(SOURCE));
+    const LoomList = require('../LoomList');
+    const {controller} = mount(React.createElement(LoomList, {data: make(60), keyExtractor: item => item.id, renderItem: rows.renderRow}));
+    const before = controller.cells.length;
+    const TestRenderer = require('react-test-renderer');
+    const wanted = controller.interner.intern('k50');
+    TestRenderer.act(() => controller.handleEvent({type: 'grow', itemType: controller.cells[0].type, count: 2, keys: [wanted]}));
+    expect(controller.cells.length).toBe(before + 2);
+    expect(controller.cells[before].firstKey).toBe(wanted);
+    expect(controller.cells[before + 1].firstKey).not.toBe(wanted);
   });
 });
 
-describe('writeRecord', () => {
-  it('writes the template plan entries and no handle values', () => {
-    const {rows, Runtime, writeRecord} = fresh();
-    Runtime.setProjecting(true);
-    let projected;
-    try {
-      projected = rows.Row({item: {h: 40, o: 0.5, title: 'hi'}});
-    } finally {
-      Runtime.setProjecting(false);
+describe('values mode', () => {
+  it('puts a type whose row is not bindable in values mode, with the reason', () => {
+    const rows = evaluate(compile(SOURCE));
+    const LoomList = require('../LoomList');
+    const info = jest.spyOn(console, 'info').mockImplementation(() => {});
+    global.__DEV__ = true;
+    const {controller, LoomListHost} = mount(React.createElement(LoomList, {data: make(3), keyExtractor: item => item.id, renderItem: rows.renderHelper}));
+    global.__DEV__ = false;
+    expect(controller.valuesTypes.size).toBe(1);
+    expect([...controller.valuesTypes.values()][0]).toMatch(/passed to the hook `useState`/);
+    expect(info).toHaveBeenCalled();
+    LoomListHost.flushLists({containerTag: 1});
+    for (const cell of calls('cell')) {
+      expect(cell[5]).toBe(1); // values mode: native assigns, JS renders
+      expect(cell[6].b).toEqual([]);
     }
-    const values = projected.values;
-    clearCalls();
-    expect(writeRecord(7, projected.desc, values)).toBe(true);
+    info.mockRestore();
+  });
 
-    const head = calls('recordHead');
-    expect(head.length).toBe(1);
-    expect(head[0][1]).toBe(7);
-    expect(head[0][2]).toBe(projected.desc.templateId);
+  it('renders a values-mode cell again with the item native assigned it', () => {
+    const rows = evaluate(compile(SOURCE));
+    const LoomList = require('../LoomList');
+    const {controller} = mount(React.createElement(LoomList, {data: make(10), keyExtractor: item => item.id, renderItem: rows.renderHelper}));
+    const cell = controller.cells[0];
+    const key = controller.interner.intern('k7');
+    global.nativeFabricUIManager.loomListCellKey = (tag, slot) => (slot === cell.slot ? key : 0);
+    controller.cellKeyRead = global.nativeFabricUIManager.loomListCellKey;
+    const TestRenderer = require('react-test-renderer');
+    TestRenderer.act(() => controller.handleEvent({type: 'assign', slots: [cell.slot], keys: [key]}));
+    expect(cell.renderedKey).toBe(key);
+  });
+});
 
-    // The same entries a template instance sends: the root View's dynamic props and style, then the Text's inline
-    // text. The template plan is the walk placeTemplate uses; no node has an own handle here.
-    const desc = projected.desc;
-    const root = desc.nodes[0];
-    const rootPlan = desc.templatePlans[0];
-    const text = desc.nodes[1];
-    const expected = [
-      ['dynamic', root.type, root.dynamic, values, true], // the last argument enables press slots
-      ['style', values[rootPlan.styleSlot]],
-      ['word', values[text.children[0].textSlot]],
+describe('item-scoped signals and the catch-up render', () => {
+  it('gives each item its own signal, stable whichever cell shows it, written through to native', () => {
+    const rows = evaluate(compile(SOURCE));
+    const LoomList = require('../LoomList');
+    const {controller, LoomListHost} = mount(React.createElement(LoomList, {data: make(3), keyExtractor: item => item.id, renderItem: rows.renderLike}));
+    LoomListHost.flushLists({containerTag: 1});
+    const k1 = controller.interner.intern('k1');
+    // The signal of `useLoomSignal(item.liked)` (the computed `tint` is the other one of the item).
+    const ids = [...controller.itemSignals.keys()].filter(id => id.startsWith(k1 + '|Rows.js:'));
+    expect(ids.length).toBe(2);
+    const signal = ids.map(id => controller.itemSignals.get(id)).find(sig => sig.loomItem.program[0] === 's');
+    expect(signal).toBeDefined();
+    expect(signal.peek()).toBe(true); // its initial value from the item
+    expect(signal.loomItem.program).toEqual(['s', signal.loomItem.site, ['p', 0, ['liked']]]);
+    // The tint binding is the computed's program over the signal.
+    const programs = namedPrograms(controller, calls('template')[0][3]);
+    expect(programs).toContain('["?",["s","' + signal.loomItem.site + '",["p",0,"liked"]]');
+    mockCalls.length = 0;
+    signal.value = false;
+    jest.runAllTicks();
+    expect(calls('signal')[0].slice(2)).toEqual([k1, [signal.loomItem.site, false, false]]);
+  });
+
+  it('frees the signals of a deleted item', () => {
+    const rows = evaluate(compile(SOURCE));
+    const LoomList = require('../LoomList');
+    const data = make(3);
+    const {tree, controller} = mount(React.createElement(LoomList, {data, keyExtractor: item => item.id, renderItem: rows.renderLike}));
+    const k1 = controller.interner.intern('k1');
+    expect([...controller.itemSignals.keys()].some(id => id.startsWith(k1 + '|'))).toBe(true);
+    const TestRenderer = require('react-test-renderer');
+    const next = [data[0], data[2]];
+    TestRenderer.act(() => {
+      tree.update(React.createElement(LoomList, {data: next, keyExtractor: item => item.id, renderItem: rows.renderLike}));
+    });
+    controller.updated(null, {loomListState: tree.root.findByType('LoomListView').props.loomListState});
+    expect([...controller.itemSignals.keys()].some(id => id.startsWith(k1 + '|'))).toBe(false);
+  });
+
+  it('asks for a catch-up render only when native shows another item in the cell', () => {
+    const rows = evaluate(compile(SOURCE));
+    const LoomList = require('../LoomList');
+    const {controller} = mount(React.createElement(LoomList, {data: make(10), keyExtractor: item => item.id, renderItem: rows.renderRow}));
+    const cell = controller.cells[0];
+    let shown = cell.renderedKey;
+    controller.cellKeyRead = () => shown;
+    expect(cell.needsCatchUp()).toBe(false);
+    shown = controller.interner.intern('k8');
+    expect(cell.needsCatchUp()).toBe(true);
+    const TestRenderer = require('react-test-renderer');
+    TestRenderer.act(() => cell.render());
+    expect(cell.renderedKey).toBe(shown);
+    expect(cell.needsCatchUp()).toBe(false);
+  });
+});
+
+describe('native events and commands', () => {
+  it('answers a need with the fields of the keys native asks for', () => {
+    const rows = evaluate(compile(SOURCE));
+    const LoomList = require('../LoomList');
+    const {controller, LoomListHost} = mount(React.createElement(LoomList, {data: make(4), keyExtractor: item => item.id, renderItem: rows.renderRow}));
+    LoomListHost.flushLists({containerTag: 1});
+    mockCalls.length = 0;
+    const key = controller.interner.intern('k3');
+    controller.handleEvent({type: 'need', keys: [key]});
+    expect(calls('fields')[0][2]).toEqual([key]);
+  });
+
+  it('marks animated scrolls in the command word', () => {
+    const rows = evaluate(compile(SOURCE));
+    const LoomList = require('../LoomList');
+    const {controller} = mount(React.createElement(LoomList, {data: make(4), keyExtractor: item => item.id, renderItem: rows.renderRow}));
+    mockCalls.length = 0;
+    controller.scrollToIndex(3, 'end', 4, true);
+    controller.scrollToIndex(1, 'start', 0, false);
+    expect(calls('command').map(call => call.slice(2))).toEqual([
+      [1, 3, 2 + 8, 4],
+      [1, 1, 0, 0],
+    ]);
+  });
+
+  it('reports items shown once a scroll settles, by key name', () => {
+    const rows = evaluate(compile(SOURCE));
+    const LoomList = require('../LoomList');
+    const shown = jest.fn();
+    const {controller} = mount(
+      React.createElement(LoomList, {data: make(4), keyExtractor: item => item.id, renderItem: rows.renderRow, onItemsShown: shown}),
+    );
+    controller.handleEvent({type: 'shown', keys: [controller.interner.intern('k2')]});
+    expect(shown).toHaveBeenCalledWith(['k2']);
+  });
+});
+
+describe('props getters', () => {
+  // An image component written the way RN's Image is: a helper resolves the source, the native props are built up
+  // statement by statement and spread into the native view, with a context hook and an effect around it.
+  const GETTERS = `
+import React, {useContext, useMemo, useEffect} from 'react';
+import {View, Text} from 'react-native';
+const ImageViewNative = 'RCTImageView';
+const Theme = React.createContext({fit: 'cover'});
+function resolveSource(source) {
+  return typeof source === 'number' ? {uri: 'asset:' + source, width: 8} : source;
+}
+function format(n) {
+  return n >= 1000 ? (n / 1000).toFixed(1) + 'k' : String(n);
+}
+export function FakeImage({source, style, resizeMode, ...rest}) {
+  const theme = useContext(Theme);
+  useEffect(() => {}, [source]);
+  const resolved = resolveSource(source) || {};
+  const nativeProps = rest;
+  nativeProps.style = [{width: resolved.width}, style];
+  nativeProps.source = [resolved];
+  if (resolved.headers != null) {
+    nativeProps.headers = resolved.headers;
+  }
+  nativeProps.resizeMode = resizeMode || theme.fit;
+  return <ImageViewNative {...nativeProps} />;
+}
+export function Post({item}) {
+  const label = useMemo(() => format(item.likes), [item.likes]);
+  return (
+    <View>
+      <FakeImage source={item.photo} style={{height: 80}} />
+      <Text>{label}</Text>
+    </View>
+  );
+}
+export function renderPost({item}) {
+  return <Post item={item} />;
+}
+export function Hooked({item}) {
+  const [likes] = React.useState(item.likes);
+  return <View><Text>{format(likes)}</Text></View>;
+}
+export function renderHooked({item}) {
+  return <Hooked item={item} />;
+}
+`;
+
+  it('binds what a component computes from its props in JS: per item, while fields are sent, never while scrolling', () => {
+    const rows = evaluate(compile(GETTERS));
+    const LoomList = require('../LoomList');
+    const data = [
+      {id: 'a', likes: 1200, photo: {uri: 'https://x/a.jpg'}},
+      {id: 'b', likes: 7, photo: 7},
+      {id: 'c', likes: 50, photo: {uri: 'https://x/c.jpg', headers: {k: 'v'}}},
     ];
-    expect(mockCalls.filter(call => ['dynamic', 'style', 'word', 'props'].includes(call[0]))).toEqual(expected);
-    expect(calls('word').length).toBe(1); // no handle word may reach the record
-  });
-});
-
-describe('a record template id', () => {
-  it('is 0 for a React row, whatever made it one', () => {
-    const {rows, controller, Runtime} = fresh();
-    const data = make('a', 'b', 'c');
-    const state = overrides => listState(data, overrides);
-
-    // A component the compiler did not mark: it may have hooks or a shape that cannot be native.
-    controller.data = data;
-    controller.state = state({renderItem: info => React.createElement(rows.HookRow, {item: info.item})});
-    controller._project(controller.state, 0, 7);
-    expect(lastCall('recordHead').slice(1, 3)).toEqual([7, 0]);
-
-    // A marked component whose projection is not native this time (a hole, an element in a text slot, folding off).
-    const notNative = () => Runtime.NOT_NATIVE;
-    notNative.loomRow = true;
-    controller.state = state({renderItem: () => React.createElement(notNative)});
-    clearCalls();
-    controller._project(controller.state, 0, 7);
-    expect(lastCall('recordHead').slice(1, 3)).toEqual([7, 0]);
-
-    // A marked component that throws while projecting.
-    const throws = () => {
-      throw new Error('row projection failed');
+    const {controller, LoomListHost} = mount(React.createElement(LoomList, {data, keyExtractor: item => item.id, renderItem: rows.renderPost}));
+    LoomListHost.flushLists({containerTag: 1});
+    expect([...controller.valuesTypes.values()]).toEqual([]);
+    expect(rows.Post.loomBindable.__getter).toBe(true);
+    expect(rows.FakeImage.loomBindable.__getter).toBe(true);
+    // The image's native view and the text are bound to getter values.
+    const names = calls('cell')[0][6].b.map(binding => binding[2]);
+    expect(names).toEqual(expect.arrayContaining(['source', 'resizeMode', 'width', 'height']));
+    expect(calls('cell')[0][6].b.some(binding => binding[1] === 1)).toBe(true); // the text
+    // Per item, the values the components compute: the resolved source (an asset too), the formatted count.
+    const fields = calls('fields')[0];
+    const byKey = new Map(fields[2].map((key, i) => [controller.interner.nameOf(key), namedFields(controller, fields[3][i])]));
+    const valueOf = (key, suffix) => {
+      const entry = Object.entries(byKey.get(key)).find(([path]) => path.endsWith(suffix));
+      return entry === undefined ? undefined : entry[1];
     };
-    throws.loomRow = true;
-    controller.state = state({renderItem: () => React.createElement(throws)});
-    clearCalls();
-    controller._project(controller.state, 0, 7);
-    expect(lastCall('recordHead').slice(1, 3)).toEqual([7, 0]);
+    expect(valueOf('a', '"source"]')).toEqual([{uri: 'https://x/a.jpg'}]);
+    expect(valueOf('b', '"source"]')).toEqual([{uri: 'asset:7', width: 8}]);
+    expect(valueOf('b', '"style","width"]')).toBe(8);
+    expect(valueOf('a', '"text"]')).toBe('1.2k');
+    expect(valueOf('b', '"text"]')).toBe('7');
+    // `c` showed a prop the rendered item did not have (`headers`): the cells bind it from the next flush.
+    mockCalls.length = 0;
+    LoomListHost.flushLists({containerTag: 1});
+    const rebound = calls('cell').flatMap(call => call[6].b.map(binding => binding[2]));
+    expect(rebound).toContain('headers');
+  });
 
-    // A native row: a real template id.
-    controller.state = state({renderItem: renderRow(rows)});
-    clearCalls();
-    controller._project(controller.state, 0, 7);
-    const head = lastCall('recordHead');
-    expect(head[1]).toBe(7);
-    expect(head[2]).toBeGreaterThan(0);
+  it('makes a type whose hook is given item data a values-mode type: the hook\'s value would be one item\'s', () => {
+    const rows = evaluate(compile(GETTERS));
+    const LoomList = require('../LoomList');
+    const {controller} = mount(React.createElement(LoomList, {data: make(3), keyExtractor: item => item.id, renderItem: rows.renderHooked}));
+    expect([...controller.valuesTypes.values()][0]).toMatch(/passed to the hook `useState`/);
   });
 });
 
-describe('the controller and the data diff', () => {
-  it('writes a config, one splice and near rows on the first mount', () => {
-    const {rows, controller} = fresh();
-    const data = make('a', 'b', 'c');
-    place(controller, listState(data, {renderItem: renderRow(rows)}));
+describe('root choices', () => {
+  const CHOICE = `
+import React from 'react';
+import {View, Text} from 'react-native';
+export function Big({item}) {
+  return <View style={{height: item.h}}><Text>{item.title}</Text></View>;
+}
+export function renderRow({item}) {
+  return item.big ? <Big item={item} /> : <View><Text>{item.title}</Text></View>;
+}
+`;
 
-    const config = lastCall('config');
-    expect(config[1]).toBe(5);
-    expect(config[2]).toEqual(CONFIG);
-    const splice = lastCall('splice');
-    expect(splice[1]).toBe(5);
-    expect(splice[2]).toBe(0); // start
-    expect(splice[3]).toBe(0); // deleteCount
-    expect(splice[4]).toEqual([1, 2, 3]); // interned a, b, c
-    expect(calls('recordHead').length).toBeGreaterThan(0);
+  it('makes a type whose items take different roots a values-mode type, before native binds them', () => {
+    const rows = evaluate(compile(CHOICE));
+    const LoomList = require('../LoomList');
+    const data = make(6, i => ({big: i % 2 === 0}));
+    const {controller, LoomListHost} = mount(React.createElement(LoomList, {data, keyExtractor: item => item.id, renderItem: rows.renderRow}));
+    LoomListHost.flushLists({containerTag: 1});
+    expect([...controller.valuesTypes.values()][0]).toMatch(/chooses its root by `item\.big`, and items of one type differ on it/);
+    // Every cell went to native as a values-mode cell, with no bindings, in the commit that sent the fields.
+    const cells = calls('cell');
+    expect(cells.length).toBe(controller.cells.length);
+    expect(cells.every(call => call[5] === 1 && call[6].b.length === 0)).toBe(true);
   });
 
-  it('sends an append, a prepend and a middle removal as one splice each', () => {
-    const {rows, controller} = fresh();
-    const state = data => listState(data, {renderItem: renderRow(rows)});
-    let data = make('a', 'b', 'c');
-    place(controller, state(data));
-
-    clearCalls();
-    data = [...data, {id: 'd'}];
-    controller.updated({}, {loomListState: state(data)});
-    expect(lastCall('splice').slice(1, 5)).toEqual([5, 3, 0, [4]]);
-
-    clearCalls();
-    data = [{id: 'z'}, ...data];
-    controller.updated({}, {loomListState: state(data)});
-    expect(lastCall('splice').slice(1, 5)).toEqual([5, 0, 0, [5]]);
-
-    clearCalls();
-    data = [data[0], data[2], data[3], data[4]];
-    controller.updated({}, {loomListState: state(data)});
-    expect(lastCall('splice').slice(1, 5)).toEqual([5, 1, 1, []]);
-  });
-
-  it('re-projects only the maybe-changed rows near the anchor and the edges on a refetch', () => {
-    const {rows, controller} = fresh();
-    const state = data => listState(data, {renderItem: renderRow(rows)});
-    const data = make(...Array.from({length: 60}, (_, i) => 'k' + String(i)));
-    place(controller, state(data));
-    controller.handleEvent({type: 'window', keys: [], anchorIndex: 3});
-    clearCalls();
-
-    // New objects, same keys: no new rows, only maybe-changed ones.
-    const refetched = data.map(item => ({id: item.id}));
-    controller.updated({}, {loomListState: state(refetched)});
-    const splice = lastCall('splice');
-    expect(splice[2]).toBe(60); // start = old length: nothing inserted or removed
-    expect(splice[3]).toBe(0);
-    expect(splice[4]).toEqual([]);
-
-    const projected = calls('recordHead').map(call => call[1]);
-    // Indices within NOW_AROUND (24) of the anchor, plus NOW_EDGE (16) at both ends.
-    const expected = [];
-    for (let i = 0; i < 60; i++) {
-      if (Math.abs(i - 3) <= 24 || i < 16 || i >= 60 - 16) {
-        expected.push(i + 1); // the interner's ids follow the data order
-      }
-    }
-    expect(projected.sort((a, b) => a - b)).toEqual(expected.sort((a, b) => a - b));
-  });
-
-  it('maps getItemType to record types and getItemSpan and isStickyItem to their flags', () => {
-    const {rows, controller} = fresh();
-    place(
-      controller,
-      listState(make('a', 'b', 'c'), {
-        renderItem: renderRow(rows),
-        getItemType: item => (item.id === 'b' ? 'b' : 'a'),
-        getItemSpan: item => (item.id === 'b' ? 'full' : 1),
-        isStickyItem: item => item.id === 'c',
-      }),
+  it('keeps the types bound when getItemType decides the root', () => {
+    const rows = evaluate(compile(CHOICE));
+    const LoomList = require('../LoomList');
+    const data = make(6, i => ({big: i % 2 === 0}));
+    const {controller, LoomListHost} = mount(
+      React.createElement(LoomList, {data, keyExtractor: item => item.id, renderItem: rows.renderRow, getItemType: item => (item.big ? 'big' : 'small')}),
     );
-    const splice = lastCall('splice');
-    const types = splice[5];
-    const flags = splice[6];
-    // a and c share a type; b has its own type id.
-    expect(types[0]).toBe(types[2]);
-    expect(types[1]).not.toBe(types[0]);
-    // RowFlag::FullSpan = 1, RowFlag::Sticky = 2 (LoomListTypes.h).
-    expect(flags[0]).toBe(0);
-    expect(flags[1] & 1).toBe(1);
-    expect(flags[2] & 2).toBe(2);
-  });
-
-  it('re-projects the band when extraData changes, and not when its identity is unchanged', () => {
-    const {rows, controller} = fresh();
-    const data = make(...Array.from({length: 40}, (_, i) => 'k' + String(i)));
-    const state = extra => listState(data, {renderItem: renderRow(rows), extraData: extra});
-    place(controller, state({on: false}));
-    jest.runAllTimers();
-    clearCalls();
-
-    controller.updated({}, {loomListState: state({on: true})});
-    jest.runAllTimers();
-    expect(calls('recordsHead').length).toBeGreaterThan(0);
-
-    const same = {on: true};
-    controller.updated({}, {loomListState: state(same)});
-    jest.runAllTimers();
-    clearCalls();
-    controller.updated({}, {loomListState: state(same)});
-    jest.runAllTimers();
-    expect(calls('recordsHead').length).toBe(0);
-  });
-
-  it('sends a replaced data set as one whole-list splice', () => {
-    const {rows, controller} = fresh();
-    const state = data => listState(data, {renderItem: renderRow(rows)});
-    place(controller, state(make('a', 'b')));
-    clearCalls();
-    controller.updated({}, {loomListState: state(make('x', 'y', 'z'))});
-    const splice = lastCall('splice');
-    expect(splice[2]).toBe(0); // covers the whole old list
-    expect(splice[3]).toBe(2);
-    expect(splice[4]).toEqual([3, 4, 5]); // x, y, z
-  });
-
-  it('starts an end-aligned list at its last row and follows the anchor native reports', () => {
-    const {rows, controller} = fresh();
-    const data = make('a', 'b', 'c');
-    const config = CONFIG.map((value, index) => (index === 9 ? 1 : value));
-    place(controller, listState(data, {renderItem: renderRow(rows), config}));
-    expect(controller.anchorIndex).toBe(2);
-
-    controller.handleEvent({type: 'anchor', key: 1, index: 1, offset: 0});
-    expect(controller.anchorIndex).toBe(1);
-  });
-
-  it('derives duplicate keys in production and also reports them in development', () => {
-    const {rows, controller} = fresh();
-    const state = data => listState(data, {renderItem: renderRow(rows)});
-
-    global.__DEV__ = true;
-    const error = jest.spyOn(console, 'error').mockImplementation(() => {});
-    place(controller, state(make('a', 'a', 'b')));
-    expect(error).toHaveBeenCalled();
-    expect(lastCall('splice')[4]).toEqual([1, 2, 3]); // a, a#2 and b each get an id
-    error.mockRestore();
-    global.__DEV__ = false;
-
-    const {LoomListController} = fresh();
-    const plain = new LoomListController();
-    clearCalls();
-    place(plain, state(make('a', 'a')));
-    expect(lastCall('splice')[4]).toEqual([1, 2]); // a, a#2: every item still renders
+    LoomListHost.flushLists({containerTag: 1});
+    expect([...controller.valuesTypes.values()]).toEqual([]);
+    expect(controller.rootChoices.size).toBe(2);
   });
 });
 
-describe('imperative scroll commands', () => {
-  it('marks animated scrolls in the command word, and leaves plain jumps unmarked', () => {
-    const {rows, controller} = fresh();
-    place(controller, listState(make('a', 'b', 'c'), {renderItem: renderRow(rows)}));
-    clearCalls();
-    controller.scrollToIndex(2, 'center', 5, true);
-    expect(lastCall('command').slice(1)).toEqual([5, 1, 2, 1 + 8, 5]);
-    controller.scrollToIndex(2, 'center', 5, false);
-    expect(lastCall('command').slice(1)).toEqual([5, 1, 2, 1, 5]);
-    controller.scrollToKey('b', 'end', 0, true);
-    expect(lastCall('command').slice(1)).toEqual([5, 2, 2, 2 + 8, 0]);
-    controller.scrollToOffset(120, true);
-    expect(lastCall('command').slice(1)).toEqual([5, 3, 120, 1, 0]);
-    controller.scrollToEnd(true);
-    expect(lastCall('command').slice(1)).toEqual([5, 4, 1, 0, 0]);
-    controller.scrollToStart(false);
-    expect(lastCall('command').slice(1)).toEqual([5, 5, 0, 0, 0]);
+describe('cell-scoped signals', () => {
+  const PRESS = `
+import React from 'react';
+import {View, Text} from 'react-native';
+import {useLoomSignal, useLoomComputed} from 'react-native-loom';
+export function Row({item}) {
+  const pressed = useLoomSignal(false, {scope: 'cell'});
+  const fill = useLoomComputed(() => (pressed.value ? 'red' : 'blue'));
+  return <View style={{backgroundColor: fill}}><Text>{item.title}</Text></View>;
+}
+export function renderRow({item}) {
+  return <Row item={item} />;
+}
+`;
+
+  it('binds natively as the cell\'s own value, written with its slot and item, and starts over for another item', () => {
+    const rows = evaluate(compile(PRESS));
+    const LoomList = require('../LoomList');
+    const {controller, LoomListHost} = mount(React.createElement(LoomList, {data: make(3), keyExtractor: item => item.id, renderItem: rows.renderRow}));
+    LoomListHost.flushLists({containerTag: 1});
+    expect([...controller.valuesTypes.values()]).toEqual([]);
+    const cell = controller.cells[0];
+    const [entry] = [...cell.cellSignals.values()];
+    expect(entry.sig.loomItem.program).toEqual(['c', entry.sig.loomItem.site, ['l', false]]);
+    expect(namedPrograms(controller, calls('template')[0][3])).toContain('["?",["c","' + entry.sig.loomItem.site + '",["l",false]],');
+    mockCalls.length = 0;
+    entry.sig.value = true;
+    jest.runAllTicks();
+    expect(calls('signal')[0].slice(2)).toEqual([cell.renderedKey, [entry.sig.loomItem.site, true, false, cell.slot]]);
+    // The cell renders for another item (a catch-up render): the value starts over, and nothing is written for it.
+    mockCalls.length = 0;
+    const TestRenderer = require('react-test-renderer');
+    controller.cellKeyRead = () => controller.interner.intern('k2');
+    controller.tag = 5;
+    TestRenderer.act(() => cell.render());
+    jest.runAllTicks();
+    expect(entry.sig.peek()).toBe(false);
+    expect(calls('signal')).toEqual([]);
   });
 });
 
-describe('native events', () => {
-  it('answers a need with the requested records and commits them', () => {
-    const {rows, controller} = fresh();
-    place(controller, listState(make('a', 'b', 'c'), {renderItem: renderRow(rows)}));
-    clearCalls();
-    controller.handleEvent({type: 'need', keys: [2]});
-    expect(calls('recordHead').map(call => call[1])).toEqual([2]);
-    expect(lastCall('commit')).not.toBeNull();
-  });
+describe('per-item calls', () => {
+  const CALLS = `
+import React from 'react';
+import {View, Text} from 'react-native';
+const fmt = {unit: 'k', short(n) { return n >= 1000 ? Math.round(n / 100) / 10 + this.unit : String(n); }};
+function label(n) {
+  if (n > 5) {
+    return 'many';
+  }
+  return 'few';
+}
+export function Row({item}) {
+  return <View><Text>{label(item.likes)}</Text><Text>{fmt.short(item.likes)}</Text></View>;
+}
+export function renderRow({item}) {
+  return <Row item={item} />;
+}
+`;
 
-  it('reports the window to React rows by name and updates the anchor', () => {
-    const {rows, controller} = fresh();
-    const windows = [];
-    controller.onWindow = keys => windows.push(keys);
-    place(controller, listState(make('a', 'b', 'c'), {renderItem: renderRow(rows)}));
-    controller.handleEvent({type: 'window', keys: [1, 2], anchorIndex: 1});
-    expect(windows[windows.length - 1]).toEqual(['a', 'b']);
-    expect(controller.anchorIndex).toBe(1);
-  });
-});
-
-describe('the background band', () => {
-  it('projects nearest-first in chunks of at most CHUNK_ROWS', () => {
-    const {rows, controller} = fresh();
-    const data = make(...Array.from({length: 400}, (_, i) => 'k' + String(i)));
-    place(controller, listState(data, {renderItem: renderRow(rows)}));
-
-    clearCalls();
-    jest.runOnlyPendingTimers();
-    const firstChunk = calls('recordHead').map(call => call[1]);
-    expect(firstChunk.length).toBeGreaterThan(0);
-    expect(firstChunk.length).toBeLessThanOrEqual(20); // CHUNK_ROWS
-    expect(lastCall('commit')).not.toBeNull();
-    // Nearest first: the first projected row is close to the anchor, the last one is farther.
-    expect(Math.min(...firstChunk)).toBeLessThan(30);
-
-    clearCalls();
-    jest.runOnlyPendingTimers();
-    const secondChunk = calls('recordHead').map(call => call[1]);
-    expect(secondChunk.length).toBeGreaterThan(0);
-    expect(secondChunk).not.toEqual(firstChunk); // the next chunk answers the next rows
-  });
-
-  it('drops a chunk scheduled for an older data version', () => {
-    const {rows, controller} = fresh();
-    const state = data => listState(data, {renderItem: renderRow(rows)});
-    const data = make(...Array.from({length: 400}, (_, i) => 'k' + String(i)));
-    place(controller, state(data));
-    // The first chunk is still pending (a timer). A data change bumps the version; the scheduled chunk must see the
-    // mismatch and write nothing.
-    controller.updated({}, {loomListState: state(data.map(item => ({...item})))});
-    clearCalls();
-    jest.runOnlyPendingTimers();
-    expect(calls('recordHead').length).toBe(0);
-  });
-});
-
-describe('the LoomList component', () => {
-  it('renders no cells before native asks when its rows can be native', () => {
-    const {rows} = fresh();
+  it('calls only the helpers per item (a method keeps its this); the row stays native, no getter', () => {
+    const rows = evaluate(compile(CALLS));
     const LoomList = require('../LoomList');
-    const TestRenderer = require('react-test-renderer');
-    const data = make('a', 'b', 'c');
-    let tree;
-    TestRenderer.act(() => {
-      tree = TestRenderer.create(
-        React.createElement(LoomList, {
-          data,
-          keyExtractor: item => item.id,
-          renderItem: renderRow(rows),
-        }),
-      );
-    });
-    // Native decides which rows are React rows; until its first window event there is nothing to mount (the initial
-    // cells would pile over the native rows of the same keys).
-    expect(
-      tree.root.findAll(node => typeof node.props.nativeID === 'string' && node.props.nativeID.startsWith('loomcell:')),
-    ).toEqual([]);
-    tree.unmount();
-  });
-
-  it('forwards onScroll unchanged, so a scroll worklet reads the reported offset', () => {
-    const {rows} = fresh();
-    const LoomList = require('../LoomList');
-    const TestRenderer = require('react-test-renderer');
-    const seen = [];
-    let tree;
-    TestRenderer.act(() => {
-      tree = TestRenderer.create(
-        React.createElement(LoomList, {
-          data: make('a', 'b'),
-          keyExtractor: item => item.id,
-          renderItem: renderRow(rows),
-          onScroll: event => seen.push(event.nativeEvent.contentOffset.y),
-          scrollEventThrottle: 16,
-        }),
-      );
-    });
-    const host = tree.root.findByType('LoomListView');
-    // The host sends the reported (virtual) offset; the handler is the app's, untouched (Reanimated's worklet path).
-    TestRenderer.act(() => host.props.onScroll({nativeEvent: {contentOffset: {x: 0, y: 120}}}));
-    expect(seen).toEqual([120]);
-    expect(host.props.scrollEventThrottle).toBe(16);
-    tree.unmount();
-  });
-
-  it('wraps the header and footer as chrome rows and an empty list as its empty row', () => {
-    const {rows} = fresh();
-    const LoomList = require('../LoomList');
-    const TestRenderer = require('react-test-renderer');
-    const chrome = () => React.createElement('RCTView', null);
-    let tree;
-    TestRenderer.act(() => {
-      tree = TestRenderer.create(
-        React.createElement(LoomList, {
-          data: make('a', 'b'),
-          keyExtractor: item => item.id,
-          renderItem: renderRow(rows),
-          ListHeaderComponent: chrome,
-          ListFooterComponent: chrome,
-        }),
-      );
-    });
-    let host = tree.root.findByType('LoomListView');
-    let data = host.props.loomListState.data;
-    expect(data.length).toBe(4);
-    expect(data[0].loomChrome).toBe('header');
-    expect(data[3].loomChrome).toBe('footer');
-    tree.unmount();
-
-    TestRenderer.act(() => {
-      tree = TestRenderer.create(
-        React.createElement(LoomList, {
-          data: [],
-          keyExtractor: item => item.id,
-          renderItem: renderRow(rows),
-          ListEmptyComponent: chrome,
-        }),
-      );
-    });
-    host = tree.root.findByType('LoomListView');
-    data = host.props.loomListState.data;
-    expect(data.length).toBe(1);
-    expect(data[0].loomChrome).toBe('empty');
-    tree.unmount();
-  });
-
-  it('exposes itself to screen readers as a list with its row count', () => {
-    const {rows} = fresh();
-    const LoomList = require('../LoomList');
-    const TestRenderer = require('react-test-renderer');
-    let tree;
-    TestRenderer.act(() => {
-      tree = TestRenderer.create(
-        React.createElement(LoomList, {
-          data: make('a', 'b'),
-          keyExtractor: item => item.id,
-          renderItem: renderRow(rows),
-          ListHeaderComponent: () => React.createElement('RCTView', null),
-        }),
-      );
-    });
-    const host = tree.root.findByType('LoomListView');
-    expect(host.props.accessibilityRole).toBe('list');
-    // The count includes the chrome rows, which are rows of the list like any other.
-    expect(host.props.loomItemCount).toBe(3);
-    expect(host.props.loomItemCount).toBe(host.props.loomListState.data.length);
-    tree.unmount();
-  });
-
-  it('flattens sections into rows and marks sticky section headers', () => {
-    const {rows} = fresh();
-    const LoomList = require('../LoomList');
-    const TestRenderer = require('react-test-renderer');
-    const sections = [
-      {key: 's1', data: make('a', 'b')},
-      {key: 's2', data: make('c')},
-    ];
-    let tree;
-    TestRenderer.act(() => {
-      tree = TestRenderer.create(
-        React.createElement(LoomList, {
-          sections,
-          keyExtractor: item => item.id,
-          renderItem: renderRow(rows),
-          renderSectionHeader: ({section}) => React.createElement(rows.Row, {item: {h: 20, o: 1, title: section.key}}),
-          stickySectionHeaders: true,
-        }),
-      );
-    });
-    const host = tree.root.findByType('LoomListView');
-    const state = host.props.loomListState;
-    // Two section headers and three items: one keyed sequence for the core.
-    expect(state.data.length).toBe(5);
-    expect(state.data[0].loomSection).toBe('header');
-    expect(state.data[3].loomSection).toBe('header');
-    expect(state.isStickyItem(state.data[0], 0)).toBe(true);
-    expect(state.isStickyItem(state.data[1], 1)).toBe(false);
-    expect(state.config[18]).toBe(1);
-    tree.unmount();
-  });
-
-  it('maps the layout props to the core config words', () => {
-    const {rows} = fresh();
-    const LoomList = require('../LoomList');
-    const TestRenderer = require('react-test-renderer');
-    let tree;
-    TestRenderer.act(() => {
-      tree = TestRenderer.create(
-        React.createElement(LoomList, {
-          data: make('a', 'b', 'c', 'd'),
-          keyExtractor: item => item.id,
-          renderItem: renderRow(rows),
-          numColumns: 3,
-          columnGap: 5,
-          itemGap: 7,
-          estimatedItemSize: 90,
-          reorderable: true,
-          reorderScope: 'section',
-          alignItemsAtEnd: true,
-          keepEdgesWarm: false,
-          maintainScrollAtEnd: {threshold: 0.2},
-          contentContainerStyle: {paddingTop: 4, paddingBottom: 6},
-        }),
-      );
-    });
-    const host = tree.root.findByType('LoomListView');
-    const config = host.props.loomListState.config;
-    expect(config[0]).toBe(1); // grid
-    expect(config[1]).toBe(3); // columns
-    expect(config[2]).toBe(5); // columnGap
-    expect(config[3]).toBe(7); // itemGap
-    expect(config[4]).toBe(4); // padStart from contentContainerStyle
-    expect(config[5]).toBe(6); // padEnd
-    expect(config[8]).toBe(90); // estimatedItemSize
-    expect(config[9]).toBe(1); // alignItemsAtEnd
-    expect(config[10]).toBe(0); // keepEdgesWarm: false
-    expect(config[16]).toBe(1); // reorderable
-    expect(config[17]).toBe(1); // reorderScope: section
-    expect(config[20]).toBe(0.2); // maintainScrollAtEnd threshold
-    tree.unmount();
-  });
-
-  it('forwards viewability, start-reached and end-reached events to the app callbacks', () => {
-    const {rows} = fresh();
-    const LoomList = require('../LoomList');
-    const TestRenderer = require('react-test-renderer');
-    const seen = {viewable: null, start: null, end: null};
-    let tree;
-    TestRenderer.act(() => {
-      tree = TestRenderer.create(
-        React.createElement(LoomList, {
-          data: make('a', 'b'),
-          keyExtractor: item => item.id,
-          renderItem: renderRow(rows),
-          onViewableItemsChanged: info => (seen.viewable = info),
-          onStartReached: info => (seen.start = info),
-          onEndReached: info => (seen.end = info),
-        }),
-      );
-    });
-    const host = tree.root.findByType('LoomListView');
-    // The host's placed()/updated() calls drive the controller in a real mount; this test renderer has none, so place
-    // the state by hand before delivering the native events.
-    place(host.props.loomListController, host.props.loomListState);
-    // Native sends the interned keys; the controller maps them to names before the app callback sees them.
-    const b = host.props.loomListController.interner.intern('b');
-    TestRenderer.act(() => host.props.onLoomListEvent({nativeEvent: {type: 'viewable', entered: [b], left: []}}));
-    expect(seen.viewable.viewableItems.map(entry => entry.item.id)).toEqual(['b']);
-    TestRenderer.act(() => host.props.onLoomListEvent({nativeEvent: {type: 'startReached', distance: 12}}));
-    expect(seen.start).toEqual({distanceFromStart: 12});
-    TestRenderer.act(() => host.props.onLoomListEvent({nativeEvent: {type: 'endReached', distance: 34}}));
-    expect(seen.end).toEqual({distanceFromEnd: 34});
-    tree.unmount();
-  });
-
-  it('reads a refreshControl element into host props and runs its onRefresh on the refresh event', () => {
-    const {rows} = fresh();
-    const LoomList = require('../LoomList');
-    const TestRenderer = require('react-test-renderer');
-    let refreshes = 0;
-    let tree;
-    TestRenderer.act(() => {
-      tree = TestRenderer.create(
-        React.createElement(LoomList, {
-          data: make('a', 'b'),
-          keyExtractor: item => item.id,
-          renderItem: renderRow(rows),
-          refreshControl: React.createElement('RefreshControl', {
-            refreshing: false,
-            onRefresh: () => {
-              refreshes++;
-            },
-            tintColor: '#ff8800',
-            title: 'Pull to refresh',
-          }),
-        }),
-      );
-    });
-    const host = tree.root.findByType('LoomListView');
-    // A real mount runs placed(); the test renderer has no native host, so place the state by hand.
-    place(host.props.loomListController, host.props.loomListState);
-    expect(host.props.refreshControl).toBeUndefined();
-    expect(host.props.loomRefresh).toBe(true);
-    expect(host.props.loomRefreshing).toBe(false);
-    expect(host.props.loomRefreshTint).toBe('#ff8800');
-    expect(host.props.loomRefreshTitle).toBe('Pull to refresh');
-    TestRenderer.act(() => host.props.onLoomListEvent({nativeEvent: {type: 'refresh'}}));
-    expect(refreshes).toBe(1);
-    tree.unmount();
-  });
-
-  it('warns once when a prop outside v1 is passed', () => {
-    global.__DEV__ = true;
-    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
-    const {rows} = fresh();
-    const LoomList = require('../LoomList');
-    const TestRenderer = require('react-test-renderer');
-    let tree;
-    TestRenderer.act(() => {
-      tree = TestRenderer.create(
-        React.createElement(LoomList, {
-          data: make('a'),
-          keyExtractor: item => item.id,
-          renderItem: renderRow(rows),
-          inverted: true,
-        }),
-      );
-    });
-    expect(warn.mock.calls.some(call => String(call[0]).includes('inverted'))).toBe(true);
-    tree.unmount();
-    warn.mockRestore();
-    global.__DEV__ = false;
-  });
-
-  it('mounts a horizontal LoomList inside a vertical row (nested React-row lists)', () => {
-    const {rows} = fresh();
-    const LoomList = require('../LoomList');
-    const TestRenderer = require('react-test-renderer');
-    const outer = ['r0', 'r1', 'r2'].map(id => ({id, cards: [{id: id + '-a'}, {id: id + '-b'}]}));
-    const card = ({item}) => React.createElement(rows.Row, {item: {h: 20, o: 1, title: item.id}});
-    let tree;
-    TestRenderer.act(() => {
-      tree = TestRenderer.create(
-        React.createElement(LoomList, {
-          data: outer,
-          keyExtractor: item => item.id,
-          nativeRows: false,
-          renderItem: ({item}) =>
-            React.createElement(LoomList, {
-              data: item.cards,
-              horizontal: true,
-              nativeRows: false,
-              keyExtractor: cardItem => cardItem.id,
-              renderItem: card,
-            }),
-        }),
-      );
-    });
-    const hosts = tree.root.findAllByType('LoomListView');
-    expect(hosts.length).toBeGreaterThanOrEqual(1 + outer.length);
-    const inner = tree.root.findAll(node => node.type === 'LoomListView' && node.props.horizontal === true);
-    expect(inner.length).toBeGreaterThanOrEqual(outer.length);
-    // The inner list's own cells are laid out as cells inside it (its own keys).
-    const innerCells = tree.root.findAll(
-      node => typeof node.props.nativeID === 'string' && node.props.nativeID.startsWith('loomcell:'),
-    );
-    expect(innerCells.length).toBeGreaterThan(0);
-    tree.unmount();
-  });
-
-  it('mounts its host with the controller state and renders React-row cells keyed by the item key', () => {
-    const {rows} = fresh();
-    const LoomList = require('../LoomList');
-    const TestRenderer = require('react-test-renderer');
-    const data = make('a', 'b', 'c');
-    let tree;
-    TestRenderer.act(() => {
-      tree = TestRenderer.create(
-        React.createElement(LoomList, {
-          data,
-          keyExtractor: item => item.id,
-          renderItem: renderRow(rows),
-          nativeRows: false,
-        }),
-      );
-    });
-    const hosts = tree.root.findAllByType('LoomListView');
-    expect(hosts.length).toBe(1);
-    expect(hosts[0].props.loomListState).toBeDefined();
-    expect(hosts[0].props.loomListController).toBeDefined();
-    const ids = new Set();
-    tree.root.findAll(node => {
-      if (typeof node.props.nativeID === 'string' && node.props.nativeID.startsWith('loomcell:')) {
-        ids.add(node.props.nativeID);
-      }
-      return false;
-    });
-    expect([...ids].sort()).toEqual(['loomcell:1', 'loomcell:2', 'loomcell:3']);
-    tree.unmount();
+    const data = [{id: 'a', likes: 1200}, {id: 'b', likes: 3}];
+    const {controller, LoomListHost} = mount(React.createElement(LoomList, {data, keyExtractor: item => item.id, renderItem: rows.renderRow}));
+    LoomListHost.flushLists({containerTag: 1});
+    expect([...controller.valuesTypes.values()]).toEqual([]);
+    expect(rows.Row.loomBindable.__getter).toBeUndefined();
+    const fields = calls('fields')[0];
+    const byKey = new Map(fields[2].map((key, i) => [controller.interner.nameOf(key), Object.values(namedFields(controller, fields[3][i]))]));
+    expect(byKey.get('a')).toEqual(expect.arrayContaining(['many', '1.2k']));
+    expect(byKey.get('b')).toEqual(expect.arrayContaining(['few', '3']));
   });
 });

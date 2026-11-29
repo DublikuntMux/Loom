@@ -8,8 +8,7 @@
  *     in this module or exported by a relative import (`nativeNameOf`). It takes children like a View;
  *   - any other component of module scope, as a leaf (no children): resolved once, at the first render (see
  *     LoomBlockRuntime `bindTypes`). A string there is a native component and the node is one of the tree's host
- *     nodes; anything else is rendered as an element at its place (in a LoomList row it joins the row when it is a pure
- *     row itself, see `markPureRows`, and makes the item a React row otherwise).
+ *     nodes; anything else is rendered as an element at its place.
  * For each outermost tree with at least two nodes, the plugin
  *   - hoists one descriptor to module scope: `const _loomD1 = _loom.define([...], () => [View, Text, ...components])`,
  *     with the static props baked in and the module's own names for the components (read once at runtime, see `types`);
@@ -643,39 +642,6 @@ module.exports = function foldFeature(api) {
     return t.arrowFunctionExpression([], t.arrayExpression([name('View'), name('Text'), ...refs.map(refExpression)]));
   }
 
-  /** `rt.block(desc, key, values, holes)`: a folded tree. */
-  function isFoldedBlock(node, rt) {
-    return (
-      t.isCallExpression(node) &&
-      t.isMemberExpression(node.callee) &&
-      t.isIdentifier(node.callee.object, {name: rt}) &&
-      t.isIdentifier(node.callee.property, {name: 'block'}) &&
-      node.arguments.length === 4
-    );
-  }
-
-  /**
-   * What a pure row may return: one folded block, or a conditional of them (the template is chosen per branch). Its
-   * holes are decided at projection time: a hole that is itself a pure row joins the row's template, anything else
-   * makes that row a React row.
-   */
-  function isPureReturn(node, rt) {
-    if (isFoldedBlock(node, rt)) {
-      return true;
-    }
-    if (t.isConditionalExpression(node)) {
-      return isPureReturn(node.consequent, rt) && isPureReturn(node.alternate, rt);
-    }
-    if (t.isSequenceExpression(node)) {
-      // `_v = a, _v2 = b, rt.block(...)`: the values a hole precedes, evaluated in source order first (see `hoist`).
-      const last = node.expressions.length - 1;
-      return node.expressions.every((expression, i) => (i === last ? isPureReturn(expression, rt) : t.isAssignmentExpression(expression) && t.isIdentifier(expression.left)));
-    }
-    return false;
-  }
-
-  const HOOK = /^use[A-Z0-9]/;
-
   function wrapperName(callee) {
     return t.isIdentifier(callee) ? callee.name : t.isMemberExpression(callee) && t.isIdentifier(callee.property) ? callee.property.name : null;
   }
@@ -735,63 +701,6 @@ module.exports = function foldFeature(api) {
     return (parent.isConditionalExpression() && path.parentKey !== 'test') || (parent.isLogicalExpression() && path.parentKey === 'right');
   }
 
-  /**
-   * LoomList's pure-row mark (plan 7.2 item 1): a component that calls no hook and returns one folded block (its holes are decided at projection time)
-   * gets `Component.loomRow = true`. The mark is necessary, not sufficient: whether an item is a native row is decided
-   * per call, at projection time. Anything else (a hook, a hole, a spread, a second return shape) is not marked.
-   */
-  function markPureRows(program, rt) {
-    const marks = [];
-    program.traverse({
-      Function(fn) {
-        const component = componentOf(fn);
-        if (component === null) {
-          return;
-        }
-        const {name, statement} = component;
-        let hookFree = true;
-        let returns = 0;
-        let pure = true;
-        const body = fn.node.body;
-        if (!t.isBlockStatement(body)) {
-          returns = 1;
-          pure = isPureReturn(body, rt);
-        }
-        fn.traverse({
-          CallExpression(call) {
-            const callee = call.node.callee;
-            const calleeName = t.isIdentifier(callee) ? callee.name : t.isMemberExpression(callee) && t.isIdentifier(callee.property) ? callee.property.name : null;
-            if (calleeName !== null && HOOK.test(calleeName)) {
-              hookFree = false;
-            }
-          },
-          ReturnStatement(ret) {
-            if (ret.getFunctionParent() !== fn) {
-              return;
-            }
-            returns++;
-            if (ret.node.argument == null || !isPureReturn(ret.node.argument, rt)) {
-              pure = false;
-            }
-          },
-          SpreadElement() {
-            // a spread in a block call's values is fine; one that builds props for a hole already made it a hole
-          },
-        });
-        if (hookFree && pure && returns > 0) {
-          marks.push({name, statement});
-        }
-      },
-    });
-    for (const mark of marks) {
-      mark.statement.insertAfter(
-        t.expressionStatement(
-          t.assignmentExpression('=', t.memberExpression(t.identifier(mark.name), t.identifier('loomRow')), t.booleanLiteral(true)),
-        ),
-      );
-    }
-  }
-
   function place(path, state) {
     const loc = path.node.loc;
     const file = (state.file.opts.filename || 'unknown').split('/').slice(-2).join('/');
@@ -806,9 +715,6 @@ module.exports = function foldFeature(api) {
       const fold = state.loomFold;
       if (fold.descs.length === 0 && fold.reports.length === 0) {
         return;
-      }
-      if (fold.descs.length > 0) {
-        markPureRows(path, fold.rt);
       }
       const decls = [
         t.variableDeclaration('const', [

@@ -33,10 +33,18 @@ const OP_ADOPT = 14;
 const OP_DEFINE_TEMPLATE = 15;
 const OP_INSTANTIATE = 16;
 // LoomList (LoomCommitFormat.h): the list's settings, its data splices, its native-row records and its commands.
+// Loom's signals (LoomSignals.js), read here without importing it: a signal the tree left in a value is written as
+// its current value (an item-scoped signal of a LoomList cell, which native binds itself).
+const IS_SIGNAL = Symbol.for('react-native-loom.signal');
+const unwrapSignal = value => (value !== null && typeof value === 'object' && value[IS_SIGNAL] === true ? value.peek() : value);
+
 const OP_LIST_CONFIG = 17;
 const OP_LIST_SPLICE = 18;
-const OP_LIST_RECORDS = 19;
+const OP_LIST_FIELDS = 19;
 const OP_LIST_COMMAND = 20;
+const OP_LIST_TEMPLATE = 21;
+const OP_LIST_CELL = 22;
+const OP_LIST_SIGNAL = 23;
 
 // Entry kinds, in the low 3 bits of an entry's first slot.
 const K_NUMBER = 0;
@@ -184,6 +192,10 @@ function writeEntry(keyId, value) {
         : putEntry(keyId, K_STRING, id);
     }
     default:
+      if (value !== null && value[IS_SIGNAL] === true) {
+        // A signal the tree did not resolve (an item-scoped one of a LoomList cell, which native binds): its value.
+        return writeEntry(keyId, value.peek());
+      }
       return value === null
         ? putEntry(keyId, K_RESET, 0)
         : putEntry(keyId, K_SIDE, sideIndex(value));
@@ -197,7 +209,7 @@ function writeStyleEntries(style) {
   for (const key in style) {
     const keyId = attrs[key];
     if (keyId !== undefined) {
-      let value = style[key];
+      let value = unwrapSignal(style[key]);
       const process = processes[key];
       if (process !== undefined && value != null) {
         value = processValue(process, value);
@@ -275,6 +287,7 @@ const PRESS_PROPS = {onPress: true, onLongPress: true};
  * pressable, and a tap re-projects the item on JS to call the fresh handler.
  */
 function writePropEntry(type, key, value, pressSlots) {
+  value = unwrapSignal(value);
   let keyId = type.attrs[key];
   if (keyId === undefined && pressSlots === true && typeof value === 'function' && PRESS_PROPS[key] === true) {
     keyId = defineKey(key);
@@ -369,7 +382,7 @@ function writeProps(type, props) {
   let total = 0;
   for (const key in props) {
     total++;
-    let value = props[key];
+    let value = unwrapSignal(props[key]);
     const keyId = type.attrs[key];
     if (value != null && keyId !== undefined && key !== 'children' && key !== 'style') {
       const process = type.process !== null ? type.process[key] : undefined;
@@ -387,6 +400,7 @@ function writeProps(type, props) {
 
 /** Writes the entry for a changed prop; false when an object or function didn't change. */
 function writeChanged(type, key, keyId, oldValue, newValue) {
+  newValue = unwrapSignal(newValue);
   if (typeof newValue === 'function') {
     if (typeof oldValue === 'function') {
       return false;
@@ -684,39 +698,81 @@ function writeListSplice(tag, start, deleteCount, keys, types, flags) {
   }
 }
 
-/** The head of a `ListRecords`: `count` native-row records follow (`writeListRecordHead`, then the row's own words). */
-function writeListRecordsHead(tag) {
+/** `[19, listTag, count, (key, side) * count]`: item fields, `{pathKey: value}` each, merged into what native has. */
+/**
+ * `[19, listTag, count, (key, n, (slot, kind, value) * n)...]`: item fields, merged. `changes[i]` is the item's
+ * `[slot, value, slot, value, ...]`; a number or a boolean is written in place (kind 1, 2), a string or an object goes
+ * through the side table (kind 3), anything else is null (kind 0). LoomCommitFormat.h `FieldKind`.
+ */
+function writeListFields(tag, keys, changes) {
+  const count = keys.length;
   reserve(3);
-  buf[len++] = OP_LIST_RECORDS;
+  buf[len++] = OP_LIST_FIELDS;
   buf[len++] = tag;
-  buf[len++] = 0;
-  return len - 1;
+  buf[len++] = count;
+  for (let i = 0; i < count; i++) {
+    const change = changes[i];
+    const n = change.length >> 1;
+    reserve(2 + n * 3);
+    buf[len++] = keys[i];
+    buf[len++] = n;
+    for (let j = 0; j < change.length; j += 2) {
+      const value = change[j + 1];
+      buf[len++] = change[j];
+      switch (typeof value) {
+        case 'number':
+          buf[len++] = 1;
+          buf[len++] = value;
+          break;
+        case 'boolean':
+          buf[len++] = 2;
+          buf[len++] = value ? 1 : 0;
+          break;
+        case 'string':
+          buf[len++] = 3;
+          buf[len++] = sideIndex(value);
+          break;
+        default:
+          if (value !== null && typeof value === 'object') {
+            buf[len++] = 3;
+            buf[len++] = sideIndex(value);
+          } else {
+            buf[len++] = 0;
+            buf[len++] = 0;
+          }
+      }
+    }
+  }
 }
 
-/** Sets the count of a `ListRecords` head once its records are written (the slot `writeListRecordsHead` returned). */
-function setListCount(slot, count) {
-  buf[slot] = count;
+/** `[21, listTag, firstIndex, side]`: binding programs, appended at `firstIndex` (LoomListBind.h). */
+function writeListTemplate(tag, firstIndex, programs) {
+  reserve(4);
+  buf[len++] = OP_LIST_TEMPLATE;
+  buf[len++] = tag;
+  buf[len++] = firstIndex;
+  buf[len++] = sideIndex(programs);
 }
 
-/** Drops a `ListRecords` head with no records: the buffer is cut back to where the head began. */
-function dropListRecordsHead(slot) {
-  len = slot - 2;
+/** `[22, listTag, slot, cellTag, type, mode, side]`: one cell, `{k: renderedKey, b: bindings}`. */
+function writeListCell(tag, slot, cellTag, type, mode, payload) {
+  reserve(7);
+  buf[len++] = OP_LIST_CELL;
+  buf[len++] = tag;
+  buf[len++] = slot;
+  buf[len++] = cellTag;
+  buf[len++] = type;
+  buf[len++] = mode;
+  buf[len++] = sideIndex(payload);
 }
 
-function listWordCount() {
-  return len;
-}
-
-/** Cuts the buffer back to `to` words: a record that turned out not to be writable leaves no half-written words. */
-function truncateTo(to) {
-  len = to;
-}
-
-/** One record's head: its key and template. The values follow (LoomBlock.js `writeRecord`). */
-function writeListRecordHead(key, templateId) {
-  reserve(2);
+/** `[23, listTag, key, side]`: an item-scoped signal write, `[id, value, deleted]`. */
+function writeListSignal(tag, key, payload) {
+  reserve(4);
+  buf[len++] = OP_LIST_SIGNAL;
+  buf[len++] = tag;
   buf[len++] = key;
-  buf[len++] = templateId;
+  buf[len++] = sideIndex(payload);
 }
 
 /** `[20, listTag, command, a, b, c]`: scrollToIndex (1), scrollToKey (2), scrollToOffset (3), scrollToEnd (4), scrollToStart (5), reorder settle (6). */
@@ -822,12 +878,10 @@ module.exports = {
   writeInstantiate,
   writeListConfig,
   writeListSplice,
-  writeListRecordsHead,
-  setListCount,
-  dropListRecordsHead,
-  listWordCount,
-  truncateTo,
-  writeListRecordHead,
+  writeListFields,
+  writeListTemplate,
+  writeListCell,
+  writeListSignal,
   writeListCommand,
   sameProps,
   hasOps,

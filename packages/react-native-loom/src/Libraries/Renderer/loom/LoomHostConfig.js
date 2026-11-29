@@ -28,9 +28,10 @@ const {
   commit,
 } = require('./LoomBuffer');
 const {allocateTags, getType, Instance, TextInstance, resolveContainer} = require('./LoomTypes');
-const {matchBlock, hydrateBlock, commitHydratedBlock, isBlockType, variantFor, setPublicInstanceGetter, detachBlock, createBlockInstance, placeBlock, updateBlock, createSlotInstance, slotAppend, slotInsert, slotRemove, blockAppendHole, blockInsertHole, blockRemoveHole} = require('./LoomBlock');
+const {matchBlock, nextHoleOf, hydrateBlock, commitHydratedBlock, isBlockType, variantFor, setPublicInstanceGetter, detachBlock, createBlockInstance, placeBlock, updateBlock, createSlotInstance, slotAppend, slotInsert, slotRemove, blockAppendHole, blockInsertHole, blockRemoveHole} = require('./LoomBlock');
 const {resolveProps, disposeBindings, createSignalText, updateSignalText, placedSignalText, hydrateSignalText, foldNativeSets} = require('./LoomBind');
 const Snapshot = require('./LoomSnapshot');
+const {registerHostBind, flushLists} = require('./LoomListHost');
 
 // Development only (LoomDevtools.js); production bundles drop the require.
 const Devtools = __DEV__ ? require('./LoomDevtools') : null;
@@ -68,11 +69,28 @@ function getChildHostContext(parent, type) {
 }
 
 /** The host element of an elided `Text` (see LoomJsxRuntime): a virtual text inside another text, without the top-level defaults. */
+/**
+ * A host view of a LoomList cell (Lists/LoomListBind.js): the cell's root learns its tag, and a view with bindings
+ * registers them with its cell. A text binding owns the view's text node (`loomTextOwned`): React's text child maps
+ * onto that one node, which exists even while the text is empty (see `place`).
+ */
+function bindToCell(instance, props) {
+  if (props.loomCell != null) {
+    props.loomCell.attachRoot(instance.nativeTag);
+  }
+  if ((props.loomBind != null || props.loomProps != null) && registerHostBind(instance.nativeTag, instance.nativeTag + 2, props, instance.type)) {
+    instance.loomTextOwned = true;
+  }
+}
+
 function createText(props, container, hostContext, fiber) {
   if (!hostContext.isInAParentText) {
     const instance = new Instance(allocateTags(2), getType('RCTText'), props, fiber, container);
     instance.hostType = 'LoomText';
     instance.currentProps = resolveProps(instance, props);
+    if (props.loomBind != null) {
+      bindToCell(instance, props);
+    }
     return instance;
   }
   const virtualProps = {};
@@ -84,6 +102,9 @@ function createText(props, container, hostContext, fiber) {
   const instance = new Instance(allocateTags(2), getType('RCTVirtualText'), virtualProps, fiber, container);
   instance.hostType = 'LoomText';
   instance.currentProps = resolveProps(instance, virtualProps);
+  if (props.loomBind != null) {
+    bindToCell(instance, props);
+  }
   return instance;
 }
 
@@ -114,6 +135,9 @@ function createInstance(type, props, container, hostContext, fiber) {
   const instance = new Instance(allocateTags(TEXT_TYPES.has(type) ? 2 : 1), getType(type), props, fiber, container);
   instance.hostType = type;
   instance.currentProps = resolveProps(instance, props);
+  if (props.loomCell != null || props.loomBind != null || props.loomProps != null) {
+    bindToCell(instance, props);
+  }
   return instance;
 }
 
@@ -176,6 +200,9 @@ function place(node, parentTag) {
     }
     node.children = null;
     Snapshot.record(text);
+  } else if (node.loomTextOwned === true && TEXT_TYPES.has(node.type.name)) {
+    // A LoomList text binding: the text node exists even while the text is empty, so native can write it.
+    inlineText = sideIndex('');
   }
   writeCreate(tag, node.type.id, sideIndex(node.internalInstanceHandle), parentTag, inlineText);
   node.propCount = writeProps(node.type, node.currentProps);
@@ -252,11 +279,22 @@ function appendChild(parent, child) {
   if (parent.hydrated === true) {
     dropStaleMirror(parent);
   }
+  if (parent.loomTextOwned === true && child.type === undefined) {
+    ownText(parent, child);
+    return;
+  }
   if (!child.placed) {
     place(child, parent.nativeTag);
     return;
   }
   writeOp(OP_APPEND, parent.nativeTag, child.nativeTag);
+}
+
+/** A text child of a text-bound cell view becomes the view's own text node (`tag + 2`): one node, never removed. */
+function ownText(parent, child) {
+  child.nativeTag = parent.nativeTag + 2;
+  child.placed = true;
+  writeOp(OP_TEXT, child.nativeTag, sideIndex(child.text));
 }
 
 function dropStaleRoots(container) {
@@ -296,6 +334,10 @@ function insertBefore(parent, child, before) {
   if (parent.hydrated === true) {
     dropStaleMirror(parent);
   }
+  if (parent.loomTextOwned === true && child.type === undefined) {
+    ownText(parent, child);
+    return;
+  }
   if (!child.placed) {
     place(child, 0);
   }
@@ -323,6 +365,10 @@ function removeChild(parent, child) {
   }
   if (parent.block !== undefined) {
     blockRemoveHole(parent, child);
+    return;
+  }
+  if (parent.loomTextOwned === true && child.type === undefined && child.nativeTag === parent.nativeTag + 2) {
+    writeOp(OP_TEXT, child.nativeTag, sideIndex('')); // the text node stays: native writes it for the next item
     return;
   }
   writeOp(OP_REMOVE, parent.nativeTag, child.nativeTag);
@@ -362,6 +408,9 @@ function commitUpdate(instance, type, oldProps, newProps) {
   // and nothing is written or touched; anything else goes to the writer, which makes the exact decision.
   // Bound paths are compared against the resolved previous props, so a signal's last value is never written
   // again by React.
+  if (newProps.loomBind != null || newProps.loomProps != null || newProps.loomCell != null) {
+    bindToCell(instance, newProps);
+  }
   const previous = instance.currentProps;
   const resolved = resolveProps(instance, newProps);
   if (sameProps(previous, resolved, instance.propCount)) {
@@ -446,6 +495,7 @@ function createHydratable(tree, container) {
     node.hostType = separator < 0 ? jsType : jsType.slice(0, separator);
     node.holeCounts = separator < 0 ? null : jsType.slice(separator + 1).split(',').map(Number);
     node.propsHash = propsHash;
+    node.nativeType = entry[2];
     node.parentMirror = parent;
     node.placed = true;
     node.hydrated = false;
@@ -453,6 +503,33 @@ function createHydratable(tree, container) {
     node.firstHydratable = null;
     // A LoomShell root: [.., children, placeholderTags]; React claims none of them.
     node.shellPlaceholders = entry.length > 6 && entry[6].length > 0 ? entry[6] : null;
+    if (entry[2] === LIST_HOST_TYPE || jsType === LIST_HOST_TYPE) {
+      // A LoomList host: its replayed cells show the items native bound into them, which React's render of a cell
+      // does not reproduce. They stay on screen as placeholders until the list mounts its cells (LoomList renders
+      // none while hydrating), like a LoomShell region's.
+      if (children.length > 0) {
+        node.shellPlaceholders = children.map(child => child[0]);
+      }
+      // A boundary that ends on the list's last row ends on the host now: none of the rows is hydrated.
+      let closedInside = 0;
+      const walk = items => {
+        for (let i = 0; i < items.length; i++) {
+          const marks = items[i].length > 7 ? items[i][7] : null;
+          if (marks !== null) {
+            closedInside += marks[1] - marks[0];
+          }
+          walk(items[i][5]);
+        }
+      };
+      walk(children);
+      if (tracing()) {
+        snapshotTrace('list host placeholders tag=' + tag + ' rows=' + children.length);
+      }
+      node.boundaryOpen = entry.length > 7 ? entry[7][0] : 0;
+      node.boundaryClose = (entry.length > 7 ? entry[7][1] : 0) + Math.max(0, closedInside);
+      node.boundaryUnclaimed = node.boundaryOpen;
+      return node;
+    }
     // [open, close]: Suspense boundaries that open before / close after this node (see canHydrateSuspenseInstance).
     node.boundaryOpen = entry.length > 7 ? entry[7][0] : 0;
     node.boundaryClose = entry.length > 7 ? entry[7][1] : 0;
@@ -482,6 +559,9 @@ function createHydratable(tree, container) {
   }
   return hydratable;
 }
+
+/** The host type of a LoomList (Lists/LoomListNativeComponent.js). */
+const LIST_HOST_TYPE = 'LoomListView';
 
 function countProps(props) {
   let count = 0;
@@ -647,7 +727,39 @@ function isTailType(type) {
   return !isBlockType(type) && type !== 'LoomSlot' && type !== 'LoomTextSlot' && type !== 'LoomSignalText';
 }
 
+/**
+ * The view config attributes of a replayed node's native type, for `digestProps` (the capture digested
+ * with them). Null when the type is not registered: the digest then differs and the props are rewritten.
+ */
+function mirrorValidAttributes(node) {
+  // An empty native type means the JS host type is the renderer type too (LoomSnapshot.h `SnapshotNode`).
+  const name = typeof node.nativeType === 'string' && node.nativeType !== '' ? node.nativeType : node.hostType;
+  if (typeof name !== 'string' || name === '') {
+    return null;
+  }
+  try {
+    return getType(name).viewConfig.validAttributes;
+  } catch (error) {
+    return null;
+  }
+}
+
 function canHydrateInstance(node, type, props) {
+  let candidate = node;
+  for (;;) {
+    const found = claimInstance(candidate, type, props);
+    const next = found === null ? nextHoleOf(candidate) : null;
+    if (next === null) {
+      return found;
+    }
+    if (tracing()) {
+      snapshotTrace('claim retried at the next hole tag=' + next.nativeTag);
+    }
+    candidate = next;
+  }
+}
+
+function claimInstance(node, type, props) {
   if (node != null && node.tail === true && isTailType(type)) {
     node.hostType = type;
     node.propsDiffer = false;
@@ -692,11 +804,23 @@ function canHydrateInstance(node, type, props) {
   }
   // The structure matches; the props may not (a width a layout measured, a value a later render set). The
   // replayed view is adopted and the props this render holds are written over it in hydrateInstance.
-  node.propsDiffer = node.propsHash !== digestProps(props);
+  node.propsDiffer = node.propsHash !== digestProps(props, mirrorValidAttributes(node));
   return node;
 }
 
 function canHydrateTextInstance(node, text) {
+  let candidate = node;
+  for (;;) {
+    const found = claimText(candidate, text);
+    const next = found === null ? nextHoleOf(candidate) : null;
+    if (next === null) {
+      return found;
+    }
+    candidate = next;
+  }
+}
+
+function claimText(node, text) {
   hydrateStats.canCalls++;
   if (node != null && node.tail === true) {
     const fresh = new TextInstance(allocateTags(1), text, null, node.container);
@@ -711,10 +835,16 @@ function canHydrateTextInstance(node, text) {
     if (__DEV__) {
       Devtools.emit('snapshot:miss', {expected: 'text:' + String(text).slice(0, 20), found: node == null ? 'none' : node.hostType + '#' + node.nativeTag});
     }
+    if (tracing()) {
+      snapshotTrace('canHydrateTextInstance miss rendered=' + JSON.stringify(String(text).slice(0, 40)) + ' found=' + (node == null ? 'none' : node.hostType + '#' + node.nativeTag));
+    }
     return null;
   }
   if (node.text !== text) {
     hydrateStats.misses++;
+    if (tracing()) {
+      snapshotTrace('canHydrateTextInstance miss tag=' + node.nativeTag + ' replayed=' + JSON.stringify(String(node.text).slice(0, 40)) + ' rendered=' + JSON.stringify(String(text).slice(0, 40)));
+    }
     if (__DEV__) {
       Devtools.emit('snapshot:miss', {expected: 'text:' + String(text).slice(0, 20), found: 'text:' + String(node.text).slice(0, 20), tag: node.nativeTag});
     }
@@ -737,10 +867,18 @@ function attachTail(node) {
 function hydrateInstance(node, type, props, hostContext, handle) {
   hydrateStats.instances++;
   if (type === 'LoomSignalText') {
-    return hydrateSignalText(node, props, handle);
+    const ok = hydrateSignalText(node, props, handle);
+    if (!ok && tracing()) {
+      snapshotTrace('hydrateInstance signal text failed tag=' + node.nativeTag);
+    }
+    return ok;
   }
   if (isBlockType(type)) {
-    return hydrateBlock(node, variantFor(props.desc, hostContext.isInAParentText), props, handle, digestProps);
+    const ok = hydrateBlock(node, variantFor(props.desc, hostContext.isInAParentText), props, handle, digestProps);
+    if (!ok && tracing()) {
+      snapshotTrace('hydrateInstance block failed tag=' + node.nativeTag);
+    }
+    return ok;
   }
   if (type === 'LoomTextSlot') {
     node.internalInstanceHandle = handle;
@@ -788,6 +926,11 @@ function hydrateInstance(node, type, props, hostContext, handle) {
   node.hydrated = true;
   // The replayed node gets this instance's handle (and with it its event target).
   writeOp(OP_ADOPT, node.nativeTag, sideIndex(handle));
+  if (props.loomListController !== undefined) {
+    // An adopted LoomList host: its settings and data go out in this commit, as `place` sends them with a CREATE.
+    node.list = props.loomListController;
+    node.list.placed(node);
+  }
   if (node.propsDiffer === true) {
     // Every prop this render holds over the replayed ones (same values rewrite to the same state).
     hydrateStats.patched++;
@@ -820,6 +963,9 @@ function hydrateTextInstance(node, text, handle) {
   if (node.tail === true) {
     attachTail(node);
     return true;
+  }
+  if (node.text !== text && tracing()) {
+    snapshotTrace('hydrateTextInstance mismatch tag=' + node.nativeTag + ' replayed=' + JSON.stringify(String(node.text).slice(0, 40)) + ' rendered=' + JSON.stringify(String(text).slice(0, 40)));
   }
   return node.text === text;
 }
@@ -882,6 +1028,7 @@ function commitHydratedContainer(container) {
 }
 
 function resetAfterCommit(container) {
+  flushLists(container);
   if (hasOps()) {
     foldNativeSets(container);
     commit(container.containerTag);

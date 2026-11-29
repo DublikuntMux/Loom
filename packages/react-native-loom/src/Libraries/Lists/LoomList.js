@@ -1,6 +1,11 @@
 /**
- * LoomList: a list whose windowing, layout and recycling run natively (plan: .local/loom-list-plan.md). JS keeps the data
- * and the rows' code. Scrolling costs JS nothing for native rows; React rows are mounted for the window native asks for.
+ * LoomList (v2 plan: .local/loom-list-v2-plan.md): a recycled list whose windowing, layout and binding run natively.
+ *
+ * Every item type has a small pool of cells. A cell is a React component instance rendered once with a real item;
+ * the compiler recorded how the item reaches its views (LoomListBind.js), so native shows any other item in that cell
+ * by evaluating those bindings in C++. Scrolling runs no JS. JS runs on data changes (it sends fields, it does not
+ * render), on interaction (the cell renders once with the item it shows, then the event is dispatched), on signal and
+ * store writes, and when the pool grows.
  *
  * @flow
  * @format
@@ -11,10 +16,11 @@
 const React = require('react');
 const {Dimensions, StyleSheet, View} = require('react-native');
 const LoomListNativeComponent = require('./LoomListNativeComponent').default;
-const {LoomListController} = require('./LoomListController');
-const {RowKeyContext} = require('./LoomListHooks');
+const {LoomListController, FLAG_FULL, FLAG_STICKY, INDEX_PATH} = require('./LoomListController');
+const {ItemScope, bindableOf} = require('./LoomListBind');
 const {flattenSections, addChrome, isChrome, HEADER_ROW, FOOTER_ROW} = require('./LoomListSections');
-const {assignSlots} = require('./LoomListSlots');
+const {extractKeys} = require('./LoomListDiff');
+const Snapshot = require('../Renderer/loom/LoomSnapshot');
 
 const KIND = {list: 0, grid: 1, masonry: 2};
 
@@ -29,8 +35,6 @@ export type LoomListProps = {
   getItemSpan?: ?(item: any, index: number) => 'full' | 1,
   isStickyItem?: ?(item: any, index: number) => boolean,
   stickySectionHeaders?: boolean,
-  recycleItems?: boolean,
-  nativeRows?: boolean,
   horizontal?: boolean,
   estimatedItemSize?: number,
   itemGap?: number,
@@ -53,6 +57,8 @@ export type LoomListProps = {
   onEndReached?: ?(info: {distanceFromEnd: number}) => void,
   onEndReachedThreshold?: number,
   onViewableItemsChanged?: ?(info: {viewableItems: Array<any>, changed: Array<any>}) => void,
+  /** Batched once a scroll settles: the keys that came into view, for async work per item. */
+  onItemsShown?: ?(keys: Array<string>) => void,
   reorderable?: boolean,
   reorderScope?: 'list' | 'section',
   onReorder?: ?(info: {key: string, fromIndex: number, toIndex: number, toSection?: ?string}) => void,
@@ -83,8 +89,8 @@ function hashId(id: ?string): number {
   return Math.abs(hash) + 1;
 }
 
-/** The numbers the list core reads as its settings: the order is LoomListController.cpp `readConfig`. */
-function configWords(props: LoomListProps, nativeRows: boolean, hasSections: boolean): Array<number> {
+/** The numbers the list core reads as its settings: the order is LoomListController.cpp `configure`. */
+function configWords(props: LoomListProps, hasSections: boolean): Array<number> {
   const columns = Math.max(1, props.numColumns || 1);
   const kind = columns > 1 ? (props.masonry === true ? KIND.masonry : KIND.grid) : KIND.list;
   const padding = StyleSheet.flatten(props.contentContainerStyle) || {};
@@ -110,8 +116,8 @@ function configWords(props: LoomListProps, nativeRows: boolean, hasSections: boo
     props.onStartReachedThreshold ?? 1, // 11
     props.onEndReachedThreshold ?? 1, // 12
     horizontal ? 1 : 0, // 13
-    props.recycleItems !== false ? 1 : 0, // 14
-    nativeRows ? 1 : 0, // 15
+    0, // 14: reserved
+    props.loomLeadBinds ?? 0, // 15: off-screen rows bound per step (0: the default)
     props.reorderable === true ? 1 : 0, // 16
     props.reorderScope === 'section' ? 1 : 0, // 17
     hasSections && props.stickySectionHeaders === true ? 1 : 0, // 18
@@ -119,15 +125,46 @@ function configWords(props: LoomListProps, nativeRows: boolean, hasSections: boo
     maintainThreshold, // 20
     1, // 21: hold the list's content until the first frame is complete (plan 9.2)
     props.loomTestHooks === true ? 1 : 0, // 22: bench-only stale-frame check (LoomListController publishes loomRows)
-    props.loomProfile === true ? 1 : 0, // 23: bench-only projection timing (`globalThis.__llProfile`)
   ];
 }
 
+/**
+ * How many rows the first window holds: the first cells, rendered before native asks for any. Estimates run large
+ * (rows shorter than estimated), and a visible row without a cell costs the first frame a JS round trip (~350 ms on a
+ * low-end phone) against ~25 ms for a cell rendered up front: so one and a half viewports of the estimate, plus one.
+ */
 function initialCount(estimated: number, horizontal: boolean): number {
   const window = Dimensions.get('window');
   const extent = horizontal ? window.width : window.height;
-  return Math.min(60, Math.ceil((extent / Math.max(1, estimated)) * 1.25) + 2);
+  return Math.min(40, Math.ceil((extent * 1.5) / Math.max(1, estimated)) + 1);
 }
+
+// The provenance of a row's props: where each comes from in the item native binds (LoomListBind.js).
+const ROW_ARGS = {item: ['p', 0, []], index: ['p', 0, [INDEX_PATH]], previous: ['p', 1, []], next: ['p', 2, []]};
+const SECTION_ROW_ARGS = {
+  item: ['p', 0, ['item']],
+  index: ['p', 0, ['indexInSection']],
+  previous: ['p', 1, ['item']],
+  next: ['p', 2, ['item']],
+  section: ['p', 0, ['section']],
+};
+const SECTION_EDGE_ARGS = {section: ['p', 0, ['section']]};
+
+/**
+ * One cell. It renders the item native shows in it now (a catch-up render reads it before an event) and otherwise
+ * only when the list's render version changes (`extraData`, a new `renderItem`).
+ */
+const LoomCell = React.memo(function LoomCell({cell, version}: {cell: any, version: number}): React.Node {
+  const [, force] = React.useReducer(x => x + 1, 0);
+  cell.force = force;
+  void version;
+  const element = cell.list.renderCell(cell);
+  return (
+    <View style={styles.cell} collapsable={false} loomCell={cell}>
+      <ItemScope.Provider value={cell}>{element}</ItemScope.Provider>
+    </View>
+  );
+});
 
 function LoomListImpl(props: LoomListProps, ref: any): React.Node {
   const controllerRef = React.useRef<?LoomListController>(null);
@@ -140,6 +177,7 @@ function LoomListImpl(props: LoomListProps, ref: any): React.Node {
   const sectionCache = React.useRef<any>(null);
   const flat = React.useMemo(
     () => (props.sections != null ? flattenSections(props.sections, sectionCache, props) : null),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     [props.sections, props.renderSectionHeader, props.renderSectionFooter, props.stickySectionHeaders],
   );
   const baseRows: $ReadOnlyArray<any> = flat != null ? flat.rows : props.data ?? EMPTY;
@@ -148,86 +186,109 @@ function LoomListImpl(props: LoomListProps, ref: any): React.Node {
   const hasEmpty = props.ListEmptyComponent != null;
   const data = React.useMemo(() => addChrome(baseRows, hasHeader, hasFooter, hasEmpty), [baseRows, hasHeader, hasFooter, hasEmpty]);
   const baseKey = flat != null ? flat.keyExtractor : props.keyExtractor;
-  const baseRender = flat != null ? flat.renderItem(props.renderItem, props.renderSectionHeader, props.renderSectionFooter) : props.renderItem;
-  const chromeKey = (row: any, index: number) => (isChrome(row) ? '__loom_' + row.loomChrome : baseKey(row, index));
-  const keyExtractor = hasHeader || hasFooter || hasEmpty ? chromeKey : baseKey;
-  const renderItem = (info: any) => {
-    if (isChrome(info.item)) {
-      const chrome = info.item === HEADER_ROW ? props.ListHeaderComponent : info.item === FOOTER_ROW ? props.ListFooterComponent : props.ListEmptyComponent;
-      return typeof chrome === 'function' ? React.createElement(chrome) : chrome;
-    }
-    return baseRender({...info, previous: isChrome(info.previous) ? undefined : info.previous, next: isChrome(info.next) ? undefined : info.next});
-  };
-
-  const nativeRows = props.nativeRows !== false;
-  // React rows recycle by default (plan 7.3): a fixed set of cells is reassigned as rows leave and enter the window.
-  // `recycleItems={false}` keys cells by item instead, for rows that must keep their own state or a native player.
-  const recycle = props.recycleItems !== false;
-  const anchorRef = React.useRef<any>(null);
+  const keyExtractor = hasHeader || hasFooter || hasEmpty ? (row: any, index: number) => (isChrome(row) ? '__loom_' + row.loomChrome : baseKey(row, index)) : baseKey;
   const propsRef = React.useRef<LoomListProps>(props);
   propsRef.current = props;
+  const anchorRef = React.useRef<any>(null);
 
-  // ---- React rows: the keys native wants mounted.
-  const [windowKeys, setWindowKeys] = React.useState<?$ReadOnlyArray<string>>(null);
-  const slots = React.useRef<Map<string, number>>(new Map());
-  React.useEffect(() => {
-    controller.onWindow = keys => setWindowKeys(keys);
-    return () => {
-      controller.onWindow = null;
-    };
-  }, [controller]);
-
-  const onEvent = React.useCallback((event: any) => {
-    const current = propsRef.current;
-    switch (event.type) {
-      case 'anchor':
-        anchorRef.current = {key: controller.interner.nameOf(event.key), index: event.index, offset: event.offset};
-        break;
-      case 'startReached':
-        current.onStartReached?.({distanceFromStart: event.distance});
-        break;
-      case 'endReached':
-        current.onEndReached?.({distanceFromEnd: event.distance});
-        break;
-      case 'viewable': {
-        if (current.onViewableItemsChanged != null) {
-          const lookup = controller._indexByKey();
-          const toItem = (name: string) => {
-            const index = lookup.get(name);
-            return index === undefined ? null : {key: name, index, item: (controller.data: any)[index], isViewable: true};
-          };
-          current.onViewableItemsChanged({
-            viewableItems: (event.entered: Array<string>).map(toItem).filter(Boolean),
-            changed: [
-              ...(event.entered: Array<string>).map(toItem).filter(Boolean),
-              ...(event.left: Array<string>).map(name => {
-                const row = toItem(name);
-                return row == null ? null : {...row, isViewable: false};
-              }).filter(Boolean),
-            ],
-          });
+  // Keys, key ids, types and flags of the data, once per data version (the cells look items up by key id).
+  const rows = React.useMemo(() => {
+    const keys = extractKeys(data, keyExtractor);
+    const keyIds = new Array(keys.length);
+    const types = new Array(keys.length);
+    const flags = new Array(keys.length);
+    const getType = props.getItemType;
+    const getSpan = props.getItemSpan;
+    const isSticky = props.isStickyItem;
+    for (let i = 0; i < keys.length; i++) {
+      const row: any = data[i];
+      keyIds[i] = controller.interner.intern(keys[i]);
+      let typeName: mixed = '';
+      let flag = 0;
+      if (isChrome(row)) {
+        typeName = '__loom_' + row.loomChrome;
+        flag = FLAG_FULL;
+      } else if (flat != null && row.loomSection !== 'item') {
+        typeName = '__loom_section_' + row.loomSection;
+        flag = FLAG_FULL | (row.loomSection === 'header' && props.stickySectionHeaders === true ? FLAG_STICKY : 0);
+      } else {
+        const item = flat != null ? row.item : row;
+        const index = flat != null ? row.indexInSection : i;
+        typeName = getType != null ? getType(item, index) : '';
+        if (getSpan != null && getSpan(item, index) === 'full') {
+          flag |= FLAG_FULL;
         }
-        break;
+        if (isSticky != null && isSticky(item, index) === true) {
+          flag |= FLAG_STICKY;
+        }
       }
-      case 'reorder':
-        current.onReorder?.({
-          key: controller.interner.nameOf(event.key),
-          fromIndex: event.from,
-          toIndex: event.to,
-          toSection: event.section != null ? String(event.section) : null,
-        });
-        break;
-      case 'refresh':
-        // The host's pull-to-refresh: run the app's RefreshControl handler (the element itself is never mounted).
-        current.refreshControl?.props?.onRefresh?.();
-        break;
-      default:
-        break;
+      types[i] = controller.typeIdOf(typeName);
+      flags[i] = flag;
     }
-  }, [controller]);
+    return {keys, keyIds, types, flags};
+    // keyExtractor identity is ignored on purpose (an inline arrow is new on every render).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [data, props.getItemType, props.getItemSpan, props.isStickyItem, flat, controller]);
+
+  const onEvent = React.useCallback(
+    (event: any) => {
+      const current = propsRef.current;
+      switch (event.type) {
+        case 'anchor':
+          anchorRef.current = {key: controller.interner.nameOf(event.key), index: event.index, offset: event.offset};
+          break;
+        case 'startReached':
+          current.onStartReached?.({distanceFromStart: event.distance});
+          break;
+        case 'endReached':
+          current.onEndReached?.({distanceFromEnd: event.distance});
+          break;
+        case 'shown':
+          current.onItemsShown?.(event.keys);
+          break;
+        case 'viewable': {
+          if (current.onViewableItemsChanged != null) {
+            const state = controller.state;
+            const toItem = (name: string) => {
+              const index = state == null ? -1 : controller.indexOfStateKey(controller.interner.intern(name));
+              return index < 0 || state == null ? null : {key: name, index, item: (state.data: any)[index], isViewable: true};
+            };
+            current.onViewableItemsChanged({
+              viewableItems: (event.entered: Array<string>).map(toItem).filter(Boolean),
+              changed: [
+                ...(event.entered: Array<string>).map(toItem).filter(Boolean),
+                ...(event.left: Array<string>)
+                  .map(name => {
+                    const row = toItem(name);
+                    return row == null ? null : {...row, isViewable: false};
+                  })
+                  .filter(Boolean),
+              ],
+            });
+          }
+          break;
+        }
+        case 'reorder':
+          current.onReorder?.({
+            key: controller.interner.nameOf(event.key),
+            fromIndex: event.from,
+            toIndex: event.to,
+            toSection: event.section != null ? String(event.section) : null,
+          });
+          break;
+        case 'refresh':
+          // The host's pull-to-refresh: run the app's RefreshControl handler (the element itself is never mounted).
+          current.refreshControl?.props?.onRefresh?.();
+          break;
+        default:
+          break;
+      }
+    },
+    [controller],
+  );
 
   const config = React.useMemo(
-    () => configWords(props, nativeRows, hasSections),
+    () => configWords(props, hasSections),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [
       props.numColumns,
@@ -241,41 +302,112 @@ function LoomListImpl(props: LoomListProps, ref: any): React.Node {
       props.keepEdgesWarm,
       props.onStartReachedThreshold,
       props.onEndReachedThreshold,
-      props.recycleItems,
       props.reorderable,
       props.reorderScope,
       props.stickySectionHeaders,
       props.listId,
       props.maintainScrollAtEnd,
-      nativeRows,
       hasSections,
     ],
   );
 
+  // What a cell renders for the row at `index`: chrome, a section's header or footer, or the app's row with the
+  // provenance of its props (none for a values-mode cell, which renders with the real item each time).
+  const renderRow = (cell: any, index: number): React.Node => {
+    const current = propsRef.current;
+    const row: any = data[index];
+    if (isChrome(row)) {
+      const chrome = row === HEADER_ROW ? current.ListHeaderComponent : row === FOOTER_ROW ? current.ListFooterComponent : current.ListEmptyComponent;
+      return typeof chrome === 'function' ? React.createElement(chrome) : chrome;
+    }
+    if (current.loomForceValues === true && !cell.values) {
+      cell.fail('forced by `loomForceValues` (bench)');
+    }
+    const bound = !cell.values;
+    if (flat != null) {
+      if (row.loomSection === 'header' || row.loomSection === 'footer') {
+        const render = row.loomSection === 'header' ? current.renderSectionHeader : current.renderSectionFooter;
+        if (render == null) {
+          return null;
+        }
+        return render({section: row.section, loomProps: bound ? provenance(cell, render, SECTION_EDGE_ARGS) : undefined});
+      }
+      const neighbour = (other: any) => (other != null && other.loomSection === 'item' ? other.item : undefined);
+      return current.renderItem({
+        item: row.item,
+        index: row.indexInSection,
+        previous: neighbour(data[index - 1]),
+        next: neighbour(data[index + 1]),
+        section: row.section,
+        loomProps: bound ? provenance(cell, current.renderItem, SECTION_ROW_ARGS) : undefined,
+      });
+    }
+    const previous = index > 0 && !isChrome(data[index - 1]) ? data[index - 1] : undefined;
+    const next = index + 1 < data.length && !isChrome(data[index + 1]) ? data[index + 1] : undefined;
+    return current.renderItem({
+      item: row,
+      index,
+      previous,
+      next,
+      loomProps: bound ? provenance(cell, current.renderItem, ROW_ARGS) : undefined,
+    });
+  };
+
   const state = React.useMemo(
     () => ({
       data,
-      keyExtractor,
-      renderItem: (info: any) => renderItem(info),
-      getItemType: props.getItemType,
-      getItemSpan: chromeAware(flat != null ? flat.getItemSpan(props.getItemSpan) : props.getItemSpan, 'full'),
-      isStickyItem: chromeAware(flat != null ? flat.isStickyItem(props.isStickyItem) : props.isStickyItem, false),
+      keys: rows.keys,
+      keyIds: rows.keyIds,
+      types: rows.types,
+      flags: rows.flags,
       extraData: props.extraData,
       config,
-      nativeRows,
       initialScrollIndex: props.initialScrollIndex,
       initialScrollKey: props.initialScrollKey,
       initialScrollAlign: props.initialScrollAlign,
       initialScrollOffset: props.initialScrollOffset,
-      estimatedItemSize: props.estimatedItemSize ?? 64,
+      renderRow,
       onEvent,
     }),
-    // renderItem identity is ignored on purpose (an inline arrow is new on every render); extraData re-projects.
+    // renderRow reads the latest props through propsRef; its identity does not matter.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [data, keyExtractor, props.getItemType, props.getItemSpan, props.isStickyItem, props.extraData, config, nativeRows, onEvent, flat],
+    [data, rows, props.extraData, config, onEvent],
   );
-  // The projection and the cells always call the latest renderItem.
-  (state: any).renderItem = (info: any) => renderItem(info);
+  (state: any).renderRow = renderRow;
+  controller.renderState = state;
+
+  // The cells re-render for what is not item data: extraData and a new renderItem. Never for scrolling.
+  const versionRef = React.useRef({version: 0, extraData: props.extraData, renderItem: props.renderItem});
+  if (versionRef.current.extraData !== props.extraData || versionRef.current.renderItem !== props.renderItem) {
+    versionRef.current = {version: versionRef.current.version + 1, extraData: props.extraData, renderItem: props.renderItem};
+  }
+  const version = versionRef.current.version;
+
+  // The pool: the first cells now, more when native asks (`grow`).
+  const [, setPool] = React.useState(0);
+  React.useEffect(() => {
+    controller.onPool = () => setPool(n => n + 1);
+    return () => {
+      controller.onPool = null;
+    };
+  }, [controller]);
+  // A snapshot replay shows the captured rows as placeholders of the replayed host (LoomHostConfig
+  // `createHydratable`): a cell's content is whatever item native bound into it, which React's render of the cell
+  // cannot match. Hydration adopts the host alone, and the cells mount in the next commit, which drops the
+  // placeholders (LoomShell does the same for its region).
+  const [hydrating] = React.useState(Snapshot.isHydrating);
+  const [revealed, setRevealed] = React.useState(false);
+  React.useLayoutEffect(() => {
+    if (hydrating === true && revealed === false) {
+      setRevealed(true);
+    }
+  }, [hydrating, revealed]);
+  controller.ensureInitialCells(state, initialCount(props.estimatedItemSize ?? 64, props.horizontal === true));
+  const children: Array<React.Node> = [];
+  for (let i = 0; i < (hydrating === true && revealed === false ? 0 : controller.cells.length); i++) {
+    const cell = controller.cells[i];
+    children.push(<LoomCell key={cell.slot} cell={cell} version={version} />);
+  }
 
   React.useImperativeHandle(
     ref,
@@ -290,65 +422,6 @@ function LoomListImpl(props: LoomListProps, ref: any): React.Node {
     }),
     [controller],
   );
-
-  // ---- The cells of React rows (plan 7.3, 7.4).
-  const total = data.length;
-  let cellKeys: $ReadOnlyArray<string>;
-  if (windowKeys != null) {
-    cellKeys = windowKeys;
-  } else if (!nativeRows) {
-    // Every row is a React row: render the rows around the initial anchor before native has said anything.
-    const count = initialCount(props.estimatedItemSize ?? 64, props.horizontal === true);
-    const anchor = props.initialScrollIndex ?? (props.alignItemsAtEnd === true ? Math.max(0, total - count) : 0);
-    const keys: Array<string> = [];
-    for (let i = Math.max(0, anchor); i < Math.min(total, anchor + count); i++) {
-      keys.push(keyExtractor(data[i], i));
-    }
-    cellKeys = keys;
-  } else {
-    // Native decides which rows are React rows (mixed lists); until its first window event there is nothing to mount.
-    // Rendering the initial window here would pile React cells over the native rows of the same keys.
-    cellKeys = EMPTY;
-  }
-  const children: Array<React.Node> = [];
-  if (cellKeys.length > 0) {
-    const lookup = controller._indexByKey();
-    if (controller.data !== data) {
-      // The data changed in this render and the controller has not seen it yet: look keys up from the new array.
-      lookup.clear();
-      for (let i = 0; i < total; i++) {
-        lookup.set(controller.keys[i] ?? keyExtractor(data[i], i), i);
-      }
-    }
-    const assignment = recycle ? assignSlots(slots.current, cellKeys) : null;
-    if (assignment != null) {
-      slots.current = assignment.slotOf;
-    }
-    for (let i = 0; i < cellKeys.length; i++) {
-      const name = cellKeys[i];
-      const index = lookup.get(name) ?? (controller.keys.indexOf(name) >= 0 ? controller.keys.indexOf(name) : -1);
-      if (index < 0 || index >= total) {
-        continue;
-      }
-      const item = data[index];
-      const keyId = controller.interner.intern(name);
-      children.push(
-        <View
-          key={recycle && assignment != null ? 'slot' + String(assignment.slotOf.get(name)) : name}
-          nativeID={'loomcell:' + String(keyId)}
-          style={styles.cell}>
-          <RowKeyContext.Provider value={name}>
-            {renderItem({
-              item,
-              index,
-              previous: index > 0 ? data[index - 1] : undefined,
-              next: index + 1 < total ? data[index + 1] : undefined,
-            })}
-          </RowKeyContext.Provider>
-        </View>,
-      );
-    }
-  }
 
   if (__DEV__) {
     warnUnsupportedProps(props);
@@ -378,23 +451,43 @@ function LoomListImpl(props: LoomListProps, ref: any): React.Node {
       loomRefreshTint={refreshProps?.tintColor ?? undefined}
       loomRefreshTitle={refreshProps?.title ?? undefined}
       loomRefreshTitleColor={refreshProps?.titleColor ?? undefined}
-      onLoomListEvent={(event: any) => controller.handleEvent(event.nativeEvent)}
-      // The list wraps its own header, footer and empty component as rows (plan 13); they are not rendered here.
-    >
+      onLoomListEvent={(event: any) => controller.handleEvent(event.nativeEvent)}>
       {children}
     </LoomListNativeComponent>
   );
 }
 
+/** The provenance a row function receives, or undefined when it is not compiled for LoomList (values mode). */
+function provenance(cell: any, render: any, args: any): any {
+  if (cell.rootLp === null) {
+    cell.rootLp = {cell, args};
+  }
+  const bindable = bindableOf(render);
+  if (bindable == null) {
+    cell.fail('the row function is not compiled for LoomList (renderItem must be a function the Loom Babel plugin sees)');
+    return undefined;
+  }
+  for (const name in args) {
+    const verdict = bindable[name] ?? bindable['*'];
+    if (typeof verdict === 'string') {
+      cell.fail('the row function: ' + verdict);
+      return undefined;
+    }
+  }
+  return cell.rootLp;
+}
+
 const EMPTY: $ReadOnlyArray<any> = [];
 
-// Props that are not part of v1 (plan 2, 6.4): a dev warning beats a prop that silently does nothing.
+// Props a LoomList does not have: a dev warning beats a prop that silently does nothing.
 const UNSUPPORTED_PROPS = [
   'stickyHeaderIndices',
   'viewabilityConfig',
   'maintainVisibleContentPosition',
   'inverted',
   'getItemLayout',
+  'nativeRows',
+  'recycleItems',
 ];
 const warnedUnsupported = new Set<string>();
 
@@ -403,7 +496,9 @@ function warnUnsupportedProps(props: any): void {
     if (props[key] != null && !warnedUnsupported.has(key)) {
       warnedUnsupported.add(key);
       console.warn(
-        `LoomList: \`${key}\` is not supported in v1 and is ignored; see plan section 2 for the supported surface.`,
+        key === 'nativeRows' || key === 'recycleItems'
+          ? `LoomList: \`${key}\` is gone: every item type is a pool of recycled cells, bound natively.`
+          : `LoomList: \`${key}\` is not supported and is ignored.`,
       );
     }
   }
@@ -412,25 +507,16 @@ function warnUnsupportedProps(props: any): void {
     const dropped = Object.keys(style ?? {}).filter(key => !key.startsWith('padding'));
     if (dropped.length > 0) {
       warnedUnsupported.add('contentContainerStyle');
-      console.warn(
-        `LoomList: contentContainerStyle is mapped to padding only; dropped: ${dropped.join(', ')} (plan 6.4).`,
-      );
+      console.warn(`LoomList: contentContainerStyle is mapped to padding only; dropped: ${dropped.join(', ')}.`);
     }
   }
-}
-
-/** Chrome rows (header, footer, empty) are full-span and not sticky, whatever the app's callbacks say about items. */
-function chromeAware(callback: any, chromeValue: any): any {
-  if (callback == null && chromeValue === false) {
-    return callback;
-  }
-  return (row: any, index: number) => (isChrome(row) ? chromeValue : callback != null ? callback(row, index) : 1);
 }
 
 const styles = StyleSheet.create({
   list: {flexGrow: 1, flexShrink: 1, overflow: 'hidden'},
   horizontal: {flexDirection: 'row'},
-  cell: {position: 'absolute', left: 0, top: 0},
+  // Mounted hidden: native shows a cell when it places an item in it.
+  cell: {position: 'absolute', left: 0, top: 0, display: 'none'},
 });
 
 const LoomList: React.AbstractComponent<LoomListProps, LoomListHandle> = React.forwardRef<LoomListProps, LoomListHandle>(LoomListImpl);

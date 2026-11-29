@@ -12,7 +12,8 @@
  */
 'use strict';
 
-const {OP_TEXT, OP_ADOPT, sideIndex, writeProps, writeUpdate, writeOp, writeCreate, writeCreateText, sameProps, writeWord, writeStyle, writeDynamicEntries, defineTemplate, writeInstantiate, writeListRecordHead} = require('./LoomBuffer');
+const {OP_TEXT, OP_ADOPT, sideIndex, writeProps, writeUpdate, writeOp, writeCreate, writeCreateText, sameProps, writeWord, writeStyle, writeDynamicEntries, defineTemplate, writeInstantiate} = require('./LoomBuffer');
+const {registerHostBind} = require('./LoomListHost');
 const {allocateTags, getType, Instance} = require('./LoomTypes');
 const Snapshot = require('./LoomSnapshot');
 const Bind = require('./LoomBind');
@@ -95,6 +96,7 @@ function build(desc) {
   const nodes = [];
   const slots = [];
   const holeNodes = [];
+  const bindNodes = [];
   const target = (slotIndex, entry) => {
     (slots[slotIndex] || (slots[slotIndex] = [])).push(entry);
   };
@@ -117,10 +119,21 @@ function build(desc) {
     const props = child[1];
     const isText = child[6] === 1;
     const virtual = isText && (inText || (parent === null && desc.isVirtual === true));
-    const node = {kind: ELEMENT, index, type: getType(virtual ? 'RCTVirtualText' : child[0]), hostType: child[4], isText, virtual, staticProps: {}, dynamic: [], children: [], needsHandle: child[3] === true, bound: child[5] === true, parentIndex: parent === null ? -1 : parent.index, refSlot: -1, inline: false, textStatic: null, textStyleSlot: -1};
+    const node = {kind: ELEMENT, index, type: getType(virtual ? 'RCTVirtualText' : child[0]), hostType: child[4], isText, virtual, staticProps: {}, dynamic: [], children: [], needsHandle: child[3] === true, bound: child[5] === true, parentIndex: parent === null ? -1 : parent.index, refSlot: -1, inline: false, textStatic: null, textStyleSlot: -1, bindSlot: -1, provenanceSlot: -1};
     nodes.push(node);
     for (const key in props) {
       const value = props[key];
+      if (key === 'loomBind' && value instanceof Slot) {
+        // A LoomList cell's bindings of this node (LoomListHost.js): registered with the cell, never a native prop.
+        node.bindSlot = value.index;
+        bindNodes.push(index);
+        continue;
+      }
+      if (key === 'loomProps' && value instanceof Slot) {
+        // A native component node that received item provenance: its bindings, the same way.
+        node.provenanceSlot = value.index;
+        bindNodes.push(index);
+      }
       if (value instanceof Slot) {
         node.dynamic.push(key, value.index);
         target(value.index, {node: index, text: false, ref: key === 'ref'});
@@ -161,6 +174,37 @@ function build(desc) {
   desc.hasBound = nodes.some(node => node.bound === true); // a node binds signal props: deleting a block walks it
   desc.slots = slots;
   desc.holeNodes = holeNodes;
+  desc.bindNodes = bindNodes;
+}
+
+/** The raw text node a text binding of element `node` writes: its inline text, or its text child. */
+function textTagOf(block, node) {
+  const tag = tagOf(block, node.index);
+  if (node.inline) {
+    return tag + 2;
+  }
+  const children = node.children;
+  for (let i = 0; i < children.length; i++) {
+    if (children[i].kind === TEXT) {
+      return tagOf(block, children[i].index);
+    }
+  }
+  return tag + 2;
+}
+
+/** The block is in the commit: the nodes of a LoomList cell register their bindings with it (LoomListHost.js). */
+function registerBinds(block, values, previous) {
+  const bindNodes = block.block.bindNodes;
+  for (let i = 0; i < bindNodes.length; i++) {
+    const node = block.block.nodes[bindNodes[i]];
+    const slot = node.bindSlot >= 0 ? node.bindSlot : node.provenanceSlot;
+    const value = values[slot];
+    if (value == null || (previous !== null && previous[slot] === value)) {
+      continue;
+    }
+    const props = node.bindSlot >= 0 ? {loomBind: value} : {loomProps: value};
+    registerHostBind(tagOf(block, node.index), textTagOf(block, node), props, node.type);
+  }
 }
 
 /**
@@ -740,8 +784,38 @@ function matchBlock(desc, root) {
   if (last !== null) {
     last.nextHydratable = null;
   }
+  // Where the next hole's replayed nodes start, from each node of a hole: a hole that renders fewer nodes than the
+  // capture leaves React at a node of its own when it moves on to the next hole (`nextHoleOf`).
+  let nextStart = null;
+  for (let k = holes.length - 1; k >= 0; k--) {
+    const held = holes[k];
+    const content = held.isSlot === true ? [held] : held;
+    for (let i = 0; i < content.length; i++) {
+      content[i].holeNext = nextStart;
+      content[i].holeOwner = root;
+      content[i].holeAt = k;
+    }
+    if (content.length > 0) {
+      nextStart = content[0];
+    }
+  }
   root.firstHydratable = head;
   return {nodes, holes};
+}
+
+/**
+ * The first replayed node of the hole after `node`'s, when `node` is a replayed node of a block's hole and a later
+ * hole has nodes (else null). React walks a block's holes as one list of children: once a hole rendered fewer nodes
+ * than the capture, the next hole's first element is offered one of this hole's leftover nodes; the claim is retried
+ * at the next hole's start, and the leftovers are removed with the block (`hydrateBlock`).
+ */
+function nextHoleOf(node) {
+  if (node == null || node.inBlockHole !== true || node.holeNext == null) {
+    return null;
+  }
+  const next = node.holeNext;
+  // Only forward, within the same block: a node another block matched since carries that block's links.
+  return next.holeOwner === node.holeOwner && next.holeAt > node.holeAt ? next : null;
 }
 
 /**
@@ -825,7 +899,7 @@ function hydrateBlock(instance, desc, props, handle, digestProps) {
       count++;
     }
     instance.propCounts[index] = count;
-    if (mirror.propsHash !== digestProps(nodeProps)) {
+    if (mirror.propsHash !== digestProps(nodeProps, node.type.viewConfig != null ? node.type.viewConfig.validAttributes : null)) {
       writeUpdate({nativeTag: tag, type: node.type, propCount: 0}, EMPTY, nodeProps);
     }
     if (index > 0) {
@@ -856,7 +930,13 @@ function hydrateBlock(instance, desc, props, handle, digestProps) {
       slot.holeIndex = k;
       for (let i = 0; i < held.length; i++) {
         const child = held[i];
-        if (child.hydrated !== true || holeIndexOf(instance, child) !== k) {
+        if (child.hydrated !== true) {
+          // The hole rendered fewer nodes than the capture (a `{ready && <X />}` that is false now): the rest are
+          // stale, removed as a plain parent's unclaimed replayed children are (LoomHostConfig `dropStaleMirror`).
+          writeOp(OP_REMOVE_TAG, tags[holeNode.parent.index], child.nativeTag);
+          continue;
+        }
+        if (holeIndexOf(instance, child) !== k) {
           return false; // the hole rendered other nodes than the capture recorded for it
         }
         child.holeSlot = slot;
@@ -891,6 +971,9 @@ function placeBlock(block, placeHole, parentTag) {
   const capturing = Snapshot.isCapturing();
   if (capturing || !placeTemplate(block, placeHole, parentTag)) {
     placeNode(block, 0, placeHole, parentTag, capturing);
+  }
+  if (block.block.bindNodes.length !== 0) {
+    registerBinds(block, block.values, null);
   }
 }
 
@@ -964,9 +1047,6 @@ function templateOf(desc) {
   const records = [];
   const textSlots = [];
   const boundSlots = []; // the values of nodes that may bind a signal (the compiler could not rule it out)
-  // The values a native row cannot carry: a ref, and a handler other than a press (a native row has no instance for
-  // either). A row whose value there is set is a React row (`writeRecord`).
-  const recordBlockers = [];
   for (let i = 0; i < nodes.length; i++) {
     plans.push({kind: T_SKIP, flags: 0, parentIndex: -1, handleSource: 0, styleSlot: -1, textStyle: false});
   }
@@ -1007,12 +1087,6 @@ function templateOf(desc) {
       continue;
     }
     plan.kind = T_ELEMENT;
-    for (let d = 0; d < node.dynamic.length; d += 2) {
-      const key = node.dynamic[d];
-      if (key === 'ref' || (HANDLER.test(key) && key !== 'onPress' && key !== 'onLongPress')) {
-        recordBlockers.push(node.dynamic[d + 1]);
-      }
-    }
     if (node.bound) {
       for (let d = 0; d < node.dynamic.length; d += 2) {
         if (node.dynamic[d] !== 'ref') {
@@ -1076,7 +1150,6 @@ function templateOf(desc) {
   desc.templatePlans = plans;
   desc.textSlots = textSlots;
   desc.boundSlots = boundSlots;
-  desc.recordBlockers = recordBlockers;
   desc.templateId = defineTemplate(records);
   return desc.templateId;
 }
@@ -1131,81 +1204,6 @@ function innerInstanceOf(block, index) {
   inner.propCount = block.propCounts[index];
   block.instances[index] = inner;
   return inner;
-}
-
-/**
- * One native-row record (LoomList): the block's template and its slot values, written the way `placeTemplate` writes an
- * instance, without handles (native-row nodes have no fiber). The words follow `writeListRecordHead(key, template)`.
- * False, with nothing written, when the block cannot go through a template (a signal in a text or bound slot).
- */
-function writeRecord(key, desc, values) {
-  if (desc.nodes === null) {
-    // A native row is only ever projected, never rendered as an element, so its nodes are still unbuilt: the
-    // record is the first code that needs them (a template is the tree's static shape).
-    build(desc);
-  }
-  const id = desc.templateId !== undefined ? desc.templateId : templateOf(desc);
-  if (id === 0) {
-    return false;
-  }
-  const blockers = desc.recordBlockers;
-  for (let i = 0; i < blockers.length; i++) {
-    if (values[blockers[i]] != null) {
-      return false;
-    }
-  }
-  const textSlots = desc.textSlots;
-  for (let i = 0; i < textSlots.length; i++) {
-    if (isSignal(values[textSlots[i]])) {
-      return false;
-    }
-  }
-  if (isSignalsUsed() === true) {
-    const boundSlots = desc.boundSlots;
-    for (let i = 0; i < boundSlots.length; i++) {
-      if (holdsSignal(values[boundSlots[i]], 0)) {
-        return false;
-      }
-    }
-  }
-  if (desc.holeNodes.length !== 0) {
-    return false; // a native row has no holes: its content is all in the template and its slots
-  }
-  writeListRecordHead(key, id);
-  const nodes = desc.nodes;
-  const plans = desc.templatePlans;
-  for (let i = 0; i < nodes.length; i++) {
-    const plan = plans[i];
-    if (plan.kind === T_SKIP) {
-      continue;
-    }
-    const node = nodes[i];
-    const flags = plan.flags;
-    if (plan.kind === T_RAW_TEXT) {
-      if ((flags & T_DYNAMIC_TEXT) !== 0) {
-        writeWord(sideIndex(values[node.textSlot]));
-      }
-      continue;
-    }
-    let props = null;
-    if ((flags & T_FULL_PROPS) !== 0) {
-      props = resolveNodeProps(node, values);
-      writeProps(node.type, props);
-    } else {
-      if ((flags & T_DYNAMIC_PROPS) !== 0) {
-        // A record can carry press slots: native rows have no responder (plan 7.2 item 3).
-        writeDynamicEntries(node.type, node.dynamic, values, true);
-      }
-      if ((flags & T_STYLE_DYNAMIC) !== 0) {
-        const style = values[plan.styleSlot];
-        writeStyle(plan.textStyle === false ? style : mapTextStyle(style));
-      }
-    }
-    if ((flags & T_DYNAMIC_TEXT) !== 0) {
-      writeWord(sideIndex(values[node.children[0].textSlot]));
-    }
-  }
-  return true;
 }
 
 /**
@@ -1326,6 +1324,9 @@ function updateBlock(block, oldProps, newProps) {
   const newValues = newProps.v;
   block.values = newValues;
   const desc = block.block;
+  if (desc.bindNodes.length !== 0) {
+    registerBinds(block, newValues, oldValues);
+  }
   let changedNodes = null;
   for (let s = 0; s < newValues.length; s++) {
     if (oldValues[s] === newValues[s]) {
@@ -1422,4 +1423,6 @@ function updateBlock(block, oldProps, newProps) {
   }
 }
 
-module.exports = {writeRecord, matchBlock, hydrateBlock, commitHydratedBlock, isBlockType, isSlotValue, textSlot, setTextMapper, variantFor, setPublicInstanceGetter, detachBlock, defineBlock, slot, signalSlot, hole, createBlockInstance, placeBlock, updateBlock, createSlotInstance, slotAppend, slotInsert, slotRemove, blockAppendHole, blockInsertHole, blockRemoveHole};
+module.exports = {
+  nextHoleOf,
+  matchBlock, hydrateBlock, commitHydratedBlock, isBlockType, isSlotValue, textSlot, setTextMapper, variantFor, setPublicInstanceGetter, detachBlock, defineBlock, slot, signalSlot, hole, createBlockInstance, placeBlock, updateBlock, createSlotInstance, slotAppend, slotInsert, slotRemove, blockAppendHole, blockInsertHole, blockRemoveHole};

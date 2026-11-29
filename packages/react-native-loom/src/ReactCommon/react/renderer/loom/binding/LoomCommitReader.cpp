@@ -556,86 +556,74 @@ void listSplice(Reader& r) {
   }
 }
 
-/**
- * The values of one record, in the order `LoomBlock.js writeRecord` writes them: per template node in preorder, what an
- * instance would send except handles. The result per node is the full entry sets (static ones first).
- */
-void readRecordValues(Reader& r, const Template& tmpl, ListRecord& record) {
-  const auto& nodes = tmpl.nodes;
-  record.nodes.resize(nodes.size());
-  auto& entries = r.commit.entries;
-  for (size_t i = 0; i < nodes.size(); i++) {
-    const auto& node = nodes[i];
-    auto& out = record.nodes[i];
-    if (node.kind == TemplateNode::Skip) {
-      continue;
-    }
-    if (node.kind == TemplateNode::RawText) {
-      if ((node.flags & TemplateDynamicText) != 0) {
-        r.need(1);
-        out.text = r.sideString(r.next());
-      } else {
-        out.text = node.text;
-      }
-      continue;
-    }
-    out.typeName = r.tables.types[node.typeId].name;
-    if ((node.flags & TemplateFullProps) != 0) {
-      Op block;
-      r.readPropsBlock(block);
-      out.props.assign(entries.begin() + block.propsBegin, entries.begin() + block.propsBegin + block.propsCount);
-      out.style.assign(entries.begin() + block.styleBegin, entries.begin() + block.styleBegin + std::max(0, block.styleCount));
-      entries.resize(block.propsBegin);
-    } else {
-      out.props = node.props;
-      if ((node.flags & TemplateDynamicProps) != 0) {
-        r.need(1);
-        std::vector<Entry> dynamic;
-        r.readEntries(static_cast<size_t>(r.nextInteger()), dynamic);
-        out.props.insert(out.props.end(), dynamic.begin(), dynamic.end());
-      }
-      if ((node.flags & TemplateStyleDynamic) != 0) {
-        r.need(1);
-        const auto styleCount = r.nextInteger();
-        if (styleCount < 0) {
-          r.fail("a record's style section has no count");
-        }
-        r.readEntries(static_cast<size_t>(styleCount), out.style);
-      } else {
-        out.style = node.style;
-      }
-    }
-    if ((node.flags & TemplateInline) != 0) {
-      if ((node.flags & TemplateDynamicText) != 0) {
-        r.need(1);
-        out.text = r.sideString(r.next());
-      } else {
-        out.text = node.text;
+/** A side value as folly::dynamic (fields, programs, bindings): converted once here, on the JS thread. */
+folly::dynamic sideDynamic(Reader& r, double index) {
+  auto value = r.sideValue(index);
+  if (value.isUndefined()) {
+    return nullptr;
+  }
+  return jsi::dynamicFromValue(r.runtime, value);
+}
+
+void listFields(Reader& r) {
+  r.need(2);
+  auto& op = newListOp(r, Opcode::ListFields);
+  op.tag = static_cast<Tag>(r.nextInteger());
+  const auto count = static_cast<size_t>(r.nextInteger());
+  op.fields.reserve(count);
+  for (size_t i = 0; i < count; i++) {
+    r.need(2);
+    const auto key = static_cast<uint64_t>(r.next());
+    const auto n = static_cast<size_t>(r.nextInteger());
+    r.need(n * 3);
+    auto& values = op.fields.emplace_back(key, std::vector<std::pair<uint32_t, folly::dynamic>>{}).second;
+    values.reserve(n);
+    for (size_t j = 0; j < n; j++) {
+      const auto slot = static_cast<uint32_t>(r.nextInteger());
+      const auto kind = static_cast<FieldKind>(r.nextInteger());
+      const double word = r.next();
+      switch (kind) {
+        case FieldKind::Number:
+          values.emplace_back(slot, word);
+          break;
+        case FieldKind::Boolean:
+          values.emplace_back(slot, word != 0);
+          break;
+        case FieldKind::Side:
+          values.emplace_back(slot, sideDynamic(r, word));
+          break;
+        default:
+          values.emplace_back(slot, nullptr);
+          break;
       }
     }
   }
 }
 
-void listRecords(Reader& r) {
+void listTemplate(Reader& r) {
   r.need(3);
-  auto& op = newListOp(r, Opcode::ListRecords);
+  auto& op = newListOp(r, Opcode::ListTemplate);
   op.tag = static_cast<Tag>(r.nextInteger());
-  const auto count = static_cast<size_t>(r.nextInteger());
-  op.records.reserve(count);
-  for (size_t i = 0; i < count; i++) {
-    r.need(2);
-    ListRecord record;
-    record.key = static_cast<uint64_t>(r.next());
-    record.templateId = static_cast<uint32_t>(r.nextInteger());
-    if (record.templateId != 0) {
-      if (record.templateId >= r.tables.templates.size() || r.tables.templates[record.templateId] == nullptr) {
-        r.fail("a list record uses a template that is not defined");
-      }
-      record.tmpl = r.tables.templates[record.templateId].get();
-      readRecordValues(r, *record.tmpl, record);
-    }
-    op.records.push_back(std::move(record));
+  op.words.push_back(r.next());
+  op.payload = sideDynamic(r, r.next());
+}
+
+void listCell(Reader& r) {
+  r.need(6);
+  auto& op = newListOp(r, Opcode::ListCell);
+  op.tag = static_cast<Tag>(r.nextInteger());
+  for (int i = 0; i < 4; i++) {
+    op.words.push_back(r.next());
   }
+  op.payload = sideDynamic(r, r.next());
+}
+
+void listSignal(Reader& r) {
+  r.need(3);
+  auto& op = newListOp(r, Opcode::ListSignal);
+  op.tag = static_cast<Tag>(r.nextInteger());
+  op.words.push_back(r.next());
+  op.payload = sideDynamic(r, r.next());
 }
 
 void listCommandOp(Reader& r) {
@@ -668,8 +656,11 @@ constexpr Handler kOpHandlers[OpcodeCount] = {
     instantiateOp,
     listConfigOp,
     listSplice,
-    listRecords,
+    listFields,
     listCommandOp,
+    listTemplate,
+    listCell,
+    listSignal,
 };
 
 constexpr Handler kDefinitionHandlers[OpcodeCount] = {
@@ -681,7 +672,10 @@ constexpr Handler kDefinitionHandlers[OpcodeCount] = {
     nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, // 5 to 14: ops
     defineTemplate,
     nullptr, // Instantiate: an op
-    nullptr, // ListConfig, ListSplice, ListRecords, ListCommand: ops
+    nullptr, // ListConfig, ListSplice, ListFields, ListCommand, ListTemplate, ListCell, ListSignal: ops
+    nullptr,
+    nullptr,
+    nullptr,
     nullptr,
     nullptr,
     nullptr,
