@@ -229,7 +229,7 @@ internal class LoomViewApplier(
     var scheduleGeneration = 0L
     synchronized(ownershipLock) {
       directSurfaces.add(surfaceId)
-      if (!manager.isRootViewAttached || dispatchingSurfaces.contains(surfaceId)) {
+      if (!manager.isRootViewAttached || dispatchingSurfaces.contains(surfaceId) || LoomDrawGuard.drawing) {
         pendingBatches.getOrPut(surfaceId) { ArrayDeque() }
             .addLast(
                 PendingBatch(
@@ -259,6 +259,7 @@ internal class LoomViewApplier(
       }
     }
     if (deferred) {
+      // A batch deferred because a frame is drawing is drained right after the frame (drainPendingBatches).
       if (shouldScheduleDrain) {
         manager.scheduleDirectBatchOnViewAttach {
           synchronized(ownershipLock) {
@@ -375,6 +376,10 @@ internal class LoomViewApplier(
   }
 
   private fun drainPendingBatches(surfaceId: Int) {
+    if (LoomDrawGuard.drawing) {
+      LoomDrawGuard.afterDraw(surfaceId) { drainPendingBatches(surfaceId) }
+      return
+    }
     val manager = surface(surfaceId)
     while (true) {
       val batches = synchronized(ownershipLock) {
@@ -1049,5 +1054,51 @@ internal class LoomViewApplier(
     const val OP_OVERFLOW_INSET = 7
     val ACCESSIBILITY_EVENT_TYPES =
         setOf("focus", "windowStateChange", "click", "viewHoverEnter")
+  }
+}
+
+/**
+ * Whether a window holding a Loom surface is drawing its frame. A batch must not change the view tree then: the
+ * framework walks each view group's children with the count it read at the start, and a child removed meanwhile is
+ * read as null (`ViewGroup.dispatchGetDisplayList`, a crash). Code that runs inside the draw can still hand a batch
+ * over: react-native-screens animates a screen with a legacy `Animation`, whose `applyTransformation` (called while
+ * the screen is drawn) dispatches the transition progress event, and Reanimated handles it at once and flushes the
+ * pending Loom commit to the UI thread. Such a batch waits in the surface's queue and is applied right after this
+ * frame's traversal, before the next frame (Fabric's mount items are likewise dispatched outside the draw).
+ *
+ * The flag is set by the window's draw listener, which runs just before the window draws, and cleared by a message
+ * at the front of the main queue, which runs as soon as the frame's traversal returns. Each window that holds a
+ * surface's views is watched: the root view's, and each Modal's dialog window. UI thread only.
+ */
+internal object LoomDrawGuard {
+  @JvmField var drawing = false
+  private val main = android.os.Handler(android.os.Looper.getMainLooper())
+  private val waiting = LinkedHashMap<Int, Runnable>()
+  private val endOfDraw = Runnable {
+    drawing = false
+    if (waiting.isNotEmpty()) {
+      val drains = ArrayList(waiting.values)
+      waiting.clear()
+      for (drain in drains) drain.run()
+    }
+  }
+  private val listener = android.view.ViewTreeObserver.OnDrawListener {
+    if (!drawing) {
+      drawing = true
+      main.postAtFrontOfQueue(endOfDraw)
+    }
+  }
+
+  private val watched = java.util.WeakHashMap<android.view.ViewTreeObserver, Boolean>()
+
+  /** Watches the window `view` is drawn in: a surface's root view, or a Modal's dialog (its own window). */
+  fun watch(view: android.view.View) {
+    val observer = view.viewTreeObserver
+    if (watched.put(observer, true) == null) observer.addOnDrawListener(listener)
+  }
+
+  /** Runs `drain` once the current frame has been drawn (one pending drain per surface). */
+  fun afterDraw(surfaceId: Int, drain: Runnable) {
+    if (!waiting.containsKey(surfaceId)) waiting[surfaceId] = drain
   }
 }

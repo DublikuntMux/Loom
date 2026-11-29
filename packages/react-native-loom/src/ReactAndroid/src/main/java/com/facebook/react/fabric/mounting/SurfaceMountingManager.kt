@@ -56,6 +56,7 @@ import com.facebook.react.uimanager.ThemedReactContext
 import com.facebook.react.uimanager.ViewManager
 import com.facebook.react.uimanager.ViewManagerPropertyUpdater
 import com.facebook.react.uimanager.ViewManagerRegistry
+import com.facebook.react.views.modal.ReactModalHostView
 import com.facebook.react.views.view.ReactViewManager
 import com.facebook.react.uimanager.events.EventCategoryDef
 import com.facebook.systrace.Systrace
@@ -136,6 +137,7 @@ internal constructor(
   @AnyThread
   public fun attachRootView(rootView: View, themedReactContext: ThemedReactContext) {
     this.context = themedReactContext
+    LoomDrawGuard.watch(rootView)
 
     if (isStopped) {
       ReactSoftExceptionLogger.logSoftException(
@@ -743,10 +745,19 @@ internal constructor(
                 jsResponderHandler,
             )
         viewState.viewManager = viewManager
+        watchModalWindow(viewState.view)
       }
     } finally {
       Systrace.endSection(Systrace.TRACE_TAG_REACT)
     }
+  }
+
+  /**
+   * Loom: a Modal draws its children in its dialog's own window, which it shows from a props update. The draw guard
+   * watches that window too, so a batch never changes the modal's views while the dialog draws.
+   */
+  private fun watchModalWindow(view: View?) {
+    if (view is ReactModalHostView) view.dialog?.window?.peekDecorView()?.let(LoomDrawGuard::watch)
   }
 
   public fun storeSynchronousMountPropsOverride(reactTag: Int, props: ReadableMap) {
@@ -931,6 +942,7 @@ internal constructor(
       profile.propsPreprocessNanos += managerStart - profileStart
     }
     checkNotNull(viewState.viewManager).updateProperties(view, viewState.currentProps)
+    watchModalWindow(view)
     if (profile != null) profile.propsManagerNanos += android.os.SystemClock.elapsedRealtimeNanos() - managerStart
     } finally {
       if (profile != null) {
