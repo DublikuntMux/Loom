@@ -47,6 +47,7 @@ Guides: [Loom state](/guide/signals/).
 | `useLoomSignal`   | `useLoomSignal<T>(initial: T \| (() => T), options?: SignalOptions): Signal<T>`. Created once per component |
 | `useLoomComputed` | `useLoomComputed<T>(fn: () => T, options?: {name?: string}): Computed<T>`                                   |
 | `useLoomEffect`   | `useLoomEffect(fn: () => void \| (() => void)): void`. No dependency array                                  |
+| `useLoomLayoutEffect` | `useLoomLayoutEffect(fn: () => void \| (() => void)): void`. `useLoomEffect` before paint            |
 | `useLoomMount`    | `useLoomMount(fn: () => void \| (() => void)): void`. Once after the first commit                           |
 | `useLoomStore`    | `useLoomStore<T extends object>(initial: T \| (() => T), options?: StoreOptions): T`. Created once per component |
 

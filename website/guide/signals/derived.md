@@ -58,6 +58,9 @@ Outside components, `effect` runs the function now and returns a function that s
 Effects are for side effects: saving, logging, talking to native modules. To show a value, read it in
 the view instead; that needs no effect.
 
+`useLoomLayoutEffect` is the same, but it runs before the frame is drawn, as `useLayoutEffect` does.
+Use it to measure a view, or to set a value that must be right in the first frame the user sees.
+
 ## Running once on mount
 
 `useLoomMount` runs a function once after the first commit and its cleanup on unmount. It is
@@ -69,6 +72,53 @@ useLoomMount(() => {
   return () => subscription.remove();
 });
 ```
+
+## Listeners and callbacks
+
+A React component that adds a listener in `useEffect` has a familiar problem. The listener sees the
+values of the render it was created in, so it must be re-created whenever one changes. That is what
+the dependency array and `useCallback` are for, and each change costs a render and a re-subscribe.
+
+A signal is an object, not a value captured by the closure, so a listener that reads `.value` when it
+runs always sees the current value. Add it once:
+
+```tsx
+function KeyboardSpacer() {
+  const enabled = useLoomSignal(true);
+  const height = useLoomSignal(0);
+
+  useLoomMount(() => {
+    const show = Keyboard.addListener('keyboardDidShow', e => {
+      if (enabled.value) height.value = e.endCoordinates.height;
+    });
+    const hide = Keyboard.addListener('keyboardDidHide', () => (height.value = 0));
+    return () => {
+      show.remove();
+      hide.remove();
+    };
+  });
+
+  return <View style={{height: height.value}} />;
+}
+```
+
+The listener is added on mount and removed on unmount. Turning `enabled` off later changes what the
+next event does without touching the subscription, and `KeyboardSpacer` never renders, because the
+height is a binding.
+
+Choose by what the subscription depends on:
+- **Nothing:** use `useLoomMount`. Values the listener reads at event time come from signals.
+- **A value:** use `useLoomEffect`, and read the value in the effect's body, not in the listener. For
+  example, subscribing to `room.value`'s channel re-subscribes when the room changes, and cleans up
+  the old subscription first.
+
+`useCallback` is rarely needed. Its job is to keep a function's identity stable so that memoized
+children and dependency arrays don't see a change. With Loom state, components render far less often,
+and a handler that reads signals is correct whichever render created it.
+
+Plain props are still ordinary JavaScript values. A listener added on mount keeps the props of the
+first render, as in React. When a long-lived listener needs a value from its parent, pass a signal
+instead of the value.
 
 ## Batching
 
