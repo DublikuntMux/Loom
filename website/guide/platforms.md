@@ -270,6 +270,21 @@ What each host drives today:
 | iOS | `CADisplayLink` | none | end-of-task listener only |
 | headless | none | none | end-of-task listener only |
 
+## First-screen snapshots
+
+Snapshots ([Snapshots](/architecture/snapshots)) need four things from a host; none is part of
+`LoomHost`, and a host that does none of them simply never replays (a launch is normal):
+
+| Piece | What the host does |
+|---|---|
+| Store | Before the first surface, call `LoomSnapshotStore::shared()`: `setDirectory` (a private, persistent directory, e.g. `loom-snapshots` under the app's files or caches directory), `setEnv` with a `LoomSnapshotEnv` (app version, color scheme, locale, font scale, window width and height in dp; a snapshot is used only when all match) and `setLaunchKey` (the route this launch leads to, `"default"` when the app has one launch screen). Android also calls `preload` early so the file is parsed before the replay needs it |
+| Setting | Read `snapshot` and `snapshotTrace` like the other settings, so a launch with snapshots off pays nothing |
+| Replay | When a surface starts, before JavaScript has loaded, call `LoomBinding::startSnapshotReplay(uiManager, surfaceId)`. The replay arrives through the normal `applyBatch` with the surface root tag, so the host mounts it like any batch. A surface that started before its binding existed is replayed when the binding is installed. The host may mount in time-boxed slices to keep the main thread free (iOS does, 4 ms per slice) |
+| First-frame hook | After the last replayed batch is applied and drawn, tell the app once per process that the first replayed frame is on screen, so a native splash can hide. Android: `LoomSnapshotEvents.addFirstFrameListener` fires after the next frame callback; iOS: the `LoomSnapshotFirstFrame` notification, posted in the Core Animation commit that shows the tree |
+
+Capture needs no host code: the core exports the tree after layout and the host's `applyBatch`
+already has everything a replay recreates.
+
 ## Build switches
 
 `LOOM_RENDERER`, `LOOM_WORKER` and `LOOM_PROFILE` select the renderer, the worker

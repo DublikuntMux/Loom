@@ -3,8 +3,8 @@
 All numbers are from Release builds on real devices. "Stock" is React Native 0.89.0-rc.0 without
 Loom. Each scenario runs once per build; startup is the median of several cold starts with the
 builds alternated. Differences of a millisecond or two, or a few percent of CPU, are within
-noise. The harness lives in `apps/loom-test-app/bench` (`run.js` for Android, `run-ios.js` for
-iOS).
+noise. The current harness is `apps/loom-bench-app/bench` (`run.js`, both platforms; its README lists the
+flags). Snapshot results below are from it.
 
 **How to read them.**
 - *Per update*: wall time of one React update in a burst of 300, from `setState` to the next
@@ -224,6 +224,39 @@ with stock.
 With JavaScript on its own thread, Loom matches or beats stock everywhere. With JavaScript on the
 main thread, JavaScript, view updates and text that changes size share one thread, so large
 updates cost more frames.
+
+## Snapshots: first launch
+
+First-screen snapshots ([Snapshots](/guide/snapshots)) replay the last captured screen from native
+code before JavaScript has loaded. This compares launches with `snapshot` off and on, on the same
+build. Each cell is one cold launch, in milliseconds from the process's creation; off and on were
+alternated, 3 runs each. These are the two devices measured, not a general figure.
+
+**First content visible** is the later of two native marks: the first frame with the screen's
+content drawn (*content appeared*) and the native splash being hidden (*splash hidden*), since the
+user sees content only once nothing covers it. With snapshots on, the content appears at the
+replayed frame and the splash hides in the same frame; with snapshots off, the splash hides after
+JavaScript has rendered the screen.
+
+| Device and mode | Snapshots off | Snapshots on | Difference |
+|---|---|---|---|
+| iPhone, first content visible | 441, 451, 454 ms | 241, 239, 226 ms | about 210 ms sooner |
+| Sony SO-01M, with LoomShell (shell mode), first content visible | about 470-500 ms | 241, 261, 269 ms | |
+
+On the Sony without LoomShell (a plain snapshot), the first frame came at about 309 ms with the
+current default prune, down from 333 ms before it was tightened. The default prune keeps one screen of content plus two rows past the fold of a cut list
+(`debug.loom.prune_margin`, `debug.loom.prune_min_rows`; see
+[Snapshot tuning](/reference/configuration#snapshot-tuning)).
+
+**Screen interactive is later with snapshots on.** The screen's own setup (effects, data, the rows'
+`useEffect`) runs after the replayed first frame instead of before it. Measured on the same
+launches, *screen interactive* came later by about 45 ms on the iPhone and about 90 ms on the Sony.
+A snapshot makes the screen visible sooner; it does not make the app ready sooner.
+
+Marks come from the native bench probe (`BenchProbe.mm`, `BenchProbe.kt`): `splash_hidden`,
+`screen_interactive` and the first drawn frame, all taken on the thread that owns the views (see
+[Use native marks, not JavaScript ones](#use-native-marks-not-javascript-ones)). Launches are cold,
+Release builds installed as a store installs them.
 
 ## How startup is measured
 

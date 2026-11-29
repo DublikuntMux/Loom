@@ -24,9 +24,10 @@ one the overrides target (`overrides.json > upstream.version`), an upstream file
 matches its `baseHash`, a `platform` file now also exists upstream, or `src/` has untracked
 files.
 
-Because the overrides patch React-Core and ReactAndroid sources, React Native always builds from
-source in an app that uses Loom; prebuilt React Native core binaries cannot contain the
-overrides.
+Because the overrides patch React-Core and ReactAndroid sources, an app cannot use React Native's own
+core binaries. Loom publishes a prebuilt core of its own (one artifact per build type), which is the
+default; `loom.compileFromSource=true` builds the materialized tree instead. See
+[Configuration](/reference/configuration).
 
 Taking a new React Native release is `loom upgrade --to <version>`: a 3-way merge of each patch
 onto the new upstream file. `loom status` reports how much Loom carries, and is the headline metric for shrinking the patch

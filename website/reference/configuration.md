@@ -1,11 +1,11 @@
 # Configuration
 
-Loom has four public switches. They have the same names and meaning on Android and iOS.
+Loom has four build switches. They have the same names and meaning on Android and iOS. Startup and runtime behaviour (JS renderer, snapshots, text, jank reporter) is set with the [runtime settings](#runtime-settings) below.
 
 | Switch | Values | Effect |
 |---|---|---|
 | `loom.renderer` | `true` (default), `false` | Loom's renderer, or plain React Native (Fabric). With `false` the app uses React Native's own artifacts and no Loom code |
-| `loom.js` | `background` (default), `main` | JavaScript on its own thread, or on the main thread. Decided at app startup; the Loom binaries are the same for both |
+| `loom.js` | `background` (default), `main` | JavaScript on its own thread, or on the main thread. Decided at app startup; the Loom binaries are the same for both. See [Choosing a mode](/guide/modes) |
 | `loom.compileFromSource` | `true`, `false` (default) | Build Loom from source instead of using the prebuilt |
 | `loom.releaseProfiling` | `true`, `false` (default) | Release builds that keep DevTools and tracing, so a release build can be profiled |
 
@@ -38,8 +38,9 @@ repository comes from the `LOOM_MAVEN_REPOSITORY` environment variable (a local 
 Diagnostics that only exist in a source build, `loom.profile` (C++ and mount timers) and
 `loom.cppTests`, imply `loom.compileFromSource=true`.
 
-Runtime settings have their own section below. The `debug.loom.*` system properties still work as
-overrides (`adb shell setprop <name> <value>`, then restart the app).
+Runtime settings have their own section below. The `debug.loom.*` system properties are the
+overrides with the highest precedence short of JavaScript (`adb shell setprop <name> <value>`, then
+restart the app).
 
 ## iOS
 
@@ -67,11 +68,12 @@ iOS draws paragraph text on a background queue when it changes inside a box of t
 ([Asynchronous text on iOS](/guide/async-text)).
 
 Runtime settings have their own section below. `NSUserDefaults` keys, also accepted as launch
-arguments such as `-LoomAsyncText NO`, still work as overrides.
+arguments such as `-LoomAsyncText NO`, are the overrides with the highest precedence short of JavaScript.
 
 ## Runtime settings
 
-The build switches above are fixed when the app is built. These settings can change while the app runs:
+The build switches above are fixed when the app is built. These settings are held in one native table
+(`LoomSettings.h`) and read by the renderer, the hosts and JavaScript:
 
 ```js
 import {Loom} from 'react-native-loom';
@@ -79,12 +81,39 @@ import {Loom} from 'react-native-loom';
 Loom.asyncText = false;
 Loom.jankBudgetMs = 30;
 Loom.jsOnMainThread; // read-only build info
+Loom.jsRenderer;     // 'loom' | 'fabric', a startup setting, read-only
 ```
 
 Each setting is a native atomic read with a relaxed load, so a read costs what a constant would. A
 write applies to work that starts afterwards: the next text draw, the next commit. Nothing is done
-per node. Two settings matter mostly at startup (`earlyCreate`, `asyncTextFirstDraw`); put the
-write at the top of `index.js`, before the first screen renders, to cover them.
+per node. Settings that matter mostly at startup (`earlyCreate`, `asyncTextFirstDraw`) should be
+written at the top of `index.js`, before the first screen renders. The startup settings (`jsRenderer`,
+`jsFold`) and the read-only build info cannot be written from JavaScript at all; set them natively.
+
+### Summary
+
+Defaults are per platform: iOS / Android. "Native key" is the key in the `Loom` dictionary of
+`Info.plist` and the suffix of `loom.<name>` in the Android manifest.
+
+| Setting | Type | Default (iOS / Android) | Platforms | Legacy override: iOS key / Android property |
+|---|---|---|---|---|
+| [`asyncText`](#asynctext) | boolean | `true` / not used | iOS | `LoomAsyncText` |
+| [`asyncTextFirstDraw`](#asynctextfirstdraw) | boolean | `true` / not used | iOS | `LoomAsyncTextFirstDraw` |
+| [`asyncTextResize`](#asynctextresize) | boolean | `true` / not used | iOS | `LoomAsyncTextResize` |
+| [`earlyCreate`](#earlycreate) | boolean | `true` / `true` | both, desktop hosts | `LoomEarlyCreate` / `debug.loom.earlycreate` |
+| [`deferHiddenViews`](#deferhiddenviews) | boolean | `true` / `true` | both, desktop hosts | `LoomDeferHiddenViews` / `debug.loom.deferhidden` |
+| [`computeAhead`](#computeahead) | boolean | `true` / `true` | both, desktop hosts | `LoomComputeAhead` / `debug.loom.computeahead` |
+| [`presentFirst`](#presentfirst) | boolean | `true` / `true` (acts on iOS only) | iOS | `LoomPresentFirst` / `debug.loom.presentfirst` |
+| [`jankReporter`](#jankreporter) | boolean | `true` / `true` | both, debug builds | `LoomJankReporter` / `debug.loom.jank` |
+| [`jankBudgetMs`](#jankbudgetms) | number, min 1 | `50` / `50` | both, debug builds | `LoomJankBudgetMs` / `debug.loom.jank_budget_ms` |
+| [`profileWorker`](#profileworker) | boolean | `false` / `false` (`true` with `loom.profile`) | both | `LoomProfileWorker`, env `LOOM_PROFILE_WORKER=1` / none |
+| [`jsRenderer`](#jsrenderer) | boolean (reads as `'loom'` or `'fabric'`) | `false` / `false` | both | `LoomJsRenderer` / `debug.loom.js_renderer` |
+| [`jsFold`](#jsfold) | boolean, read-only | `false` / `false` | both | `LoomJsFold` / `debug.loom.js_fold` |
+| [`snapshot`](#snapshot) | boolean | `false` / `false` | both | `LoomSnapshot` / `debug.loom.snapshot` |
+| [`snapshotTrace`](#snapshottrace) | boolean | `false` / `false` | both | `LoomSnapshotTrace` / `debug.loom.snapshot_trace` |
+| [`parallelText`](#compile-time-options) | boolean | compile-time option, `false` unless built in | both, desktop hosts | `LoomParallelText` / `debug.loom.paralleltext` |
+| [`inlineCommits`](#compile-time-options) | boolean | compile-time option, `false` unless built in | both, desktop hosts | `LoomInlineCommits` / `debug.loom.inlinecommits` |
+| [`asyncMeasure`](#compile-time-options) | boolean | compile-time option, `false` unless built in | both, desktop hosts | `LoomAsyncMeasure` / none |
 
 ### Resolution order
 
@@ -99,7 +128,7 @@ At startup the host resolves each setting in this order, each step replacing the
 
 ```xml
 <application ...>
-  <meta-data android:name="loom.parallelText" android:value="true" />
+  <meta-data android:name="loom.jsRenderer" android:value="true" />
   <meta-data android:name="loom.jankBudgetMs" android:value="30" />
 </application>
 ```
@@ -113,6 +142,9 @@ At startup the host resolves each setting in this order, each step replacing the
 </dict>
 ```
 
+With Expo, the config plugin writes `jsRenderer` for you (plugin option `jsRenderer: "loom"`; see
+[Getting started](/guide/getting-started#expo)).
+
 Rules for the JS object:
 
 - An unknown name throws. Assigning to a read-only value throws a `TypeError`.
@@ -120,6 +152,8 @@ Rules for the JS object:
   default.
 - A boolean setting takes a boolean and a number setting takes a number; anything else throws a
   `TypeError`.
+- A [compile-time option](#compile-time-options) that is not built in reads `false`, and a write is
+  refused as read-only.
 - Under stock React Native (`loom.renderer=false`) `Loom` still imports. `renderer` is `'fabric'`,
   the other settings report their defaults, and writes do nothing (with a development warning).
 
@@ -140,7 +174,7 @@ text counters report `syncDisabled`. Read on every draw, so a change applies to 
 
 | | |
 |---|---|
-| Type, default | boolean, `true` (compile-time default `LOOM_IOS_ASYNC_TEXT_FIRST_DRAW`) |
+| Type, default | boolean, `true` (build default `LOOM_IOS_ASYNC_TEXT_FIRST_DRAW`) |
 | Platforms | iOS |
 | Native config key | `asyncTextFirstDraw` |
 | Legacy override | `NSUserDefaults` `LoomAsyncTextFirstDraw` |
@@ -174,19 +208,43 @@ thread as soon as it knows them, so views are built while the worker lays them o
 commit; it only matters for large commits, so set it at the top of `index.js` to cover the first
 screen.
 
-### `parallelText`
+### `deferHiddenViews`
 
 | | |
 |---|---|
-| Type, default | boolean, `true` on iOS and desktop hosts, `false` on Android |
-| Platforms | iOS, Android, desktop hosts (`kLoomPlatformDesktop`; needs `LoomPlatformTraits::parallelFor`) |
-| Native config key | `parallelText` (Android: `loom.parallelText`) |
-| Legacy override | `NSUserDefaults` `LoomParallelText`; `debug.loom.paralleltext` |
+| Type, default | boolean, `true` |
+| Platforms | iOS, Android, desktop hosts |
+| Native config key | `deferHiddenViews` (Android: `loom.deferHiddenViews`) |
+| Legacy override | `NSUserDefaults` `LoomDeferHiddenViews`; `debug.loom.deferhidden` |
 
-A commit that creates many paragraphs measures their text on several cores before the real layout
-pass. Off on Android: on a low-end phone the threads it used were the ones the UI thread needed.
-Read per commit. On Android the measurement threads are started at startup when the resolved
-value is `true`; turning it on later from JS starts them on first use.
+A view that is `display: none` (or hidden offscreen) when it first mounts is not created until it
+is shown. A view hidden after it was created stays, hidden.
+
+### `computeAhead`
+
+| | |
+|---|---|
+| Type, default | boolean, `true` |
+| Platforms | iOS, Android, desktop hosts |
+| Native config key | `computeAhead` (Android: `loom.computeAhead`) |
+| Legacy override | `NSUserDefaults` `LoomComputeAhead`; `debug.loom.computeahead` |
+
+The worker computes the next commit without waiting for the UI thread to apply the previous result,
+and, with JavaScript on its own thread, `measure` waits only for layout to be computed, not for views
+to be mounted. `measure` stays synchronous.
+
+### `presentFirst`
+
+| | |
+|---|---|
+| Type, default | boolean, `true` |
+| Platforms | iOS (only where the host provides `presentNow`) |
+| Native config key | `presentFirst` |
+| Legacy override | `NSUserDefaults` `LoomPresentFirst`; `debug.loom.presentfirst` |
+
+After the UI thread has applied results, hand the frame to the render server right away (at most once
+per 16 ms) instead of when the run loop turn ends, so work queued behind the apply, such as another
+library's setup, does not hold up what was just mounted.
 
 ### `jankReporter`
 
@@ -197,7 +255,8 @@ value is `true`; turning it on later from JS starts them on first use.
 | Native config key | `jankReporter` (Android: `loom.jankReporter`) |
 | Legacy override | `NSUserDefaults` `LoomJankReporter`; `debug.loom.jank` (`0` turns it off) |
 
-Report main-thread tasks over the budget. Read on every task, so it can be switched while running.
+Report main-thread tasks over the budget; see [Finding main-thread jank](/guide/jank-reporter). Read
+on every task, so it can be switched while running.
 
 ### `jankBudgetMs`
 
@@ -223,24 +282,117 @@ half of the reporter is updated with each write.
 Print worker and commit timing. Most of the timing code is compiled in only with
 `loom.profile=true` on Android; the setting then switches its output.
 
+### `jsRenderer`
+
+| | |
+|---|---|
+| Type, default | startup setting, `false` (reads as `'fabric'`; `true` reads as `'loom'`) |
+| Platforms | iOS, Android |
+| Native config key | `jsRenderer` (Android: `loom.jsRenderer`; Expo plugin option `jsRenderer: "fabric" \| "loom"`) |
+| Legacy override | `NSUserDefaults` `LoomJsRenderer`, launch argument `-LoomJsRenderer loom`; `debug.loom.js_renderer` |
+
+Which JavaScript renderer React runs on: React Native's own `ReactFabric` (default) or Loom's own.
+The renderer is chosen before React loads, so a restart applies a change and JavaScript sees the
+value as read-only (`Loom.jsRenderer` is `'loom'` or `'fabric'`). It is independent of
+`loom.renderer`, which replaces the native renderer. See [Loom's JS renderer](/guide/js-renderer).
+
+### `jsFold`
+
+| | |
+|---|---|
+| Type, default | startup setting, `false` |
+| Platforms | iOS, Android |
+| Native config key | `jsFold` (Android: `loom.jsFold`) |
+| Legacy override | `NSUserDefaults` `LoomJsFold`; `debug.loom.js_fold` |
+
+With Loom's JS renderer, fold host-only `View` and `Text` subtrees into one block fiber. Ignored under
+the Fabric JS renderer. Read-only for JavaScript (`Loom.jsFold`). See
+[Loom's JS renderer](/guide/js-renderer).
+
+### `snapshot`
+
+| | |
+|---|---|
+| Type, default | boolean, `false` |
+| Platforms | iOS, Android |
+| Native config key | `snapshot` (Android: `loom.snapshot`) |
+| Legacy override | `NSUserDefaults` `LoomSnapshot`; `debug.loom.snapshot` |
+
+First-screen snapshots: capture the native tree once a screen is ready and replay it before
+JavaScript runs on the next launch of the same route. With it off nothing in the snapshot path runs
+and a launch is unchanged. See [Snapshots](/guide/snapshots), [LoomShell](/guide/loom-shell) and the
+[tuning properties](#snapshot-tuning) below.
+
+### `snapshotTrace`
+
+| | |
+|---|---|
+| Type, default | boolean, `false` |
+| Platforms | iOS, Android |
+| Native config key | `snapshotTrace` (Android: `loom.snapshotTrace`) |
+| Legacy override | `NSUserDefaults` `LoomSnapshotTrace`; `debug.loom.snapshot_trace` |
+
+Log one trace line per capture, replay and hydration step through the platform logger. It only
+narrows what `snapshot` already enables.
+
+### Compile-time options
+
+Three settings exist only when the build defines them to `1` for every target that includes
+`LoomSettings.h`: `LOOM_PARALLEL_TEXT` (`parallelText`), `LOOM_INLINE_COMMITS` (`inlineCommits`) and
+`LOOM_ASYNC_MEASURE` (`asyncMeasure`). They are off in the prebuilt and in a normal source build
+because they had no measured gain, or break libraries. Without the define the setting keeps its name
+(so code that writes it keeps working), reads `false`, and a write is refused as read-only. With it
+built in, the per-platform defaults are: `parallelText` on for iOS and desktop hosts, off on Android;
+`inlineCommits` and `asyncMeasure` on.
+
+| Setting | What it does |
+|---|---|
+| `parallelText` | Measure the paragraphs of a large commit on several cores before the real layout pass. On a desktop host it also needs `LoomPlatformTraits::parallelFor` |
+| `inlineCommits` | Compute every commit on the submitting thread when the worker is idle, not only small ones. Needs `computeAhead` to be useful |
+| `asyncMeasure` | Deliver `measure`, `measureInWindow` and `measureLayout` callbacks after pending commits apply, instead of making JavaScript wait. Breaks libraries that rely on `measure` answering synchronously, as Fabric does |
+
+### Snapshot tuning
+
+These are read when a snapshot is captured or replayed. They are properties of the process, not
+`Loom` settings: they cannot be set from JavaScript or the manifest.
+
+| Name | Platform | Default | Meaning |
+|---|---|---|---|
+| `debug.loom.prune_margin` / env `LOOM_PRUNE_MARGIN` | Android system property / iOS environment | `1.0` | Screens of content kept below the top of the window when the tail of a children list is cut from a snapshot. Accepted range above 0.1 and below 10; anything else is ignored |
+| `debug.loom.prune_min_rows` / env `LOOM_PRUNE_MIN_ROWS` | Android system property / iOS environment | `2` | Children kept past the fold of a cut container, so a slightly taller window still finds replayed rows. Accepted range 0 to 100 |
+| `-LoomReplaySliceMs <ms>` | iOS launch argument or `NSUserDefaults` | `4` | Time budget of one main-queue slice while the replayed tree is mounted (up to 48 operations per slice). `100` or more mounts the replay in one pass |
+| `-LoomSnapshotRoute <route>` / `LoomSnapshotLaunchKey` | iOS launch argument / `NSUserDefaults` | `default` | Names the route a launch leads to. Without it every launch shares one route |
+| intent extra `snapshotRoute` | Android | the intent's data URI, else `default` | Same as above; a deep link is its own route |
+
+Example: `adb shell setprop debug.loom.prune_margin 1.5`, then restart the app. On iOS set
+`LOOM_PRUNE_MARGIN` in the scheme's environment (or `SIMCTL_CHILD_LOOM_PRUNE_MARGIN` with
+`simctl launch`).
+
+Snapshots are stored under `loom-snapshots` in the app's files directory (Android) or Caches
+directory (iOS), at most 8 files. A snapshot is used only when the app version, color scheme,
+locale, font scale and window size (within one dp) match the launch.
+
+### Signals
+
+Signals have no runtime setting of their own and need `jsRenderer` on. They are opt-in per file with the `"use loom"` directive and the
+`react-native-loom/babel-plugin-loom-signals` Babel plugin; see [Signals](/guide/signals).
+
 ### Read-only build info
 
 | Name | Type | Meaning |
 |---|---|---|
 | `renderer` | `'loom'` or `'fabric'` | The renderer the app runs (`loom.renderer`) |
+| `jsRenderer` | `'loom'` or `'fabric'` | The JavaScript renderer (see [`jsRenderer`](#jsrenderer)) |
+| `jsFold` | boolean | See [`jsFold`](#jsfold) |
 | `jsOnMainThread` | boolean | JavaScript runs on the thread that owns native views (`loom.js=main`) |
 | `worker` | boolean | Layout, text and diffing run on a worker thread (always `true` with the Loom renderer) |
 | `version` | string | The `react-native-loom` package version |
-
-## Debug-only settings
-
-The jank reporter is part of the debug build only. Its settings are `jankReporter` and
-`jankBudgetMs` above; `adb shell setprop debug.loom.jank_budget_ms N` and
-`adb shell setprop debug.loom.jank 0` remain as overrides.
 
 ## Desktop and headless hosts
 
 A host that has no Gradle or CocoaPods configuration sets the mode from its own config, before the first
 binding or runtime scheduler exists, with `LoomHost::setJavaScriptOnUIThread(bool)`
 (`react/renderer/loom/host/LoomHost.h`; it wraps `LoomJavaScriptThread::set`). Nothing set means the UI
-thread. The value is fixed once read; changing it later is a debug assertion.
+thread. The value is fixed once read; changing it later is a debug assertion. It also names its
+platform with `LoomSettings::configurePlatform(kLoomPlatformDesktop)`; see
+[Implementing a platform](/guide/platforms#startup-for-a-third-party-host).

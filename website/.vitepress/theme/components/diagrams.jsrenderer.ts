@@ -1,0 +1,122 @@
+import type {Spec} from './layout';
+
+export const jsRendererSpecs: Record<string, Spec> = {
+  jsrflow: {
+    title: 'One commit through the Loom JS renderer: React calls the host config, which writes a numeric buffer; loomCommit reads it on the JS thread, the worker applies it, and the main thread mounts the views.',
+    lanes: ['JS thread', 'Worker', 'Main thread'],
+    cols: 6,
+    nodes: [
+      {id: 'react', lane: 0, col: 0, title: 'React', sub: 'render, then commit', tone: 'indigo'},
+      {id: 'host', lane: 0, col: 1, title: 'Host config', sub: 'instances, props, style', tone: 'brand'},
+      {id: 'buf', lane: 0, col: 2, title: 'Commit buffer', sub: 'defs, ops, side', tone: 'brand'},
+      {id: 'call', lane: 0, col: 3, title: 'loomCommit', sub: 'one call per commit', tone: 'brand'},
+      {id: 'read', lane: 0, col: 4, title: 'Native read', sub: 'JSI only for side values', tone: 'purple'},
+      {id: 'apply', lane: 1, col: 4, title: 'Apply', sub: 'style merge, node edits, layout', tone: 'purple'},
+      {id: 'views', lane: 2, col: 5, title: 'Views', sub: 'one mount batch', tone: 'green'},
+    ],
+    edges: [
+      {from: 'react', to: 'host'},
+      {from: 'host', to: 'buf', label: 'write'},
+      {from: 'buf', to: 'call', label: 'resetAfterCommit'},
+      {from: 'call', to: 'read'},
+      {from: 'read', to: 'apply', label: 'op list'},
+      {from: 'apply', to: 'views'},
+      {from: 'read', to: 'views', label: 'small commits run inline', dashed: true},
+    ],
+  },
+
+  jsrbuffer: {
+    title: 'The commit buffer: definitions in one Float64Array, ops in another, and a plain array for values that are not numbers; native reads every definition before the first op.',
+    lanes: ['defs', 'ops', 'side'],
+    cols: 5,
+    nodes: [
+      {id: 'dk', lane: 0, col: 0, title: 'DEFINE_KEY', sub: 'id, side index of the name'},
+      {id: 'dt', lane: 0, col: 1, title: 'DEFINE_TYPE', sub: 'id, side index of the name'},
+      {id: 'ds', lane: 0, col: 2, title: 'DEFINE_STRING', sub: 'id, side index of the text'},
+      {id: 'dy', lane: 0, col: 3, span: 2, title: 'DEFINE_STYLE', sub: 'id, count, then the style entries'},
+      {id: 'c', lane: 1, col: 0, title: 'CREATE', sub: 'tag, type, handle, props block', tone: 'brand'},
+      {id: 'u', lane: 1, col: 1, title: 'UPDATE', sub: 'tag, props block', tone: 'brand'},
+      {id: 't', lane: 1, col: 2, title: 'TEXT', sub: 'CREATE_TEXT, TEXT', tone: 'brand'},
+      {id: 'tree', lane: 1, col: 3, title: 'Tree ops', sub: 'APPEND, INSERT, REMOVE', tone: 'brand'},
+      {id: 'vis', lane: 1, col: 4, title: 'HIDE, UNHIDE', sub: 'and ADOPT for hydration', tone: 'brand'},
+      {id: 'side', lane: 2, col: 0, span: 5, title: 'side: names, fibers, text, objects, arrays, long strings', sub: 'read by index, only the entries the buffers refer to', tone: 'yellow'},
+    ],
+    edges: [
+      {from: 'dk', to: 'side', dashed: true},
+      {from: 'c', to: 'side', dashed: true},
+    ],
+  },
+
+  jsrentry: {
+    title: 'A props block: a count and that many two-slot entries, then a style section; an entry packs the key ID and kind into its first slot.',
+    lanes: ['Props block', 'Entry', 'Kinds'],
+    cols: 5,
+    nodes: [
+      {id: 'np', lane: 0, col: 0, title: 'nProps', sub: 'prop entries follow'},
+      {id: 'pe', lane: 0, col: 1, title: 'Prop entries', sub: 'n entries', tone: 'brand'},
+      {id: 'ns', lane: 0, col: 2, title: 'nStyle', sub: '-1 unchanged, 0 none, below -1 a delta'},
+      {id: 'se', lane: 0, col: 3, title: 'Style entries', sub: 'layers, in order', tone: 'brand'},
+      {id: 'slot0', lane: 1, col: 0, span: 2, title: 'slot 0: keyId * 8 + kind', tone: 'indigo'},
+      {id: 'slot1', lane: 1, col: 2, span: 2, title: 'slot 1: the value', sub: 'number, string ID, side index or style ID', tone: 'indigo'},
+      {id: 'k1', lane: 2, col: 0, title: 'NUMBER', sub: 'TRUE, FALSE'},
+      {id: 'k2', lane: 2, col: 1, title: 'RESET', sub: 'null, undefined, removed'},
+      {id: 'k3', lane: 2, col: 2, title: 'STRING', sub: 'interned, up to 32 characters'},
+      {id: 'k4', lane: 2, col: 3, title: 'SIDE', sub: 'objects, arrays, long strings'},
+      {id: 'k5', lane: 2, col: 4, title: 'STYLE_REF', sub: 'a registered style, style section only'},
+    ],
+    edges: [
+      {from: 'np', to: 'pe'},
+      {from: 'pe', to: 'ns'},
+      {from: 'ns', to: 'se'},
+      {from: 'se', to: 'slot0', dashed: true},
+    ],
+  },
+
+  jsrstyle: {
+    title: 'Style on the native side: the layers of a style section are merged into one flat style, which is compared with the node\'s React baseline; only the difference is applied.',
+    lanes: ['JS', 'Native apply'],
+    cols: 5,
+    nodes: [
+      {id: 'walk', lane: 0, col: 0, title: 'Walk the style', sub: 'arrays, registered refs, plain objects', tone: 'brand'},
+      {id: 'layers', lane: 0, col: 1, title: 'Style section', sub: 'ordered layers, not flattened', tone: 'brand'},
+      {id: 'delta', lane: 0, col: 2, title: 'Or a delta', sub: 'one changed layer, changed keys only', tone: 'brand'},
+      {id: 'merge', lane: 1, col: 1, title: 'Merge layers', sub: 'last layer with a key wins, RESET removes', tone: 'purple'},
+      {id: 'diff', lane: 1, col: 2, title: 'Diff', sub: 'against the React baseline', tone: 'purple'},
+      {id: 'patch', lane: 1, col: 3, title: 'Props patch', sub: 'changed keys, null for removed', tone: 'purple'},
+      {id: 'base', lane: 1, col: 4, title: 'New baseline', sub: 'written only by loomCommit', tone: 'green'},
+    ],
+    edges: [
+      {from: 'walk', to: 'layers'},
+      {from: 'layers', to: 'merge'},
+      {from: 'delta', to: 'diff', dashed: true},
+      {from: 'merge', to: 'diff'},
+      {from: 'diff', to: 'patch'},
+      {from: 'patch', to: 'base'},
+    ],
+  },
+
+  jsrevents: {
+    title: 'A native event in the Loom JS renderer: dispatch sets the priority and opens a batch, raw event listeners run, responder negotiation runs, then the bridge event is built from the committed props along the host path.',
+    lanes: ['Native', 'Dispatch', 'Listeners'],
+    cols: 5,
+    nodes: [
+      {id: 'ev', lane: 0, col: 0, title: 'Native event', sub: 'handle, type, payload, category', tone: 'green'},
+      {id: 'disp', lane: 1, col: 0, title: 'dispatch', sub: 'priority from category, batchedUpdates', tone: 'brand'},
+      {id: 'raw', lane: 1, col: 1, title: 'Raw events', sub: 'RawEventEmitter, by name and *', tone: 'brand'},
+      {id: 'resp', lane: 1, col: 2, title: 'Responder', sub: 'negotiate, grant, terminate', tone: 'brand'},
+      {id: 'path', lane: 1, col: 3, title: 'Event path', sub: 'target and host ancestors', tone: 'brand'},
+      {id: 'err', lane: 1, col: 4, title: 'Rethrow', sub: 'first listener error, once', tone: 'brand'},
+      {id: 'rl', lane: 2, col: 2, title: 'Responder events', sub: 'start, move, end, release', tone: 'indigo'},
+      {id: 'cap', lane: 2, col: 3, title: 'Capture, bubble', sub: 'root to target, then back', tone: 'indigo'},
+    ],
+    edges: [
+      {from: 'ev', to: 'disp'},
+      {from: 'disp', to: 'raw'},
+      {from: 'raw', to: 'resp'},
+      {from: 'resp', to: 'path'},
+      {from: 'path', to: 'err'},
+      {from: 'resp', to: 'rl', dashed: true},
+      {from: 'path', to: 'cap', dashed: true},
+    ],
+  },
+};

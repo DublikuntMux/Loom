@@ -34,6 +34,15 @@ export default defineConfig({
           ],
         },
         {
+          text: 'Features',
+          items: [
+            {text: 'Loom JS renderer', link: '/guide/js-renderer'},
+            {text: 'Signals', link: '/guide/signals'},
+            {text: 'Snapshots', link: '/guide/snapshots'},
+            {text: 'LoomShell', link: '/guide/loom-shell'},
+          ],
+        },
+        {
           text: 'Guides',
           items: [
             {text: 'Instant updates', link: '/guide/instant-updates'},
@@ -64,6 +73,15 @@ export default defineConfig({
             {text: 'Overview', link: '/architecture/overview'},
             {text: 'Overrides model', link: '/architecture/overrides'},
             {text: 'Maintaining Loom', link: '/architecture/maintaining'},
+          ],
+        },
+        {
+          text: 'Features',
+          items: [
+            {text: 'JS renderer', link: '/architecture/js-renderer'},
+            {text: 'JS events', link: '/architecture/js-events'},
+            {text: 'Snapshots', link: '/architecture/snapshots'},
+            {text: 'Signals', link: '/architecture/signals'},
           ],
         },
       ],

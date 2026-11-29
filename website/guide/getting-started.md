@@ -3,8 +3,7 @@
 ::: info
 Loom ships prebuilt: the Android and iOS cores are consumed from a Maven repository, so a first
 build does not compile React Native. A source build (`loom.compileFromSource=true`) is still
-available. A one-command install (`npx react-native-loom init`) and an Expo config plugin are
-coming.
+available. A one-command install (`npx react-native-loom init`) is coming.
 :::
 
 ## Requirements
@@ -31,7 +30,7 @@ npm install react-native-loom
 
 ## Expo
 
-For Expo SDK 58 (React Native 0.88) projects that use `expo prebuild`, add the config plugin
+For Expo projects (`expo` 58 or newer) that use `expo prebuild`, add the config plugin
 instead of editing the native files by hand. Loom needs a native build, so it does not run in Expo Go.
 
 ```sh
@@ -47,8 +46,10 @@ npx expo install react-native-loom
 The plugin makes the Android, iOS and Metro edits described below on every `npx expo prebuild`
 (they are idempotent) and writes the switches to `android/gradle.properties` and
 `ios/Podfile.properties.json`. Options, all optional: `renderer` (default `true`), `js`
-(`"main"` or `"background"`, default `"background"`), `compileFromSource` (default `false`) and
-`releaseProfiling` (default `false`). Run `prebuild` again after changing one.
+(`"main"` or `"background"`, default `"background"`), `compileFromSource` (default `false`),
+`releaseProfiling` (default `false`) and `jsRenderer` (`"fabric"` or `"loom"`, default `"fabric"`; it
+writes the `loom.jsRenderer` manifest entry and the `Loom` dictionary in `Info.plist`, see
+[Loom's JS renderer](/guide/js-renderer)). Run `prebuild` again after changing one.
 
 ## Android
 
@@ -146,6 +147,25 @@ materialized tree, so JavaScript overrides such as `LayoutAnimation.js` are what
 
 ```js
 module.exports = {reactNativePath: './node_modules/.loom/react-native'};
+```
+
+## Optional: signals, snapshots and the JS renderer
+
+These are off by default and need no native edits beyond the settings in
+[Configuration](/reference/configuration):
+
+| Feature | To turn it on | Page |
+|---|---|---|
+| Loom's JS renderer | `jsRenderer` setting (Expo plugin option `jsRenderer: "loom"`). `withLoom` in `metro.config.js` already resolves its files, and `react-native-loom` installs its own `react-reconciler` | [JS renderer](/guide/js-renderer) |
+| Signals | `react-native-loom/babel-plugin-loom-signals` in `babel.config.js`, plus `"use loom"` at the top of each file that uses it. Needs the JS renderer | [Signals](/guide/signals) |
+| First-screen snapshots | `snapshot` setting | [Snapshots](/guide/snapshots), [LoomShell](/guide/loom-shell) |
+
+```js
+// babel.config.js
+module.exports = {
+  presets: ['module:@react-native/babel-preset'],
+  plugins: [require.resolve('react-native-loom/babel-plugin-loom-signals')],
+};
 ```
 
 ## Jest

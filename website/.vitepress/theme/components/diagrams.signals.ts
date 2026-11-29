@@ -1,0 +1,83 @@
+import type {Spec} from './layout';
+
+export const signalSpecs: Record<string, Spec> = {
+  signalvsstate: {
+    title: 'A state update renders React and commits a tree; a signal write goes from the binding straight to one prop patch.',
+    lanes: ['State update', 'Signal write', 'Native'],
+    cols: 5,
+    nodes: [
+      {id: 'set', lane: 0, col: 0, title: 'setState', sub: 'schedules a render'},
+      {id: 'render', lane: 0, col: 1, title: 'React render', sub: 'component bodies run, elements diffed', tone: 'purple'},
+      {id: 'commit', lane: 0, col: 2, title: 'Commit', sub: 'writeUpdate ops, loomCommit', tone: 'yellow'},
+      {id: 'layout', lane: 2, col: 3, title: 'Prepare, Yoga layout, diff', sub: 'LoomRenderer', tone: 'brand'},
+      {id: 'mount', lane: 2, col: 4, title: 'Mount batch', sub: 'LoomHost applyBatch', tone: 'green'},
+      {id: 'write', lane: 1, col: 0, title: 'sig.value = v', sub: 'setter of useLoomState'},
+      {id: 'bind', lane: 1, col: 1, title: 'Binding', sub: 'subscribe callback, no render', tone: 'yellow'},
+      {id: 'table', lane: 1, col: 3, title: 'Signal table', sub: 'native signals only: loomSignalSet', tone: 'brand'},
+      {id: 'patch', lane: 1, col: 4, title: 'Prop patch', sub: 'paint-only or a small commit', tone: 'green'},
+    ],
+    edges: [
+      {from: 'set', to: 'render'},
+      {from: 'render', to: 'commit'},
+      {from: 'commit', to: 'layout'},
+      {from: 'layout', to: 'mount'},
+      {from: 'write', to: 'bind'},
+      {from: 'bind', to: 'commit', label: 'JS binding: writeUpdate, microtask commit', dashed: true},
+      {from: 'bind', to: 'table', label: 'native: true'},
+      {from: 'table', to: 'patch'},
+    ],
+  },
+
+  signalbind: {
+    title: 'Binding lifecycle: a signal prop is resolved to its value and subscribed at create, rewritten on each write, and unbound when the view is removed.',
+    lanes: ['JS renderer', 'Signal core', 'Native table'],
+    cols: 5,
+    nodes: [
+      {id: 'create', lane: 0, col: 0, title: 'createInstance', sub: 'resolveProps: signal replaced by peek()', tone: 'purple'},
+      {id: 'sub', lane: 1, col: 1, title: 'subscribe', sub: 'one effect per bound path', tone: 'yellow'},
+      {id: 'nbind', lane: 2, col: 1, title: 'loomSignalBind', sub: 'tag, key, signalId; native: true only', tone: 'brand', dashed: true},
+      {id: 'write', lane: 1, col: 2, title: 'Signal write', sub: 'equal value is a no-op'},
+      {id: 'apply', lane: 0, col: 3, title: 'applyBound', sub: 'writeUpdate + microtask commit, or queueNativeSet', tone: 'purple'},
+      {id: 'nset', lane: 2, col: 3, title: 'loomSignalSet', sub: 'one per signal per tick', tone: 'brand', dashed: true},
+      {id: 'remove', lane: 0, col: 4, title: 'removeChild / detachDeletedInstance', sub: 'disposeBindings', tone: 'purple'},
+      {id: 'unsub', lane: 1, col: 4, title: 'dispose', sub: 'subscriptions released'},
+      {id: 'nunbind', lane: 2, col: 4, title: 'loomSignalUnbind', sub: 'table drops the tag', tone: 'brand', dashed: true},
+    ],
+    edges: [
+      {from: 'create', to: 'sub'},
+      {from: 'create', to: 'nbind', dashed: true},
+      {from: 'sub', to: 'write'},
+      {from: 'write', to: 'apply'},
+      {from: 'write', to: 'nset', dashed: true},
+      {from: 'apply', to: 'remove', label: 'later'},
+      {from: 'remove', to: 'unsub'},
+      {from: 'remove', to: 'nunbind', dashed: true},
+    ],
+  },
+
+  signalpaths: {
+    title: 'Where a bound value goes: the tree owns it (JS binding), or the native table owns it (native binding).',
+    lanes: ['JS thread', 'Native worker', 'UI thread'],
+    cols: 5,
+    nodes: [
+      {id: 'w', lane: 0, col: 0, title: 'Signal write', sub: 'subscriber runs synchronously'},
+      {id: 'js', lane: 0, col: 1, title: 'JS binding', sub: 'writeUpdate into the commit buffer', tone: 'yellow'},
+      {id: 'mc', lane: 0, col: 2, title: 'Microtask commit', sub: 'one loomCommit per container', tone: 'yellow'},
+      {id: 'nat', lane: 0, col: 3, title: 'Native binding', sub: 'queued per (container, signal)', tone: 'brand'},
+      {id: 'ren', lane: 1, col: 2, title: 'LoomRenderer', sub: 'commit: props patch, paint-only skips layout', tone: 'brand'},
+      {id: 'tbl', lane: 1, col: 3, title: 'setSignals', sub: 'table fans one value out to every tag', tone: 'brand'},
+      {id: 'pp', lane: 1, col: 4, title: 'tryCommitPaintOnlyProps', sub: 'falls back to patchProps + commit', tone: 'brand'},
+      {id: 'ui', lane: 2, col: 4, title: 'View props', sub: 'applyBatch on the UI thread', tone: 'green'},
+    ],
+    edges: [
+      {from: 'w', to: 'js'},
+      {from: 'js', to: 'mc'},
+      {from: 'mc', to: 'ren'},
+      {from: 'w', to: 'nat', dashed: true, vfirst: true},
+      {from: 'nat', to: 'tbl'},
+      {from: 'tbl', to: 'pp'},
+      {from: 'pp', to: 'ui'},
+      {from: 'ren', to: 'ui', dashed: true},
+    ],
+  },
+};

@@ -22,15 +22,20 @@ packages/react-native-loom/      the published package
   lib/                           manifest, materialize, validate, upgrade, import-fork,
                                  overlay, status/diff
   integration/                   android/loom.settings.gradle, ios/loom_pods.rb, metro.js
-apps/loom-test-app/              React Native test app wired through the integrations, plus
-                                 the benchmark harness (bench/)
+apps/loom-test-app/              React Native test app wired through the integrations
+apps/loom-bench-app/             product-style benchmark app and its runner (bench/)
+apps/loom-compat-app/            self-checking screens for third-party libraries
+packages/react-native-loom/plugin/         Expo config plugin (app.plugin.js)
+packages/react-native-loom/babel-plugin-loom-signals/   the signals Babel plugin
+packages/react-native-loom/hosts/headless/ headless C++ host and the core's tests
 examples/rn-tester/              benchmark screens + NativeTextBenchmarkActivity patch
 brand/                           logo, lockups, social preview (generate.py)
 website/                         this documentation site (VitePress)
 .local/                          git-ignored scratch: notes, benchmark output
 ```
 
-`apps/loom-test-app` is deliberately not a workspace member: it keeps its own `node_modules`,
+`apps/loom-test-app`, `apps/loom-bench-app` and `apps/loom-compat-app` are deliberately not workspace
+members: it keeps its own `node_modules`,
 which is what `loom materialize` and the integration helpers assume. Install it from its own
 directory (see its README).
 
@@ -44,6 +49,16 @@ node packages/react-native-loom/bin/loom.js validate
 ```
 
 `overlay` then `import-fork` is a lossless round trip on a clean checkout at the upstream tag.
+
+## Running the tests
+
+- `loom validate` checks the overrides against the installed `react-native`; `loom validate --listing`
+  checks only that every file under `src/` is listed.
+- The JavaScript renderer, signals and snapshot code have Jest tests in
+  `src/Libraries/Renderer/loom/__tests__`.
+- The core's C++ tests run on a desktop with the headless host (see
+  [Implementing a platform](/guide/platforms#building-the-core-on-a-desktop)).
+- Device benchmarks use `apps/loom-bench-app/bench/run.js`; see [Benchmarks](/benchmarks).
 
 ## Licensing of the overrides
 

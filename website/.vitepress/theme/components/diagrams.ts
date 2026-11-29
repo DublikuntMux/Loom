@@ -1,6 +1,13 @@
 import type {Spec} from './layout';
+import {snapshotSpecs} from './diagrams.snapshots';
+import {signalSpecs} from './diagrams.signals';
+import {jsRendererSpecs} from './diagrams.jsrenderer';
 
 export const specs: Record<string, Spec> = {
+  ...snapshotSpecs,
+  ...signalSpecs,
+  ...jsRendererSpecs,
+
   sits: {
     title: 'Where Loom sits: React calls LoomBinding, the Loom core lays out and batches, LoomHost mounts native views; libraries reach the core through the Fabric compatibility layer.',
     lanes: ['Renderer path', 'Libraries'],

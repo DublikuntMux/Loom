@@ -98,6 +98,24 @@ React Native normally can't do:
   non-urgent React work yields to frames. See
   [Large updates and transitions](/guide/transitions).
 
+## Beyond the renderer
+
+Three features build on the renderer. Each is off by default, and an app that does not turn one on
+pays nothing for it.
+
+| Feature | What it does | Switch |
+|---|---|---|
+| [Loom's JS renderer](/guide/js-renderer) | React runs on a renderer of Loom's own instead of `ReactFabric`, writing each commit as a compact buffer of operations for the native side | `jsRenderer` |
+| [Snapshots](/guide/snapshots) and [LoomShell](/guide/loom-shell) | The first screen is captured once and replayed from native code on the next launch, before JavaScript has loaded; React then adopts the replayed views. LoomShell marks the region of the screen to capture | `snapshot` |
+| [Signals](/guide/signals) | A value bound to a native prop or text updates that one view with no React render | `"use loom"` plus a Babel plugin; needs the JS renderer |
+
+Snapshots change the startup story. Without them, the first frame waits for the native app, the
+JavaScript bundle and React's first commit. With them, the main thread draws the replayed screen
+while JavaScript is still loading, and JavaScript runs beside it (on its own thread, or on the main
+thread between replay slices). The rows' own setup, such as effects and data, runs after that
+first frame, so a screen can be visible before it is interactive. Numbers are in
+[Benchmarks](/benchmarks#snapshots-first-launch).
+
 ## A platform-agnostic core
 
 The renderer core contains no iOS or Android code. It computes layout and emits ordered mount
@@ -139,6 +157,10 @@ reference implementation and runs the core's tests on a desktop. See
 | **Inline commit** | A small commit processed on the current thread instead of the worker |
 | **Main-thread mode** | `loom.js=main`: JavaScript runs on the main thread |
 | **Background mode** | `loom.js=background`: JavaScript runs on its own thread |
+| **JS renderer** | The JavaScript side of rendering: React Native's `ReactFabric` by default, or Loom's own (`jsRenderer`) |
+| **Snapshot** | A pruned copy of a screen's native tree, stored on disk and replayed at the next launch before JavaScript |
+| **LoomShell** | A component that marks the part of a screen a snapshot captures and React hydrates |
+| **Signal** | A value a host prop or text child binds to, updated without a React render |
 | **Overrides** | The files Loom adds to or changes in `react-native`, listed in `overrides.json` |
 | **Materialized tree** | `node_modules/.loom/react-native`: the installed `react-native` with the overrides applied |
 
@@ -153,3 +175,5 @@ reference implementation and runs the core's tests on a desktop. See
 | Text drawn off the main thread | No | Yes ([asynchronous text](/guide/async-text)) |
 | Startup baseline profile | Yes | Not applicable |
 | Debug jank reporter | Yes | No |
+| Loom's JS renderer, signals | Yes | Yes |
+| First-screen snapshots | Yes | Yes |

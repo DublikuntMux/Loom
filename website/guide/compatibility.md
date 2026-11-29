@@ -31,8 +31,8 @@ its own thread, on React Native 0.89.
 
 | Library | Version | Notes |
 |---|---|---|
-| react-native-reanimated | 4.7.1 | Animations, layout animations, shared element transitions. See [Reanimated](/guide/reanimated) |
-| react-native-worklets | 0.13.1 | |
+| react-native-reanimated | 4.7.1 and 4.8.0 | Animations, layout animations, shared element transitions. See [Reanimated](/guide/reanimated) |
+| react-native-worklets | 0.13.1 and 0.14.0 | |
 | react-native-screens | 4.30.1 | With @react-navigation/native-stack: push, pop, header, modal, transparent modal |
 | @react-navigation/native-stack | 7.21.0 | |
 | @react-navigation/bottom-tabs | 7.21.0 | |
@@ -57,6 +57,8 @@ its own thread, on React Native 0.89.
 
 A library that reaches into the renderer can also talk to Loom directly; see
 [Supporting Loom in your library](/guide/supporting-loom).
+
+Libraries that render with Loom's own JS renderer or bind signals need nothing extra: they see the same host components ([Loom's JS renderer](/guide/js-renderer)).
 
 A library missing from the list is likely to work if it uses only the interfaces above, which
 is what most libraries do. If one does not, a minimal reproduction in the compatibility app is
