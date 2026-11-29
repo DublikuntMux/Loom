@@ -866,6 +866,13 @@ class LoomRenderer final {
    * instance handle, so an event on one is dropped (`LoomEventManager::dispatch`).
    */
   void replaySnapshot(const Snapshot& snapshot, Tag tagOffset, Tag rootTag);
+  /**
+   * `replaySnapshot` in two steps. The first builds the nodes and the hydration mirror, which is all JS needs
+   * to start hydrating; the second is the surface's first commit (layout and mount), which JS's own commits
+   * queue behind on the worker, so JS renders while it runs.
+   */
+  void buildSnapshotReplay(const Snapshot& snapshot, Tag tagOffset, Tag rootTag);
+  void completeSnapshotReplay();
   /** The mirror of the last replayed snapshot, once; empty when nothing was replayed. */
   std::optional<SnapshotMirror> takeHydrationMirror();
   bool hasHydrationMirror() const {
@@ -1762,6 +1769,9 @@ class LoomRenderer final {
   LoomSignalTable signalTable_;
   /** The last replayed tree, waiting for one `takeHydrationMirror` (S5). */
   std::optional<SnapshotMirror> hydrationMirror_;
+  /** The replayed root and its children between `buildSnapshotReplay` and `completeSnapshotReplay`. */
+  Tag pendingReplayRoot_{0};
+  std::vector<Tag> pendingReplayChildren_;
   /**
    * Direct-mapped cache in front of `nodes_` for the non-const `find`: a commit
    * resolves the same few tags (a node, its parent, its children) over and

@@ -302,9 +302,20 @@ void LoomBinding::startSnapshotReplayInternal(SurfaceId surfaceId, std::string a
     const auto replayStart = std::chrono::steady_clock::now();
     bool hydrated = false;
     bool threw = false;
+    // Set once JS was told the replay hydrates: from then on JS renders against the mirror.
+    bool released = false;
+    auto dropTree = [owner] {
+      try {
+        owner->setChildren(owner->rootTag(), {});
+        owner->reflow();
+      } catch (...) {
+        // The surface is in trouble either way; the JS commit that follows starts from scratch.
+      }
+    };
+    auto finish = LoomReplayGate::Finish::Failed;
     try {
       // The surface id is the root tag (a renderer created for the replay has rootTag() == 0).
-      owner->replaySnapshot(
+      owner->buildSnapshotReplay(
           snapshot, LoomRenderer::kReplayTagOffset, static_cast<Tag>(surfaceId));
       auto mirror = owner->takeHydrationMirror();
       if (mirror.has_value()) {
@@ -356,50 +367,51 @@ void LoomBinding::startSnapshotReplayInternal(SurfaceId surfaceId, std::string a
         }
       }
       rememberSnapshotRoute(surfaceId, snapshot.routeKey);
+      {
+        std::lock_guard lock(snapshotMutex_);
+        const auto state = snapshotReplays_.find(surfaceId);
+        if (state != snapshotReplays_.end()) {
+          finish = state->second.gate.finish(hydrated);
+          if (finish == LoomReplayGate::Finish::ClearTree) {
+            hydrationMirrors_.erase(surfaceId);
+          }
+        }
+      }
+      if (finish == LoomReplayGate::Finish::Done) {
+        // JS has the mirror and the outcome: it renders while the root's first commit (layout and mount)
+        // runs below. Its commits queue behind this job on the worker, so none applies before the mount.
+        released = true;
+        result->set_value();
+      }
+      owner->completeSnapshotReplay();
     } catch (const std::exception& error) {
       LOG(WARNING) << "Loom snapshots: replay failed (" << error.what() << "); a normal launch";
-      // A half-built tree has no owner: drop whatever reached the root and commit the empty tree.
-      try {
-        owner->setChildren(owner->rootTag(), {});
-        owner->reflow();
-      } catch (...) {
-        // The surface is in trouble either way; the JS commit that follows starts from scratch.
-      }
       threw = true;
     } catch (...) {
       LOG(WARNING) << "Loom snapshots: replay failed; a normal launch";
-      try {
-        owner->setChildren(owner->rootTag(), {});
-        owner->reflow();
-      } catch (...) {
-      }
       threw = true;
     }
-    auto finish = LoomReplayGate::Finish::Failed;
-    {
+    if (threw && released) {
+      // JS is already hydrating this tree: its commits lay out and mount it again. The route must not
+      // replay on the next launches.
+      if (!snapshot.routeKey.empty()) {
+        LoomSnapshotStore::shared().disable(snapshot.routeKey);
+      }
+      LoomMarks::trace("replay mount failed", "route disabled route=" + snapshot.routeKey);
+    } else if (threw) {
+      // A half-built tree has no owner: drop whatever reached the root and commit the empty tree.
+      dropTree();
       std::lock_guard lock(snapshotMutex_);
       const auto state = snapshotReplays_.find(surfaceId);
       if (state != snapshotReplays_.end()) {
-        if (threw) {
-          state->second.gate.fail();
-        } else {
-          finish = state->second.gate.finish(hydrated);
-        }
-        if (finish == LoomReplayGate::Finish::ClearTree) {
-          hydrationMirrors_.erase(surfaceId);
-        }
+        state->second.gate.fail();
+        hydrationMirrors_.erase(surfaceId);
       }
-    }
-    if (finish == LoomReplayGate::Finish::ClearTree) {
+    } else if (finish == LoomReplayGate::Finish::ClearTree) {
       // JS stopped waiting, or the tree cannot be hydrated: drop it here, in the same job, so the
       // clear lands (the worker applies jobs in order) before JS's first commit.
-      try {
-        owner->setChildren(owner->rootTag(), {});
-        owner->reflow();
-      } catch (...) {
-      }
+      dropTree();
     }
-    const bool replayed = finish == LoomReplayGate::Finish::Done;
     const auto replayMs = std::chrono::duration<double, std::milli>(
                               std::chrono::steady_clock::now() - replayStart)
                               .count();
@@ -407,9 +419,11 @@ void LoomBinding::startSnapshotReplayInternal(SurfaceId surfaceId, std::string a
         "replay",
         "done nodes=" + std::to_string(snapshot.nodes.size()) + " ms=" +
             std::to_string(static_cast<int>(replayMs)) + " hydration=" +
-            (replayed ? "yes" : "no"));
+            (released ? "yes" : "no"));
     LoomMarks::mark(LoomMarks::kReplayEnd);
-    result->set_value();
+    if (!released) {
+      result->set_value();
+    }
   };
   job->applied = [] {};
   submitWorkerJob(std::move(token), std::move(job));

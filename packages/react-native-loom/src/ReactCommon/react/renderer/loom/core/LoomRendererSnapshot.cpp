@@ -558,6 +558,11 @@ Snapshot LoomRenderer::exportSnapshot(Tag rootTag, const std::vector<SnapshotShe
 }
 
 void LoomRenderer::replaySnapshot(const Snapshot& snapshot, Tag tagOffset, Tag rootTag) {
+  buildSnapshotReplay(snapshot, tagOffset, rootTag);
+  completeSnapshotReplay();
+}
+
+void LoomRenderer::buildSnapshotReplay(const Snapshot& snapshot, Tag tagOffset, Tag rootTag) {
   LOOM_TRACE("loom.snapshot.replay");
   if (rootTag == 0) {
     // A renderer created for the replay has no root tag yet: without it every child edit and the
@@ -600,15 +605,10 @@ void LoomRenderer::replaySnapshot(const Snapshot& snapshot, Tag tagOffset, Tag r
   for (const auto child : snapshot.rootChildren) {
     roots.push_back(child + tagOffset);
   }
-  const auto afterChildren = elapsed();
   LoomMarks::trace(
-      "replay stage", "set_children_ms=" + std::to_string(static_cast<int>(afterChildren)));
-  // The surface's first commit: creates the root node, sets `rootTag_`, the children, and runs the
-  // full layout + mount batch a React commit runs. A bare `commit()` was a silent no-op here.
-  completeRoot(rootTag, roots, /*runCommit=*/true);
-  LoomMarks::trace(
-      "replay stage",
-      "complete_root_ms=" + std::to_string(static_cast<int>(elapsed() - afterChildren)));
+      "replay stage", "set_children_ms=" + std::to_string(static_cast<int>(elapsed())));
+  pendingReplayRoot_ = rootTag;
+  pendingReplayChildren_ = roots;
 
   SnapshotMirror mirror;
   mirror.rootChildren = std::move(roots);
@@ -637,6 +637,25 @@ void LoomRenderer::replaySnapshot(const Snapshot& snapshot, Tag tagOffset, Tag r
     mirror.nodes.push_back(std::move(mirrored));
   }
   hydrationMirror_ = std::move(mirror);
+}
+
+void LoomRenderer::completeSnapshotReplay() {
+  if (pendingReplayRoot_ == 0) {
+    return;
+  }
+  const auto start = std::chrono::steady_clock::now();
+  const Tag rootTag = pendingReplayRoot_;
+  auto roots = std::move(pendingReplayChildren_);
+  pendingReplayRoot_ = 0;
+  pendingReplayChildren_.clear();
+  // The surface's first commit: creates the root node, sets `rootTag_`, the children, and runs the
+  // full layout + mount batch a React commit runs. A bare `commit()` was a silent no-op here.
+  completeRoot(rootTag, roots, /*runCommit=*/true);
+  LoomMarks::trace(
+      "replay stage",
+      "complete_root_ms=" +
+          std::to_string(static_cast<int>(
+              std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count())));
 }
 
 std::optional<SnapshotMirror> LoomRenderer::takeHydrationMirror() {
