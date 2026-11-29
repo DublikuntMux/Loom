@@ -168,7 +168,27 @@ internal constructor(
         }
       }
     }
-    return host.startSurface(this)
+    return logStartFailure(host.startSurface(this))
+  }
+
+  /**
+   * A surface start that throws fails its task, and nothing that starts a surface reads that task: the
+   * app would sit on its launch screen with every thread idle and no trace of why. Log the error.
+   */
+  private fun logStartFailure(started: TaskInterface<Void>): TaskInterface<Void> {
+    if (started is Task<*>) {
+      @Suppress("UNCHECKED_CAST")
+      (started as Task<Void>).continueWith(
+          Continuation<Void, Void> { task ->
+            if (task.isFaulted()) {
+              android.util.Log.e(
+                  "ReactSurfaceImpl", "Surface $surfaceID failed to start", task.getError())
+            }
+            null
+          }
+      )
+    }
+    return started
   }
 
   /** Runs the start `start()` parked, now that the surface has its size. */
@@ -180,7 +200,7 @@ internal constructor(
       )
       return
     }
-    val started = host.startSurface(this)
+    val started = logStartFailure(host.startSurface(this))
     if (started is Task<*>) {
       @Suppress("UNCHECKED_CAST")
       (started as Task<Void>).continueWith(
