@@ -20,10 +20,6 @@ try {
 
 /** Both platforms have a LoomList host now (iOS: RCTLoomListComponentView, plan 17 item 8). */
 const LoomListHost = LoomList;
-let useRowState: any = React.useState;
-try {
-  useRowState = require('react-native/Libraries/Lists/LoomListHooks').useRowState;
-} catch {}
 
 const COLORS = {bg: '#101318', card: '#1b2029', text: '#eef2f7', sub: '#8b98a9', accent: '#4f9cf9'};
 const hue = (h: number) => `hsl(${String(h)}, 55%, 32%)`;
@@ -70,9 +66,9 @@ function FeedRow({item, onPress, onLongPress}: {item: Post; onPress: (id: string
   );
 }
 
-/** A hook component: never a native row, it must render as a React cell next to them. */
+/** A row with React state of its own (per cell: it stays with the cell, not the item). */
 function HookFeedRow({item, onPress}: {item: Post; onPress: (id: string) => void}) {
-  const [seen] = useRowState(0);
+  const [seen] = React.useState(0);
   return (
     <View
       testID={'hook-row-' + item.id}
@@ -396,7 +392,6 @@ export function LoomListCarousels() {
       <LoomListHost
         style={styles.list}
         data={carousels}
-        nativeRows={false}
         keyExtractor={(item: any) => item.id}
         onScroll={(event: any) => setOuterOffset(event.nativeEvent.contentOffset.y)}
         scrollEventThrottle={16}

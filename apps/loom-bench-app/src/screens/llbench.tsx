@@ -1,5 +1,7 @@
 import React, {useCallback, useMemo, useRef} from 'react';
-import {StyleSheet, Text, View} from 'react-native';
+import {Image, StyleSheet, Text, View} from 'react-native';
+import FastImage from '@d11/react-native-fast-image';
+import {SERVER} from '../config';
 import {LegendList} from '@legendapp/list/react-native';
 import {useRoute} from '@react-navigation/native';
 import {useScreenReady, ReadyMark} from '../components/common';
@@ -419,18 +421,64 @@ function useFirstWindow(id: string) {
   return onViewable;
 }
 
+// Feed rows with real images (per-item avatar and photo from the data server, larger than shown, as real feeds serve): RN's Image and FastImage, both compiled
+// by the Loom plugin like app code (props getters), no adapter.
+function avatarUri(id: string) {
+  return SERVER + '/img/avatar-' + id + '/256.png';
+}
+function photoUri(id: string) {
+  return SERVER + '/img/p' + id + '/1080.png';
+}
+export function PostImageRN({item}: {item: BenchPost}) {
+  return (
+    <View style={styles.post}>
+      <View style={styles.header}>
+        <Image source={{uri: avatarUri(item.id)}} style={styles.avatarImage} />
+        <View style={styles.headerText}>
+          <Text style={styles.name}>{item.name}</Text>
+          <Text style={styles.handle}>{item.handle + ' · ' + item.time}</Text>
+        </View>
+      </View>
+      <Text style={styles.body}>{item.body}</Text>
+      {item.kind === 'media' ? <Image source={{uri: photoUri(item.id)}} style={[styles.photo, {height: item.mediaHeight}]} resizeMode="cover" /> : null}
+    </View>
+  );
+}
+export function PostImageFast({item}: {item: BenchPost}) {
+  return (
+    <View style={styles.post}>
+      <View style={styles.header}>
+        <FastImage source={{uri: avatarUri(item.id)}} style={styles.avatarImage} />
+        <View style={styles.headerText}>
+          <Text style={styles.name}>{item.name}</Text>
+          <Text style={styles.handle}>{item.handle + ' · ' + item.time}</Text>
+        </View>
+      </View>
+      <Text style={styles.body}>{item.body}</Text>
+      {item.kind === 'media' ? <FastImage source={{uri: photoUri(item.id)}} style={[styles.photo, {height: item.mediaHeight}] as never} resizeMode="cover" /> : null}
+    </View>
+  );
+}
+function renderPostImageRN({item}: {item: BenchPost}) {
+  return <PostImageRN item={item} />;
+}
+function renderPostImageFast({item}: {item: BenchPost}) {
+  return <PostImageFast item={item} />;
+}
+
 // `loom`, `legend`, or a bisect form `loom:<count>:<kind>` (kind text|media|quote|all) for debugging a hang.
 function armOptions() {
   const [name, count, kind, estimate] = String(launchConfig.listArm ?? '').split(':');
   return {
-    which: name === 'legend' || LoomList == null ? 'legend' : 'loom',
-    // `loom-keyed`: every row is a keyed React row. `loom-mixed`: every third item is a React row (a feed with a video now and then).
-    nativeRows: name !== 'loom-keyed' && name !== 'loom-recycled' && name !== 'loom-generic-react',
-    // `loom-generic`: the feed's rows split into components with a native image view (`PostGeneric`), as native rows;
-    // `loom-generic-react`: the same rows as React rows. The chat stays the plain rows in both.
-    generic: name === 'loom-generic' || name === 'loom-generic-react',
-    // `loom-recycled`: every row is a React row, recycled across items (the list default). `loom-keyed` opts out of it.
-    recycle: name === 'loom-keyed' ? false : undefined,
+    which: name.startsWith('legend') || LoomList == null ? 'legend' : 'loom',
+    // `loom-images` / `legend-images`: rows with RN Image; `loom-fastimage` / `legend-fastimage`: with FastImage.
+    images: name.endsWith('-images') ? 'rn' : name.endsWith('-fastimage') ? 'fast' : null,
+    // `loom-values`: every type forced into values mode (cells render in JS for each item while scrolling).
+    values: name === 'loom-values' || name === 'loom-generic-values',
+    // `loom-generic`: the feed's rows split into components with a native image view (`PostGeneric`). The chat stays
+    // the plain rows.
+    generic: name === 'loom-generic' || name === 'loom-generic-values',
+    // `loom-mixed`: every third item wrapped in a component with a hook (its type renders in values mode).
     mixed: name === 'loom-mixed',
     count: count ? Number(count) : 5000,
     kind: kind ?? 'all',
@@ -461,15 +509,15 @@ export function LLBenchFeed() {
     <View style={styles.root}>
       {which === 'loom' ? (
         <LoomList
-          loomProfile
           nativeID="bench-list"
           style={styles.list}
           data={data}
           keyExtractor={keyOf}
           getItemType={typeOf}
-          renderItem={options.generic ? renderPostGeneric : options.mixed ? renderPostMixed : renderPost}
-          nativeRows={options.nativeRows}
-          recycleItems={options.recycle}
+          renderItem={
+            options.images === 'rn' ? renderPostImageRN : options.images === 'fast' ? renderPostImageFast : options.generic ? renderPostGeneric : options.mixed ? renderPostMixed : renderPost
+          }
+          loomForceValues={options.values}
           estimatedItemSize={options.estimate}
           onViewableItemsChanged={onViewable}
         />
@@ -480,7 +528,7 @@ export function LLBenchFeed() {
           data={data}
           keyExtractor={keyOf}
           getItemType={typeOf}
-          renderItem={renderPost}
+          renderItem={options.images === 'rn' ? renderPostImageRN : options.images === 'fast' ? renderPostImageFast : renderPost}
           estimatedItemSize={300}
           recycleItems
           onViewableItemsChanged={onViewable}
@@ -507,8 +555,7 @@ export function LLBenchChat() {
           keyExtractor={keyOf}
           getItemType={typeOf}
           renderItem={options.mixed ? renderMessageMixed : renderMessage}
-          nativeRows={options.nativeRows}
-          recycleItems={options.recycle}
+          loomForceValues={options.values}
           estimatedItemSize={90}
           alignItemsAtEnd
           maintainScrollAtEnd
@@ -542,6 +589,8 @@ const styles = StyleSheet.create({
   list: {flex: 1},
   post: {paddingHorizontal: 14, paddingVertical: 12, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: '#e3e7ee', backgroundColor: '#ffffff'},
   header: {flexDirection: 'row', alignItems: 'center', marginBottom: 8},
+  avatarImage: {width: 40, height: 40, borderRadius: 20, marginRight: 10, backgroundColor: '#dfe5ee'},
+  photo: {width: '100%', borderRadius: 12, marginTop: 8, backgroundColor: '#dfe5ee'},
   avatar: {width: 42, height: 42, borderRadius: 21, alignItems: 'center', justifyContent: 'center'},
   avatarText: {color: '#ffffff', fontSize: 16, fontWeight: '700'},
   headerText: {flex: 1, marginLeft: 10},

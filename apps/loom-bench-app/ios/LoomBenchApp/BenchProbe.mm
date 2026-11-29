@@ -289,6 +289,7 @@ static double gDidFinishMs = 0;
     if (NSString *s = arg(@"-BenchSuite")) out[@"suite"] = s;
     out[@"server"] = arg(@"-BenchServer") ?: @"http://localhost:8099";
     out[@"network"] = arg(@"-BenchNetwork") ?: @"fast";
+    if (NSString *s = arg(@"-BenchListArm")) out[@"listArm"] = s;
     out[@"nocache"] = @([args containsObject:@"-BenchNoCache"]);
     out[@"plainImages"] = @([args containsObject:@"-BenchPlainImages"]);
     if (NSString *hold = arg(@"-BenchHoldMs")) out[@"holdMs"] = @(hold.intValue);

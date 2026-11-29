@@ -4,6 +4,7 @@
 #
 #   bench/snapshot-check.sh android     # Sony via adb (DEVICE=<serial>, default QV7120NC26)
 #   bench/snapshot-check.sh ios         # the booted simulator (SIM=<udid>)
+#   SCREEN=ll-feed LIST_ARM=loom-images bench/snapshot-check.sh ...   # a LoomList screen and its row arm
 #
 # The app must be installed already (bench/build.sh js / bench/build-ios.sh). Prints PASS/FAIL per
 # assertion and exits nonzero on any FAIL. Traces come from `debug.loom.snapshot_trace` (logcat tag
@@ -37,6 +38,7 @@ if [ "$PLATFORM" = "android" ]; then
   "${ADB[@]}" shell setprop debug.loom.snapshot_trace 1
   "${ADB[@]}" shell setprop debug.loom.js_renderer loom
   "${ADB[@]}" shell setprop debug.loom.js_fold 1
+  [ -n "${LIST_ARM:-}" ] && "${ADB[@]}" shell setprop debug.loom.bench_list_arm "$LIST_ARM"
   # A release build is not debuggable (no run-as): clearing the app's data also clears its snapshots.
   clear_snapshots() { "${ADB[@]}" shell pm clear "$PKG" > /dev/null; }
   # launch <log> [variant]: cold start into the screen; leaves the logcat in <log>, the view count in $COUNT.
@@ -71,7 +73,8 @@ else
     local streamer=$!
     sleep 2
     xcrun simctl launch "$SIM" "$PKG" -BenchScreen "$SCREEN" -BenchServer "$SERVER" -BenchShots "$shot" \
-      -LoomSnapshot 1 -LoomSnapshotTrace 1 -LoomJsRenderer loom -LoomJsFold YES -BenchSnapshotVariant "$variant" > /dev/null
+      -LoomSnapshot 1 -LoomSnapshotTrace 1 -LoomJsRenderer loom -LoomJsFold YES -BenchSnapshotVariant "$variant" \
+      ${LIST_ARM:+-BenchListArm "$LIST_ARM"} > /dev/null
     local waited=0
     while [ ! -f "$DATA/Library/Caches/shot-$shot.txt" ] && [ "$waited" -lt 30 ]; do sleep 1; waited=$((waited + 1)); done
     sleep 3

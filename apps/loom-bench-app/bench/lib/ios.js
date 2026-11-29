@@ -8,6 +8,15 @@ const os = require('os');
 const path = require('path');
 const http = require('http');
 
+/** The arm's launch arguments: the JS renderer, the fold compiler, the llbench list. */
+function armArgs(request) {
+  const args = [];
+  if (request.jsRenderer) args.push('-LoomJsRenderer', request.jsRenderer);
+  args.push('-LoomJsFold', request.fold ? 'YES' : 'NO');
+  if (request.listArm) args.push('-BenchListArm', request.listArm);
+  return args;
+}
+
 class IosDevice {
   constructor(device, {products, bundlePrefix = 'com.loombenchapp.bench', team, udid, ddRoot, simulator = false} = {}) {
     this.simulator = simulator;
@@ -85,7 +94,8 @@ class IosDevice {
   launchDriven(variant, request, {port, network, host, timeoutSec}) {
     this.buildUiTests();
     const env = {...process.env, TEST_RUNNER_BENCH_SERVER: `http://${host}:${port}`, TEST_RUNNER_BENCH_BUNDLE: this.bundle(variant),
-      TEST_RUNNER_BENCH_SUITE: request.suite, TEST_RUNNER_BENCH_NETWORK: network, TEST_RUNNER_BENCH_TIMEOUT: String(timeoutSec)};
+      TEST_RUNNER_BENCH_SUITE: request.suite, TEST_RUNNER_BENCH_NETWORK: network, TEST_RUNNER_BENCH_TIMEOUT: String(timeoutSec),
+      TEST_RUNNER_BENCH_ARGS: armArgs(request).join(' ')};
     const child = spawn('xcodebuild', ['test-without-building', '-xctestrun', this.testrun, '-destination', `id=${this.udid}`, '-only-testing:LoomBenchUITests/LoomBenchUITests/testRunSuite'], {env, stdio: ['ignore', 'pipe', 'pipe']});
     const session = {child, variant, lines: [], seen: 0, exited: false, selfDriven: true, port, launchState: 'COLD', totalTimeMs: NaN, output: ''};
     const onData = c => (session.output += c.toString());
@@ -122,8 +132,7 @@ class IosDevice {
     if (request.screen) args.push('-BenchScreen', request.screen);
     if (request.suite) args.push('-BenchSuite', request.suite);
     if (request.noCache) args.push('-BenchNoCache', '1');
-    if (request.jsRenderer) args.push('-LoomJsRenderer', request.jsRenderer);
-    args.push('-LoomJsFold', request.fold ? 'YES' : 'NO');
+    args.push(...armArgs(request));
     const child = spawn('xcrun', args, {stdio: ['ignore', 'pipe', 'pipe']});
     const session = {child, variant, lines: [], seen: 0, buffer: '', exited: false, launchState: 'COLD', totalTimeMs: NaN, pid: null};
     const onData = chunk => {

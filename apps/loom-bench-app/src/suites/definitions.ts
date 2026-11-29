@@ -250,6 +250,33 @@ export const SUITES: Record<string, Suite> = {
     ],
   },
 
+  // LoomList v2 with stateful rows (src/screens/llstate.tsx): item-scoped signals, a store mapped into the data,
+  // neighbour grouping. The same steps as ll-feed / ll-chat, so the numbers compare across the two.
+  'll-state-feed': {
+    id: 'll-state-feed',
+    description: 'Stateful feed posts (like, expand, follow from a store, day headers): flings, fast flings, bursts.',
+    start: 'll-state-feed',
+    steps: [
+      {action: 'wait', ms: 1500},
+      {action: 'repeat', times: 6, steps: [{action: 'fling', dir: 'up', until: {ms: 700}, measure: {frames: true}, name: 'fling-normal'}]},
+      {action: 'repeat', times: 6, steps: [{action: 'fling', dir: 'up', span: 0.7, ms: 60, until: {ms: 700}, measure: {frames: true}, name: 'fling-fast'}]},
+      {action: 'fling', dir: 'up', count: 14, gapMs: 120, span: 0.7, ms: 60, until: {ms: 1500}, measure: {frames: true}, name: 'burst-fast'},
+      {action: 'fling', dir: 'down', count: 14, gapMs: 120, span: 0.7, ms: 60, until: {ms: 1500}, measure: {frames: true}, name: 'burst-back'},
+    ],
+  },
+  'll-state-chat': {
+    id: 'll-state-chat',
+    description: 'Stateful chat (reactions per message, read receipts from a store, grouped runs) opened at the newest message.',
+    start: 'll-state-chat',
+    steps: [
+      {action: 'wait', ms: 1500},
+      {action: 'repeat', times: 6, steps: [{action: 'fling', dir: 'down', until: {ms: 700}, measure: {frames: true}, name: 'fling-normal'}]},
+      {action: 'repeat', times: 6, steps: [{action: 'fling', dir: 'down', span: 0.7, ms: 60, until: {ms: 700}, measure: {frames: true}, name: 'fling-fast'}]},
+      {action: 'fling', dir: 'down', count: 14, gapMs: 120, span: 0.7, ms: 60, until: {ms: 1500}, measure: {frames: true}, name: 'burst-fast'},
+      {action: 'fling', dir: 'up', count: 14, gapMs: 120, span: 0.7, ms: 60, until: {ms: 1500}, measure: {frames: true}, name: 'burst-back'},
+    ],
+  },
+
   feed: {
     id: 'feed',
     description: 'Scroll the feed: 5 flings, paginate 10 pages, jump to item 1,500 and back, pull-to-refresh.',

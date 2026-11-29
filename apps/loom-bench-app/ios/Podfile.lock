@@ -3445,7 +3445,7 @@ SPEC CHECKSUMS:
   React-debug: cca322f14267c7471bd17449fd0681c6fa87d6a3
   React-defaultsnativemodule: 21c4bb42baa9cd0c214bfc43fd9b30c052e6b3d0
   React-domnativemodule: 684652ad529f07c1647845ba844b64880c135d6c
-  React-Fabric: 5aaac17d22f63109f93c6a3f45d9a34d0769bd61
+  React-Fabric: 60c4e205beaf63252dcc2b534ce913054e4464cc
   React-FabricComponents: 57a9cf8e0d325c1969d2f3ee25166dedf9dc2dc3
   React-FabricImage: 63396dba45e0cb27c2a88e21068f3f4597fc1449
   React-featureflags: a69ac32359343facb4da4d55291941c4a7b58dc8
@@ -3516,7 +3516,7 @@ SPEC CHECKSUMS:
   RNBootSplash: f65c0cac3e18b3eee23dd84ecdea73d396d94e0a
   RNDateTimePicker: b86fad25c570c7e5e7637cbd56efa1d0efec84c5
   RNGestureHandler: b2b78a92744eaf4facc15a314d74823a9998a530
-  RNLoomReanimated: a8aee30c13b2b0e45145c14ace8990b1dce401d3
+  RNLoomReanimated: 00c0ea1847ac3ef47dbd791ba266d15240d9211e
   RNNitroSQLite: ba82831c2593dc975db711d5e6142b7075631e98
   RNReanimated: 6a820b8afd14cc195958e3b12ae9b6880a1b054f
   RNScreens: ac3265c3eed4d26c815d5cac93541f4e1a453718

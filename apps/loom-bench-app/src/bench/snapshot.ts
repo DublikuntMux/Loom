@@ -4,7 +4,7 @@
 import {LoomSnapshot} from 'react-native/Libraries/Loom';
 import {launchConfig} from './probe';
 
-const SNAPSHOT_ROUTES = new Set(['home', 'chats', 'notes', 'shop', 'longlist', 'longlist-center']);
+const SNAPSHOT_ROUTES = new Set(['home', 'chats', 'notes', 'shop', 'longlist', 'longlist-center', 'll-feed', 'll-chat']);
 
 /** Called once per screen, after its ready marks: captures the tree this launch rendered. */
 export function captureSnapshot(routeKey: string) {

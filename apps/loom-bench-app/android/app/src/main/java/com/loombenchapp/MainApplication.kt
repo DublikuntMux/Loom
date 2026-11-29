@@ -28,6 +28,7 @@ class MainApplication : Application(), ReactApplication {
     android.os.Trace.beginSection("lb.app.onCreate")
     try {
       super.onCreate()
+      BenchProbe.watchStartup()
       android.os.Trace.beginSection("lb.app.loadReactNative")
       try {
         loadReactNative(this)

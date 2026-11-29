@@ -106,8 +106,18 @@ const JS_RENDERER_ARMS = {
   'list-loom-generic': {build: 'js', jsRenderer: 'loom', fold: true, listArm: 'loom-generic'},
   'list-loom-generic-react': {build: 'js', jsRenderer: 'loom', fold: true, listArm: 'loom-generic-react'},
   'list-loom-mixed': {build: 'js', jsRenderer: 'loom', fold: true, listArm: 'loom-mixed'},
+  // LoomList v2: every type forced into values mode (cells render in JS while scrolling), and the stateful screens'
+  // row that reads a store with a hook (that type in values mode, the others bound).
+  'list-loom-values': {build: 'js', jsRenderer: 'loom', fold: true, listArm: 'loom-values'},
+  'list-loom-images': {build: 'js', jsRenderer: 'loom', fold: true, listArm: 'loom-images'},
+  'list-legend-images': {build: 'js', jsRenderer: 'loom', fold: true, listArm: 'legend-images'},
+  'list-loom-fastimage': {build: 'js', jsRenderer: 'loom', fold: true, listArm: 'loom-fastimage'},
+  'list-legend-fastimage': {build: 'js', jsRenderer: 'loom', fold: true, listArm: 'legend-fastimage'},
+  'list-loom-hookstore': {build: 'js', jsRenderer: 'loom', fold: true, listArm: 'loom-hookstore'},
   // The real alternative for an app that does not use Loom: Legend List on stock React Native (Fabric).
   'list-stock': {build: 'stock', listArm: 'legend'},
+  'list-stock-images': {build: 'stock', listArm: 'legend-images'},
+  'list-stock-fastimage': {build: 'stock', listArm: 'legend-fastimage'},
   'loom-fold': {build: 'js', jsRenderer: 'loom', fold: true},
   'loom-fold-prof': {build: 'jsprof', jsRenderer: 'loom', fold: true},
   'fabric-prof': {build: 'jsprof', jsRenderer: 'fabric'},

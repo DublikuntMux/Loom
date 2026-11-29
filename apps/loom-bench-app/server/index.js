@@ -43,6 +43,7 @@ function resetState() {
   state.sent.clear();
   state.edits.clear();
   state.requests = 0;
+  state.imageHits = 0;
   state.needs = [];
   state.log = null;
   for (const t of timers) clearInterval(t) || clearTimeout(t);
@@ -151,7 +152,13 @@ async function route(req, url, body) {
   if (p === '/dashboard') return json(D.dashboard());
   if ((m = p.match(/^\/users\/(\d+)$/))) return json(D.user(+m[1]));
   if ((m = p.match(/^\/users\/(\d+)\/media$/))) return json(page(120, q, id => ({ id, url: `/img/um${m[1]}-${id}/`, ratio: [1, 0.75, 1.33, 0.56, 1.78][id % 5] }), 40));
+  if (p === '/stats') {
+    const hits = state.imageHits || 0;
+    if (q.get('reset')) state.imageHits = 0;
+    return json({ imageHits: hits });
+  }
   if ((m = p.match(/^\/img\/([^/]+)\/(\d+)\.png$/))) {
+    state.imageHits = (state.imageHits || 0) + 1;
     const size = Number(m[2]);
     return { status: 200, type: 'image/png', headers: IMMUTABLE, body: image(m[1], size, Number(q.get('r') || 1)) };
   }
@@ -322,4 +329,4 @@ server.on('upgrade', (req, socket, head) => {
   if (state.profile === 'offline') return socket.destroy();
   wss.handleUpgrade(req, socket, head, ws => wss.emit('connection', ws, req));
 });
-server.listen(PORT, '0.0.0.0', () => console.log(`loom-bench server listening on :${PORT} profile=${state.profile}`));
+server.listen(PORT, '::', () => console.log(`loom-bench server listening on :${PORT} profile=${state.profile}`));

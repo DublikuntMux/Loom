@@ -12,6 +12,7 @@
     "test": "jest"
   },
   "dependencies": {
+    "@d11/react-native-fast-image": "^8.13.0",
     "@gorhom/bottom-sheet": "^5.2.14",
     "@legendapp/list": "^3.7.2",
     "@react-native-community/datetimepicker": "^9.3.0",

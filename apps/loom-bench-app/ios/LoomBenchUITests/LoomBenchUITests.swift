@@ -406,6 +406,8 @@ final class LoomBenchUITests: XCTestCase {
 
     let app = XCUIApplication(bundleIdentifier: bundle)
     app.launchArguments = ["-BenchSuite", suite, "-BenchServer", server, "-BenchNetwork", network]
+    // Arm settings from the runner (renderer, fold, list arm), space separated.
+    app.launchArguments += (env["BENCH_ARGS"] ?? "").split(separator: " ").map(String.init)
     app.launch()
 
     // The first launch of a freshly installed variant asks for local-network access (the data server

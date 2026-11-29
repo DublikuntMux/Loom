@@ -3451,7 +3451,7 @@ SPEC CHECKSUMS:
   ReactNativeDependencies: fe439fc670258c9021396f9bc87dab9f7eb30653
   RNDateTimePicker: b86fad25c570c7e5e7637cbd56efa1d0efec84c5
   RNGestureHandler: b2b78a92744eaf4facc15a314d74823a9998a530
-  RNLoomReanimated: a1c0888946ba3a3aa4f1bd2df71e74969b7f178a
+  RNLoomReanimated: 3c818ddc7ef35f2e4dd558700e6cbdeb34562261
   RNReanimated: 6a820b8afd14cc195958e3b12ae9b6880a1b054f
   RNScreens: ac3265c3eed4d26c815d5cac93541f4e1a453718
   RNSVG: ff39796255bbd4d34df055341766ca819cfee22d
