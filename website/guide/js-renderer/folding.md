@@ -17,11 +17,12 @@ Folding needs two things.
    ```js
    module.exports = {
      presets: ['module:@react-native/babel-preset'],
-     plugins: [['react-native-loom/babel', {fold: true, signals: true}]],
+     plugins: ['react-native-loom/babel'],
    };
    ```
 
-   The plugin has the features `fold`, `signals` and `listBind`, all on by default.
+   The plugin has the features `reactive`, `listBind`, `fold` and `signals`, all on by default
+   ([The compiler](/guide/signals/compiler)).
 
 2. The `jsFold` startup setting, with the Loom JS renderer. In the Expo plugin it is `jsFold`, on by
    default; elsewhere it is `jsFold` in the manifest (`loom.jsFold`) or the `Loom` dictionary of

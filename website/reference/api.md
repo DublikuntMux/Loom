@@ -64,12 +64,6 @@ There is no hook for reading a value: read `.value`, and the compiler decides wh
 `StoreOptions`: `name?: string`, the name DevTools show (the plugin adds it). `Snapshot<T>` is `T`,
 read-only at every depth. Guide: [Stores](/guide/signals/stores).
 
-## JSX types
-
-`react-native-loom/jsx-runtime` provides JSX types in which every prop and style value of a `View`, a
-`Text` and a `LoomShell` also accepts a signal of its type. Set `"jsxImportSource": "react-native-loom"`
-in `tsconfig.json` ([TypeScript](/guide/signals/typescript)). At runtime it is React's JSX runtime.
-
 ## LoomList
 
 ```ts

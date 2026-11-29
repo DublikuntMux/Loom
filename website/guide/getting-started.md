@@ -51,9 +51,6 @@ module.exports = {
 };
 ```
 
-For TypeScript, add `"jsxImportSource": "react-native-loom"` to `tsconfig.json`
-([TypeScript](/guide/signals/typescript)).
-
 In the app, `Loom.jsRenderer` reads `'loom'`:
 
 ```js
