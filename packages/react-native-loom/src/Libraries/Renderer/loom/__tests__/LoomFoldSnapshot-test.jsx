@@ -159,6 +159,11 @@ function Part({n}) {
   );
 }
 
+/** A text component a row renders (Title, Body, Sub): the compiler joins it, so each use is a block. */
+function Line({children}) {
+  return <Text style={{fontSize: 13}}>{children}</Text>;
+}
+
 /** What a hole holds: a View, or a Text in its place. */
 function HoleContent({kind}) {
   if (kind === 'view') {
@@ -372,6 +377,24 @@ describe('a launch that replays a snapshot', () => {
     h.mount(make([]));
     expect(h.calls.mismatch).toEqual([]);
     expect(h.Buffer.writeCreate).not.toHaveBeenCalled();
+  });
+
+  it('creates a block that renders past the captured children, as a capture pruned below the window leaves it', () => {
+    // A plain host row (not folded): its last line was below the prune cut, so the replay holds the first two.
+    const make = () => require('react').createElement('RCTView', {name: 'row'}, <Line>title</Line>, <Line>body</Line>, <Line>{'2d'} {'#a #b'}</Line>);
+    const {tree} = captureOf(make, true);
+    const row = tree[0];
+    const pruned = [[row[0], row[1], row[2], row[3], row[4], row[5].slice(0, 2)]];
+    const h = build({fold: true, replay: pruned});
+    h.mount(make());
+    expect(h.calls.mismatch).toEqual([]);
+    expect(h.calls.hydrated).toEqual([1]);
+    // Only the pruned line is created, under the replayed row, with the texts its holes hold.
+    const created = h.Buffer.writeCreate.mock.calls;
+    expect(created.length).toBe(1);
+    expect(created[0][3]).toBe(row[0]);
+    const texts = h.Buffer.writeCreateText.mock.calls.map(call => call[1]);
+    expect(texts.join('')).toBe('2d #a #b');
   });
 
   it('drops the replayed nodes a hole no longer renders, as a plain parent drops its unclaimed children', () => {

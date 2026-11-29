@@ -604,6 +604,9 @@ function getFirstHydratableChild(parent) {
   if (parent.firstHydratable != null) {
     return parent.firstHydratable;
   }
+  if (parent.freshTail === true) {
+    return tailSlot(parent); // a block or slot made past the captured children: its children are new too
+  }
   return parent.parentMirror !== undefined && parent.block === undefined && parent.blockMatch === undefined && parent.isSlot !== true && parent.shellPlaceholders == null ? tailSlot(parent) : null;
 }
 
@@ -723,6 +726,7 @@ const EMPTY_PROPS = {};
 const HOLE_COUNTS = '\u001f';
 
 /** Host types a tail slot can become: the ones `createInstance` makes from a type and props alone. */
+/** Host types a tail node becomes in place; the others (blocks, slots, signal text) are built by `createInstance`. */
 function isTailType(type) {
   return !isBlockType(type) && type !== 'LoomSlot' && type !== 'LoomTextSlot' && type !== 'LoomSignalText';
 }
@@ -760,7 +764,9 @@ function canHydrateInstance(node, type, props) {
 }
 
 function claimInstance(node, type, props) {
-  if (node != null && node.tail === true && isTailType(type)) {
+  if (node != null && node.tail === true) {
+    // Past the captured children (a capture pruned below the window, or a render that adds nodes): any host type is
+    // created fresh, a compiled block and its holes included.
     node.hostType = type;
     node.propsDiffer = false;
     return node;
@@ -774,7 +780,7 @@ function claimInstance(node, type, props) {
         Devtools.emit('snapshot:miss', {expected: type, found: node == null ? 'none' : node.isText === true ? 'text:' + String(node.text).slice(0, 20) : node.hostType + '#' + node.nativeTag});
       }
       if (tracing()) {
-        snapshotTrace('canHydrateInstance block miss ' + type + ' found=' + (node == null ? 'none' : String(node.hostType) + '#' + node.nativeTag));
+        snapshotTrace('canHydrateInstance block miss ' + type + ' found=' + (node == null ? 'none' : node.tail === true ? 'end of #' + node.parentMirror.nativeTag + ' (' + String(node.parentMirror.hostType) + ')' : String(node.hostType) + '#' + node.nativeTag));
       }
       return null;
     }
@@ -866,6 +872,24 @@ function attachTail(node) {
 
 function hydrateInstance(node, type, props, hostContext, handle) {
   hydrateStats.instances++;
+  if (node.tail === true && !isTailType(type)) {
+    // A block, slot or signal text past the captured children: built exactly as a client render builds it. The
+    // tail node is the instance React keeps, so it takes the new instance's fields; the children React hydrated
+    // first (bottom-up) go where `appendInitialChild` puts them in that instance (a block's holes, a slot's list).
+    const parentMirror = node.parentMirror;
+    const pending = node.children;
+    Object.assign(node, createInstance(type, props, node.container, hostContext, handle));
+    node.parentMirror = parentMirror;
+    node.freshTail = true;
+    node.hydrated = true;
+    if (pending != null) {
+      for (let i = 0; i < pending.length; i++) {
+        appendInitialChild(node, pending[i]);
+      }
+    }
+    attachTail(node);
+    return true;
+  }
   if (type === 'LoomSignalText') {
     const ok = hydrateSignalText(node, props, handle);
     if (!ok && tracing()) {
@@ -947,11 +971,12 @@ function hydrateInstance(node, type, props, hostContext, handle) {
 
 /** A hydrated block attaches its inner refs in the commit (`commitHydratedInstance`). */
 function finalizeHydratedChildren(instance) {
-  return instance.block !== undefined;
+  return instance.block !== undefined && instance.freshTail !== true;
 }
 
 function commitHydratedInstance(instance) {
-  if (instance.block !== undefined) {
+  // A fresh tail block attached its refs when it was placed.
+  if (instance.block !== undefined && instance.freshTail !== true) {
     commitHydratedBlock(instance);
   }
 }
