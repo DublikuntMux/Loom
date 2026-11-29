@@ -55,6 +55,7 @@ type Ready = {
   toast: (text: string) => void;
 };
 let toastId = 0;
+let replayMarked = false;
 export const useApp = create<Ready>((set, get) => ({
   // A replayed screen is already on display: the JS splash must not render over it (and its first render
   // must match the replayed tree, which has no splash).
@@ -71,11 +72,15 @@ export const useApp = create<Ready>((set, get) => ({
       return {ready};
     }),
   hideSplash: () => {
+    if (!replayMarked) {
+      // Once per launch, whichever path hid the splash (a replay starts with it hidden).
+      replayMarked = true;
+      mark('snapshot_replayed', LoomSnapshot.isReplayed() ? '1' : '0');
+    }
     if (get().splashHidden) {
-      return; // the first laid-out row hid it; the screen's ready effect calls again
+      return; // a replay hid it natively, or the first laid-out row did; the screen's ready effect calls again
     }
     set({splashHidden: true});
-    mark('snapshot_replayed', LoomSnapshot.isReplayed() ? '1' : '0');
     // Android: the splash goes away here when no replay hid it (iOS marks it natively, on the frame it
     // is gone). A replayed launch was marked by the native first-frame hook.
     if (Platform.OS === 'android' && !LoomSnapshot.isReplayed()) {
