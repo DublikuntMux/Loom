@@ -29,6 +29,7 @@ const STRING_METHODS = new Set([
   'charAt', 'slice', 'substring', 'toUpperCase', 'toLowerCase', 'trim', 'trimStart', 'trimEnd', 'startsWith', 'endsWith',
   'includes', 'indexOf', 'padStart', 'padEnd', 'repeat', 'toString', 'toFixed',
 ]);
+const REACTIVE_SOURCES = new Set(['react-native-loom', 'react-native/Libraries/Loom']);
 const BINARY = new Set(['===', '!==', '==', '!=', '<', '>', '<=', '>=', '+', '-', '*', '/', '%']);
 const nodePath = require('path');
 
@@ -482,8 +483,47 @@ module.exports = function listBindFeature(api) {
       }
     }
 
+    /**
+     * What the `reactive` feature made of a JSX read: `_loomR.derive(() => expr)` is `expr`, `_loomR.read(x)` is
+     * `x.value` (the signal itself when `x` is one). Null for anything else.
+     */
+    function reactiveRead(path) {
+      if (!path.isCallExpression()) {
+        return null;
+      }
+      const callee = path.get('callee');
+      if (!callee.isMemberExpression() || callee.node.computed || !callee.get('object').isIdentifier()) {
+        return null;
+      }
+      const binding = path.scope.getBinding(callee.node.object.name);
+      if (
+        binding === undefined ||
+        !binding.path.isImportSpecifier() ||
+        (binding.path.node.imported.name || binding.path.node.imported.value) !== '__loom' ||
+        !REACTIVE_SOURCES.has(binding.path.parent.source.value)
+      ) {
+        return null;
+      }
+      const name = callee.node.property.name;
+      const first = path.get('arguments.0');
+      if (name === 'derive' && first.isArrowFunctionExpression() && !first.get('body').isBlockStatement()) {
+        return {kind: 'expression', path: first.get('body')};
+      }
+      if (name === 'read' && first.node != null) {
+        return {kind: 'value', path: first};
+      }
+      return null;
+    }
+
     function program(path, site) {
       path = unwrap(path);
+      const reactive = reactiveRead(path);
+      if (reactive !== null) {
+        if (reactive.kind === 'expression') {
+          return program(reactive.path, site);
+        }
+        return signalOf(reactive.path) ? program(reactive.path, site) : ['get', program(reactive.path, site), 'value'];
+      }
       const node = path.node;
       const param = inlinedParam(path);
       if (param !== undefined) {
@@ -984,6 +1024,10 @@ module.exports = function listBindFeature(api) {
       let at = ref;
       while (at.parentPath != null && at !== fn) {
         const parent = at.parentPath;
+        if (at.isFunction() && at !== fn && parent.isCallExpression() && reactiveRead(parent) !== null) {
+          at = parent; // a JSX read the reactive feature wrapped: the expression is the attribute's own
+          continue;
+        }
         if (at.isFunction() && at !== fn) {
           const call = parent.isCallExpression() ? parent : null;
           if (call !== null && loomHook(call) === 'useLoomComputed') {

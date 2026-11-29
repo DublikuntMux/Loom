@@ -230,3 +230,18 @@ test('a module helper with one expression is inlined at compile time: it binds n
   const shadowed = compile(HEAD + "const BASE = 'a';\nfunction uri(id) { return BASE + id; }\nexport function Row({item}) { const BASE = 'b'; return <View><Text>{uri(item.id)}</Text></View>; }");
   assert.match(JSON.stringify(hoisted(shadowed)), /\["fn",0,/);
 });
+
+test('a JSX read the reactive feature rewrote still binds natively in a row: derive is its expression, read its value', () => {
+  const out = compile(
+    HEAD +
+      `export function Like({item}) {
+        const liked = useLoomSignal(item.likedByMe);
+        return <Pressable onPress={() => { liked.value = !liked.value; }}><Text>{liked.value ? 'on' : 'off'} {item.title}</Text><View style={{opacity: liked.value ? 1 : 0.5}} /></Pressable>;
+      }`,
+  );
+  assert.match(out, /_loomR\.derive(\?\.)?\(/); // the reactive feature ran first
+  const programs = JSON.stringify(hoisted(out));
+  assert.match(programs, /\["\?",\["g",0\],\["l","on"\],\["l","off"\]\]/);
+  assert.match(programs, /\["\?",\["g",0\],\["l",1\],\["l",0\.5\]\]/);
+  assert.deepStrictEqual(verdicts(out, 'Like'), {item: true, __root: true});
+});
