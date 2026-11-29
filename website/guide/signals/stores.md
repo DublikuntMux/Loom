@@ -50,23 +50,45 @@ time:
   `app.theme` doesn't render when the cart changes.
 - A read in a computed value or an effect is a dependency on that field.
 
-Nested objects and arrays are stores too, so `app.cart.items[0].qty` is tracked at every level.
+Nested objects and arrays are reactive too, so `app.cart.items[0].qty` is tracked at every level.
 Replacing an object (`app.user = {...}`) notifies everything that read through it.
+
+## Adding and removing keys
+
+A store's fields are the keys its objects have. Each field is a getter and a setter on the object
+itself, which is what makes reads cheap, and it is also why a brand-new key can't be noticed by a plain
+assignment. Add and remove keys explicitly:
+
+```tsx
+import {setKey, deleteKey} from 'react-native-loom';
+
+setKey(app.user, 'avatar', url);   // a new key, tracked from now on
+deleteKey(app.user, 'avatar');     // removed; whatever read app.user hears of it
+```
+
+`setKey` on a key that already exists is the same as assigning it. A plain `app.user.avatar = url`
+for a key that doesn't exist yet adds an ordinary property that nothing tracks, and so does `delete`.
+Development builds catch both and warn with the call to use instead.
 
 <LoomDiagram name="storefields" />
 
 ## Lists
 
-Arrays work as you would expect, and every method that changes the array notifies once:
+Change a list with its own methods. Each one notifies once:
 
 ```tsx
 app.cart.items.push({id: 'a1', name: 'Tea', qty: 1});
-app.cart.items[0].qty += 1;
 app.cart.items.splice(index, 1);
 app.cart.items.sort((a, b) => a.name.localeCompare(b.name));
+setKey(app.cart.items, 0, replacement);   // replace one element
 ```
 
-A component that maps over a list subscribes to its length and to each item it reads:
+Writing an element by index (`items[0] = x`) or setting `length` isn't noticed: use `setKey` or
+`splice`. Development builds warn when you do. The objects inside a list are reactive like any
+other, so `app.cart.items[0].qty += 1` updates exactly what read that quantity.
+
+A list is tracked as a whole. A component that maps over it renders again when the list changes
+(an item added, removed, moved or replaced), and each item's own fields are tracked separately:
 
 ```tsx
 function Cart() {
@@ -80,8 +102,8 @@ function Cart() {
 }
 ```
 
-Adding or deleting a key of an object notifies whatever listed its keys (`Object.keys`, a `for...in`
-loop, the `in` operator).
+The same goes for an object's keys: `setKey` and `deleteKey` notify whatever read the object through
+its field, so `Object.keys(app.tags)` in a component's body stays current.
 
 ## Passing store data to other components
 
@@ -118,10 +140,14 @@ natively.
 
 ## What a store holds
 
-Plain objects (`{}` or `Object.create(null)`) and arrays become stores. Anything else (a `Date`, a
-`Map`, a class instance, a function) is stored as a value: reads and replacements are tracked, its
-insides are not. `createStore` takes ownership of the object you give it, so change it through the
-store from then on; writes to the original object bypass tracking.
+A store is a plain object; put a list inside it (`createStore({items: []})`), not at its root. Plain
+objects and arrays inside it become reactive. Anything else (a `Date`, a `Map`, a class instance, a
+function) is stored as a value: reading and replacing it are tracked, its insides are not.
+
+`createStore` turns the object you give it into the store in place: its fields become getters and
+setters, so `Object.keys`, spreading and `JSON.stringify` still see ordinary fields. Keep using the
+object `createStore` returns. In development builds it is a proxy around your object that checks how
+you use it; in release builds it is the object itself.
 
 ## Stores or signals?
 
@@ -130,11 +156,11 @@ They work together and follow the same rules. Choose by shape:
   (`user.value = await fetchUser()`).
 - A **store** holds structure you change in place: fields, nested objects, lists you add to.
 
-Signals are the cheaper primitive. On the slowest phone Loom is tested on, a signal read costs well
-under a microsecond and a store field read about two to three, because each store access goes
-through a JavaScript proxy. That is nothing for a screen that reads a few hundred fields per render.
-For a loop that reads a field hundreds of thousands of times, copy it into a local variable or use a
-signal.
+Signals are the cheaper primitive, but not by much. On the slowest phone Loom is tested on, a store
+field read is one getter call: about one microsecond, and two when something tracks it, against a
+quarter and one microsecond for a signal. That is nothing for a screen that reads a few hundred
+fields per render. For a loop that reads a field hundreds of thousands of times, copy it into a local
+variable.
 
 ## Debugging
 

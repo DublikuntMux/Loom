@@ -56,8 +56,9 @@ See [Differences from Fabric](/guide/js-renderer/differences).
   ([The compiler](/guide/signals/compiler)).
 - A field of a store passed in props renders the component that reads it; it is a binding with no
   render only when the plugin can see the store ([Stores](/guide/signals/stores)).
-- A store access costs more than a signal access, because it goes through a proxy. Use a signal or a
-  local variable in hot loops.
+- A store notices a new key only through `setKey`, a removed one only through `deleteKey`, and a list
+  element written by index only through `setKey` or `splice` (development builds warn). A list is tracked
+  as a whole, not per element, and a store's root must be an object.
 - Native signals take values native can represent. A function, a host object or a platform color
   uses the JavaScript binding ([Native updates](/guide/signals/native)).
 - Native signal sources (scroll offset, gesture, keyboard) and native computed expressions are not

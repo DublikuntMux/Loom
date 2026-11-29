@@ -79,18 +79,28 @@ classifies a reference.
 
 ## Stores
 
-`LoomStore.js`. A store object is a `Proxy` whose handler is the object's `Meta` (prototype: the trap
-functions), so a trap reaches its field map through `this`. A field's signal is created on its first
-tracked read (`isTracking()`), so an untracked read is the trap plus a property read. Writes touch the
-field's signal only if one exists; a write to an existing key with no versioning is one signal write
-and no batch. Array mutators are wrapped in a batch. A `keys` signal per object serves `ownKeys` and
-`has`.
+`LoomStore.js`. `createStore` makes the given plain object reactive in place: `makeReactive` defines
+a non-enumerable `META` (the object's `Meta`) and turns each own key into an own, enumerable accessor
+(`defineField`) whose state (`{value, signal}`) lives on `meta.fields`. Nested plain objects and arrays
+are adopted the same way. A getter links the field's signal (made on the first tracked read) when
+`isTracking()`, and returns the value. A setter adopts the new value and writes the signal.
 
-`snapshot` turns on versioning globally. From then on, a write bumps the version of its `Meta` and of
-every ancestor (parents recorded when a child proxy is handed out or copied; an epoch stamp skips
-repeats). `copyOf` returns the cached copy while the version is unchanged and copies the children by
-their own versions, so unchanged parts keep their identity. A tracked `snapshot()` subscribes to the
-part's version signal.
+A change of shape can't be seen by a getter, so it goes through explicit calls: `setKey` (a new key,
+or an array element) and `deleteKey`, plus the array mutators, which are defined as non-enumerable own
+methods of each store array and run the original inside one batch. Each object or array records its
+holders (the field states, or the array, that hold it). A change of shape calls `notify` on the
+holders' field signals, so a reader pays one link per level for both the value and the shape. `notify`
+(in `LoomSignals.js`) bumps a source's version and marks its observers without changing its value.
+
+In development, the object code receives is a proxy (`devHandler`) around the same object. It forwards
+every read and write, so behavior matches release, and warns once per place about an assignment of a
+new key, an index or `length` write, and `delete`. Release builds return the object itself.
+
+`snapshot` marks the parts it copies as versioned. A write to a versioned part bumps its version and
+those of its holders up to the snapshotted part (`changed`, an epoch stamp skips repeats). Other parts
+keep the plain write path. `copyOf` reads the stored values (no getters, no subscriptions), returns the
+cached copy while the version is unchanged, and copies children by their own versions, so unchanged
+parts keep their identity. A tracked `snapshot()` subscribes to the part's version signal.
 
 ## Binding a signal to a host view
 
