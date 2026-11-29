@@ -83,84 +83,155 @@ function flattenStyle(style, out) {
   return out;
 }
 
-function feed(hash, text) {
-  for (let i = 0; i < text.length; i++) {
-    hash ^= text.charCodeAt(i) & 0xff;
-    hash = Math.imul(hash, 16777619);
+// FNV-1a over 32-bit units. Values are fed as a type tag and their contents, with no string built on the way:
+// the digest runs for every replayed node at hydration, where it must cost less than writing the props.
+const TAG_NULL = 1;
+const TAG_FUNCTION = 2;
+const TAG_INT = 3;
+const TAG_NUMBER = 4;
+const TAG_STRING = 5;
+const TAG_TRUE = 6;
+const TAG_FALSE = 7;
+const TAG_ARRAY = 8;
+const TAG_OBJECT = 9;
+const TAG_END = 10;
+const TAG_DEEP = 11;
+const TAG_KEY = 12;
+
+const numberBits = new Float64Array(1);
+const numberWords = new Int32Array(numberBits.buffer);
+
+function mix(hash, unit) {
+  return Math.imul(hash ^ unit, 16777619);
+}
+
+/** Two UTF-16 units per step, the step written out: Hermes interprets this loop, and a call per unit doubled it. */
+function feedString(hash, text) {
+  const length = text.length;
+  hash = Math.imul(hash ^ length, 16777619);
+  let i = 0;
+  for (; i + 1 < length; i += 2) {
+    hash = Math.imul(hash ^ (text.charCodeAt(i) | (text.charCodeAt(i + 1) << 16)), 16777619);
+  }
+  if (i < length) {
+    hash = Math.imul(hash ^ text.charCodeAt(i), 16777619);
   }
   return hash;
 }
 
+// Prop and style key names come from a small fixed set: each is hashed once. Bounded, for objects keyed by data.
+const keyCodes = new Map();
+const KEY_CODES_MAX = 4096;
+
+function feedKey(hash, key) {
+  let code = keyCodes.get(key);
+  if (code === undefined) {
+    code = feedString(TAG_KEY, key);
+    if (keyCodes.size < KEY_CODES_MAX) {
+      keyCodes.set(key, code);
+    }
+  }
+  return Math.imul(hash ^ code, 16777619);
+}
+
 /**
- * A 32-bit FNV-1a of a stable serialization of `props` as the JS host holds them: keys in object
- * order, `style` flattened, functions as `f`, `children`/`ref`/`nativeID` ignored, nested values recursed.
+ * A 32-bit FNV-1a of `props` as the JS host holds them: keys in object order, `style` flattened, functions as
+ * a tag, `children`/`ref`/`nativeID` ignored, nested values recursed.
  * With the view config's `validAttributes`, only the props that reach native are digested, as the
  * snapshot only replays those: a JS-only prop can be any size (a list host's `data`, its controller), and
  * digesting one walked the whole data set on every capture and every hydration.
  */
 const DIGEST_BUDGET = 20000;
 
+// A bound on the values visited: the depth limit alone still walks a wide object graph (a controller reachable
+// from a prop no view config names) for minutes. The same props always stop at the same value, so capture and
+// hydration still agree.
+let digestBudget = 0;
+
 function digestProps(props, validAttributes) {
-  // A bound on the values visited: the depth limit alone still walks a wide object graph (a controller reachable
-  // from a prop no view config names) for minutes. The same props always stop at the same value, so capture and
-  // hydration still agree.
-  let budget = DIGEST_BUDGET;
-  const feedValue = (hash, value, styleSlot, depth) => {
-    if (--budget < 0) {
-      return hash;
-    }
-    // A signal prop is what the record saw once resolved: its current value.
-    if (isSignal(value)) {
-      value = value.peek();
-    }
-    if (value === null || value === undefined) {
-      return feed(hash, 'null');
-    }
-    switch (typeof value) {
-      case 'function':
-        return feed(hash, 'f');
-      case 'number':
-        return feed(hash, 'n' + value);
-      case 'string':
-        return feed(hash, 's' + value.length + ':' + value);
-      case 'boolean':
-        return feed(hash, value ? 'true' : 'false');
-      default:
-        break;
-    }
-    if (depth > 8) {
-      return feed(hash, '#'); // a cycle or an object graph no host prop should carry
-    }
-    if (Array.isArray(value)) {
-      let next = feed(hash, '[');
-      for (let i = 0; i < value.length; i++) {
-        next = feedValue(next, value[i], false, depth + 1);
-      }
-      return feed(next, ']');
-    }
-    let next = feed(hash, '{');
-    for (const key in value) {
+  digestBudget = DIGEST_BUDGET;
+  let hash = mix(2166136261, TAG_OBJECT);
+  if (props != null) {
+    for (const key in props) {
       if (key === 'children' || key === 'ref') {
         continue;
       }
       // Not part of the digest: Reanimated numbers every animated view with a module counter, so the id
       // depends on how many components rendered before it. Hydration writes the current id onto the view.
-      if (key === 'nativeID' && depth === 0) {
+      if (key === 'nativeID') {
         continue;
       }
-      if (depth === 0 && validAttributes != null && !validAttributes[key]) {
+      if (validAttributes != null && !validAttributes[key]) {
         continue;
       }
-      if (key === 'style' && styleSlot) {
-        next = feedValue(next, flattenStyle(value[key], {}), false, depth + 1);
-        continue;
-      }
-      next = feed(next, key + '=');
-      next = feedValue(next, value[key], false, depth + 1);
+      hash = feedKey(hash, key);
+      hash = key === 'style' ? feedStyle(hash, props[key], 1) : feedValue(hash, props[key], 1);
     }
-    return feed(next, '}');
-  };
-  return feedValue(2166136261, props, true, 0) >>> 0;
+  }
+  return mix(hash, TAG_END) >>> 0;
+}
+
+/**
+ * A style as the writer sees it, flattened: the same digest whatever its shape. One object (or a registered
+ * style) is already flat and is fed in place; only an array is flattened into a new object.
+ */
+function feedStyle(hash, style, depth) {
+  if (Array.isArray(style)) {
+    return feedValue(hash, flattenStyle(style, {}), depth);
+  }
+  if (style == null || typeof style !== 'object') {
+    return mix(mix(hash, TAG_OBJECT), TAG_END); // flattens to an empty style
+  }
+  const id = style[STYLE_ID_KEY];
+  return feedValue(hash, id !== undefined ? getRegisteredStyle(id) : style, depth);
+}
+
+function feedValue(hash, value, depth) {
+  if (--digestBudget < 0) {
+    return hash;
+  }
+  // A signal prop is what the record saw once resolved: its current value.
+  if (isSignal(value)) {
+    value = value.peek();
+  }
+  if (value === null || value === undefined) {
+    return mix(hash, TAG_NULL);
+  }
+  switch (typeof value) {
+    case 'function':
+      return mix(hash, TAG_FUNCTION);
+    case 'number':
+      if ((value | 0) === value) {
+        return mix(mix(hash, TAG_INT), value);
+      }
+      numberBits[0] = value;
+      return mix(mix(mix(hash, TAG_NUMBER), numberWords[0]), numberWords[1]);
+    case 'string':
+      return feedString(mix(hash, TAG_STRING), value);
+    case 'boolean':
+      return mix(hash, value ? TAG_TRUE : TAG_FALSE);
+    default:
+      break;
+  }
+  if (depth > 8) {
+    return mix(hash, TAG_DEEP); // a cycle or an object graph no host prop should carry
+  }
+  if (Array.isArray(value)) {
+    hash = mix(hash, TAG_ARRAY);
+    for (let i = 0; i < value.length; i++) {
+      hash = feedValue(hash, value[i], depth + 1);
+    }
+    return mix(hash, TAG_END);
+  }
+  hash = mix(hash, TAG_OBJECT);
+  for (const key in value) {
+    if (key === 'children' || key === 'ref') {
+      continue;
+    }
+    hash = feedKey(hash, key);
+    hash = feedValue(hash, value[key], depth + 1);
+  }
+  return mix(hash, TAG_END);
 }
 
 /**

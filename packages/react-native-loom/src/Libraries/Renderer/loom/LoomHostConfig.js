@@ -637,6 +637,9 @@ function canHydrateSuspenseInstance(node) {
   }
   node.boundaryUnclaimed--;
   boundaryClaimed();
+  // React leaves the claimed boundary for an idle pass (OffscreenLane); the commit that claimed it hands it on
+  // at the priority of a normal first render (see `onBoundariesClaimed`).
+  node.container.boundariesClaimed = true;
   return {node, nested: node.boundaryUnclaimed};
 }
 
@@ -1052,11 +1055,24 @@ function commitHydratedContainer(container) {
   reportHydratedWhenSettled(container);
 }
 
+let boundariesClaimedHandler = null;
+
+/** The renderer schedules the hydration of Suspense boundaries a commit left dehydrated (it owns the reconciler). */
+function onBoundariesClaimed(handler) {
+  boundariesClaimedHandler = handler;
+}
+
 function resetAfterCommit(container) {
   flushLists(container);
   if (hasOps()) {
     foldNativeSets(container);
     commit(container.containerTag);
+  }
+  if (container.boundariesClaimed === true) {
+    container.boundariesClaimed = false;
+    if (boundariesClaimedHandler !== null) {
+      boundariesClaimedHandler(container);
+    }
   }
 }
 
@@ -1208,4 +1224,12 @@ const hostConfig = {
   ...versionHooks,
 };
 
-module.exports = {hostConfig, getPublicInstance, getPublicTextInstance, getCurrentUpdatePriority, setCurrentUpdatePriority, createHydratable};
+module.exports = {
+  hostConfig,
+  getPublicInstance,
+  getPublicTextInstance,
+  getCurrentUpdatePriority,
+  setCurrentUpdatePriority,
+  createHydratable,
+  onBoundariesClaimed,
+};

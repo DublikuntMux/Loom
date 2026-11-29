@@ -156,6 +156,44 @@ describe('hydration mismatch detection (production reconciler)', () => {
     expect(result.calls.hydrated).toEqual([1]);
   });
 
+  // React leaves a claimed boundary for an idle pass (OffscreenLane), behind every other update: a replayed screen
+  // (react-freeze wraps each in a boundary) would attach its handlers long after a normal render. The renderer
+  // hands the boundary on at the priority of a normal first render, which goes before an ordinary update.
+  it('hydrates a Suspense boundary at the priority of a normal render, not after the ordinary updates', async () => {
+    const tree = [
+      node(2, 'RCTView', [node(4, 'RCTText', [text(6, 'head 0')]), node(8, 'RCTText', [text(10, 'body')], {open: 1, close: 1})]),
+    ];
+    const order = [];
+    result = await hydrate(tree, React => {
+      // A chain of ordinary (default priority) updates outside the boundary, one per pass.
+      function Head() {
+        const [n, setN] = React.useState(0);
+        React.useEffect(() => {
+          if (n < 3) {
+            setN(n + 1);
+          }
+        }, [n]);
+        order.push('head ' + n);
+        return React.createElement('RCTText', null, 'head ' + n);
+      }
+      function Body() {
+        order.push('body');
+        return React.createElement('RCTText', null, 'body');
+      }
+      return React.createElement(
+        'RCTView',
+        null,
+        React.createElement(Head),
+        React.createElement(React.Suspense, {fallback: null}, React.createElement(Body)),
+      );
+    });
+    expect(result.recoverable).toEqual([]);
+    expect(result.calls.mismatch).toEqual([]);
+    expect(result.calls.hydrated).toEqual([1]);
+    // An idle pass would come after the whole chain (head 0..3, then body).
+    expect(order.indexOf('body')).toBeLessThan(order.indexOf('head 2'));
+  });
+
   // A snapshot can hold fewer children than the render makes (capture prunes a long list below the fold, and a
   // list can have grown): the missing nodes are created like client-rendered ones, not a mismatch.
   it('creates the children a pruned list is missing instead of reporting a mismatch', async () => {

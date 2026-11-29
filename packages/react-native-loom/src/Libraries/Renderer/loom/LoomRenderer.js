@@ -13,7 +13,13 @@ const {
   getNativeTagFromPublicInstance,
   getInternalInstanceHandleFromPublicInstance,
 } = require('./LoomRNContract');
-const {hostConfig, getPublicInstance, getPublicTextInstance, createHydratable} = require('./LoomHostConfig');
+const {
+  hostConfig,
+  getPublicInstance,
+  getPublicTextInstance,
+  createHydratable,
+  onBoundariesClaimed,
+} = require('./LoomHostConfig');
 const Snapshot = require('./LoomSnapshot');
 const {registerRoot, unregisterRoot} = require('./LoomTypes');
 const {createDispatch} = require('./LoomEvents');
@@ -30,6 +36,51 @@ reconciler.injectIntoDevTools();
 UIManager.registerEventHandler(createDispatch(reconciler));
 
 const roots = new Map(); // root tag -> {container, root}
+
+const SUSPENSE_COMPONENT = 13;
+
+/**
+ * A hydrating root's first pass leaves every Suspense boundary it claims dehydrated, for an idle pass (OffscreenLane):
+ * right for streamed server HTML, but a replay holds the whole screen, and react-freeze wraps each screen in one. Left
+ * there, the screen hydrates time-sliced behind every other update, and its handlers (`onLayout`, presses) attach
+ * long after a normal render would have. The replayed screen is on display and takes touches, so each boundary a
+ * commit left dehydrated hydrates right after that commit in one blocking pass, like a normal first render (a
+ * default-priority hydration would still wait behind every ordinary update: DefaultLane is batched with SyncLane).
+ * Boundaries nested in it come back here from the commit that claims them.
+ */
+function hydrateClaimedBoundaries(container) {
+  queueMicrotask(() => {
+    const entry = roots.get(container.containerTag);
+    if (entry === undefined || entry.container !== container) {
+      return;
+    }
+    // Collected first: each hydration commits, which swaps the tree being walked.
+    const boundaries = [];
+    let fiber = entry.root.current;
+    while (fiber !== null) {
+      const state = fiber.tag === SUSPENSE_COMPONENT ? fiber.memoizedState : null;
+      const dehydrated = state != null ? state.dehydrated : null;
+      if (dehydrated != null) {
+        // Its child is the dehydrated fragment: nothing below it is a fiber yet.
+        if (dehydrated.scheduled !== true) {
+          dehydrated.scheduled = true;
+          boundaries.push(fiber);
+        }
+      } else if (fiber.child !== null) {
+        fiber = fiber.child;
+        continue;
+      }
+      while (fiber !== null && fiber.sibling === null) {
+        fiber = fiber.return;
+      }
+      fiber = fiber !== null ? fiber.sibling : null;
+    }
+    for (let i = 0; i < boundaries.length; i++) {
+      reconciler.attemptSynchronousHydration(boundaries[i]);
+    }
+  });
+}
+onBoundariesClaimed(hydrateClaimedBoundaries);
 
 function reportGlobalError(error) {
   if (typeof reportError === 'function') {
