@@ -5,7 +5,9 @@
  * false). Everything imports and behaves as plain JavaScript, so shared code and libraries need no
  * guard:
  *
- *   - signals, computed values, effects and the hooks are the real implementations (pure JS);
+ *   - signals, computed values, effects, stores and the hooks are the real implementations (pure JS);
+ *   - code compiled by react-native-loom/babel (`reactive`) reads a signal in JSX as its value, and the component
+ *     re-renders when it changes (nothing binds a host prop here);
  *   - `LoomShell` is a `View` that shows its children when `ready`;
  *   - `LoomSnapshot` methods do nothing.
  *
@@ -15,6 +17,7 @@
 const React = require('react');
 const signals = require('./src/Libraries/Renderer/loom/LoomSignals');
 const hooks = require('./src/Libraries/Renderer/loom/LoomHooks');
+const stores = require('./src/Libraries/Renderer/loom/LoomStore');
 const {loomComponent} = require('./src/Libraries/Renderer/loom/LoomComponent');
 
 function LoomShell(props) {
@@ -45,13 +48,23 @@ module.exports = {
   batch: signals.batch,
   untracked: signals.untracked,
   isSignal: signals.isSignal,
-  bind: signals.bind,
   isSignalsUsed: signals.isSignalsUsed,
+  createStore: stores.createStore,
+  isStore: stores.isStore,
+  snapshot: stores.snapshot,
   useLoomSignal: hooks.useLoomSignal,
   useLoomComputed: hooks.useLoomComputed,
   useLoomEffect: hooks.useLoomEffect,
   useLoomMount: hooks.useLoomMount,
-  useLoomValue: hooks.useLoomValue,
+  useLoomStore: hooks.useLoomStore,
+  // No host binds a signal here: an expression is its value, read while the tracked render runs.
+  __loom: {
+    derive: fn => fn(),
+    read: target => target.value,
+    snapshot: stores.snapshot,
+    track: hooks.useLoomTrack,
+    report: noop,
+  },
   loomComponent,
   LoomShell,
   // The overlay and the devtools stream exist only under the Loom renderer.

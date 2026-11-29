@@ -12,11 +12,28 @@ const loom = require('../index.js');
 test('the public entry exports the whole API', () => {
   for (const name of [
     'Loom', 'IS_SIGNAL', 'signal', 'computed', 'effect', 'batch', 'untracked', 'isSignal', 'isSignalsUsed',
-    'useLoomSignal', 'bind', 'useLoomComputed', 'useLoomEffect', 'useLoomMount', 'useLoomValue', 'loomComponent',
-    'LoomShell', 'LoomSnapshot',
+    'useLoomSignal', 'useLoomComputed', 'useLoomEffect', 'useLoomMount', 'useLoomStore', 'createStore', 'isStore',
+    'snapshot', 'loomComponent', 'LoomShell', 'LoomSnapshot', '__loom',
   ]) {
     assert.notEqual(loom[name], undefined, name);
   }
+  for (const removed of ['bind', 'useLoomValue']) {
+    assert.equal(loom[removed], undefined, removed);
+  }
+});
+
+test('without the Loom renderer, compiled reads are plain values and a store is a plain-JS store', () => {
+  const count = loom.signal(2);
+  assert.equal(loom.__loom.derive(() => count.value * 2), 4); // no host binds a signal here
+  assert.equal(loom.__loom.read(count), 2);
+  const app = loom.createStore({user: {name: 'Ann'}});
+  const seen = [];
+  const dispose = loom.effect(() => {
+    seen.push(app.user.name);
+  });
+  app.user.name = 'Bo';
+  dispose();
+  assert.deepEqual(seen, ['Ann', 'Bo']);
 });
 
 test('signals work as plain JS without the Loom renderer', () => {

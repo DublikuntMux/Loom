@@ -6,6 +6,9 @@
  *
  *   plugins: [['react-native-loom/babel', {fold: true, signals: true}]]
  *
+ * - `reactive`: signal and store reads need no hook. A read in a `View` or `Text` prop or text becomes a binding (no
+ *   render); a read left in a component's body re-renders it (babel/reactive.js). Runs first, so the features below
+ *   see the bindings it made.
  * - `fold`: host JSX trees (`View` from react-native) become one hoisted descriptor and one `LoomBlock` element
  *   per render (babel/fold.js). It is a no-op under any other renderer: the same code builds the plain elements.
  * - `signals`: development names and source for signals (babel/signals.js). No semantic change.
@@ -13,8 +16,11 @@
  *   (babel/listBind.js). Outside a LoomList the added props are `undefined`.
  */
 module.exports = function loomBabel(api, options) {
-  const settings = {fold: true, signals: true, listBind: true, ...(options || {})};
+  const settings = {reactive: true, fold: true, signals: true, listBind: true, ...(options || {})};
   const features = [];
+  if (settings.reactive !== false) {
+    features.push(require('./reactive')(api, settings));
+  }
   // First: it rewrites JSX (bindings, provenance, visibility) that the fold then folds like any other.
   if (settings.listBind !== false) {
     features.push(require('./listBind')(api, settings));

@@ -104,7 +104,7 @@ READ_ONLY.forEach(name => {
 });
 
 /**
- * The rest of the public API: signals, hooks, `loomComponent`, `LoomShell`, `LoomSnapshot`. Under the
+ * The rest of the public API: signals, stores, hooks, `loomComponent`, `LoomShell`, `LoomSnapshot`. Under the
  * Loom renderer these are the renderer's own modules (`react-native/Libraries/Loom`), so an app and the
  * renderer share one signal graph. Without it (stock React Native) the inert versions in `inert.js`
  * stand in. Metro treats a require inside `try` as optional.
@@ -125,13 +125,17 @@ module.exports = {
   batch: api.batch,
   untracked: api.untracked,
   isSignal: api.isSignal,
-  bind: api.bind,
   isSignalsUsed: api.isSignalsUsed,
+  createStore: api.createStore,
+  isStore: api.isStore,
+  snapshot: api.snapshot,
   useLoomSignal: api.useLoomSignal,
   useLoomComputed: api.useLoomComputed,
   useLoomEffect: api.useLoomEffect,
   useLoomMount: api.useLoomMount,
-  useLoomValue: api.useLoomValue,
+  useLoomStore: api.useLoomStore,
+  // What code compiled by react-native-loom/babel calls (`reactive`): not an API for apps.
+  __loom: api.__loom,
   loomComponent: api.loomComponent,
   LoomShell: api.LoomShell,
   LoomDevOverlay: api.LoomDevOverlay,

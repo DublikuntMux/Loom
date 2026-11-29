@@ -42,6 +42,8 @@ function send(type, payload) {
 function state() {
   return {
     signals: Devtools.listSignals(),
+    stores: Devtools.listStores(),
+    compiled: Devtools.listCompiled(),
     snapshots: Devtools.nativeSnapshots(),
     counters: {...Devtools.counters},
     foldCounts: {...Devtools.foldCounts},

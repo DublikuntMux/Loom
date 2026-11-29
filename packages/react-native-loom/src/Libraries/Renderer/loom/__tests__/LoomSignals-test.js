@@ -133,7 +133,7 @@ describe('Loom signals', () => {
     const a = signal(5);
     const derived = computed(() => a.value + 1);
     expect(() => `${a}`).toThrow(/primitive/);
-    expect(() => a > 3).toThrow(/useLoomValue/);
+    expect(() => a > 3).toThrow(/Read `\.value`/);
     expect(() => derived + 1).toThrow(/primitive/);
     expect(a.value).toBe(5);
     expect(a.valueOf).toBe(Object.prototype.valueOf);
@@ -214,6 +214,50 @@ describe('Loom signals', () => {
   });
 });
 
+describe('derive and read (what react-native-loom/babel compiles a JSX read into)', () => {
+  const {derive, read, observerCount, subscribeBound} = require('../LoomSignals');
+
+  it('an expression that read a signal is a computed value, one that read none is its plain value', () => {
+    const count = signal(2);
+    const bound = derive(() => count.value * 2);
+    expect(isSignal(bound)).toBe(true);
+    expect(bound.peek()).toBe(4);
+    count.value = 5;
+    expect(bound.peek()).toBe(10);
+    const plain = {value: 7};
+    expect(derive(() => plain.value + 1)).toBe(8); // not a signal: exactly what the JSX would have passed
+  });
+
+  it('a derived value is linked to its sources only while something binds it', () => {
+    const count = signal(1);
+    const bound = derive(() => count.value + 1);
+    expect(observerCount(count)).toBe(0); // a render that is thrown away leaves nothing behind
+    const seen = [];
+    const dispose = subscribeBound(bound, value => seen.push(value));
+    expect(observerCount(count)).toBe(1);
+    count.value = 2;
+    expect(seen).toEqual([3]);
+    dispose();
+    expect(observerCount(count)).toBe(0);
+    count.value = 3;
+    expect(seen).toEqual([3]);
+  });
+
+  it('rethrows what the expression throws, as the JSX would have', () => {
+    const count = signal(1);
+    expect(() => derive(() => {
+      void count.value;
+      throw new Error('boom');
+    })).toThrow('boom');
+  });
+
+  it('read is the signal itself, or the plain .value of anything else', () => {
+    const count = signal(1);
+    expect(read(count)).toBe(count);
+    expect(read({value: 'x'})).toBe('x');
+  });
+});
+
 describe('Loom signals in production', () => {
   it('converts to a constant instead of throwing, with no lookup', () => {
     const previous = global.__DEV__;
@@ -225,7 +269,7 @@ describe('Loom signals in production', () => {
         expect(`${a}`).toBe('');
         expect(+a).toBeNaN();
         expect(a.name).toBeUndefined();
-        expect(prod.bind(a)).toBe(a);
+        expect(prod.read(a)).toBe(a);
       });
     } finally {
       global.__DEV__ = previous;

@@ -64,7 +64,9 @@ const {create} = require('react-test-renderer');
 const {hostConfig} = require('../LoomHostConfig');
 const {hooks} = require('../LoomReactVersion');
 const {signal, computed, effect} = require('../LoomSignals');
-const {useLoomSignal, useLoomValue, useLoomComputed} = require('../LoomHooks');
+const {useLoomSignal, useLoomTrack, useLoomComputed} = require('../LoomHooks');
+const {createStore} = require('../LoomStore');
+const {derive} = require('../LoomSignals');
 const Devtools = require('../LoomDevtools');
 
 const repoRoot = path.resolve(__dirname, '../../../../../../..');
@@ -176,11 +178,15 @@ describe('the Loom devtools event stream', () => {
     again.unmount();
   });
 
-  it('records which components re-render because of useLoomValue', async () => {
+  it('records which compiled components re-render, and the signal write that caused it', async () => {
     const shared = signal(0, {name: 'shared'});
     function Subscribed() {
-      const value = useLoomValue(shared);
-      return React.createElement('RCTText', null, String(value));
+      const tracker = useLoomTrack('Subscribed', 'src/Screen.js:3');
+      try {
+        return React.createElement('RCTText', null, String(shared.value));
+      } finally {
+        tracker.end();
+      }
     }
     function Parent() {
       return React.createElement(Subscribed);
@@ -190,8 +196,30 @@ describe('the Loom devtools event stream', () => {
     act(() => {
       shared.value = 3;
     });
-    expect(last('value:render')).toMatchObject({signal: 'shared'});
+    expect(last('render:track')).toMatchObject({component: 'Subscribed', place: 'src/Screen.js:3'});
+    expect(last('render:signal')).toMatchObject({component: 'Subscribed', place: 'src/Screen.js:3', cause: 'shared'});
+    expect(Devtools.counters.signalRenders).toBeGreaterThan(0);
     root.unmount();
+  });
+
+  it('names a derived binding by its code and place, and store fields by their path', () => {
+    const count = signal(1, {name: 'count'});
+    const bound = derive(() => count.value * 2, {name: 'count.value * 2', source: 'src/Screen.js:9'});
+    const entry = Devtools.listSignals().find(s => s.name === 'count.value * 2');
+    expect(entry).toMatchObject({kind: 'derived', place: 'src/Screen.js:9'});
+    void bound;
+    const app = createStore({user: {name: 'Ann'}}, {name: 'app', source: 'src/store.js:1'});
+    expect(last('store:create')).toMatchObject({name: 'app', place: 'src/store.js:1'});
+    derive(() => app.user.name, {name: 'app.user.name', source: 'src/Screen.js:10'});
+    expect(Devtools.listSignals().some(s => s.name === 'app.user.name' && s.kind === 'store')).toBe(true);
+    expect(Devtools.listStores().find(s => s.name === 'app').value).toMatch(/Ann/);
+  });
+
+  it('keeps what the compiler reported for each module', () => {
+    Devtools.reactiveCompiled('src/Screen.js', [{kind: 'derive', place: 'src/Screen.js:9', code: 'count.value * 2'}]);
+    Devtools.reactiveCompiled('src/Screen.js', [{kind: 'bind', place: 'x', code: 'y'}]); // a module reports once
+    expect(last('reactive:compiled')).toMatchObject({file: 'src/Screen.js', kind: 'derive', code: 'count.value * 2'});
+    expect(Devtools.listCompiled().find(f => f.file === 'src/Screen.js').entries).toHaveLength(1);
   });
 
   it('shows the Loom hooks in React DevTools through useDebugValue', () => {

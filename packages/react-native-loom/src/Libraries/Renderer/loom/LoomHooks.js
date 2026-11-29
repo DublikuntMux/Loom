@@ -2,17 +2,18 @@
  * The Loom hooks: React's binding to the signal core (LoomSignals.js). Every hook keeps its
  * identity stable, so a component may call them unconditionally like any other hook.
  *
- * A signal never schedules a render by itself. `useLoomSignal` is the component's writable state and
- * never re-renders it: pass the signal to a View or Text (`<Text>{count}</Text>`, `opacity={fade}`) and
- * the binding updates the host. `useLoomValue(sig)` is the one hook that makes a component re-render
- * for a signal.
+ * A signal never schedules a render by itself. Read in JSX (`<Text>{count.value * 2}</Text>`), the compiler
+ * (react-native-loom/babel, `reactive`) makes it a binding that updates the view with no render. Read in a
+ * component's body (`if (user.value == null) ...`), the compiler's `useLoomTrack` re-renders the component when
+ * it changes, as React state would.
  */
 'use strict';
 
 const React = require('react');
-const {signal, computed, effect, observerCount, setRenderProbe, callSite} = require('./LoomSignals');
+const {signal, computed, effect, observerCount, setRenderProbe, renderTracker, beginTrack, endTrack, stopTrack} = require('./LoomSignals');
+const {createStore} = require('./LoomStore');
 
-const {useContext, useDebugValue, useEffect, useMemo, useRef, useSyncExternalStore} = React;
+const {useContext, useDebugValue, useEffect, useRef, useSyncExternalStore} = React;
 
 // LoomList cells (Lists/LoomListBind.js): inside a cell, a signal belongs to the item the cell shows.
 let ListBind = null;
@@ -131,31 +132,55 @@ function useLoomMount(fn) {
   }, []);
 }
 
-/** Subscribes this component to `sig`: re-renders when it changes, returns its current value. */
-function useLoomValue(sig) {
-  if (__DEV__) {
-    return useLoomValueDev(sig);
+/** A store owned by this component (see LoomStore.js): created on the first render and kept for its lifetime. */
+function useLoomStore(initial, options) {
+  const ref = useRef(null);
+  if (ref.current === null) {
+    ref.current = createStore(typeof initial === 'function' ? initial() : initial, options);
   }
-  return useSyncExternalStore(sig.subscribe, sig.peek);
+  return ref.current;
 }
 
-/** The development form: the same subscription, plus an event when the signal makes this component render. */
-function useLoomValueDev(sig) {
-  const site = useRef(null);
-  if (site.current === null) {
-    site.current = callSite();
+/**
+ * The compiler's render subscription (react-native-loom/babel injects it at the top of a component or a hook that
+ * reads a signal, and calls `end()` in a `finally`): every signal read while the body runs subscribes this component,
+ * and a write to one of them renders it again. Each render records its reads afresh.
+ */
+function useLoomTrack(component, place) {
+  const ref = useRef(null);
+  if (ref.current === null) {
+    const tracker = renderTracker();
+    if (__DEV__) {
+      tracker.name = component;
+      tracker.place = place;
+      Devtools.renderTracked(component, place);
+    }
+    tracker.subscribe = notify => {
+      tracker.notify = __DEV__
+        ? () => {
+            Devtools.signalRendered(component, place, tracker.cause);
+            notify();
+          }
+        : notify;
+      if (tracker.unlinked === true) {
+        // StrictMode's second mount, after an unsubscribe dropped the reads: render again to record them.
+        tracker.unlinked = false;
+        tracker.version++;
+        notify();
+      }
+      return () => {
+        stopTrack(tracker);
+        tracker.unlinked = true;
+      };
+    };
+    tracker.getVersion = () => tracker.version;
+    tracker.end = () => endTrack(tracker);
+    ref.current = tracker;
   }
-  const subscribe = useMemo(
-    () => listener =>
-      sig.subscribe(value => {
-        Devtools.valueRendered(sig, site.current);
-        listener(value);
-      }),
-    [sig],
-  );
-  const value = useSyncExternalStore(subscribe, sig.peek);
-  useDebugValue(sig, debugValue);
-  return value;
+  const tracker = ref.current;
+  useSyncExternalStore(tracker.subscribe, tracker.getVersion);
+  beginTrack(tracker);
+  return tracker;
 }
 
 module.exports = {
@@ -163,5 +188,6 @@ module.exports = {
   useLoomComputed,
   useLoomEffect,
   useLoomMount,
-  useLoomValue,
+  useLoomStore,
+  useLoomTrack,
 };

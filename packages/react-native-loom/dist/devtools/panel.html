@@ -48,7 +48,7 @@
 (function () {
   'use strict';
   var PLUGIN = 'react-native-loom';
-  var TABS = ['Signals', 'Renders', 'Snapshots', 'Renderer'];
+  var TABS = ['Signals', 'Renders', 'Compiler', 'Snapshots', 'Renderer'];
   var state = null;
   var events = [];
   var tab = 'Signals';
@@ -118,6 +118,7 @@
     }), function (r) { selected = r.id; render(); }, function (r) { return r.id === selected; }));
     if (sel) {
       right.appendChild(el('h3', {text: sel.name + ' = ' + sel.value}));
+      if (sel.place) right.appendChild(el('div', {class: 'dim', text: sel.kind + ' at ' + sel.place}));
       right.appendChild(graph(sel));
       right.appendChild(el('h3', {text: 'Bound views'}));
       if (sel.bindings.length === 0) right.appendChild(el('div', {class: 'empty', text: 'Not bound to a view (read in render or by a computed or effect).'}));
@@ -131,6 +132,12 @@
       })));
     } else if (list.length > 0) {
       right.appendChild(el('div', {class: 'empty', text: 'Select a signal for its dependency graph, bound views and writes.'}));
+    }
+    var stores = state.stores || [];
+    if (stores.length > 0) {
+      right.appendChild(el('h3', {text: 'Stores'}));
+      right.appendChild(table(['store', 'where', 'value'], stores.map(function (st) { return {cells: [mono(st.name), mono(st.place || ''), mono(st.value)]}; })));
+      right.appendChild(el('div', {class: 'dim', text: 'A store field becomes a signal (kind "store", named by its path) once a binding, a computed or a render reads it.'}));
     }
     var split = el('div', {class: 'split'}, [left, right]);
     root.appendChild(split);
@@ -179,14 +186,18 @@
   }
 
   function rendersTab(root) {
-    var bySite = {};
+    var byComponent = {};
     events.forEach(function (e) {
-      if (e.type === 'value:render') { var k = e.signal + ' @ ' + e.site; bySite[k] = (bySite[k] || 0) + 1; }
+      if (e.type === 'render:signal') { var k = e.component + (e.place ? ' (' + e.place + ')' : '') + '  <-  ' + (e.cause || 'a signal'); byComponent[k] = (byComponent[k] || 0) + 1; }
     });
-    root.appendChild(el('h3', {text: 'Re-rendered by useLoomValue'}));
-    var keys = Object.keys(bySite).sort(function (a, b) { return bySite[b] - bySite[a]; });
-    if (keys.length === 0) root.appendChild(el('div', {class: 'empty', text: 'No component has re-rendered for a signal (a bound signal never renders).'}));
-    else root.appendChild(table(['renders', 'signal @ component'], keys.map(function (k) { return {cells: [String(bySite[k]), mono(k)]}; })));
+    root.appendChild(el('h3', {text: 'Re-rendered by a signal read in the body'}));
+    var keys = Object.keys(byComponent).sort(function (a, b) { return byComponent[b] - byComponent[a]; });
+    if (keys.length === 0) root.appendChild(el('div', {class: 'empty', text: 'No component has re-rendered for a signal (a signal read in JSX is bound and never renders).'}));
+    else root.appendChild(table(['renders', 'component  <-  written signal'], keys.map(function (k) { return {cells: [String(byComponent[k]), mono(k)]}; })));
+    var tracked = events.filter(function (e) { return e.type === 'render:track'; });
+    root.appendChild(el('h3', {text: 'Components that track signals in their body'}));
+    if (tracked.length === 0) root.appendChild(el('div', {class: 'empty', text: 'None mounted.'}));
+    else root.appendChild(table(['component', 'where'], tracked.slice(-40).map(function (e) { return {cells: [mono(e.component), mono(e.place || '')]}; })));
     root.appendChild(el('h3', {text: 'Fold refusals'}));
     var fr = state.foldRefusals || {};
     var reasons = Object.keys(fr);
@@ -195,12 +206,25 @@
     var reruns = events.filter(function (e) { return e.type === 'component:rerun'; });
     if (reruns.length > 0) {
       root.appendChild(el('h3', {text: 'loomComponent bodies that ran again'}));
-      reruns.forEach(function (e) { root.appendChild(el('div', {class: 'warn', text: e.component + ': a hook inside it re-rendered it (React state, context or useLoomValue)'})); });
+      reruns.forEach(function (e) { root.appendChild(el('div', {class: 'warn', text: e.component + ': a hook inside it re-rendered it (React state, context or a signal read)'})); });
     }
     root.appendChild(el('h3', {text: 'Warnings'}));
     var w = events.filter(function (e) { return e.type === 'warning'; });
     if (w.length === 0) root.appendChild(el('div', {class: 'empty', text: 'None.'}));
     w.slice(-20).forEach(function (e) { root.appendChild(el('div', {class: 'warn', text: e.message})); });
+  }
+
+  var KIND_TEXT = {bind: 'bound, no render', derive: 'bound as a computed, no render', track: 're-renders on the signals its body reads', render: 'left to a re-render', snapshot: 'passed as an immutable snapshot'};
+  function compilerTab(root) {
+    var files = state.compiled || [];
+    root.appendChild(el('div', {class: 'dim', text: 'What react-native-loom/babel (the reactive feature) rewrote, per file. Development builds only.'}));
+    if (files.length === 0) { root.appendChild(el('div', {class: 'empty', text: 'Nothing compiled yet.'})); return; }
+    files.forEach(function (f) {
+      root.appendChild(el('h3', {text: f.file}));
+      root.appendChild(table(['where', 'component', 'code', 'result'], f.entries.map(function (e) {
+        return {cells: [mono(e.place || ''), mono(e.component || ''), mono(e.code), el('span', {class: e.kind === 'render' ? 'warn' : '', text: KIND_TEXT[e.kind] + (e.reason ? ': ' + e.reason : '')})]};
+      })));
+    });
   }
 
   function snapshotsTab(root) {
@@ -232,7 +256,7 @@
   function rendererTab(root) {
     var c = state.counters;
     root.appendChild(el('h3', {text: 'JS commits'}));
-    root.appendChild(table(['commits', 'ops', 'ms in loomCommit', 'useLoomValue re-renders'], [{cells: [String(c.commits), String(c.ops), c.commitMs.toFixed(1), String(c.valueRenders)]}]));
+    root.appendChild(table(['commits', 'ops', 'ms in loomCommit', 'signal re-renders'], [{cells: [String(c.commits), String(c.ops), c.commitMs.toFixed(1), String(c.signalRenders)]}]));
     root.appendChild(el('h3', {text: 'Native commit statistics'}));
     if (state.commitStats == null) root.appendChild(el('div', {class: 'empty', text: 'Not available: this build has no worker profiling compiled in (Loom.profileWorker).'}));
     else root.appendChild(el('pre', {text: JSON.stringify(state.commitStats, null, 1).slice(0, 4000)}));
@@ -257,7 +281,7 @@
     var top = main.scrollTop;
     main.textContent = '';
     if (!state) { main.appendChild(el('div', {class: 'empty', text: 'Waiting for a Loom app in development mode. Open the app on a device or simulator.'})); return; }
-    ({Signals: signalsTab, Renders: rendersTab, Snapshots: snapshotsTab, Renderer: rendererTab})[tab](main);
+    ({Signals: signalsTab, Renders: rendersTab, Compiler: compilerTab, Snapshots: snapshotsTab, Renderer: rendererTab})[tab](main);
     main.scrollTop = top;
   }
 

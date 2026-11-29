@@ -14,7 +14,7 @@
  * `fn` runs in `Inner`, a memoized component with stable props (`fn`, `props$`). When the wrapper
  * re-renders, `Inner` bails out before its body, so `fn` does not run again and React does not
  * descend into the cached subtree: an update is a signal write and nothing more. `Inner` renders
- * again only for its own reasons (a hook inside `fn` such as `useLoomValue`, or a changed context),
+ * again only for its own reasons (a signal its body reads (the compiler tracks it), or a changed context),
  * and then `fn` simply runs again with all its hooks, as any component body does.
  */
 'use strict';
@@ -30,7 +30,7 @@ const {memo, useEffect, useRef} = React;
 const Inner = memo(function LoomComponentInner({fn, props$}) {
   if (__DEV__) {
     // `Inner` bails out on a parent render, so a body that runs after its mount was re-rendered by one of its own
-    // hooks (React state, a changed context, `useLoomValue`): worth knowing, since the body is meant to run once.
+    // hooks (React state, a changed context, a tracked signal read): worth knowing, since the body is meant to run once.
     const mounted = useRef(false); // eslint-disable-line react-hooks/rules-of-hooks
     useEffect(() => { // eslint-disable-line react-hooks/rules-of-hooks
       mounted.current = true;

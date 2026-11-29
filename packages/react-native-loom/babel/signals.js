@@ -1,15 +1,16 @@
 'use strict';
 
 /**
- * The `signals` feature: development names and source for signals. `const count = useLoomSignal(0)` becomes
- * `useLoomSignal(0, {name: "count", source: "src/Screen.js:12"})`, so devtools shows the variable name and the place
- * instead of a stack-derived guess. `useLoomComputed` the same. Nothing changes in a production build, and an
+ * The `signals` feature: development names and source for signals and stores. `const count = useLoomSignal(0)`
+ * becomes `useLoomSignal(0, {name: "count", source: "src/Screen.js:12"})`, so devtools shows the variable name and
+ * the place instead of a stack-derived guess. The same for `useLoomComputed`, `useLoomStore`, `signal`, `computed`
+ * and `createStore` (whose fields devtools then names by path: `app.user.name`). Nothing changes in a production build, and an
  * options object the author wrote (with its own `name`) is left as written. No semantic change.
  *
  * (Marking signal slots for the fold, `const n = useLoomSignal(...)` read as a text child or prop, is the fold
  * feature's `isKnownSignal`: it reads the same hooks.)
  */
-const HOOKS = new Set(['useLoomSignal', 'useLoomComputed']);
+const HOOKS = new Set(['useLoomSignal', 'useLoomComputed', 'useLoomStore', 'signal', 'computed', 'createStore']);
 
 module.exports = function signalsFeature(api) {
   const t = api.types;

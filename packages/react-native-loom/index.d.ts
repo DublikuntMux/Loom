@@ -75,12 +75,14 @@ export const Loom: LoomSettings & LoomBuildInfo;
 
 
 /**
- * A signal: a value holder that is not React state. `value` reads and writes it (a read inside an
- * effect, a computed value or a binding is tracked); `peek()` reads without tracking; `subscribe`
- * calls `listener` on every later change and returns the unsubscribe function.
+ * A signal: a value holder that is not React state. `value` reads and writes it; `peek()` reads without
+ * tracking; `subscribe` calls `listener` on every later change and returns the unsubscribe function.
  *
- * A signal is an honest object, never its value: `sig.toFixed()` does not compile and `${sig}` throws
- * in development. Show it by passing it to a `View` or `Text`, or read it with `useLoomValue(sig)`.
+ * With the react-native-loom/babel plugin, every read is tracked where it happens: `.value` in a `View` or
+ * `Text` prop or text is a binding (the view updates, nothing renders), `.value` in a component's body
+ * renders the component again when it changes, and `.value` inside a computed value or an effect is a
+ * dependency. A signal is an object, never its value: `sig.toFixed()` does not compile, and using it as a
+ * primitive throws in development.
  */
 export interface ReadonlySignal<T> {
   readonly value: T;
@@ -131,17 +133,9 @@ export function isSignal(value: unknown): value is ReadonlySignal<unknown>;
 export function isSignalsUsed(): boolean;
 
 /**
- * Passes a signal where React Native's types ask for its value: `style={{opacity: bind(fade)}}`,
- * `<View opacity={bind(fade)}>`. React Native's prop types have no extension point for signals, so this
- * is typed as `T`; at runtime it returns the signal itself (the renderer accepts a signal with or
- * without it). Children need no `bind`: `<Text>{count}</Text>` type-checks as is.
- */
-export function bind<T>(sig: ReadonlySignal<T>): T;
-
-/**
  * A writable signal owned by this component, created on the first render and kept for its lifetime.
- * Writing it never re-renders the component: show it (`<Text>{count}</Text>`, `opacity: bind(fade)`)
- * or read it with `useLoomValue(sig)` where the render body needs the value.
+ * Writing it renders only what reads it: a `View` or `Text` that shows `count.value` updates by itself,
+ * a component whose body reads `count.value` renders again.
  */
 export function useLoomSignal<T>(initial: T | (() => T), options?: SignalOptions): Signal<T>;
 /** A computed value created once; `fn` always sees the latest closure. */
@@ -150,8 +144,40 @@ export function useLoomComputed<T>(fn: () => T, options?: {name?: string}): Comp
 export function useLoomEffect(fn: () => void | (() => void)): void;
 /** Runs once after the first commit; the cleanup `fn` returns runs on unmount. */
 export function useLoomMount(fn: () => void | (() => void)): void;
-/** Re-renders this component when `sig` changes and returns its current value. */
-export function useLoomValue<T>(sig: ReadonlySignal<T>): T;
+
+// ---- stores --------------------------------------------------------------------------------------
+
+/** A snapshot of a store part: the same shape, read-only at every depth. */
+export type Snapshot<T> = T extends (...args: any[]) => any
+  ? T
+  : T extends ReadonlyArray<infer U>
+    ? ReadonlyArray<Snapshot<U>>
+    : T extends object
+      ? {readonly [K in keyof T]: Snapshot<T[K]>}
+      : T;
+
+export interface StoreOptions {
+  /** The name devtools show; fields are named by their path (`app.user.name`). The plugin adds it. */
+  name?: string;
+}
+
+/**
+ * A store: `initial` (a plain object or an array) with every field reactive. Read and write it as a plain
+ * object (`app.user.name = 'Bo'`, `app.todos.push(todo)`); a read subscribes to that one field, exactly where
+ * a `.value` read would (a binding, a render, a computed value, an effect). Nested plain objects and arrays are
+ * stores too. Create it anywhere: at module scope it is global state.
+ */
+export function createStore<T extends object>(initial: T, options?: StoreOptions): T;
+/** A store owned by this component, created on the first render and kept for its lifetime. */
+export function useLoomStore<T extends object>(initial: T | (() => T), options?: StoreOptions): T;
+/** True for a store or a nested part of one. */
+export function isStore(value: unknown): boolean;
+/**
+ * A store part as an immutable copy, for code that compares by identity (a list's `data`, a memo'd row): its
+ * identity changes when anything inside it changes, and unchanged parts keep theirs. Any other value is returned
+ * as it is. The plugin passes a store part to a component imported from a package this way.
+ */
+export function snapshot<T>(value: T): Snapshot<T>;
 
 /** A component's props as signals: one `ReadonlySignal` per prop. */
 export type SignalProps<P> = {readonly [K in keyof P]-?: ReadonlySignal<P[K]>};

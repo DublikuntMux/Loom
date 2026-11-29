@@ -6,13 +6,20 @@
  * production bundle drops the require, this module and its cost.
  *
  * Event: `{seq, t, type, ...data}`. Types:
- *   signal:create     {id, name, kind, native}
+ *   signal:create     {id, name, kind: 'signal'|'computed'|'derived'|'store', native}
+ *                     (derived: a JSX expression the compiler bound, named by its code; store: a store field, by its path)
  *   signal:write      {id, name, old, new, stack?}             (stack only in verbose mode)
  *   computed:run      {id, name}
  *   effect:run        {name}
  *   binding:create    {signal, signalId, tag, path, mode: 'js'|'native', reason?}
  *   binding:dispose   {signal, tag, path}
- *   value:render      {signal, site}                            (a useLoomValue re-render)
+ *   store:create      {name, place}
+ *   render:track      {component, place}                        a compiled component that reads signals in its body
+ *   render:signal     {component, place, cause}                 it rendered again because `cause` was written
+ *   reactive:compiled {file, kind, place, code, component?, reason?}  what the compiler rewrote (development builds):
+ *                     kind 'bind' (a signal read became the signal), 'derive' (an expression became a binding),
+ *                     'track' (a body that reads signals re-renders on them), 'render' (a JSX read the compiler
+ *                     left to a re-render, with the reason)
  *   fold:compiled     {type, place}
  *   fold:fallback     {reason, place}
  *   component:rerun   {component}   a loomComponent body ran again after mount
@@ -35,7 +42,11 @@ let verbose = false;
 /** id -> {ref: WeakRef<signal>, name, kind, native, bindings: Map<key, info>} */
 const registry = new Map();
 const idOf = new WeakMap();
-const counters = {commits: 0, ops: 0, commitMs: 0, valueRenders: 0};
+const counters = {commits: 0, ops: 0, commitMs: 0, signalRenders: 0};
+/** name -> {ref, place}: the stores (their fields are signals in `registry`). */
+const stores = new Map();
+/** file -> entries the compiler reported for it (`reactiveCompiled`). */
+const compiled = new Map();
 /** tag -> WeakRef(instance), for highlighting a bound view. */
 const instances = new Map();
 
@@ -185,13 +196,62 @@ function nativeFallback(signal, key, reason) {
 
 // ---- hooks and fold ---------------------------------------------------------------------------
 
-function valueRendered(signal, site) {
-  counters.valueRenders++;
-  emit('value:render', {signal: signal.name, site});
+/** A compiled component or hook that reads signals in its body mounted (once per instance). */
+function renderTracked(component, place) {
+  emit('render:track', {component, place});
+}
+
+/** A compiled component rendered again because the signal `cause` was written. */
+function signalRendered(component, place, cause) {
+  counters.signalRenders++;
+  emit('render:signal', {component, place, cause: cause != null ? cause : null});
+}
+
+function storeCreated(name, place, raw) {
+  stores.set(name + (place !== undefined ? ' ' + place : ''), {
+    name,
+    place,
+    ref: typeof WeakRef === 'function' ? new WeakRef(raw) : {deref: () => raw},
+  });
+  emit('store:create', {name, place});
+}
+
+/** The compiler's report for one module (react-native-loom/babel `reactive`, development builds): every rewrite. */
+function reactiveCompiled(file, entries) {
+  if (compiled.has(file)) {
+    return; // a module evaluates once; Fast Refresh replaces the entries
+  }
+  compiled.set(file, entries);
+  for (let i = 0; i < entries.length; i++) {
+    emit('reactive:compiled', {file, ...entries[i]});
+  }
+}
+
+/** Every rewrite the compiler reported, by file. */
+function listCompiled() {
+  const out = [];
+  for (const [file, entries] of compiled) {
+    out.push({file, entries});
+  }
+  return out;
+}
+
+/** The live stores, each with its current value. */
+function listStores() {
+  const list = [];
+  for (const [key, entry] of stores) {
+    const raw = entry.ref.deref();
+    if (raw === undefined) {
+      stores.delete(key);
+      continue;
+    }
+    list.push({name: entry.name, place: entry.place, value: show(raw)});
+  }
+  return list;
 }
 
 const reran = new Set();
-/** A `loomComponent` body ran again after its mount: one of its own hooks (React state, context, `useLoomValue`) re-rendered it. */
+/** A `loomComponent` body ran again after its mount: one of its own hooks (React state, context, a tracked signal read) re-rendered it. */
 function loomComponentRerun(name) {
   if (!reran.has(name)) {
     reran.add(name);
@@ -254,6 +314,7 @@ function listSignals() {
     list.push({
       id,
       name: entry.name,
+      place: entry.place,
       kind: entry.kind,
       native: entry.native,
       value: description.value,
@@ -377,7 +438,12 @@ module.exports = {
   bindingCreated,
   bindingDisposed,
   nativeFallback,
-  valueRendered,
+  renderTracked,
+  signalRendered,
+  storeCreated,
+  reactiveCompiled,
+  listCompiled,
+  listStores,
   loomComponentRerun,
   foldCompiled,
   foldUnfolded,

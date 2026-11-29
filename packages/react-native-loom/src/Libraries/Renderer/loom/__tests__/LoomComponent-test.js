@@ -8,7 +8,7 @@ const React = require('react');
 const {act, create} = require('react-test-renderer');
 const {loomComponent} = require('../LoomComponent');
 const {signal} = require('../LoomSignals');
-const {useLoomSignal, useLoomValue} = require('../LoomHooks');
+const {useLoomSignal, useLoomTrack} = require('../LoomHooks');
 
 const Text = 'LoomTestText';
 const View = 'LoomTestView';
@@ -59,8 +59,12 @@ describe('loomComponent', () => {
     let runs = 0;
     const Row = loomComponent(function Row() {
       runs++;
-      const value = useLoomValue(outer);
-      return React.createElement(Text, null, String(value));
+      const tracker = useLoomTrack('Row', 'test'); // the compiler's form of a body read
+      try {
+        return React.createElement(Text, null, String(outer.value));
+      } finally {
+        tracker.end();
+      }
     });
     act(() => {
       create(React.createElement(Row));

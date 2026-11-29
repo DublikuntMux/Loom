@@ -235,6 +235,12 @@
     },
     {
       "type": "platform",
+      "file": "Libraries/Renderer/loom/LoomStore.js",
+      "area": "js-renderer",
+      "layer": "core"
+    },
+    {
+      "type": "platform",
       "file": "Libraries/Renderer/loom/LoomSnapshot.js",
       "area": "js-renderer",
       "layer": "core"

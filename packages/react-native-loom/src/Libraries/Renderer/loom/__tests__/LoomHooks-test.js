@@ -1,6 +1,7 @@
 /**
- * The hooks: `useLoomSignal` never re-renders, only `useLoomValue` subscribes, and effects keep
- * their lifetime. Uses react-test-renderer, like the repo's other hook tests.
+ * The hooks: `useLoomSignal` never re-renders, a render that reads a signal re-renders only where the compiler
+ * tracks it (`useLoomTrack`, written here by hand as the compiler writes it), stores are fine-grained, and effects
+ * keep their lifetime. Uses react-test-renderer, like the repo's other hook tests.
  */
 'use strict';
 
@@ -12,8 +13,24 @@ const {
   useLoomComputed,
   useLoomEffect,
   useLoomMount,
-  useLoomValue,
+  useLoomStore,
+  useLoomTrack,
 } = require('../LoomHooks');
+const {createStore, snapshot} = require('../LoomStore');
+
+/** A component body as react-native-loom/babel compiles one that reads Loom state. */
+function compiled(name, body) {
+  const Component = props => {
+    const tracker = useLoomTrack(name, 'test');
+    try {
+      return body(props);
+    } finally {
+      tracker.end();
+    }
+  };
+  Component.displayName = name;
+  return Component;
+}
 
 const Text = 'LoomTestText'; // a host type: no React Native components in the test environment
 
@@ -90,7 +107,7 @@ describe('Loom hooks', () => {
       warn.mockRestore();
     });
 
-    it('does not subscribe the component, and warns once per call site naming useLoomValue', () => {
+    it('does not subscribe an uncompiled component, and warns once per call site naming the plugin', () => {
       let renders = 0;
       let sig = null;
       function Reader() {
@@ -114,20 +131,20 @@ describe('Loom hooks', () => {
       });
       expect(warn).toHaveBeenCalledTimes(1);
       expect(warn.mock.calls[0][0]).toMatch(/count\.value/);
-      expect(warn.mock.calls[0][0]).toMatch(/useLoomValue/);
+      expect(warn.mock.calls[0][0]).toMatch(/react-native-loom\/babel/);
     });
 
-    it('stays quiet for useLoomValue, computed values, effects and event-time reads', () => {
+    it('stays quiet for tracked renders, computed values, effects and event-time reads', () => {
       let sig = null;
-      function Quiet() {
+      const Quiet = compiled('Quiet', () => {
         sig = useLoomSignal(1);
-        const shown = useLoomValue(sig);
+        const shown = sig.value;
         const doubled = useLoomComputed(() => sig.value * 2);
         useLoomEffect(() => {
           void sig.value;
         });
         return React.createElement(Text, {onPress: () => sig.value}, String(shown + doubled.peek()));
-      }
+      });
       act(() => {
         create(React.createElement(Quiet));
       });
@@ -136,32 +153,260 @@ describe('Loom hooks', () => {
     });
   });
 
-  it('re-renders a useLoomValue subscriber', () => {
+  it('re-renders a compiled component when a signal its body read changes, and only then', () => {
     let renders = 0;
-    let setter = null;
-    let view = null;
-    function Subscribed() {
+    let value = null;
+    const other = signal(0);
+    const Subscribed = compiled('Subscribed', () => {
       renders++;
-      const value = useLoomSignal('x');
-      const shown = useLoomValue(value);
-      setter = next => {
-        value.value = next;
-      };
-      view = value;
-      return React.createElement(Text, null, shown);
-    }
+      value = useLoomSignal('x');
+      return React.createElement(Text, null, value.value);
+    });
     let root;
     act(() => {
       root = create(React.createElement(Subscribed));
     });
     expect(renders).toBe(1);
-    expect(root.root.findByType(Text).props.children).toBe('x');
     act(() => {
-      setter('y');
+      value.value = 'y';
     });
     expect(renders).toBe(2);
     expect(root.root.findByType(Text).props.children).toBe('y');
-    expect(view.peek()).toBe('y');
+    act(() => {
+      other.value = 1; // never read: no render
+    });
+    expect(renders).toBe(2);
+  });
+
+  it('tracks what the last render read: a branch not taken any more stops re-rendering it', () => {
+    let renders = 0;
+    const flag = signal(true);
+    const a = signal('a');
+    const b = signal('b');
+    const Branch = compiled('Branch', () => {
+      renders++;
+      return React.createElement(Text, null, flag.value ? a.value : b.value);
+    });
+    let root;
+    act(() => {
+      root = create(React.createElement(Branch));
+    });
+    act(() => {
+      b.value = 'b2'; // not read by the first render
+    });
+    expect(renders).toBe(1);
+    act(() => {
+      flag.value = false;
+    });
+    expect(renders).toBe(2);
+    expect(root.root.findByType(Text).props.children).toBe('b2');
+    act(() => {
+      a.value = 'a2'; // the branch the last render did not take
+    });
+    expect(renders).toBe(2);
+    act(() => {
+      b.value = 'b3';
+    });
+    expect(renders).toBe(3);
+  });
+
+  it('batches: several writes in one batch render a tracked component once', () => {
+    let renders = 0;
+    const x = signal(1);
+    const y = signal(2);
+    const Sum = compiled('Sum', () => {
+      renders++;
+      return React.createElement(Text, null, String(x.value + y.value));
+    });
+    let root;
+    act(() => {
+      root = create(React.createElement(Sum));
+    });
+    const {batch} = require('../LoomSignals');
+    act(() => {
+      batch(() => {
+        x.value = 10;
+        y.value = 20;
+      });
+    });
+    expect(renders).toBe(2);
+    expect(root.root.findByType(Text).props.children).toBe('30');
+  });
+
+  it('a tracked hook re-renders the component that calls it', () => {
+    let renders = 0;
+    const name = signal('Ann');
+    const useName = () => {
+      const tracker = useLoomTrack('useName', 'test');
+      try {
+        return name.value;
+      } finally {
+        tracker.end();
+      }
+    };
+    function Greeting() {
+      renders++;
+      return React.createElement(Text, null, useName());
+    }
+    let root;
+    act(() => {
+      root = create(React.createElement(Greeting));
+    });
+    act(() => {
+      name.value = 'Bo';
+    });
+    expect(renders).toBe(2);
+    expect(root.root.findByType(Text).props.children).toBe('Bo');
+  });
+
+  it('stops tracking on unmount: a later write renders nothing and leaves no subscriber', () => {
+    const {observerCount} = require('../LoomSignals');
+    const sig = signal(0);
+    const Reader = compiled('Reader', () => React.createElement(Text, null, String(sig.value)));
+    let root;
+    act(() => {
+      root = create(React.createElement(Reader));
+    });
+    expect(observerCount(sig)).toBe(1);
+    act(() => {
+      root.unmount();
+    });
+    expect(observerCount(sig)).toBe(0);
+  });
+
+  describe('stores', () => {
+    it('re-renders only the components that read the field that changed', () => {
+      const app = createStore({user: {name: 'Ann', age: 3}, theme: 'dark'});
+      let nameRenders = 0;
+      let themeRenders = 0;
+      const Name = compiled('Name', () => {
+        nameRenders++;
+        return React.createElement(Text, null, app.user.name);
+      });
+      const Theme = compiled('Theme', () => {
+        themeRenders++;
+        return React.createElement(Text, null, app.theme);
+      });
+      act(() => {
+        create(React.createElement(React.Fragment, null, React.createElement(Name), React.createElement(Theme)));
+      });
+      act(() => {
+        app.user.name = 'Bo';
+      });
+      expect(nameRenders).toBe(2);
+      expect(themeRenders).toBe(1);
+      act(() => {
+        app.user.age = 4; // read by nobody
+      });
+      expect(nameRenders).toBe(2);
+      act(() => {
+        app.user = {name: 'Cy', age: 1}; // the object replaced: whatever read through it
+      });
+      expect(nameRenders).toBe(3);
+      expect(themeRenders).toBe(1);
+    });
+
+    it('an array tracks its length and indices, and a mutating method notifies once', () => {
+      const list = createStore({items: [1, 2]});
+      let renders = 0;
+      const Total = compiled('Total', () => {
+        renders++;
+        return React.createElement(Text, null, String(list.items.reduce((a, b) => a + b, 0)));
+      });
+      let root;
+      act(() => {
+        root = create(React.createElement(Total));
+      });
+      act(() => {
+        list.items.push(3, 4);
+      });
+      expect(renders).toBe(2);
+      expect(root.root.findByType(Text).props.children).toBe('10');
+      act(() => {
+        list.items[0] = 11;
+      });
+      expect(root.root.findByType(Text).props.children).toBe('20');
+      act(() => {
+        list.items.splice(0, 2);
+      });
+      expect(renders).toBe(4);
+      expect(root.root.findByType(Text).props.children).toBe('7');
+    });
+
+    it('enumeration tracks added and deleted keys', () => {
+      const bag = createStore({a: 1});
+      const Keys = compiled('Keys', () => React.createElement(Text, null, Object.keys(bag).join(',')));
+      let root;
+      act(() => {
+        root = create(React.createElement(Keys));
+      });
+      act(() => {
+        bag.b = 2;
+      });
+      expect(root.root.findByType(Text).props.children).toBe('a,b');
+      act(() => {
+        delete bag.a;
+      });
+      expect(root.root.findByType(Text).props.children).toBe('b');
+    });
+
+    it('a snapshot changes identity when anything inside changes and shares what did not', () => {
+      const app = createStore({todos: [{title: 'a', done: false}, {title: 'b', done: false}]});
+      const first = snapshot(app.todos);
+      expect(snapshot(app.todos)).toBe(first);
+      expect(Object.isFrozen(first)).toBe(true);
+      app.todos[1].done = true;
+      const second = snapshot(app.todos);
+      expect(second).not.toBe(first);
+      expect(second[0]).toBe(first[0]); // unchanged item: same identity
+      expect(second[1]).not.toBe(first[1]);
+      expect(second[1].done).toBe(true);
+      expect(snapshot(5)).toBe(5);
+    });
+
+    it('a snapshot read in a tracked render re-renders on any change inside the part', () => {
+      const app = createStore({todos: [{title: 'a', done: false}]});
+      let seen = null;
+      const List = compiled('List', () => {
+        seen = snapshot(app.todos);
+        return null;
+      });
+      act(() => {
+        create(React.createElement(List));
+      });
+      const before = seen;
+      act(() => {
+        app.todos[0].done = true;
+      });
+      expect(seen).not.toBe(before);
+      expect(seen[0].done).toBe(true);
+    });
+
+    it('useLoomStore keeps one store for the component lifetime', () => {
+      let stores = [];
+      let renders = 0;
+      const Form = compiled('Form', () => {
+        renders++;
+        const form = useLoomStore(() => ({draft: ''}));
+        stores.push(form);
+        return React.createElement(Text, null, form.draft);
+      });
+      let root;
+      act(() => {
+        root = create(React.createElement(Form));
+      });
+      act(() => {
+        stores[0].draft = 'hi';
+      });
+      expect(renders).toBe(2);
+      expect(stores[1]).toBe(stores[0]);
+      expect(root.root.findByType(Text).props.children).toBe('hi');
+    });
+
+    it('rejects a value that is not a plain object or an array', () => {
+      expect(() => createStore(new Date())).toThrow(/plain object or an array/);
+      expect(() => createStore(3)).toThrow(/plain object or an array/);
+    });
   });
 
   it('runs an effect after commit and re-runs it on a signal change', () => {

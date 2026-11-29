@@ -1,6 +1,6 @@
 /**
- * The overlay's implementation: a pill that opens a compact panel with the same four tabs as the DevTools
- * panel (Signals, Renders, Snapshots, Renderer), all read from the event stream (LoomDevtools.js).
+ * The overlay's implementation: a pill that opens a compact panel with the same tabs as the DevTools
+ * panel (Signals, Renders, Compiler, Snapshots, Renderer), all read from the event stream (LoomDevtools.js).
  * Written with `createElement` and React Native's own components, nothing else.
  */
 'use strict';
@@ -11,7 +11,7 @@ const Devtools = require('./LoomDevtools');
 const {useEffect, useReducer, useState} = React;
 const h = React.createElement;
 
-const TABS = ['Signals', 'Renders', 'Snapshots', 'Renderer'];
+const TABS = ['Signals', 'Renders', 'Compiler', 'Snapshots', 'Renderer'];
 const REFRESH_MS = 250;
 
 function rn() {
@@ -60,17 +60,21 @@ function Row({c, children, onPress, style}) {
 
 function SignalsTab({c}) {
   const signals = Devtools.listSignals();
+  const stores = Devtools.listStores();
   const writes = Devtools.getEvents().filter(e => e.type === 'signal:write').slice(-12).reverse();
   const {Text, View} = rn();
   return h(
     View,
     null,
     signals.length === 0 ? h(Row, {c}, 'No signals yet.') : null,
+    stores.length > 0 ? h(Text, {style: {color: c.accent, fontSize: 12}}, 'Stores (each field read by a binding or a render is a signal below)') : null,
+    stores.map(st => h(Row, {key: st.name + st.place, c}, st.name + (st.place ? '  ' + st.place : '') + '  ' + st.value)),
     signals.map(s =>
       h(
         View,
         {key: s.id, style: {borderBottomWidth: 1, borderColor: c.line, paddingVertical: 4}},
         h(Text, {style: {color: c.fg, fontSize: 12, fontWeight: '600'}}, s.name + '  (' + s.kind + (s.native ? ', native' : '') + ')'),
+        s.place ? h(Row, {c, style: {color: c.dim}}, s.place) : null,
         h(Row, {c}, 'value ' + s.value),
         s.sources.length > 0 ? h(Row, {c, style: {color: c.dim}}, 'reads ' + s.sources.join(', ')) : null,
         s.bindings.map(b =>
@@ -94,25 +98,60 @@ function SignalsTab({c}) {
 
 function RendersTab({c}) {
   const events = Devtools.getEvents();
-  const bySite = {};
+  const byComponent = {};
   for (const e of events) {
-    if (e.type === 'value:render') {
-      const key = e.signal + ' @ ' + e.site;
-      bySite[key] = (bySite[key] || 0) + 1;
+    if (e.type === 'render:signal') {
+      const key = e.component + (e.place ? ' (' + e.place + ')' : '') + '  <- ' + (e.cause || 'a signal');
+      byComponent[key] = (byComponent[key] || 0) + 1;
     }
   }
+  const tracked = events.filter(e => e.type === 'render:track');
   const {Text, View} = rn();
   return h(
     View,
     null,
-    h(Text, {style: {color: c.accent, fontSize: 12}}, 'Re-rendered by useLoomValue'),
-    Object.keys(bySite).length === 0 ? h(Row, {c}, 'None yet.') : null,
-    Object.keys(bySite).map(k => h(Row, {key: k, c}, bySite[k] + 'x  ' + k)),
+    h(Text, {style: {color: c.accent, fontSize: 12}}, 'Re-rendered by a signal read in the body (component <- written signal)'),
+    Object.keys(byComponent).length === 0 ? h(Row, {c}, 'None yet.') : null,
+    Object.keys(byComponent).map(k => h(Row, {key: k, c}, byComponent[k] + 'x  ' + k)),
+    h(Text, {style: {color: c.accent, fontSize: 12, marginTop: 8}}, 'Mounted components that track signals'),
+    tracked.slice(-12).map(e => h(Row, {key: e.seq, c}, e.component + (e.place ? '  ' + e.place : ''))),
     h(Text, {style: {color: c.accent, fontSize: 12, marginTop: 8}}, 'loomComponent bodies that ran again'),
-    events.filter(e => e.type === 'component:rerun').map(e => h(Row, {key: e.seq, c}, e.component + ': a hook inside it re-rendered it (React state, context or useLoomValue)')),
+    events.filter(e => e.type === 'component:rerun').map(e => h(Row, {key: e.seq, c}, e.component + ': a hook inside it re-rendered it (React state, context or a signal read)')),
     h(Text, {style: {color: c.accent, fontSize: 12, marginTop: 8}}, 'Fold'),
     h(Row, {c}, 'compiled trees: ' + Devtools.foldCounts.compiled + '  plugin fallbacks: ' + Devtools.foldCounts.fallback + '  unfolded renders: ' + Devtools.foldCounts.none),
     events.filter(e => e.type === 'fold:fallback').slice(-6).map(e => h(Row, {key: e.seq, c, style: {color: c.warn}}, 'fallback: ' + e.reason + ' (' + e.place + ')')),
+  );
+}
+
+const KIND_TEXT = {
+  bind: 'bound (no render)',
+  derive: 'bound as a computed (no render)',
+  track: 're-renders on the signals its body reads',
+  render: 'left to a re-render',
+  snapshot: 'passed as an immutable snapshot',
+};
+
+function CompilerTab({c}) {
+  const files = Devtools.listCompiled();
+  const {Text, View} = rn();
+  return h(
+    View,
+    null,
+    files.length === 0 ? h(Row, {c}, 'Nothing compiled yet (react-native-loom/babel, the reactive feature).') : null,
+    files.map(f =>
+      h(
+        View,
+        {key: f.file, style: {borderBottomWidth: 1, borderColor: c.line, paddingVertical: 4}},
+        h(Text, {style: {color: c.fg, fontSize: 12, fontWeight: '600'}}, f.file),
+        f.entries.map((e, i) =>
+          h(
+            Row,
+            {key: i, c, style: e.kind === 'render' ? {color: c.warn} : null},
+            (e.place || '') + '  ' + (e.component ? e.component + ': ' : '') + e.code + '  -> ' + KIND_TEXT[e.kind] + (e.reason ? ' (' + e.reason + ')' : ''),
+          ),
+        ),
+      ),
+    ),
   );
 }
 
@@ -170,7 +209,7 @@ function RendererTab({c}) {
     View,
     null,
     h(Row, {c}, 'JS commits: ' + n.commits + '   ops: ' + n.ops + '   avg ' + (n.commits > 0 ? (n.commitMs / n.commits).toFixed(2) : '0') + ' ms'),
-    h(Row, {c}, 'useLoomValue re-renders: ' + n.valueRenders),
+    h(Row, {c}, 'signal re-renders: ' + n.signalRenders),
     stats != null && stats.totals != null
       ? Object.keys(stats.totals).map(k => h(Row, {key: k, c}, 'native ' + k + ': sum ' + stats.totals[k][0] + ' max ' + stats.totals[k][1] + ' n ' + stats.totals[k][2]))
       : h(Row, {c, style: {color: c.dim}}, 'Native commit stats need a build with profiling.'),
@@ -197,7 +236,7 @@ function LoomDevOverlayImpl(props) {
       ),
     );
   }
-  const Tab = [SignalsTab, RendersTab, SnapshotsTab, RendererTab][tab];
+  const Tab = [SignalsTab, RendersTab, CompilerTab, SnapshotsTab, RendererTab][tab];
   return h(
     View,
     {

@@ -15,9 +15,11 @@ const {
   batch,
   untracked,
   isSignal,
-  bind,
   isSignalsUsed,
+  derive,
+  read,
 } = require('../Renderer/loom/LoomSignals');
+const {createStore, isStore, snapshot} = require('../Renderer/loom/LoomStore');
 const {loomComponent} = require('../Renderer/loom/LoomComponent');
 const Snapshot = require('../Renderer/loom/LoomSnapshot');
 const {LoomShell} = require('../Renderer/loom/LoomShell');
@@ -30,8 +32,25 @@ const {
   useLoomComputed,
   useLoomEffect,
   useLoomMount,
-  useLoomValue,
+  useLoomStore,
+  useLoomTrack,
 } = require('../Renderer/loom/LoomHooks');
+
+/**
+ * What code compiled by react-native-loom/babel (the `reactive` feature) calls. Not an API for apps: the compiler
+ * writes these calls, and their shape may change with it.
+ */
+const __loom = {
+  derive,
+  read,
+  snapshot,
+  track: useLoomTrack,
+  report: (file, entries) => {
+    if (__DEV__) {
+      LoomDevtools.reactiveCompiled(file, entries);
+    }
+  },
+};
 
 module.exports = {
   IS_SIGNAL,
@@ -41,13 +60,16 @@ module.exports = {
   batch,
   untracked,
   isSignal,
-  bind,
   isSignalsUsed,
+  createStore,
+  isStore,
+  snapshot,
   useLoomSignal,
   useLoomComputed,
   useLoomEffect,
   useLoomMount,
-  useLoomValue,
+  useLoomStore,
+  __loom,
   loomComponent,
   LoomShell,
   LoomDevOverlay,
