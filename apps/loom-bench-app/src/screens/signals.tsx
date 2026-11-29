@@ -191,22 +191,17 @@ function PerfRun({variant}: {variant: 'A' | 'B' | 'C'}) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // The signal itself (not its `.value`): every node binds the same one, and the React arm stays plain.
+  // One signal for every node of the signal arms (`bound.value` is bound); the React arm reads its state.
   const bound = variant === 'B' ? jsOpacity : nativeOpacity;
   const nodes = [];
   for (let i = 0; i < PERF_NODES; i++) {
+    const testID = i === 0 ? 'perf-node-0' : undefined;
     nodes.push(
-      <View
-        key={i}
-        testID={i === 0 ? 'perf-node-0' : undefined}
-        style={{
-          width: 6,
-          height: 6,
-          margin: 1,
-          backgroundColor: '#3366ff',
-          opacity: variant === 'A' ? reactOpacity : bound,
-        }}
-      />,
+      variant === 'A' ? (
+        <View key={i} testID={testID} style={[styles.perfNode, {opacity: reactOpacity}]} />
+      ) : (
+        <View key={i} testID={testID} style={[styles.perfNode, {opacity: bound.value}]} />
+      ),
     );
   }
   return (
@@ -280,6 +275,7 @@ export function SignalsScreen() {
 }
 
 const styles = StyleSheet.create({
+  perfNode: {width: 6, height: 6, margin: 1, backgroundColor: '#3366ff'},
   content: {padding: 12, gap: 12},
   card: {borderRadius: 8, padding: 10, backgroundColor: '#f2f2f7', gap: 6},
   line: {flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 8},

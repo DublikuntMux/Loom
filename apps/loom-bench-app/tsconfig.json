@@ -9,8 +9,5 @@
     "**/Pods",
     "server",
     "bench"
-  ],
-  "compilerOptions": {
-    "jsxImportSource": "react-native-loom"
-  }
+  ]
 }
