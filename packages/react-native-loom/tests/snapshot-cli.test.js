@@ -9,7 +9,7 @@ const cli = require('../lib/snapshot');
 
 function snapshot({route = 'home', scheme = 'light', width = 390, height = 844, variant = '', title = 'Hello', pad = 16, rowHeight = 50}) {
   return {
-    version: 5,
+    version: 6,
     routeKey: route,
     appKey: 'App',
     appVersion: '1.0',
@@ -20,6 +20,7 @@ function snapshot({route = 'home', scheme = 'light', width = 390, height = 844, 
     width,
     height,
     fontScale: 1,
+    osVersion: '18.6',
     rootChildren: [2],
     nodes: [
       {tag: 2, jsType: 'RCTView', props: {paddingHorizontal: pad, width}, text: '', children: [4, 6]},
@@ -60,7 +61,7 @@ test('the manifest lists every snapshot file with its route, launch key, environ
     assert.deepEqual(
       {...light, bytes: undefined},
       {
-        file: 'a.json', route: 'home', launchKey: 'default', scheme: 'light', locale: 'en-US', fontScale: 1,
+        file: 'a.json', route: 'home', launchKey: 'default', scheme: 'light', locale: 'en-US', fontScale: 1, osVersion: '18.6',
         width: 390, height: 844, sizeClass: 'compact', variant: '', shell: false, appVersion: '1.0', buildNumber: '7', bytes: undefined,
       },
     );
