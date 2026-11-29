@@ -31,6 +31,7 @@ export const SCREEN_TAB: Record<string, TabName> = {
   commits: 'ProfileTab',
   'signals-cost': 'ProfileTab',
   reactive: 'ProfileTab',
+  trackcost: 'ProfileTab',
   longlist: 'ProfileTab',
   'longlist-center': 'ProfileTab',
   'll-feed': 'ProfileTab',
