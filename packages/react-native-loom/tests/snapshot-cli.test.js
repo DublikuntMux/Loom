@@ -61,7 +61,7 @@ test('the manifest lists every snapshot file with its route, launch key, environ
       {...light, bytes: undefined},
       {
         file: 'a.json', route: 'home', launchKey: 'default', scheme: 'light', locale: 'en-US', fontScale: 1,
-        width: 390, height: 844, sizeClass: 'compact', variant: '', appVersion: '1.0', buildNumber: '7', bytes: undefined,
+        width: 390, height: 844, sizeClass: 'compact', variant: '', shell: false, appVersion: '1.0', buildNumber: '7', bytes: undefined,
       },
     );
     assert.ok(light.bytes > 0);
@@ -70,6 +70,24 @@ test('the manifest lists every snapshot file with its route, launch key, environ
     assert.equal(dark.sizeClass, 'medium');
     assert.deepEqual(fs.readdirSync(out).sort(), ['a.json', 'b.json', 'c.json', 'manifest.json']); // no index.json, no junk
     assert.deepEqual(JSON.parse(fs.readFileSync(path.join(out, 'manifest.json'), 'utf8')), manifest);
+  } finally {
+    fs.rmSync(dir, {recursive: true, force: true});
+    fs.rmSync(out, {recursive: true, force: true});
+  }
+});
+
+test('every plain bundled snapshot gets one warning; a snapshot with a LoomShell region gets none', () => {
+  const shelled = snapshot({route: 'feed', variant: 'signed-in'});
+  shelled.nodes[0].shellId = 'feed';
+  const dir = fixture(
+    {'welcome.json': snapshot({route: 'welcome'}), 'feed.json': shelled},
+    {version: 2, launchKeys: {default: 'welcome', 'app://welcome': 'welcome', 'app://feed': 'feed'}, routes: {}},
+  );
+  const out = fs.mkdtempSync(path.join(os.tmpdir(), 'loom-snapshot-out-'));
+  try {
+    const manifest = cli.writeBundle(dir, out);
+    assert.equal(manifest.files.find(f => f.file === 'feed.json').shell, true);
+    assert.deepEqual(cli.plainWarnings(manifest), [`welcome (welcome.json): ${cli.PLAIN_BUNDLED}`]);
   } finally {
     fs.rmSync(dir, {recursive: true, force: true});
     fs.rmSync(out, {recursive: true, force: true});

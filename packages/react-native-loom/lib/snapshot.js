@@ -11,6 +11,8 @@ const {spawnSync} = require('node:child_process');
 
 const WINDOW_DERIVED = 'window-derived: prefer LoomShell regions for bundled snapshots';
 const NEEDS_DEBUGGABLE = 'needs a debuggable build (debug, or release with debuggable true)';
+const PLAIN_BUNDLED =
+  'plain snapshot (no LoomShell region): it shows the data of the account it was captured on, so bundle it only for a screen that looks the same for every user (welcome, login, onboarding)';
 
 /** compact / medium / expanded by width in dp, the Android window size classes. */
 function sizeClass(width) {
@@ -65,6 +67,7 @@ function buildManifest(entries, index) {
         height: snapshot.height,
         sizeClass: sizeClass(snapshot.width),
         variant: snapshot.variant || '',
+        shell: snapshot.nodes.some(node => typeof node.shellId === 'string' && node.shellId !== ''),
         appVersion: snapshot.appVersion,
         buildNumber: snapshot.buildNumber,
         bytes,
@@ -84,6 +87,22 @@ function writeBundle(from, out) {
   const manifest = buildManifest(entries, readJson(path.join(from, 'index.json')));
   fs.writeFileSync(path.join(out, 'manifest.json'), JSON.stringify(manifest, null, 2) + '\n');
   return manifest;
+}
+
+/**
+ * One warning per bundled route and variant captured without a LoomShell region: a plain snapshot carries
+ * the captured account's text and images to every user who launches on that route.
+ */
+function plainWarnings(manifest) {
+  const seen = new Set();
+  const lines = [];
+  for (const entry of manifest.files) {
+    if (entry.shell || seen.has(entry.file)) continue;
+    seen.add(entry.file);
+    const variant = entry.variant === '' ? '' : ` variant "${entry.variant}"`;
+    lines.push(`${entry.route}${variant} (${entry.file}): ${PLAIN_BUNDLED}`);
+  }
+  return lines;
 }
 
 /** Props of every node by tree path ("0/1" = the second child of the first root child). */
@@ -282,6 +301,7 @@ function pull(args, projectRoot, log) {
   const out = path.resolve(args.out);
   const manifest = writeBundle(source, out);
   log(`pulled ${manifest.files.length} snapshot entr${manifest.files.length === 1 ? 'y' : 'ies'} into ${out}`);
+  plainWarnings(manifest).forEach(line => log(line));
   if (sizes != null && platform === 'android') {
     formatDiff(diffDirectories(out)).forEach(line => log(line));
   }
@@ -291,7 +311,9 @@ function pull(args, projectRoot, log) {
 module.exports = {
   WINDOW_DERIVED,
   NEEDS_DEBUGGABLE,
+  PLAIN_BUNDLED,
   sizeClass,
+  plainWarnings,
   readSnapshots,
   buildManifest,
   writeBundle,
