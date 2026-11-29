@@ -11,6 +11,8 @@ import {
   createStore,
   isStore,
   snapshot,
+  setKey,
+  deleteKey,
   effect,
   isSignal,
   loomComponent,
@@ -90,6 +92,8 @@ app.todos.push({title: 'a', done: false});
 const firstDone: boolean | undefined = app.todos[0]?.done;
 const frozen: Snapshot<typeof app.todos> = snapshot(app.todos);
 const storeCheck: boolean = isStore(app.user);
+setKey(app.user, 'age', 4);
+deleteKey(app.todos, 0);
 void firstDone;
 void storeCheck;
 function Profile() {

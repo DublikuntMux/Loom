@@ -129,6 +129,8 @@ module.exports = {
   createStore: api.createStore,
   isStore: api.isStore,
   snapshot: api.snapshot,
+  setKey: api.setKey,
+  deleteKey: api.deleteKey,
   useLoomSignal: api.useLoomSignal,
   useLoomComputed: api.useLoomComputed,
   useLoomEffect: api.useLoomEffect,

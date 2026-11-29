@@ -19,7 +19,7 @@ const {
   derive,
   read,
 } = require('../Renderer/loom/LoomSignals');
-const {createStore, isStore, snapshot} = require('../Renderer/loom/LoomStore');
+const {createStore, isStore, snapshot, setKey, deleteKey} = require('../Renderer/loom/LoomStore');
 const {loomComponent} = require('../Renderer/loom/LoomComponent');
 const Snapshot = require('../Renderer/loom/LoomSnapshot');
 const {LoomShell} = require('../Renderer/loom/LoomShell');
@@ -64,6 +64,8 @@ module.exports = {
   createStore,
   isStore,
   snapshot,
+  setKey,
+  deleteKey,
   useLoomSignal,
   useLoomComputed,
   useLoomEffect,

@@ -16,7 +16,7 @@ const {
   useLoomStore,
   useLoomTrack,
 } = require('../LoomHooks');
-const {createStore, snapshot} = require('../LoomStore');
+const {createStore, snapshot, setKey, deleteKey} = require('../LoomStore');
 
 /** A component body as react-native-loom/babel compiles one that reads Loom state. */
 function compiled(name, body) {
@@ -328,7 +328,7 @@ describe('Loom hooks', () => {
       expect(themeRenders).toBe(1);
     });
 
-    it('an array tracks its length and indices, and a mutating method notifies once', () => {
+    it('an array is tracked as a whole: its methods and setKey notify, each once', () => {
       const list = createStore({items: [1, 2]});
       let renders = 0;
       const Total = compiled('Total', () => {
@@ -345,7 +345,7 @@ describe('Loom hooks', () => {
       expect(renders).toBe(2);
       expect(root.root.findByType(Text).props.children).toBe('10');
       act(() => {
-        list.items[0] = 11;
+        setKey(list.items, 0, 11);
       });
       expect(root.root.findByType(Text).props.children).toBe('20');
       act(() => {
@@ -355,21 +355,68 @@ describe('Loom hooks', () => {
       expect(root.root.findByType(Text).props.children).toBe('7');
     });
 
-    it('enumeration tracks added and deleted keys', () => {
-      const bag = createStore({a: 1});
-      const Keys = compiled('Keys', () => React.createElement(Text, null, Object.keys(bag).join(',')));
+    it('setKey and deleteKey change the keys of an object, and notify what read it through its field', () => {
+      const app = createStore({tags: {a: 1}});
+      const Keys = compiled('Keys', () => React.createElement(Text, null, Object.keys(app.tags).join(',')));
       let root;
       act(() => {
         root = create(React.createElement(Keys));
       });
       act(() => {
-        bag.b = 2;
+        setKey(app.tags, 'b', 2);
       });
       expect(root.root.findByType(Text).props.children).toBe('a,b');
       act(() => {
-        delete bag.a;
+        deleteKey(app.tags, 'a');
       });
       expect(root.root.findByType(Text).props.children).toBe('b');
+      act(() => {
+        app.tags.b = 3; // an existing key: its setter
+      });
+      expect(app.tags.b).toBe(3);
+    });
+
+    it('fields are plain to everything that lists them: keys, spread, JSON', () => {
+      const app = createStore({user: {name: 'Ann', age: 3}});
+      expect(Object.keys(app.user)).toEqual(['name', 'age']);
+      expect({...app.user}).toEqual({name: 'Ann', age: 3});
+      expect(JSON.stringify(app)).toBe('{"user":{"name":"Ann","age":3}}');
+    });
+
+    it('in development, a write a getter cannot see warns and names the call to use', () => {
+      const Devtools = require('../LoomDevtools');
+      const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+      const app = createStore({user: {name: 'Ann'}, items: [1]}, {name: 'app'});
+      app.user.nickname = 'A';
+      app.items[0] = 5;
+      delete app.user.name;
+      const warnings = Devtools.getEvents().filter(e => e.type === 'warning').map(e => e.message).join('\n');
+      expect(warnings).toMatch(/app\.user\.nickname = \.\.\.` adds a key the store does not track: use setKey/);
+      expect(warnings).toMatch(/app\.items\[0\] = \.\.\.` is not tracked: use setKey\(list, 0, value\) or splice/);
+      expect(warnings).toMatch(/delete app\.user\.name` is not tracked: use deleteKey/);
+      warn.mockRestore();
+    });
+
+    it('in production there is no proxy: the store is the object, with getters', () => {
+      const previous = global.__DEV__;
+      global.__DEV__ = false;
+      try {
+        jest.isolateModules(() => {
+          const prod = require('../LoomStore');
+          const initial = {user: {name: 'Ann'}};
+          const app = prod.createStore(initial);
+          expect(app).toBe(initial);
+          expect(typeof Object.getOwnPropertyDescriptor(app.user, 'name').get).toBe('function');
+          app.user.extra = 1; // not tracked, and not checked
+          expect(app.user.extra).toBe(1);
+        });
+      } finally {
+        global.__DEV__ = previous;
+      }
+    });
+
+    it('a root list is refused: a store is an object', () => {
+      expect(() => createStore([])).toThrow(/wrap the list/);
     });
 
     it('a snapshot changes identity when anything inside changes and shares what did not', () => {
@@ -425,9 +472,9 @@ describe('Loom hooks', () => {
       expect(root.root.findByType(Text).props.children).toBe('hi');
     });
 
-    it('rejects a value that is not a plain object or an array', () => {
-      expect(() => createStore(new Date())).toThrow(/plain object or an array/);
-      expect(() => createStore(3)).toThrow(/plain object or an array/);
+    it('rejects a value that is not a plain object', () => {
+      expect(() => createStore(new Date())).toThrow(/plain object/);
+      expect(() => createStore(3)).toThrow(/plain object/);
     });
   });
 

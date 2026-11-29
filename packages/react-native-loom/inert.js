@@ -52,6 +52,8 @@ module.exports = {
   createStore: stores.createStore,
   isStore: stores.isStore,
   snapshot: stores.snapshot,
+  setKey: stores.setKey,
+  deleteKey: stores.deleteKey,
   useLoomSignal: hooks.useLoomSignal,
   useLoomComputed: hooks.useLoomComputed,
   useLoomEffect: hooks.useLoomEffect,

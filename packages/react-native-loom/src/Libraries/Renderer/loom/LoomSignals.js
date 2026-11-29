@@ -783,6 +783,30 @@ function batch(fn) {
   }
 }
 
+/**
+ * Tells whatever observes `source` that it changed although its value is the same object (a store object whose keys
+ * changed, an array whose contents did). Bumps its version, so trackers see a change.
+ */
+function notify(source) {
+  const node = nodes.get(source);
+  if (node === undefined) {
+    return;
+  }
+  node.version++;
+  if (__DEV__) {
+    writing = node.name;
+  }
+  for (let l = node.subs; l !== null; l = l.nextSub) {
+    markDirty(l.sub);
+  }
+  if (__DEV__) {
+    writing = null;
+  }
+  if (batchDepth === 0) {
+    flush();
+  }
+}
+
 /** `batch` without a closure, for hot internal callers (stores): every `startBatch` needs its `endBatch`. */
 function startBatch() {
   batchDepth++;
@@ -876,6 +900,7 @@ module.exports = {
   checkUntrackedRead,
   startBatch,
   endBatch,
+  notify,
   subscribeBound,
   observeWith,
   unobserve,
