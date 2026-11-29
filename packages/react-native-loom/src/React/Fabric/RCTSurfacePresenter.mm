@@ -231,6 +231,8 @@ static void LoomIOSConfigureSnapshots()
     env.scheme.clear(); // an app that draws its own theme: one snapshot for light and dark
   }
   env.locale = std::string(NSLocale.currentLocale.localeIdentifier.UTF8String);
+  // What JS reads as Platform.Version: libraries render differently per iOS version.
+  env.osVersion = std::string(UIDevice.currentDevice.systemVersion.UTF8String);
   const UIFont *body = [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
   env.fontScale = body != nil ? static_cast<float>(body.pointSize / 17.0) : 1.0f;
   // The window's scene, not the screen: an iPad window can be smaller than the display.

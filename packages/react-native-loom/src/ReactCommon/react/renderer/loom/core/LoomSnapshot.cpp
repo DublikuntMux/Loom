@@ -175,7 +175,7 @@ folly::dynamic toDynamic(const Snapshot& snapshot) {
       "version", static_cast<int64_t>(snapshot.version))("routeKey", snapshot.routeKey)(
       "appKey", snapshot.appKey)("appVersion", snapshot.appVersion)("buildNumber", snapshot.buildNumber)("scheme", snapshot.scheme)("variant", snapshot.variant)("locale", snapshot.locale)(
       "width", snapshot.width)("height", snapshot.height)("fontScale", snapshot.fontScale)(
-      "capturedAtMs", snapshot.capturedAtMs)("maxAgeMs", snapshot.maxAgeMs)(
+      "osVersion", snapshot.osVersion)("capturedAtMs", snapshot.capturedAtMs)("maxAgeMs", snapshot.maxAgeMs)(
       "rootChildren", std::move(rootChildren))("nodes", std::move(nodes));
 }
 
@@ -198,6 +198,7 @@ bool fromDynamic(const folly::dynamic& value, Snapshot& snapshot) {
       !floatField(value, "width", parsed.width) ||
       !floatField(value, "height", parsed.height) ||
       !floatField(value, "fontScale", parsed.fontScale) ||
+      !stringField(value, "osVersion", parsed.osVersion) ||
       !intField(value, "capturedAtMs", parsed.capturedAtMs) ||
       !intField(value, "maxAgeMs", parsed.maxAgeMs) ||
       !tagArray(value, "rootChildren", parsed.rootChildren)) {
@@ -261,7 +262,7 @@ bool fromDynamic(const folly::dynamic& value, Snapshot& snapshot) {
 
 namespace {
 
-constexpr int64_t kIndexVersion = 2;
+constexpr int64_t kIndexVersion = 3; // 3: environment keys carry the OS version
 constexpr float kBundledFontScaleTolerance = 0.15f;
 
 /** "en" of "en-US" / "en_US": a bundled snapshot ignores the region. */
@@ -274,6 +275,11 @@ std::string languageOf(const std::string& locale) {
   return language;
 }
 
+/** "18" of "18.6.2"; an Android API level is its own major. */
+std::string osMajorOf(const std::string& version) {
+  return version.substr(0, version.find('.'));
+}
+
 } // namespace
 
 LoomSnapshotStore& LoomSnapshotStore::shared() {
@@ -283,6 +289,11 @@ LoomSnapshotStore& LoomSnapshotStore::shared() {
 
 void LoomSnapshotStore::setDirectory(std::string directory) {
   std::lock_guard lock(mutex_);
+  if (directory == directory_) {
+    // Configured again for the same launch (Android applies the config at prefetch and again when the
+    // settings load): the index is the same, and what this launch loaded (a bundled hit) must stay.
+    return;
+  }
   directory_ = std::move(directory);
   indexLoaded_ = false;
   launchKeys_.clear();
@@ -350,7 +361,8 @@ LoomSnapshotEnv LoomSnapshotStore::withVariantLocked(LoomSnapshotEnv env) {
 std::string LoomSnapshotStore::envKeyOf(const LoomSnapshotEnv& env) {
   return env.appVersion + "|" + env.buildNumber + "|" + env.scheme + "|" + env.variant + "|" +
       env.locale + "|" + std::to_string(static_cast<int>(std::lround(env.fontScale * 100))) + "|" +
-      std::to_string(roundedSize(env.width)) + "x" + std::to_string(roundedSize(env.height));
+      std::to_string(roundedSize(env.width)) + "x" + std::to_string(roundedSize(env.height)) + "|" +
+      env.osVersion;
 }
 
 uint32_t LoomSnapshotStore::envHash(const std::string& routeKey, const LoomSnapshotEnv& env) {
@@ -368,7 +380,7 @@ bool LoomSnapshotStore::envMatches(const Snapshot& snapshot, const LoomSnapshotE
       snapshot.scheme == env.scheme && snapshot.variant == env.variant &&
       snapshot.locale == env.locale && std::abs(snapshot.fontScale - env.fontScale) < 0.01f &&
       std::abs(snapshot.width - env.width) <= 1.0f &&
-      std::abs(snapshot.height - env.height) <= 1.0f;
+      std::abs(snapshot.height - env.height) <= 1.0f && snapshot.osVersion == env.osVersion;
 }
 
 LoomSnapshotStore::VariantInfo* LoomSnapshotStore::findVariant(
@@ -681,6 +693,7 @@ void LoomSnapshotStore::setBundledManifest(const std::string& manifestJson, Bund
           continue; // one bad entry never disables the others
         }
         stringField(item, "variant", entry.variant);
+        stringField(item, "osVersion", entry.osVersion);
         files.push_back(std::move(entry));
       }
     }
@@ -733,7 +746,7 @@ std::optional<Snapshot> LoomSnapshotStore::takePreloaded(
   }
   const bool sameEnv = readEnv.appVersion == env.appVersion && readEnv.buildNumber == env.buildNumber && readEnv.scheme == env.scheme &&
       readEnv.locale == env.locale && readEnv.fontScale == env.fontScale &&
-      readEnv.width == env.width && readEnv.height == env.height;
+      readEnv.width == env.width && readEnv.height == env.height && readEnv.osVersion == env.osVersion;
   if (!sameEnv) {
     LoomMarks::trace("preload", "miss reason=env-changed");
     return std::nullopt;
@@ -874,6 +887,7 @@ std::optional<Snapshot> LoomSnapshotStore::loadBundledLocked(
     if (entry.launchKey != launchKey || entry.scheme != env.scheme || entry.variant != env.variant ||
         languageOf(entry.locale) != language ||
         std::abs(entry.fontScale - env.fontScale) > kBundledFontScaleTolerance ||
+        (!entry.osVersion.empty() && osMajorOf(entry.osVersion) != osMajorOf(env.osVersion)) ||
         entry.height * (1.0f + kSnapshotPruneMarginScreens) < env.height) {
       continue;
     }
@@ -956,7 +970,7 @@ void LoomSnapshotStore::save(const Snapshot& snapshot, const std::string& launch
   }
   const LoomSnapshotEnv env{
       stored.appVersion, stored.buildNumber, stored.scheme, stored.variant, stored.locale,
-      stored.fontScale, stored.width, stored.height};
+      stored.fontScale, stored.width, stored.height, stored.osVersion};
   const auto envKey = envKeyOf(env);
   auto* existing = findVariant(route, envKey);
   if (existing != nullptr) {
@@ -1181,6 +1195,7 @@ folly::dynamic LoomSnapshotStore::describe() {
                 entry["width"] = snapshot.width;
                 entry["height"] = snapshot.height;
                 entry["fontScale"] = snapshot.fontScale;
+                entry["osVersion"] = snapshot.osVersion;
                 entry["capturedAgeMs"] = nowMs() - snapshot.capturedAtMs;
               }
             } catch (const std::exception&) {

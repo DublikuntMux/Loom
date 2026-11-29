@@ -509,6 +509,8 @@ public class FabricUIManager
       LoomSnapshotEvents.setAssets(mReactApplicationContext.getAssets());
       out.put("locale", java.util.Locale.getDefault().toLanguageTag());
       out.put("fontScale", (double) cfg.fontScale);
+      // What JS reads as Platform.Version: libraries render differently per API level.
+      out.put("osVersion", String.valueOf(android.os.Build.VERSION.SDK_INT));
       // The window, not the screen: split-screen and freeform windows change what the layout sees.
       int widthPx = metrics.widthPixels;
       int heightPx = metrics.heightPixels;

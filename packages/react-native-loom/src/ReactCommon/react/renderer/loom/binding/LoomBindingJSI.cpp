@@ -561,6 +561,7 @@ void LoomBinding::snapshotCapture(
     snapshot.width = env.width;
     snapshot.height = env.height;
     snapshot.fontScale = env.fontScale;
+    snapshot.osVersion = env.osVersion;
     snapshot.maxAgeMs = maxAgeMs > 0 ? maxAgeMs : Snapshot{}.maxAgeMs;
     if (snapshot.capturedAtMs == 0) {
       snapshot.capturedAtMs = snapshotNowMs();

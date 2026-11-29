@@ -229,7 +229,7 @@ export const LoomDevtools: LoomDevtoolsApi | null;
 export interface LoomSnapshotCaptureOptions {
   /** Skip the capture: the screen shows private data. */
   sensitive?: boolean;
-  /** Replay only snapshots younger than this many milliseconds. 0 (default) means no limit. */
+  /** Replay the snapshot only while it is younger than this many milliseconds. Default (and 0) is 24 hours. A bundled snapshot has no age limit. */
   maxAgeMs?: number;
 }
 
@@ -260,6 +260,8 @@ export interface LoomSnapshotStatus {
       width?: number;
       height?: number;
       fontScale?: number;
+      /** `Platform.Version` at capture: the iOS version, the Android API level. */
+      osVersion?: string;
     }>;
   }>;
 }

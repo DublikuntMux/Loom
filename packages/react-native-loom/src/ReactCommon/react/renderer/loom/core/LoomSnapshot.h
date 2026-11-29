@@ -73,8 +73,9 @@ struct Snapshot {
    * 4: `appKey`, the module name of the surface that captured it (a replay must run the same app),
    * and `buildNumber` in the environment.
    * 5: `variant`, the app's own key for an environment the system does not expose (a theme, a plan).
+   * 6: `osVersion` in the environment (libraries render differently per OS version).
    */
-  static constexpr uint32_t kVersion = 5;
+  static constexpr uint32_t kVersion = 6;
 
   uint32_t version{kVersion};
   std::string routeKey;
@@ -87,6 +88,8 @@ struct Snapshot {
   float width{0}; // dp / pt
   float height{0};
   float fontScale{1};
+  /** What JS reads as `Platform.Version`: the iOS version ("18.6"), the Android API level ("34"). */
+  std::string osVersion;
   int64_t capturedAtMs{0};
   /** How long this snapshot stays fresh; set by the capture call. */
   int64_t maxAgeMs{24 * 60 * 60 * 1000};
@@ -144,6 +147,12 @@ struct LoomSnapshotEnv {
   float fontScale{1};
   float width{0};
   float height{0};
+  /**
+   * `Platform.Version`. Libraries branch on it (react-native-screens wraps each screen in a safe-area
+   * view on iOS 26 and later), so an OS update is a new environment: a miss that captures again,
+   * never a mismatch that disables the route.
+   */
+  std::string osVersion;
 };
 
 /** `now` in ms since the epoch. */
@@ -160,6 +169,8 @@ struct BundledSnapshot {
   float fontScale{1};
   float width{0};
   float height{0};
+  /** The capture's OS version; a bundled file matches the same major version ("" matches any). */
+  std::string osVersion;
 };
 
 /**

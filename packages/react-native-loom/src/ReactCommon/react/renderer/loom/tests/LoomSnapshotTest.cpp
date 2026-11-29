@@ -60,6 +60,7 @@ Snapshot sampleSnapshot(const std::string& routeKey = "home") {
   snapshot.width = 390;
   snapshot.height = 844;
   snapshot.fontScale = 1;
+  snapshot.osVersion = "18.6";
   snapshot.capturedAtMs = snapshotNowMs();
   snapshot.maxAgeMs = 60 * 60 * 1000;
   snapshot.rootChildren = {2};
@@ -96,6 +97,7 @@ LoomSnapshotEnv sampleEnv() {
   env.fontScale = 1;
   env.width = 390;
   env.height = 844;
+  env.osVersion = "18.6";
   return env;
 }
 
@@ -109,6 +111,12 @@ std::filesystem::path freshDirectory(const char* name) {
   LoomSnapshotStore::shared().setBundledManifest("{}", nullptr);
   LoomSnapshotStore::shared().setEnv(LoomSnapshotEnv{});
   return directory;
+}
+
+/** The next launch: a store configured afresh over `directory` (setting the same directory again keeps this launch's state). */
+void restartOver(const std::filesystem::path& directory) {
+  LoomSnapshotStore::shared().setDirectory("");
+  LoomSnapshotStore::shared().setDirectory(directory.string());
 }
 
 } // namespace
@@ -789,6 +797,29 @@ TEST(LoomReplayGateTest, OnlyTheFirstSurfaceClaimsTheReplayAndTheAppKeyMustMatch
   EXPECT_FALSE(LoomReplayGate::appKeyMatches("App", "Other"));
 }
 
+TEST(LoomSnapshotTest, APrunedParagraphKeepsAllItsTextRuns) {
+  LoomRenderer source(1, testOperations());
+  makeRoot(source);
+  source.createNode(2, "RCTView", folly::dynamic::object("width", 100.0)("height", 5000.0)); // pushes the text past the cut
+  source.createNode(4, "RCTText", folly::dynamic::object("fontSize", 14.0));
+  for (Tag run : {6, 8, 10, 12}) {
+    source.createRawTextNode(run, "run");
+  }
+  source.setChildren(4, {6, 8, 10, 12});
+  source.setChildren(1, {2, 4});
+  source.completeRoot(1, {2, 4});
+  const auto snapshot = source.exportSnapshot(1);
+  const SnapshotNode* paragraph = nullptr;
+  for (const auto& node : snapshot.nodes) {
+    if (node.tag == 4) {
+      paragraph = &node;
+    }
+  }
+  // Text runs have no layout of their own: a paragraph past the fold is kept whole, never cut between runs.
+  ASSERT_NE(paragraph, nullptr);
+  EXPECT_EQ(paragraph->children.size(), 4u);
+}
+
 TEST(LoomSnapshotTest, AnimationValuesAreNotCapturedButReactsAre) {
   LoomRenderer renderer(1, testOperations());
   makeRoot(renderer);
@@ -827,6 +858,7 @@ Snapshot snapshotIn(const LoomSnapshotEnv& env, const std::string& route = "home
   snapshot.fontScale = env.fontScale;
   snapshot.appVersion = env.appVersion;
   snapshot.buildNumber = env.buildNumber;
+  snapshot.osVersion = env.osVersion;
   return snapshot;
 }
 int snapshotFiles(const std::filesystem::path& directory) {
@@ -898,7 +930,7 @@ TEST(LoomSnapshotTest, TheVariantKeySeparatesFilesAndThePersistedOneAppliesAtThe
   EXPECT_EQ(snapshotFiles(directory), 2);
   EXPECT_EQ(store.load("home", sampleEnv())->variant, "pro"); // the app's variant fills the env in
   // The next launch: a fresh store over the same directory reads the persisted variant.
-  store.setDirectory(directory.string());
+  restartOver(directory);
   EXPECT_EQ(store.effectiveVariant(), "pro");
   EXPECT_EQ(store.load("home", sampleEnv())->variant, "pro");
   store.setVariant("");
@@ -937,7 +969,7 @@ TEST(LoomSnapshotTest, AnIndexOfTheOldShapeIsDiscardedWithItsFiles) {
   auto index = folly::parseJson(readAll(directory / "index.json"));
   index.erase("version");
   writeAll(directory / "index.json", folly::toJson(index));
-  store.setDirectory(directory.string());
+  restartOver(directory);
   EXPECT_FALSE(store.load("home", sampleEnv()).has_value());
   EXPECT_EQ(snapshotFiles(directory), 0);
   store.save(snapshotIn(sampleEnv()), "home");
@@ -956,7 +988,7 @@ struct BundledFixture {
     files[file] = folly::toJson(toDynamic(snapshotIn(env, route)));
     entries.push_back(folly::dynamic::object("file", file)("route", route)("launchKey", launchKey)(
         "scheme", env.scheme)("locale", env.locale)("fontScale", env.fontScale)("width", env.width)(
-        "height", env.height)("variant", env.variant));
+        "height", env.height)("variant", env.variant)("osVersion", env.osVersion));
   }
   void install() {
     auto shared = std::make_shared<std::unordered_map<std::string, std::string>>(files);
@@ -1045,11 +1077,13 @@ TEST(LoomSnapshotTest, ABundledMismatchDisablesBundledLookupUntilANewBuild) {
   bundled.add("a.json", sampleEnv());
   bundled.install();
   ASSERT_TRUE(store.load("home", sampleEnv()).has_value());
+  // The host configures the store again for the same launch (Android: at prefetch and at settings load).
+  store.setDirectory(directory.string());
   store.recordMismatch("home");
   EXPECT_FALSE(store.load("home", sampleEnv()).has_value());
   EXPECT_EQ(store.lastOutcome(), "bundled-disabled");
   // It survives a restart (the index holds it) ...
-  store.setDirectory(directory.string());
+  restartOver(directory);
   store.setEnv(sampleEnv());
   EXPECT_FALSE(store.load("home", sampleEnv()).has_value());
   // ... until the build number changes.
@@ -1062,6 +1096,40 @@ TEST(LoomSnapshotTest, ABundledMismatchDisablesBundledLookupUntilANewBuild) {
   store.save(snapshotIn(next), "home");
   EXPECT_TRUE(store.load("home", next).has_value());
   EXPECT_EQ(store.lastOutcome(), "hit");
+}
+
+TEST(LoomSnapshotTest, AnOsUpdateIsANewEnvironmentNotAMismatch) {
+  const auto directory = freshDirectory("os-update");
+  auto& store = LoomSnapshotStore::shared();
+  store.setEnv(sampleEnv());
+  store.save(snapshotIn(sampleEnv()), "home");
+  ASSERT_TRUE(store.load("home", sampleEnv()).has_value());
+  // Libraries render per OS version: the old capture is a miss, and the next capture is kept.
+  auto updated = sampleEnv();
+  updated.osVersion = "26.0";
+  store.setEnv(updated);
+  EXPECT_FALSE(store.load("home", updated).has_value());
+  EXPECT_EQ(store.lastOutcome(), "no-file-for-this-environment");
+  store.save(snapshotIn(updated), "home");
+  EXPECT_TRUE(store.load("home", updated).has_value());
+}
+
+TEST(LoomSnapshotTest, ABundledFileMatchesTheSameOsMajorVersionOnly) {
+  freshDirectory("bundled-os");
+  auto& store = LoomSnapshotStore::shared();
+  BundledFixture bundled;
+  auto captured = sampleEnv();
+  captured.osVersion = "26.5";
+  bundled.add("a.json", captured);
+  bundled.install();
+  auto sameMajor = sampleEnv();
+  sameMajor.osVersion = "26.1.2";
+  store.setEnv(sameMajor);
+  EXPECT_TRUE(store.load("home", sameMajor).has_value());
+  auto older = sampleEnv();
+  older.osVersion = "18.6";
+  store.setEnv(older);
+  EXPECT_FALSE(store.load("home", older).has_value());
 }
 
 TEST(LoomSnapshotTest, AMissingOrCorruptBundledManifestIsANormalLaunch) {

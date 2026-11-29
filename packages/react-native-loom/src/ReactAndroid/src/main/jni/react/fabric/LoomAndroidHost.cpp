@@ -285,6 +285,9 @@ void LoomAndroidHost::applySnapshotConfig(const std::string& json, bool readBund
   if (const auto* value = parsed.get_ptr("fontScale"); value != nullptr && value->isNumber()) {
     env.fontScale = static_cast<float>(value->asDouble());
   }
+  if (const auto* value = parsed.get_ptr("osVersion"); value != nullptr && value->isString()) {
+    env.osVersion = value->getString();
+  }
   if (const auto* value = parsed.get_ptr("width"); value != nullptr && value->isNumber()) {
     env.width = static_cast<float>(value->asDouble());
   }

@@ -63,6 +63,8 @@ function buildManifest(entries, index) {
         scheme: snapshot.scheme,
         locale: snapshot.locale,
         fontScale: snapshot.fontScale,
+        // A bundled file replays only on the same OS major version (libraries render per OS version).
+        osVersion: snapshot.osVersion || '',
         width: snapshot.width,
         height: snapshot.height,
         sizeClass: sizeClass(snapshot.width),

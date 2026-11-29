@@ -205,6 +205,24 @@ Snapshot LoomRenderer::exportSnapshot(Tag rootTag, const std::vector<SnapshotShe
       if (children == nullptr) {
         continue;
       }
+      // A paragraph's text runs (raw and virtual text) have no layout of their own: they are one
+      // unit with the paragraph, kept whole or dropped with it, never cut between runs (a cut there
+      // also leaves fewer runs than the capture recorded for a compiled block's hole).
+      bool textRuns = false;
+      for (const auto child : *children) {
+        const auto* childNode = find(child);
+        if (childNode == nullptr || childNode->yogaNode == nullptr) {
+          textRuns = true;
+          break;
+        }
+      }
+      if (textRuns) {
+        keptChildren[tag] = *children;
+        for (auto it = children->rbegin(); it != children->rend(); ++it) {
+          stack.push_back({*it, top});
+        }
+        continue;
+      }
       // A container is cut only when its layout does not depend on the children after the cut:
       // a `justifyContent` other than flex-start distributes the free space based on the whole set,
       // so cutting its tail would move what stays.
