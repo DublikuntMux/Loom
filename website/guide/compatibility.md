@@ -23,47 +23,45 @@ transitions. Loom builds a small adapter into the app for it, automatically. See
 
 ## Verified libraries
 
-Each library below has a self-checking screen in Loom's compatibility app
-(`apps/loom-compat-app`) that exercises its native side (mounting, layout, measuring, commands,
+Each library below has a self-checking screen in Loom's compatibility app that exercises its native side (mounting, layout, measuring, commands,
 state from native code, events) and compares the results with what the library should
 produce. The screens run on iOS and Android devices, with JavaScript on the main thread and on
 its own thread, on React Native 0.89.
 
-| Library | Version | Notes |
-|---|---|---|
-| react-native-reanimated | 4.7.1 and 4.8.0 | Animations, layout animations, shared element transitions. See [Reanimated](/guide/reanimated) |
-| react-native-worklets | 0.13.1 and 0.14.0 | |
-| react-native-screens | 4.30.1 | With @react-navigation/native-stack: push, pop, header, modal, transparent modal |
-| @react-navigation/native-stack | 7.21.0 | |
-| @react-navigation/bottom-tabs | 7.21.0 | |
-| react-native-safe-area-context | 5.11.1 | Insets and `SafeAreaView` layout from native state |
-| react-native-gesture-handler | 3.5.0 | Gesture detectors mount and lay out; touch handling is checked with a separate touch-driven flow |
-| @gorhom/bottom-sheet | 5.2.14 | Built on Reanimated and gesture-handler |
-| react-native-keyboard-controller | 1.23.0 | |
-| react-native-unistyles | 3.8.1 | Style updates applied from C++ to mounted views |
-| @shopify/flash-list | 2.3.3 | |
-| @legendapp/list | 3.7.2 | Including `scrollToIndex` |
-| react-native-pager-view | 10.0.0 | Including `setPage` |
-| @shopify/react-native-skia | 2.14.0 | |
-| react-native-svg | 15.16.1 | Custom layout and measuring |
-| lottie-react-native | 7.5.0 | |
-| react-native-webview | 14.0.1 | |
-| react-native-maps | 1.29.11 | |
-| react-native-video | 6.19.3 | Playback needs network access on the device |
-| react-native-vision-camera | 5.2.4 | Real camera preview (Nitro props with JS-only values) |
-| @react-native-community/slider | 5.2.2 | Intrinsic size measured as on Fabric |
-| @react-native-community/datetimepicker | 9.3.0 | |
-| react-native-linear-gradient | 2.8.3 | |
+| Library                                | Version           | Notes                                                                                            |
+| -------------------------------------- | ----------------- | ------------------------------------------------------------------------------------------------ |
+| react-native-reanimated                | 4.7.1 and 4.8.0   | Animations, layout animations, shared element transitions. See [Reanimated](/guide/reanimated)   |
+| react-native-worklets                  | 0.13.1 and 0.14.0 |                                                                                                  |
+| react-native-screens                   | 4.30.1            | With @react-navigation/native-stack: push, pop, header, modal, transparent modal                 |
+| @react-navigation/native-stack         | 7.21.0            |                                                                                                  |
+| @react-navigation/bottom-tabs          | 7.21.0            |                                                                                                  |
+| react-native-safe-area-context         | 5.11.1            | Insets and `SafeAreaView` layout from native state                                               |
+| react-native-gesture-handler           | 3.5.0             | Gesture detectors mount and lay out; touch handling is checked with a separate touch-driven flow |
+| @gorhom/bottom-sheet                   | 5.2.14            | Built on Reanimated and gesture-handler                                                          |
+| react-native-keyboard-controller       | 1.23.0            |                                                                                                  |
+| react-native-unistyles                 | 3.8.1             | Style updates applied from C++ to mounted views                                                  |
+| @shopify/flash-list                    | 2.3.3             |                                                                                                  |
+| @legendapp/list                        | 3.7.2             | Including `scrollToIndex`                                                                        |
+| react-native-pager-view                | 10.0.0            | Including `setPage`                                                                              |
+| @shopify/react-native-skia             | 2.14.0            |                                                                                                  |
+| react-native-svg                       | 15.16.1           | Custom layout and measuring                                                                      |
+| lottie-react-native                    | 7.5.0             |                                                                                                  |
+| react-native-webview                   | 14.0.1            |                                                                                                  |
+| react-native-maps                      | 1.29.11           |                                                                                                  |
+| react-native-video                     | 6.19.3            | Playback needs network access on the device                                                      |
+| react-native-vision-camera             | 5.2.4             | Real camera preview (Nitro props with JS-only values)                                            |
+| @react-native-community/slider         | 5.2.2             | Intrinsic size measured as on Fabric                                                             |
+| @react-native-community/datetimepicker | 9.3.0             |                                                                                                  |
+| react-native-linear-gradient           | 2.8.3             |                                                                                                  |
 
 A library that reaches into the renderer can also talk to Loom directly; see
 [Supporting Loom in your library](/guide/supporting-loom).
 
-Libraries that render with Loom's own JS renderer or bind signals need nothing extra: they see the same host components ([Loom's JS renderer](/guide/js-renderer)).
+Libraries that render with Loom's own JS renderer or bind signals need nothing extra: they see the same host components ([Loom's JS renderer](/guide/js-renderer/)).
 
-A library missing from the list is likely to work if it uses only the interfaces above, which
-is what most libraries do. If one does not, a minimal reproduction in the compatibility app is
-the fastest way to get it fixed: Loom treats it as a Loom bug, since the goal is that libraries
-work unchanged.
+A library missing from the list works if it uses only the interfaces above, which is what most
+libraries do. If one does not, report a minimal reproduction: Loom treats it as a Loom bug, since
+libraries are meant to work unchanged.
 
 ## React Native 0.89 and library releases
 

@@ -1,0 +1,54 @@
+---
+aside: false
+---
+
+# Folding
+
+Folding compiles each tree of `View` and `Text` elements in your components into one block, so React
+reconciles one fiber for the tree instead of one per element. Read this page to turn it on and to
+see which trees fold.
+
+## Turn it on
+
+Folding needs two things.
+
+1. The Babel plugin, in `babel.config.js`:
+
+   ```js
+   module.exports = {
+     presets: ['module:@react-native/babel-preset'],
+     plugins: [['react-native-loom/babel', {fold: true, signals: true}]],
+   };
+   ```
+
+   The plugin has the features `fold`, `signals` and `listBind`, all on by default.
+
+2. The `jsFold` startup setting, with the Loom JS renderer. In the Expo plugin it is `jsFold`, on by
+   default; elsewhere it is `jsFold` in the manifest (`loom.jsFold`) or the `Loom` dictionary of
+   `Info.plist`, or `debug.loom.js_fold` / `-LoomJsFold` while debugging. See
+   [Configuration](/reference/configuration#jsfold).
+
+Under any other renderer, or with `jsFold` off, the compiled code builds the same elements your JSX
+would have, so the same bundle runs everywhere.
+
+## What folds
+
+A tree is JSX rooted at a host element (`View` or `Text` imported from `react-native`, or a native
+component the plugin can see), whose children are more `View`, `Text` and native components. A tree
+with at least two such nodes becomes one block. Static props are baked into the block, and dynamic
+values become slots, updated directly.
+
+Other children stay as they were: a component with children, a fragment or any expression becomes a
+hole in the block, rendered by React as before. Components inside the tree stay ordinary fibers.
+
+A tree stays unfolded when the plugin cannot decide it:
+
+- a spread prop;
+- props that `View` rewrites itself (`aria-*`, `id`, `tabIndex`, `accessibilityState` and similar);
+- props `Text` handles itself (accessibility, press handlers, selection);
+- a string child of a `View`;
+- a `key` below the root.
+
+In development each unfolded tree is reported with the reason and its file and line.
+
+Folding applies whether a component uses React state or Loom state.

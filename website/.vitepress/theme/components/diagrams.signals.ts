@@ -1,6 +1,51 @@
 import type {Spec} from './layout';
 
 export const signalSpecs: Record<string, Spec> = {
+  readsites: {
+    title: 'Where a read happens decides what it costs: in a View or Text it is a binding, in a component body it renders that component, in a computed value or an effect it is a dependency, in a handler it is just a value.',
+    lanes: ['You write', 'The compiler makes it', 'A write then'],
+    cols: 4,
+    nodes: [
+      {id: 'jsx', lane: 0, col: 0, title: '<Text>{count.value * 2}</Text>', sub: 'a read inside a View or Text'},
+      {id: 'body', lane: 0, col: 1, title: 'if (user.value == null) ...', sub: 'a read in the component body'},
+      {id: 'comp', lane: 0, col: 2, title: 'computed(() => a.value + b.value)', sub: 'a read in a computed or an effect'},
+      {id: 'hand', lane: 0, col: 3, title: 'onPress={() => count.value++}', sub: 'a read in a handler'},
+      {id: 'bind', lane: 1, col: 0, title: 'A binding', sub: 'the expression becomes a computed the view follows', tone: 'brand'},
+      {id: 'track', lane: 1, col: 1, title: 'A tracked render', sub: 'the component subscribes to what it read', tone: 'yellow'},
+      {id: 'dep', lane: 1, col: 2, title: 'A dependency', sub: 'unchanged: the core tracks it'},
+      {id: 'plain', lane: 1, col: 3, title: 'Nothing', sub: 'the current value, no subscription'},
+      {id: 'patch', lane: 2, col: 0, title: 'One prop patch', sub: 'no component renders', tone: 'green'},
+      {id: 'rerender', lane: 2, col: 1, title: 'That component renders', sub: 'like React state, only it'},
+      {id: 'rerun', lane: 2, col: 2, title: 'Recomputes, re-runs', sub: 'then what reads it updates'},
+    ],
+    edges: [
+      {from: 'jsx', to: 'bind'}, {from: 'body', to: 'track'}, {from: 'comp', to: 'dep'}, {from: 'hand', to: 'plain'},
+      {from: 'bind', to: 'patch'}, {from: 'track', to: 'rerender'}, {from: 'dep', to: 'rerun'},
+    ],
+  },
+
+  storefields: {
+    title: 'A store is a plain object whose fields become signals the first time something tracks them; a write updates only what read that field. A library component gets an immutable snapshot instead.',
+    lanes: ['Your code', 'The store', 'What updates'],
+    cols: 4,
+    nodes: [
+      {id: 'create', lane: 0, col: 0, title: "createStore({user: {name: 'Ann'}})", sub: 'module scope: global state'},
+      {id: 'read', lane: 0, col: 1, title: '<Text>{app.user.name}</Text>', sub: 'a tracked read'},
+      {id: 'write', lane: 0, col: 2, title: "app.user.name = 'Bo'", sub: 'a plain assignment'},
+      {id: 'lib', lane: 0, col: 3, title: '<FlatList data={app.todos} />', sub: 'a library component'},
+      {id: 'proxy', lane: 1, col: 0, title: 'Proxy per object', sub: 'nested objects and arrays too', tone: 'brand'},
+      {id: 'field', lane: 1, col: 1, title: 'Field signal', sub: 'made on the first tracked read', tone: 'brand'},
+      {id: 'notify', lane: 1, col: 2, title: 'That field only', sub: 'other fields stay quiet', tone: 'brand'},
+      {id: 'snap', lane: 1, col: 3, title: 'snapshot()', sub: 'new identity when anything inside changed', tone: 'yellow'},
+      {id: 'text', lane: 2, col: 2, title: 'The one Text', sub: 'no render', tone: 'green'},
+      {id: 'list', lane: 2, col: 3, title: 'The changed rows', sub: 'unchanged items keep their identity', tone: 'green'},
+    ],
+    edges: [
+      {from: 'create', to: 'proxy'}, {from: 'read', to: 'field'}, {from: 'write', to: 'notify'}, {from: 'notify', to: 'text'},
+      {from: 'lib', to: 'snap'}, {from: 'snap', to: 'list'}, {from: 'field', to: 'notify', dashed: true},
+    ],
+  },
+
   signalvsstate: {
     title: 'A state update renders React and commits a tree; a signal write goes from the binding straight to one prop patch.',
     lanes: ['State update', 'Signal write', 'Native'],
@@ -11,7 +56,7 @@ export const signalSpecs: Record<string, Spec> = {
       {id: 'commit', lane: 0, col: 2, title: 'Commit', sub: 'writeUpdate ops, loomCommit', tone: 'yellow'},
       {id: 'layout', lane: 2, col: 3, title: 'Prepare, Yoga layout, diff', sub: 'LoomRenderer', tone: 'brand'},
       {id: 'mount', lane: 2, col: 4, title: 'Mount batch', sub: 'LoomHost applyBatch', tone: 'green'},
-      {id: 'write', lane: 1, col: 0, title: 'sig.value = v', sub: 'setter of useLoomState'},
+      {id: 'write', lane: 1, col: 0, title: 'sig.value = v', sub: 'count.value = 1'},
       {id: 'bind', lane: 1, col: 1, title: 'Binding', sub: 'subscribe callback, no render', tone: 'yellow'},
       {id: 'table', lane: 1, col: 3, title: 'Signal table', sub: 'native signals only: loomSignalSet', tone: 'brand'},
       {id: 'patch', lane: 1, col: 4, title: 'Prop patch', sub: 'paint-only or a small commit', tone: 'green'},

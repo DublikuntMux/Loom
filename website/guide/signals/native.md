@@ -1,0 +1,37 @@
+---
+aside: false
+---
+
+# Native updates
+
+By default a bound write goes through a small JavaScript commit: no component renders, but
+JavaScript still writes the change for native to apply. A native signal skips JavaScript entirely and
+writes straight to the view. Read this page for values that change every frame.
+
+## Turn it on
+
+```tsx
+const fade = useLoomSignal(1, {native: true});
+```
+
+`native: true` hands the signal's value to Loom's native signal table, which patches every view the
+signal is bound to:
+
+- paint props (opacity and colors, for example) directly on the view;
+- layout props through one native commit;
+- a text child through its text node.
+
+Many bindings of one native signal cost one native call per write. The component's own tree keeps
+the value it was created with, so React's diff does not fight the signal.
+
+## What cannot update natively
+
+A value native cannot represent (a function, a host object, a platform color) takes the ordinary
+JavaScript binding instead. The result is the same on screen; it goes through a commit. The
+development panel marks each binding as `js` or `native` with the reason
+([Debugging](/guide/signals/debugging)).
+
+Only reads in a `View` or `Text` are bindings, native or not. A read passed to another component is
+part of that component's render ([Reading values](/guide/signals/reading)).
+
+`native` needs the Loom JS renderer and is ignored elsewhere.

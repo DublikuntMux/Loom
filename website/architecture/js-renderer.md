@@ -8,7 +8,7 @@ The Loom JS renderer (`loom-js`) is a replacement for React Native's `ReactFabri
 reconciler (`react-reconciler`) drives a small host config of Loom's own. The host config keeps
 plain JavaScript objects while React renders, writes each commit into numeric buffers, and sends
 them to native in one call, `loomCommit`. For how to turn it on and what changes for apps, see the
-[guide](/guide/js-renderer).
+[guide](/guide/js-renderer/).
 
 <LoomDiagram name="jsrflow" />
 
@@ -27,22 +27,22 @@ Source: `packages/react-native-loom/src/Libraries/Renderer/loom/` (JavaScript) a
 
 ## Components
 
-| Component | File | Role |
-|---|---|---|
-| Renderer exports | `LoomRenderer.js` | `render`, `stopSurface`, `createPortal`, roots, error handlers |
-| Host config | `LoomHostConfig.js` | The reconciler's mutation-mode hooks; places subtrees; flushes |
-| Instances and type records | `LoomTypes.js` | `Instance`, `TextInstance`, one type record per host type, tag allocator, root containers |
-| Buffer writer | `LoomBuffer.js` | Opcodes, definitions, string interning, props blocks, style sections, `commit` |
-| Registered styles | `LoomStyleIds.js` | Hidden style IDs set by the `StyleSheet.create` override |
-| React Native contract | `LoomRNContract.js` | Every React Native module the renderer imports, in one file |
-| Selection | `LoomSelect.js` | Reads the `jsRenderer` setting once |
-| Events | `LoomEvents.js`, `LoomEventUtils.js`, `LoomResponder.js`, `LoomSyntheticEvent.js`, `LoomTouchHistory.js` | See [JS events](/architecture/js-events) |
-| Inspector data | `LoomInspector.js` | Element inspector and DevTools inspect-on-device (development only) |
-| React version hooks | `LoomReactVersion.js` | Host config hooks that only newer reconcilers call |
-| JSX runtime | `LoomJsxRuntime.js` | Turns `View` and `Text` elements into host elements |
+| Component                  | File                                                                                                     | Role                                                                                      |
+| -------------------------- | -------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| Renderer exports           | `LoomRenderer.js`                                                                                        | `render`, `stopSurface`, `createPortal`, roots, error handlers                            |
+| Host config                | `LoomHostConfig.js`                                                                                      | The reconciler's mutation-mode hooks; places subtrees; flushes                            |
+| Instances and type records | `LoomTypes.js`                                                                                           | `Instance`, `TextInstance`, one type record per host type, tag allocator, root containers |
+| Buffer writer              | `LoomBuffer.js`                                                                                          | Opcodes, definitions, string interning, props blocks, style sections, `commit`            |
+| Registered styles          | `LoomStyleIds.js`                                                                                        | Hidden style IDs set by the `StyleSheet.create` override                                  |
+| React Native contract      | `LoomRNContract.js`                                                                                      | Every React Native module the renderer imports, in one file                               |
+| Selection                  | `LoomSelect.js`                                                                                          | Reads the `jsRenderer` setting once                                                       |
+| Events                     | `LoomEvents.js`, `LoomEventUtils.js`, `LoomResponder.js`, `LoomSyntheticEvent.js`, `LoomTouchHistory.js` | See [JS events](/architecture/js-events)                                                  |
+| Inspector data             | `LoomInspector.js`                                                                                       | Element inspector and DevTools inspect-on-device (development only)                       |
+| React version hooks        | `LoomReactVersion.js`                                                                                    | Host config hooks that only newer reconcilers call                                        |
+| JSX runtime                | `LoomJsxRuntime.js`                                                                                      | Turns `View` and `Text` elements into host elements                                       |
 
 Other files in the same folder build on the renderer: signals (`LoomSignals.js`, `LoomBind.js`,
-`LoomHooks.js`, `LoomComponent.js`; see [Signals](/guide/signals)) and snapshots
+`LoomHooks.js`, `LoomComponent.js`; see [Signals](/guide/signals/)) and snapshots
 (`LoomSnapshot.js`, `LoomShell.js`; see [snapshots](/architecture/snapshots)).
 
 ### Serving the exports
@@ -76,16 +76,16 @@ TextInstance {nativeTag, text, internalInstanceHandle, placed, hidden,
 `node`, `canonical` and `viewConfig` are accessors on the prototype, so they cost nothing per
 instance. `node` calls `loomNode` on first read (below).
 
-| Field | Meaning |
-|---|---|
-| `nativeTag` | Allocated in JavaScript, starting at 2 and stepping by 2, never reused. `allocateTags(n)` hands out `n` consecutive slots. Text views take two, because their raw text child gets `tag + 2` |
-| `type` | The type record |
-| `currentProps` | The props of the last commit; event listeners are read from here |
-| `propCount` | The number of keys in `currentProps`, kept so an update can tell whether keys were removed without a second loop |
-| `internalInstanceHandle` | The fiber; native stores it and passes it back with each event |
-| `placed` | The node's `CREATE` has been written |
-| `hidden` | Hide requested while the node was not yet placed |
-| `children` | Pending children, before placement only |
+| Field                    | Meaning                                                                                                                                                                                     |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `nativeTag`              | Allocated in JavaScript, starting at 2 and stepping by 2, never reused. `allocateTags(n)` hands out `n` consecutive slots. Text views take two, because their raw text child gets `tag + 2` |
+| `type`                   | The type record                                                                                                                                                                             |
+| `currentProps`           | The props of the last commit; event listeners are read from here                                                                                                                            |
+| `propCount`              | The number of keys in `currentProps`, kept so an update can tell whether keys were removed without a second loop                                                                            |
+| `internalInstanceHandle` | The fiber; native stores it and passes it back with each event                                                                                                                              |
+| `placed`                 | The node's `CREATE` has been written                                                                                                                                                        |
+| `hidden`                 | Hide requested while the node was not yet placed                                                                                                                                            |
+| `children`               | Pending children, before placement only                                                                                                                                                     |
 
 A **type record** is built once per host type name from its view config:
 `{id, name, viewConfig, attrs, process, diffs}`. `attrs` maps a prop name to a key ID, and a
@@ -100,22 +100,22 @@ development-only error.
 
 Mutation mode. During render nothing reaches native.
 
-| Hook | Behavior |
-|---|---|
-| `createInstance`, `createTextInstance` | Build the JavaScript instance only. A string outside a `<Text>` logs `Text strings must be rendered within a <Text> component.` in development and does not throw |
-| `appendInitialChild` | Pushes onto the parent's pending `children` |
-| `finalizeInitialChildren`, `shouldSetTextContent` | `false` |
-| `getRootHostContext`, `getChildHostContext` | `{isInAParentText}`, true under text host types. It picks `RCTText` or `RCTVirtualText` for a text element |
-| `appendChild`, `appendChildToContainer`, `insertBefore`, `insertInContainerBefore` | An unplaced child writes its subtree (below); a placed child is moved with `APPEND` or `INSERT` |
-| `removeChild`, `removeChildFromContainer` | `REMOVE` |
-| `commitUpdate` | Prop diff; then `currentProps` is replaced |
-| `commitTextUpdate` | `TEXT` |
-| `hideInstance`, `unhideInstance` (and the text variants) | See below |
-| `resetAfterCommit` | Flushes |
-| `detachDeletedInstance` | Clears `publicInstance` and `_node` |
-| `isPrimaryRenderer` | `false`, as in Fabric |
-| `supportsMicrotasks`, `scheduleMicrotask` | `true`, `queueMicrotask` |
-| `getCurrentUpdatePriority`, `setCurrentUpdatePriority`, `resolveUpdatePriority` | A module variable, `0` outside event dispatch; `DefaultEventPriority` when it is `0` |
+| Hook                                                                               | Behavior                                                                                                                                                          |
+| ---------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `createInstance`, `createTextInstance`                                             | Build the JavaScript instance only. A string outside a `<Text>` logs `Text strings must be rendered within a <Text> component.` in development and does not throw |
+| `appendInitialChild`                                                               | Pushes onto the parent's pending `children`                                                                                                                       |
+| `finalizeInitialChildren`, `shouldSetTextContent`                                  | `false`                                                                                                                                                           |
+| `getRootHostContext`, `getChildHostContext`                                        | `{isInAParentText}`, true under text host types. It picks `RCTText` or `RCTVirtualText` for a text element                                                        |
+| `appendChild`, `appendChildToContainer`, `insertBefore`, `insertInContainerBefore` | An unplaced child writes its subtree (below); a placed child is moved with `APPEND` or `INSERT`                                                                   |
+| `removeChild`, `removeChildFromContainer`                                          | `REMOVE`                                                                                                                                                          |
+| `commitUpdate`                                                                     | Prop diff; then `currentProps` is replaced                                                                                                                        |
+| `commitTextUpdate`                                                                 | `TEXT`                                                                                                                                                            |
+| `hideInstance`, `unhideInstance` (and the text variants)                           | See below                                                                                                                                                         |
+| `resetAfterCommit`                                                                 | Flushes                                                                                                                                                           |
+| `detachDeletedInstance`                                                            | Clears `publicInstance` and `_node`                                                                                                                               |
+| `isPrimaryRenderer`                                                                | `false`, as in Fabric                                                                                                                                             |
+| `supportsMicrotasks`, `scheduleMicrotask`                                          | `true`, `queueMicrotask`                                                                                                                                          |
+| `getCurrentUpdatePriority`, `setCurrentUpdatePriority`, `resolveUpdatePriority`    | A module variable, `0` outside event dispatch; `DefaultEventPriority` when it is `0`                                                                              |
 
 React fibers of renders that React discards never reach native, because nothing is written until
 placement.
@@ -167,11 +167,11 @@ builds the injection also receives `getInspectorDataForInstance` and
 
 Two `Float64Array`s and one plain array are reused across commits and doubled when full.
 
-| Part | Holds |
-|---|---|
-| `defs` | Definitions first needed since the last commit |
-| `ops` (`buf` in the writer) | The tree and prop ops of the commit |
-| `side` | Values that are not numbers: names, text, fibers, objects, arrays, long strings. Cleared after each call |
+| Part                        | Holds                                                                                                    |
+| --------------------------- | -------------------------------------------------------------------------------------------------------- |
+| `defs`                      | Definitions first needed since the last commit                                                           |
+| `ops` (`buf` in the writer) | The tree and prop ops of the commit                                                                      |
+| `side`                      | Values that are not numbers: names, text, fibers, objects, arrays, long strings. Cleared after each call |
 
 `loomCommit(rootTag, defsBuffer, defsLength, opsBuffer, opsLength, side)` is the single call.
 Native reads all of `defs` before the first op, so an op can always use a definition from the
@@ -183,26 +183,26 @@ same commit, and a malformed op never leaves the tables incomplete.
 
 Native keeps definitions for the life of the runtime.
 
-| Op | Operands |
-|---|---|
-| `DEFINE_KEY` (1) | key ID, side index of the attribute name |
-| `DEFINE_TYPE` (2) | type ID, side index of the host type name |
-| `DEFINE_STRING` (3) | string ID, side index of the text |
-| `DEFINE_STYLE` (4) | style ID, entry count, then that many entries |
+| Op                  | Operands                                      |
+| ------------------- | --------------------------------------------- |
+| `DEFINE_KEY` (1)    | key ID, side index of the attribute name      |
+| `DEFINE_TYPE` (2)   | type ID, side index of the host type name     |
+| `DEFINE_STRING` (3) | string ID, side index of the text             |
+| `DEFINE_STYLE` (4)  | style ID, entry count, then that many entries |
 
 ### Ops
 
-| Op | Operands |
-|---|---|
-| `CREATE` (5) | `tag`, `typeId * 4 + flags`, side index of the fiber, `parent` if flag 1, side index of the text if flag 2, then a props block |
-| `CREATE_TEXT` (6) | `tag`, `textIndex * 2 + hasParent`, `parent` if set |
-| `UPDATE` (7) | `tag`, props block |
-| `TEXT` (8) | `tag`, side index of the text |
-| `APPEND` (9) | parent tag, child tag |
-| `INSERT` (10) | parent tag, child tag, before tag |
-| `REMOVE` (11) | parent tag, child tag |
-| `HIDE` (12), `UNHIDE` (13) | `tag` |
-| `ADOPT` (14) | `tag`, side index of the fiber: a replayed node takes a JavaScript instance (see [snapshots](/architecture/snapshots)) |
+| Op                         | Operands                                                                                                                       |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `CREATE` (5)               | `tag`, `typeId * 4 + flags`, side index of the fiber, `parent` if flag 1, side index of the text if flag 2, then a props block |
+| `CREATE_TEXT` (6)          | `tag`, `textIndex * 2 + hasParent`, `parent` if set                                                                            |
+| `UPDATE` (7)               | `tag`, props block                                                                                                             |
+| `TEXT` (8)                 | `tag`, side index of the text                                                                                                  |
+| `APPEND` (9)               | parent tag, child tag                                                                                                          |
+| `INSERT` (10)              | parent tag, child tag, before tag                                                                                              |
+| `REMOVE` (11)              | parent tag, child tag                                                                                                          |
+| `HIDE` (12), `UNHIDE` (13) | `tag`                                                                                                                          |
+| `ADOPT` (14)               | `tag`, side index of the fiber: a replayed node takes a JavaScript instance (see [snapshots](/architecture/snapshots))         |
 
 The container's tag is the root tag. Opcodes from 15 are reserved. The reader rejects them, a
 definition op in the ops region, and any other op in `defs`.
@@ -216,14 +216,14 @@ style **delta** of `count` entries that native adds to the node's baseline. An e
 
 <LoomDiagram name="jsrentry" />
 
-| Kind | Value slot |
-|---|---|
-| `NUMBER` (0) | the number |
-| `TRUE` (1), `FALSE` (2) | unused; a function prop is written as `TRUE` |
-| `RESET` (3) | unused: the prop was `null`, `undefined` or removed |
-| `STRING` (4) | a string ID |
-| `SIDE` (5) | an index into `side` |
-| `STYLE_REF` (6) | a registered style ID; style sections only |
+| Kind                    | Value slot                                          |
+| ----------------------- | --------------------------------------------------- |
+| `NUMBER` (0)            | the number                                          |
+| `TRUE` (1), `FALSE` (2) | unused; a function prop is written as `TRUE`        |
+| `RESET` (3)             | unused: the prop was `null`, `undefined` or removed |
+| `STRING` (4)            | a string ID                                         |
+| `SIDE` (5)              | an index into `side`                                |
+| `STYLE_REF` (6)         | a registered style ID; style sections only          |
 
 **String interning.** A string value of at most 32 characters is interned (a `Map` gives its ID
 and the first use writes `DEFINE_STRING`, up to 4096 strings). Longer strings and text content go
@@ -349,19 +349,19 @@ components that need one. Handles to a removed node are inert.
 
 ## Where work runs
 
-| Work | Where | Why |
-|---|---|---|
-| Deciding which props changed | JavaScript | Both prop objects are there |
-| Dropping unknown keys | JavaScript | One table lookup per changed key; unknown keys never cross |
-| Walking style objects and arrays | JavaScript | In-engine enumeration is cheaper than through JSI |
-| `process` functions | JavaScript | They run only on written values; colors are cached |
-| Deep-comparing object props | JavaScript | C++ keeps no copy of the old value |
-| Reading the buffer, converting `side` values | C++, JavaScript thread | JSI is only legal there |
-| Merging style layers, diffing against the baseline | C++, apply thread | Typed values, compared in place |
-| Node creation, child edits, hide, text | C++, apply thread | From the op list |
-| Layout, text measurement, mount batch | C++, worker or inline | As for every Loom commit |
-| Applying views | Platform, main thread | One batch |
-| Events, responder, public instances | JavaScript | [JS events](/architecture/js-events) |
+| Work                                               | Where                  | Why                                                        |
+| -------------------------------------------------- | ---------------------- | ---------------------------------------------------------- |
+| Deciding which props changed                       | JavaScript             | Both prop objects are there                                |
+| Dropping unknown keys                              | JavaScript             | One table lookup per changed key; unknown keys never cross |
+| Walking style objects and arrays                   | JavaScript             | In-engine enumeration is cheaper than through JSI          |
+| `process` functions                                | JavaScript             | They run only on written values; colors are cached         |
+| Deep-comparing object props                        | JavaScript             | C++ keeps no copy of the old value                         |
+| Reading the buffer, converting `side` values       | C++, JavaScript thread | JSI is only legal there                                    |
+| Merging style layers, diffing against the baseline | C++, apply thread      | Typed values, compared in place                            |
+| Node creation, child edits, hide, text             | C++, apply thread      | From the op list                                           |
+| Layout, text measurement, mount batch              | C++, worker or inline  | As for every Loom commit                                   |
+| Applying views                                     | Platform, main thread  | One batch                                                  |
+| Events, responder, public instances                | JavaScript             | [JS events](/architecture/js-events)                       |
 
 ## Scheduling and priority
 
@@ -408,11 +408,21 @@ Discrete updates flush through `queueMicrotask`, as in React Native.
 
 ### Fiber blocks
 
-With `jsFold` on, `LoomJsxRuntime.js` folds a subtree of host `View`, `Text` and string elements
-into one host fiber of type `LoomBlock`. React reconciles one fiber, and `LoomBlock.js` writes
-the inner nodes into the buffer on mount and only the changed slots on update. Components inside
-the subtree stay ordinary fibers. The setting is off by default, read-only from JavaScript, and
-experimental: mounting a hole into a block after the block exists is not supported.
+Folding is compile-time. The `fold` feature of the Babel plugin (`react-native-loom/babel`) finds
+each tree of two or more host nodes (`View`, `Text`, native components) in a module, hoists one
+descriptor for it to module scope (`define`) and replaces the JSX with `block(descriptor, key,
+[dynamic values], [holes])` (`LoomBlockRuntime.js`). Static props are baked into the descriptor.
+
+At runtime, with the Loom JS renderer and `jsFold` on, a block is one host fiber of type
+`LoomBlock:<id>`. React reconciles that one fiber, and `LoomBlock.js` writes the inner nodes into
+the buffer on mount and only the changed slots on update. A child that is not a node (a component
+with children, a fragment, an expression) is a hole: it stays an ordinary React child of the block,
+in hole order. A text slot or a signal slot is written directly. Hydration adopts a block's nodes
+like any others.
+
+With another renderer, or with `jsFold` off, `block` builds the host elements the JSX would have
+made, so one bundle runs everywhere. A tree the plugin cannot decide (spread props, props `View` or
+`Text` rewrite themselves, a string child of a `View`, a key below the root) is left as JSX.
 
 ### Not built yet
 

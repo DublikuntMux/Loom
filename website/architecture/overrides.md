@@ -2,12 +2,12 @@
 
 Loom is not a fork. `packages/react-native-loom/overrides.json` lists every file Loom touches:
 
-| Type | Meaning |
-|---|---|
-| `patch` | A full copy of an upstream file with Loom's edits, recorded against the sha256 of the pristine npm file (`baseHash`) |
-| `platform` | A Loom-only file that does not exist upstream |
-| `delete` | An upstream file Loom removes |
-| `test` | A unit test npm doesn't ship, kept for CI |
+| Type       | Meaning                                                                                                              |
+| ---------- | -------------------------------------------------------------------------------------------------------------------- |
+| `patch`    | A full copy of an upstream file with Loom's edits, recorded against the sha256 of the pristine npm file (`baseHash`) |
+| `platform` | A Loom-only file that does not exist upstream                                                                        |
+| `delete`   | An upstream file Loom removes                                                                                        |
+| `test`     | A unit test npm doesn't ship, kept for CI                                                                            |
 
 Loom is maintained out of tree: a package that layers explicit, hash-tracked, 3-way-mergeable
 overrides on top of the unmodified `react-native` from npm, instead of a fork of

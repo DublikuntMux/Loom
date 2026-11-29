@@ -70,12 +70,12 @@ cached and handed from measuring to drawing, so a paragraph is not laid out twic
 
 ## Threads at startup
 
-| Thread | Work |
-|---|---|
-| Main | Applies batches, mounts the replayed tree, draws the first frame |
-| Worker | Layout, text measuring and diffing of commits, and the snapshot replay job |
-| JS (own thread, or main with `loom.js=main`) | Loads the bundle and runs React; hydrates a replayed tree |
-| Background | Snapshot read and parse, Android text warm-up |
+| Thread                                       | Work                                                                       |
+| -------------------------------------------- | -------------------------------------------------------------------------- |
+| Main                                         | Applies batches, mounts the replayed tree, draws the first frame           |
+| Worker                                       | Layout, text measuring and diffing of commits, and the snapshot replay job |
+| JS (own thread, or main with `loom.js=main`) | Loads the bundle and runs React; hydrates a replayed tree                  |
+| Background                                   | Snapshot read and parse, Android text warm-up                              |
 
 ## Libraries
 

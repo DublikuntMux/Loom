@@ -8,10 +8,10 @@ aside: false
 styles and shared values, `measure` and `scrollTo`, layout animations (`entering`, `exiting`,
 `layout`), and shared element transitions.
 
-| | Supported |
-|---|---|
-| react-native-reanimated | 4.7.1 |
-| react-native-worklets | 0.13.x |
+|                         | Supported |
+| ----------------------- | --------- |
+| react-native-reanimated | 4.7.1     |
+| react-native-worklets   | 0.13.x    |
 
 ## Animations
 
@@ -29,10 +29,10 @@ Reanimated chooses that path at build time through two static feature flags. Loo
 integration sets them for Reanimated's native build on both platforms, whatever the app
 configures:
 
-| Flag | Value on Loom |
-|---|---|
-| `USE_ANIMATION_BACKEND` | `true` |
-| `FORCE_REACT_RENDER_FOR_SETTLED_ANIMATIONS` | `false` |
+| Flag                                        | Value on Loom |
+| ------------------------------------------- | ------------- |
+| `USE_ANIMATION_BACKEND`                     | `true`        |
+| `FORCE_REACT_RENDER_FOR_SETTLED_ANIMATIONS` | `false`       |
 
 Other static flags are the app's own (`reanimated.staticFeatureFlags` in `package.json`).
 
@@ -94,7 +94,11 @@ import Animated, {SharedTransitionBoundary} from 'react-native-reanimated';
 function Detail() {
   return (
     <SharedTransitionBoundary isActive>
-      <Animated.Image sharedTransitionTag="photo" source={source} style={styles.photo} />
+      <Animated.Image
+        sharedTransitionTag="photo"
+        source={source}
+        style={styles.photo}
+      />
     </SharedTransitionBoundary>
   );
 }

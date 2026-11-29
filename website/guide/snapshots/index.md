@@ -1,0 +1,81 @@
+---
+aside: false
+---
+
+# First-screen snapshots
+
+A snapshot is a saved copy of your app's first screen. On a cold launch Loom builds that screen
+natively and shows it before your JavaScript bundle has run. When React renders, it adopts the views
+already on screen instead of creating new ones, and the app carries on as if it had drawn them
+itself. Read this section if the launch screen is the one your users wait on.
+
+Snapshots are off by default. With the setting off, nothing in the snapshot path runs.
+
+## What the user sees
+
+- **First launch**, or the first after a miss: a normal launch. Loom records the screen while it
+  renders, and your `capture` call saves it.
+- **Every later cold launch**: the saved screen appears as soon as the native side is up, while the
+  bundle is still loading. Then React hydrates it: views are adopted, handlers attach, and anything
+  that changed since the capture is updated in place.
+- **Touches** on the screen before React has adopted it are dropped. Other events a replayed view
+  sends before adoption (layout, safe-area insets, scroll) are kept and delivered when it is
+  adopted.
+
+The replayed screen shows what was on screen last time: the same text and images. React replaces
+whatever differs. To show placeholders instead of last session's data, use
+[LoomShell](/guide/snapshots/loomshell).
+
+Snapshots move the moment the screen is visible, not the moment it can be used. See
+[Benchmarks](/benchmarks) for measured launches.
+
+## How a launch works
+
+<LoomDiagram name="snapshotflow" />
+
+1. Native looks for a snapshot of the launch screen. The device's own saved file is used first, then
+   a [bundled](/guide/snapshots/bundled) one shipped with the build.
+2. If one matches, native builds the screen from it and shows it. No JavaScript is involved.
+3. The bundle loads in parallel. When React renders, each view it would create is matched against the
+   replayed one. A match is adopted: the same native view now belongs to React.
+4. A part that does not match (a different view type or different text) is rendered by React, so the
+   user always ends on the correct screen.
+
+If nothing matches the launch, it is a normal launch with no delay.
+
+<LoomDiagram name="snapshotenv" />
+
+## The section
+
+| Page                                                      | Read it to                                                           |
+| --------------------------------------------------------- | -------------------------------------------------------------------- |
+| [Setup](/guide/snapshots/setup)                           | Turn snapshots on, call `capture`, name the launch                   |
+| [LoomShell](/guide/snapshots/loomshell)                   | Show placeholders for data instead of last session's content         |
+| [Bundled snapshots](/guide/snapshots/bundled)             | Cover the first launch after an install or update                    |
+| [Misses and mismatches](/guide/snapshots/misses)          | Understand why a launch was normal, and keep the first render stable |
+| [Privacy and the lifecycle API](/guide/snapshots/privacy) | Handle logout, variants and sensitive screens                        |
+| [Splash screens](/guide/snapshots/splash)                 | Hide a native splash on the replayed frame                           |
+| [Debugging](/guide/snapshots/debugging)                   | Read the panel and the trace                                         |
+
+## What a snapshot covers
+
+- Only a cold start's first surface replays. A warm start, a second surface or a dev reload is a
+  normal launch.
+- A replayed launch does not capture. `capture` saves again only after a miss.
+- The snapshot is pruned: a long list keeps the window plus one window of margin and at least two
+  rows past the fold. Pruning never cuts between a paragraph's text runs: a `Text` past the fold is
+  kept whole or dropped whole. React adds the rest after hydration.
+- A native prop that holds something JSON cannot carry (a native object such as an image handle, a
+  shared value, an object containing functions) is left out of the capture. The replayed view starts
+  without that prop and hydration writes it when React adopts the view. Event handlers never reach
+  native, so they are not affected.
+- A native component that keeps state outside its props shows its initial state until React adopts
+  it.
+
+Everything unsupported is collected in [Alpha limitations](/guide/limitations).
+
+## Related
+
+- [How snapshots work](/architecture/snapshots) (for contributors)
+- [Configuration](/reference/configuration#snapshot)
+- [CLI](/reference/cli)

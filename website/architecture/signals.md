@@ -5,21 +5,22 @@ aside: false
 # Signals: architecture
 
 How a signal write reaches a native view without a React render. For the API and usage see
-[Signals](/guide/signals).
+[Signals](/guide/signals/).
 
 ## Pieces
 
-| Piece | Where | Language |
-|---|---|---|
-| Signal graph: `signal`, `computed`, `effect`, `batch`, `untracked` | `Libraries/Renderer/loom/LoomSignals.js` | JS |
-| Hooks: `useLoomState`, `useLoomValue`, ... | `LoomHooks.js` | JS |
-| `loomComponent` | `LoomComponent.js` | JS |
-| Host bindings: resolving props, subscriptions, text signals | `LoomBind.js`, with hooks in `LoomJsxRuntime.js` and `LoomHostConfig.js` | JS |
-| Public entry | `Libraries/Loom/index.js` | JS |
-| Babel plugin | `babel-plugin-loom-signals/index.js` | JS, build time |
-| Native signal table | `ReactCommon/react/renderer/loom/core/LoomSignalTable.{h,cpp}` | C++ |
-| `bindSignal`, `unbindSignals`, `setSignals` | `LoomRenderer` | C++ |
-| `loomSignalBind`, `loomSignalUnbind`, `loomSignalSet`, `loomSignalKeys` | `binding/LoomBindingJSI.cpp` | C++ |
+| Piece                                                                   | Where                                                                                | Language       |
+| ----------------------------------------------------------------------- | ------------------------------------------------------------------------------------ | -------------- |
+| Signal graph: `signal`, `computed`, `effect`, `batch`, `untracked`      | `Libraries/Renderer/loom/LoomSignals.js`                                             | JS             |
+| Hooks: `useLoomSignal`, `useLoomStore`, `useLoomTrack` (compiler only), ... | `LoomHooks.js`                                                                   | JS             |
+| Stores: `createStore`, `snapshot`                                       | `LoomStore.js`                                                                       | JS             |
+| `loomComponent`                                                         | `LoomComponent.js`                                                                   | JS             |
+| Host bindings: resolving props, subscriptions, text signals             | `LoomBind.js`, with hooks in `LoomJsxRuntime.js` and `LoomHostConfig.js`             | JS             |
+| Public entry                                                            | `Libraries/Loom/index.js`                                                            | JS             |
+| Babel plugin                                                            | `babel/index.js` (`react-native-loom/babel`), features `reactive`, `listBind`, `fold`, `signals` | JS, build time |
+| Native signal table                                                     | `ReactCommon/react/renderer/loom/core/LoomSignalTable.{h,cpp}`                       | C++            |
+| `bindSignal`, `unbindSignals`, `setSignals`                             | `LoomRenderer`                                                                       | C++            |
+| `loomSignalBind`, `loomSignalUnbind`, `loomSignalSet`, `loomSignalKeys` | `binding/LoomBindingJSI.cpp`                                                         | C++            |
 
 Everything except the table and its three JSI functions is JavaScript. The Loom JS renderer
 (`jsRenderer: 'loom'`) is required; its host config is where the bindings attach.
@@ -36,8 +37,7 @@ The graph has no React import. It is a push-dirty, pull-value design:
 - A write inside an effect joins the next pass of the same loop. More than 100 passes throws
   `effect loop`. The limit counts passes, not effects: 200 bound views are one pass.
 - A computed that throws stores the error and rethrows it on every read until a dependency changes.
-- `useLoomState` returns a read-only view over the same node as its writable signal. Bindings treat
-  both the same way.
+- `useLoomSignal` returns the signal itself; a computed value is a read-only signal over its own node. Bindings treat both the same way.
 
 The graph's global state (active observer, batch depth, queue) is module-level, so an app and the
 renderer share one graph because both load the renderer's own `LoomSignals`.
@@ -45,6 +45,52 @@ renderer share one graph because both load the renderer's own `LoomSignals`.
 `signal()` sets a flag. Until the first signal exists, `resolveProps` returns the same props object
 and the JSX runtime skips its child scan, so apps that never use signals pay one boolean check
 per element.
+
+## Reads the compiler rewrites
+
+`babel/reactive.js` runs first of the plugin's features, so `listBind` and `fold` see its output. It
+compiles a file only when the file imports `react-native-loom` (or its alias path), or imports a signal
+or a store from a relative module (found by parsing that module, cached by mtime).
+
+- **Host reads.** In a prop, a style leaf or a text child of `View`, `Text` (react-native) or
+  `LoomShell`, an expression that reads `.value` or a member of a known store is rewritten. `x.value`
+  becomes `x` when `x` is a binding the plugin can see holds a signal, else `__loom.read(x)` (the
+  signal, or plain `.value`). Any other expression becomes `__loom.derive(() => expr, meta)`.
+- **`derive`.** It runs the expression under a shared probe observer. With no signal read it returns
+  the plain value and allocates nothing. Otherwise it returns a computed node marked `derived`,
+  unlinked from its sources until a binding registers it (`register` computes and links it). When its
+  last subscriber leaves, `removeSub` unlinks it again, so a discarded render leaves nothing linked.
+- **Render tracking.** A component or `use*` hook whose body still reads `.value`, a known store, or a
+  member of a param or a `useContext` value gets `const t = __loom.track(name, place)` and a
+  `try/finally` calling `t.end()`. `useLoomTrack` keeps a tracker record (an effect-kind node with
+  `isTracker`) and subscribes React through `useSyncExternalStore`. `beginTrack` unlinks the previous
+  render's deps and makes the tracker the active observer, and `endTrack` restores the previous one.
+  Links record the source version they saw (a computed's, after it computed), and `runTracker`
+  re-renders only if some dep's version moved, so a computed recomputed to an equal value doesn't
+  render.
+- **Library props.** A store part passed to a component imported from a package becomes
+  `__loom.snapshot(part)`.
+- **Report.** Development builds append `__loom.report(file, entries)`, which feeds the DevTools
+  Compiler tab (`reactive:compiled` events).
+
+`listBind` reads `derive(() => expr)` as `expr` and `read(x)` as `x.value` when it translates a row's
+host bindings into native programs (`reactiveRead`), and walks through a derive arrow when it
+classifies a reference.
+
+## Stores
+
+`LoomStore.js`. A store object is a `Proxy` whose handler is the object's `Meta` (prototype: the trap
+functions), so a trap reaches its field map through `this`. A field's signal is created on its first
+tracked read (`isTracking()`), so an untracked read is the trap plus a property read. Writes touch the
+field's signal only if one exists; a write to an existing key with no versioning is one signal write
+and no batch. Array mutators are wrapped in a batch. A `keys` signal per object serves `ownKeys` and
+`has`.
+
+`snapshot` turns on versioning globally. From then on, a write bumps the version of its `Meta` and of
+every ancestor (parents recorded when a child proxy is handed out or copied; an epoch stamp skips
+repeats). `copyOf` returns the cached copy while the version is unchanged and copies the children by
+their own versions, so unchanged parts keep their identity. A tracked `snapshot()` subscribes to the
+part's version signal.
 
 ## Binding a signal to a host view
 
@@ -90,8 +136,7 @@ visited.
 text slot uses, and schedules the same microtask commit. The native text node re-measures as for
 any text change.
 
-**Native binding (`native: true`).** For a signal created with `{native: true}`, a key in the
-paint-key list, and a number or color value:
+**Native binding (`native: true`).** For a signal created with `{native: true}`, a key the view config knows, and a value native can represent (a primitive, or an array or plain object of them):
 
 1. At bind time `loomSignalBind(containerTag, nativeTag, key, signalId)` registers the path. The tree keeps
    the value the view was created with; native owns the key from then on.
@@ -113,23 +158,23 @@ paint-only update for these keys.
 
 ### Batching and ordering
 
-| Level | Rule |
-|---|---|
-| Signal graph | One notification per outermost `batch` |
-| JS commit | One `loomCommit` per container per microtask, no-op if React flushed |
-| Native sets | One `loomSignalSet` per (container, signal) per microtask, however many views are bound |
-| Worker | The set is a job in the surface's queue, in order with commits |
+| Level        | Rule                                                                                    |
+| ------------ | --------------------------------------------------------------------------------------- |
+| Signal graph | One notification per outermost `batch`                                                  |
+| JS commit    | One `loomCommit` per container per microtask, no-op if React flushed                    |
+| Native sets  | One `loomSignalSet` per (container, signal) per microtask, however many views are bound |
+| Worker       | The set is a job in the surface's queue, in order with commits                          |
 
 ## Lifetime and unbinding
 
-| Event | What happens |
-|---|---|
-| `removeChild`, `removeChildFromContainer` | `disposeBindings(child)` |
-| `detachDeletedInstance` | `disposeBindings(instance)`; React calls it for each host instance in a deleted subtree |
-| `disposeBindings` | Subscriptions disposed; if the instance had a native binding, one `loomSignalUnbind(containerTag, nativeTag)` |
-| A node deleted in the renderer | `LoomRenderer` calls `signalTable_.unbindTag(tag)`, so the table holds nothing for a deleted node even if JS never unbound |
-| A signal with no bindings left | The table drops its stored value; the JS signal itself is garbage collected when unreferenced |
-| `useLoomEffect` | Effect disposed on unmount; recreated by StrictMode's second mount |
+| Event                                     | What happens                                                                                                               |
+| ----------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `removeChild`, `removeChildFromContainer` | `disposeBindings(child)`                                                                                                   |
+| `detachDeletedInstance`                   | `disposeBindings(instance)`; React calls it for each host instance in a deleted subtree                                    |
+| `disposeBindings`                         | Subscriptions disposed; if the instance had a native binding, one `loomSignalUnbind(containerTag, nativeTag)`              |
+| A node deleted in the renderer            | `LoomRenderer` calls `signalTable_.unbindTag(tag)`, so the table holds nothing for a deleted node even if JS never unbound |
+| A signal with no bindings left            | The table drops its stored value; the JS signal itself is garbage collected when unreferenced                              |
+| `useLoomEffect`                           | Effect disposed on unmount; recreated by StrictMode's second mount                                                         |
 
 A subscription holds the instance in its closure and the signal holds the subscription, so a
 signal that outlives a view would keep it alive until the view's bindings are disposed. That is why
@@ -144,11 +189,11 @@ run stays in place, and its bindings do the updating.
 
 ## The Babel plugin
 
-A build-time transform with no runtime. In a file with `"use loom"` it rewrites
-`useState` to `useLoomState` for each destructured pair, and classifies each read of the state
-variable by position: binding position, nested function (`peek()`), or body (`x$` from a hoisted
-`useLoomValue`). A shape it cannot classify keeps `useState`. See [Signals](/guide/signals#the-babel-plugin)
-for the table.
+A build-time transform with no runtime semantics for signals. The `signals` feature of
+`react-native-loom/babel` names each `const x = useLoomSignal(...)` and `useLoomComputed(...)` after
+its variable and adds its source file and line in development builds (an options object the author
+wrote is left alone). The `fold` feature reads the same hooks to mark a signal slot in a folded
+block. There is no source rewrite of `useState`.
 
 ## Snapshots
 
@@ -158,23 +203,18 @@ a signal prop and its plain value give the same record.
 
 ## Tests
 
-| Suite | Covers |
-|---|---|
-| `LoomSignals-test.js` | Diamond runs the effect once, batching, lazy computed, dispose, cleanup order, equal write, `untracked`, read-only view, an effect that throws, 200 subscribers in one pass, effect loop |
-| `LoomHooks-test.js` | Display-only read does not re-render, `useLoomValue` does, effect re-run and cleanup, StrictMode, one signal for the component's life, `native` forwarded |
-| `LoomBind-test.js` | Same props object when nothing is bound, prop, flat style and style-array bindings, text as one `OP_TEXT`, not-yet-placed instances, dispose on unmount, 200 native bindings coalesced to one set, native color encoding |
-| `LoomComponent-test.js` | Body runs once however often the parent renders, a hook inside re-renders it, dropped and late props |
-| `tests/babel-plugin-loom-signals.test.js` | Each read position and each bail-out shape, import handling |
-| `LoomRendererTest.cpp` (`LoomSignalTableTest`, `LoomRendererTest`) | Table bind, set, coalesce, idempotent rebind; paint keys match the paint-only whitelist; a set reaches the view paint-only; a non-paint key falls back to a commit; unbind stops updates |
+| Suite                                                              | Covers                                                                                                                                                                                                                   |
+| ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `LoomSignals-test.js`                                              | Diamond runs the effect once, batching, lazy computed, dispose, cleanup order, equal write, `untracked`, read-only view, an effect that throws, 200 subscribers in one pass, effect loop                                 |
+| `LoomHooks-test.js`                                                | Display-only read does not re-render, a tracked body re-renders only on what its last render read, computed-equal writes don't render, tracked hooks, unmount unlinks, stores (fields, arrays, keys, snapshots, `useLoomStore`), effects, StrictMode |
+| `LoomReactive-test.jsx`                                            | End to end through the plugin and the renderer, folded and unfolded: JSX reads update views with no render, body reads render, store fields bind, a store passed in props renders the child only |
+| `tests/babel-reactive.test.js`                                     | What the `reactive` feature rewrites and leaves, file qualification (relative imports, alias path), the dev report |
+| `LoomBind-test.js`                                                 | Same props object when nothing is bound, prop, flat style and style-array bindings, text as one `OP_TEXT`, not-yet-placed instances, dispose on unmount, 200 native bindings coalesced to one set, native color encoding |
+| `LoomComponent-test.js`                                            | Body runs once however often the parent renders, a hook inside re-renders it, dropped and late props                                                                                                                     |
+| `LoomRendererTest.cpp` (`LoomSignalTableTest`, `LoomRendererTest`) | Table bind, set, coalesce, idempotent rebind; paint keys match the paint-only whitelist; a set reaches the view paint-only; a non-paint key falls back to a commit; unbind stops updates                                 |
 
 These are unit tests of each side. The JS-to-native boundary (the real `loomSignalSet`) is covered
 on devices by the bench app's Signals screen, not by an automated differential test.
-
-## Not yet
-
-The deferred plan (native sources such as scroll or keyboard, native computed expressions,
-targeted relayout for layout keys, signal-bound list rows) is not built. The table's only keys
-are `opacity` and `backgroundColor`.
 
 ## Related
 

@@ -21,7 +21,7 @@ calls the function the renderer registered with
 `nativeFabricUIManager.registerEventHandler`:
 
 ```js
-dispatch(handle, topLevelType, payload, category)
+dispatch(handle, topLevelType, payload, category);
 ```
 
 `handle` is the fiber (it can be `null`), `topLevelType` is the event's native name
@@ -74,12 +74,12 @@ React tree, so a portal's content bubbles through the portal's React parents, no
 ones.
 
 Listeners are read from `instance.currentProps`, the props of the last commit. A prop whose
-value is neither a function nor falsy throws ``Expected `<name>` listener to be a function``.
+value is neither a function nor falsy throws `` Expected `<name>` listener to be a function ``.
 
-| Event kind | Listeners collected |
-|---|---|
+| Event kind                              | Listeners collected                                                                                                                                |
+| --------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Bubbling with `phasedRegistrationNames` | Capture names from the root down to the target, then bubble names from the target up to the root; only the target when the type has `skipBubbling` |
-| Direct (a `registrationName`) | The target only |
+| Direct (a `registrationName`)           | The target only                                                                                                                                    |
 
 The capture and bubble listeners are one list. `stopPropagation()` stops the rest of it, so it
 stops both phases. Each listener runs with `event.currentTarget` set to the public instance of
@@ -144,14 +144,14 @@ without an `identifier` throws `Touch object is missing identifier.`
 
 One class, not pooled. Its fields:
 
-| Field | Value |
-|---|---|
-| `type`, `eventPhase`, `bubbles`, `cancelable`, `isTrusted`, `defaultPrevented` | Copied from the native event |
-| `timeStamp` | The native event's `timeStamp` or `timestamp`, else `performance.now()` |
-| `nativeEvent` | The native payload, untouched (its `target` is the numeric tag) |
-| `target`, `currentTarget` | Public instances, created lazily; `currentTarget` is `null` outside a listener |
-| `dispatchConfig`, `_targetInst` | The registration config and the target fiber |
-| `touchHistory` | Set on responder events |
+| Field                                                                          | Value                                                                          |
+| ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------ |
+| `type`, `eventPhase`, `bubbles`, `cancelable`, `isTrusted`, `defaultPrevented` | Copied from the native event                                                   |
+| `timeStamp`                                                                    | The native event's `timeStamp` or `timestamp`, else `performance.now()`        |
+| `nativeEvent`                                                                  | The native payload, untouched (its `target` is the numeric tag)                |
+| `target`, `currentTarget`                                                      | Public instances, created lazily; `currentTarget` is `null` outside a listener |
+| `dispatchConfig`, `_targetInst`                                                | The registration config and the target fiber                                   |
+| `touchHistory`                                                                 | Set on responder events                                                        |
 
 Methods: `preventDefault`, `stopPropagation`, `isDefaultPrevented`, `isPropagationStopped`,
 `persist` (only makes `isPersistent()` return true) and `isPersistent`. `preventDefault` and
@@ -176,4 +176,4 @@ runs with; this page documents the code path, not a verified behavior of React N
 
 ## Related
 
-- [JS renderer guide](/guide/js-renderer)
+- [JS renderer guide](/guide/js-renderer/)

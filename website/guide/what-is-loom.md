@@ -20,13 +20,13 @@ A build switch chooses the renderer. With Loom switched off, the build is stock 
 
 ## What Loom replaces and what it keeps
 
-| | Fabric | Loom |
-|---|---|---|
-| Node tree | Immutable shadow tree, cloned on every commit | One retained, mutable tree; a commit updates the changed nodes in place |
-| Layout | Yoga on the new shadow tree | Yoga on the retained tree, for the nodes that changed |
-| From commit to views | Diff the old and new trees into mutations | One `LoomMountBatch` of typed view operations per commit |
-| JavaScript thread | Its own thread | Main thread or its own thread (`loom.js`) |
-| Layout thread | The committing thread | A worker thread, or the committing thread for small commits |
+|                      | Fabric                                        | Loom                                                                    |
+| -------------------- | --------------------------------------------- | ----------------------------------------------------------------------- |
+| Node tree            | Immutable shadow tree, cloned on every commit | One retained, mutable tree; a commit updates the changed nodes in place |
+| Layout               | Yoga on the new shadow tree                   | Yoga on the retained tree, for the nodes that changed                   |
+| From commit to views | Diff the old and new trees into mutations     | One `LoomMountBatch` of typed view operations per commit                |
+| JavaScript thread    | Its own thread                                | Main thread or its own thread (`loom.js`)                               |
+| Layout thread        | The committing thread                         | A worker thread, or the committing thread for small commits             |
 
 What stays: React and its host-function interface, Hermes, Yoga, `TextLayoutManager`, the
 event dispatcher and the runtime scheduler, and the view managers and generated components
@@ -100,14 +100,15 @@ React Native normally can't do:
 
 ## Beyond the renderer
 
-Three features build on the renderer. Each is off by default, and an app that does not turn one on
-pays nothing for it.
+Four features build on the renderer. Each is opt-in, and an app that doesn't use one pays nothing for
+it.
 
-| Feature | What it does | Switch |
+| Feature | What it does | Needs |
 |---|---|---|
-| [Loom's JS renderer](/guide/js-renderer) | React runs on a renderer of Loom's own instead of `ReactFabric`, writing each commit as a compact buffer of operations for the native side | `jsRenderer` |
-| [Snapshots](/guide/snapshots) and [LoomShell](/guide/loom-shell) | The first screen is captured once and replayed from native code on the next launch, before JavaScript has loaded; React then adopts the replayed views. LoomShell marks the region of the screen to capture | `snapshot` |
-| [Signals](/guide/signals) | A value bound to a native prop or text updates that one view with no React render | `"use loom"` plus a Babel plugin; needs the JS renderer |
+| [Loom's JS renderer](/guide/js-renderer/) | React talks to native through a renderer of Loom's own: nothing crosses while React renders, and each commit goes to native in one call | the `jsRenderer` setting |
+| [Loom state](/guide/signals/) | Signals and stores: a value read in a view updates that view with no render, a value read in a component's body renders only that component | the JS renderer and the Babel plugin |
+| [LoomList](/guide/loomlist/) | A list whose rows are recycled and bound to items in native code, so scrolling runs no JavaScript | the JS renderer and the Babel plugin |
+| [Snapshots](/guide/snapshots/) | The first screen is replayed from native code on the next launch, before JavaScript has loaded, and React adopts it | the `snapshot` setting |
 
 Snapshots change the startup story. Without them, the first frame waits for the native app, the
 JavaScript bundle and React's first commit. With them, the main thread draws the replayed screen
@@ -119,7 +120,7 @@ first frame, so a screen can be visible before it is interactive. Numbers are in
 ## A platform-agnostic core
 
 The renderer core contains no iOS or Android code. It computes layout and emits ordered mount
-operations; a *host* turns them into native views and answers the few questions that need live
+operations; a _host_ turns them into native views and answers the few questions that need live
 native state. The contract has four parts:
 
 - **`LoomHost`**: an interface with two required methods, `uiExecutor` and `applyBatch`, plus
@@ -137,43 +138,43 @@ reference implementation and runs the core's tests on a desktop. See
 
 ## What stays the same
 
-| | |
-|---|---|
-| Your React code | Unchanged |
-| Components and APIs from `react-native` | Unchanged |
-| Libraries built on view managers and generated components | Work as they are |
-| Libraries using Fabric's C++ internals | Work unchanged through Loom's compatibility layer; see [Supported libraries](/guide/compatibility) |
-| Hermes | Unchanged |
-| Reanimated | Works unchanged; Loom builds a small adapter into the app ([Reanimated](/guide/reanimated)) |
+|                                                           |                                                                                                    |
+| --------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| Your React code                                           | Unchanged                                                                                          |
+| Components and APIs from `react-native`                   | Unchanged                                                                                          |
+| Libraries built on view managers and generated components | Work as they are                                                                                   |
+| Libraries using Fabric's C++ internals                    | Work unchanged through Loom's compatibility layer; see [Supported libraries](/guide/compatibility) |
+| Hermes                                                    | Unchanged                                                                                          |
+| Reanimated                                                | Works unchanged; Loom builds a small adapter into the app ([Reanimated](/guide/reanimated))        |
 
 ## Glossary
 
-| Term | Meaning |
-|---|---|
-| **Loom renderer** | Loom's replacement for Fabric's renderer: a mutable node tree, layout, and one batch of view operations per commit |
-| **Worker** | A background thread that runs layout, text measuring and diffing for large commits |
-| **Host** | A platform's implementation of `LoomHost`: iOS, Android or the headless reference |
-| **Mount batch** | `LoomMountBatch`: the ordered view operations of one commit, applied by the host in one call |
-| **Inline commit** | A small commit processed on the current thread instead of the worker |
-| **Main-thread mode** | `loom.js=main`: JavaScript runs on the main thread |
-| **Background mode** | `loom.js=background`: JavaScript runs on its own thread |
-| **JS renderer** | The JavaScript side of rendering: React Native's `ReactFabric` by default, or Loom's own (`jsRenderer`) |
-| **Snapshot** | A pruned copy of a screen's native tree, stored on disk and replayed at the next launch before JavaScript |
-| **LoomShell** | A component that marks the part of a screen a snapshot captures and React hydrates |
-| **Signal** | A value a host prop or text child binds to, updated without a React render |
-| **Overrides** | The files Loom adds to or changes in `react-native`, listed in `overrides.json` |
-| **Materialized tree** | `node_modules/.loom/react-native`: the installed `react-native` with the overrides applied |
+| Term                  | Meaning                                                                                                            |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| **Loom renderer**     | Loom's replacement for Fabric's renderer: a mutable node tree, layout, and one batch of view operations per commit |
+| **Worker**            | A background thread that runs layout, text measuring and diffing for large commits                                 |
+| **Host**              | A platform's implementation of `LoomHost`: iOS, Android or the headless reference                                  |
+| **Mount batch**       | `LoomMountBatch`: the ordered view operations of one commit, applied by the host in one call                       |
+| **Inline commit**     | A small commit processed on the current thread instead of the worker                                               |
+| **Main-thread mode**  | `loom.js=main`: JavaScript runs on the main thread                                                                 |
+| **Background mode**   | `loom.js=background`: JavaScript runs on its own thread                                                            |
+| **JS renderer**       | The JavaScript side of rendering: React Native's `ReactFabric` by default, or Loom's own (`jsRenderer`)            |
+| **Snapshot**          | A pruned copy of a screen's native tree, stored on disk and replayed at the next launch before JavaScript          |
+| **LoomShell**         | A component that marks the part of a screen a snapshot captures and React hydrates                                 |
+| **Signal**            | A value a host prop or text child binds to, updated without a React render                                         |
+| **Overrides**         | The files Loom adds to or changes in `react-native`, listed in `overrides.json`                                    |
+| **Materialized tree** | `node_modules/.loom/react-native`: the installed `react-native` with the overrides applied                         |
 
 ## Platforms
 
-| | Android | iOS |
-|---|---|---|
-| Loom renderer | Yes | Yes |
-| Worker | Yes | Yes |
-| JavaScript on the main thread | Yes (`loom.js=main`) | Yes (`loom.js=main`) |
-| JavaScript on its own thread with the Loom renderer | Yes (`loom.js=background`) | Yes (`loom.js=background`) |
-| Text drawn off the main thread | No | Yes ([asynchronous text](/guide/async-text)) |
-| Startup baseline profile | Yes | Not applicable |
-| Debug jank reporter | Yes | No |
-| Loom's JS renderer, signals | Yes | Yes |
-| First-screen snapshots | Yes | Yes |
+|                                                     | Android                    | iOS                                          |
+| --------------------------------------------------- | -------------------------- | -------------------------------------------- |
+| Loom renderer                                       | Yes                        | Yes                                          |
+| Worker                                              | Yes                        | Yes                                          |
+| JavaScript on the main thread                       | Yes (`loom.js=main`)       | Yes (`loom.js=main`)                         |
+| JavaScript on its own thread with the Loom renderer | Yes (`loom.js=background`) | Yes (`loom.js=background`)                   |
+| Text drawn off the main thread                      | No                         | Yes ([asynchronous text](/guide/async-text)) |
+| Startup baseline profile                            | Yes                        | Not applicable                               |
+| Debug jank reporter                                 | Yes                        | No                                           |
+| Loom's JS renderer, signals                         | Yes                        | Yes                                          |
+| First-screen snapshots                              | Yes                        | Yes                                          |

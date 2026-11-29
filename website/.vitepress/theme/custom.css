@@ -1,3 +1,31 @@
+/* The logo's accent (#61DAFB) is the brand colour: links, buttons, highlights and diagram accents. Light mode uses
+   deeper shades of it so text keeps its contrast on white; dark mode uses the accent itself. */
+:root {
+  --vp-c-brand-1: #0a7ea4;
+  --vp-c-brand-2: #0b6d8e;
+  --vp-c-brand-3: #149eca;
+  --vp-c-brand-soft: rgba(97, 218, 251, 0.16);
+  --loom-accent-soft: rgba(97, 218, 251, 0.10);
+  --loom-accent-strong: #149eca;
+  --vp-button-brand-bg: #0a7ea4;
+  --vp-button-brand-hover-bg: #0b6d8e;
+  --vp-button-brand-active-bg: #095f7c;
+  --vp-home-hero-name-color: transparent;
+  --vp-home-hero-name-background: linear-gradient(120deg, #149eca 20%, #61dafb);
+}
+.dark {
+  --vp-c-brand-1: #61dafb;
+  --vp-c-brand-2: #8be5fc;
+  --vp-c-brand-3: #2fb8dd;
+  --vp-c-brand-soft: rgba(97, 218, 251, 0.14);
+  --loom-accent-soft: rgba(97, 218, 251, 0.08);
+  --loom-accent-strong: #2fb8dd;
+  --vp-button-brand-text: #0b1a20;
+  --vp-button-brand-bg: #61dafb;
+  --vp-button-brand-hover-bg: #8be5fc;
+  --vp-button-brand-active-bg: #2fb8dd;
+}
+
 /* Diagrams: inline SVG components coloured from VitePress's theme variables. */
 .loom-frame {
   position: relative;
@@ -42,9 +70,9 @@
 .loom-card.dashed rect { stroke-dasharray: 5 4; }
 .loom-card.brand rect { fill: var(--vp-c-brand-soft); stroke: var(--vp-c-brand-1); }
 .loom-card.green rect { fill: var(--vp-c-green-soft); stroke: var(--vp-c-green-1); }
-.loom-card.purple rect { fill: var(--vp-c-purple-soft); stroke: var(--vp-c-purple-1); }
+.loom-card.purple rect { fill: var(--loom-accent-soft); stroke: var(--loom-accent-strong); }
 .loom-card.yellow rect { fill: var(--vp-c-yellow-soft); stroke: var(--vp-c-yellow-1); }
-.loom-card.indigo rect { fill: var(--vp-c-indigo-soft); stroke: var(--vp-c-indigo-1); }
+.loom-card.indigo rect { fill: var(--loom-accent-soft); stroke: var(--loom-accent-strong); }
 .loom-card-title { fill: var(--vp-c-text-1); font-size: 14.5px; font-weight: 600; }
 .loom-card-sub { fill: var(--vp-c-text-2); font-size: 12px; }
 .loom-edge { fill: none; stroke: var(--vp-c-text-2); stroke-width: 1.6; }
@@ -118,9 +146,9 @@
 .loom-vsync-label { fill: var(--vp-c-text-3); font-size: 11px; }
 .loom-tl-block rect { fill: var(--vp-c-brand-soft); stroke: var(--vp-c-brand-1); stroke-width: 1.2; }
 .loom-tl-block.green rect { fill: var(--vp-c-green-soft); stroke: var(--vp-c-green-1); }
-.loom-tl-block.purple rect { fill: var(--vp-c-purple-soft); stroke: var(--vp-c-purple-1); }
+.loom-tl-block.purple rect { fill: var(--vp-c-gray-soft); stroke: var(--vp-c-text-3); }
 .loom-tl-block.yellow rect { fill: var(--vp-c-yellow-soft); stroke: var(--vp-c-yellow-1); }
-.loom-tl-block.indigo rect { fill: var(--vp-c-indigo-soft); stroke: var(--vp-c-indigo-1); }
+.loom-tl-block.indigo rect { fill: rgba(240, 150, 60, 0.16); stroke: #e08a2c; }
 .loom-tl-block.red rect { fill: var(--vp-c-red-soft); stroke: var(--vp-c-red-1); }
 .loom-tl-block.gray rect { fill: var(--vp-c-default-soft); stroke: var(--vp-c-text-3); }
 .loom-tl-text { fill: var(--vp-c-text-1); font-size: 12px; font-weight: 500; }
@@ -147,4 +175,18 @@
     position: static;
     transform: none;
   }
+}
+
+/* The sidebar and the "Loom + logo" title block above it use the page background, so the title block
+   matches the nav bar in dark mode too (VitePress gives the sidebar column its own, different tint). */
+:root {
+  --vp-sidebar-bg-color: var(--vp-c-bg);
+}
+
+/* VitePress paints the nav title block (`.title`) itself; force it to the nav bar's own color. */
+.VPNavBar .title,
+.VPNavBar.has-sidebar .title,
+.VPNavBarTitle,
+.VPNavBarTitle .title {
+  background-color: var(--vp-nav-bg-color) !important;
 }

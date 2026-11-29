@@ -1,6 +1,68 @@
 import type {Spec} from './layout';
 
 export const jsRendererSpecs: Record<string, Spec> = {
+  fabricvsloom: {
+    title: "The same update through each JS renderer. Fabric's host layer calls into native for every element React renders and clones the tree it changes; Loom's compares props in JavaScript, writes the commit into one buffer, and crosses to native once.",
+    lanes: ['React Native (ReactFabric)', 'Loom JS renderer'],
+    cols: 5,
+    nodes: [
+      {id: 'fr', lane: 0, col: 0, title: 'React renders', sub: 'two fibers per View or Text', tone: 'indigo'},
+      {id: 'fc', lane: 0, col: 1, title: 'Native call per element', sub: 'create or clone a shadow node', tone: 'yellow'},
+      {id: 'fp', lane: 0, col: 2, title: 'Props diffed per element', sub: 'a payload object for each one'},
+      {id: 'ft', lane: 0, col: 3, title: 'Tree cloned', sub: 'every ancestor of a change'},
+      {id: 'fd', lane: 0, col: 4, title: 'Native diff', sub: 'old tree against new tree'},
+      {id: 'lr', lane: 1, col: 0, title: 'React renders', sub: 'one fiber per View or Text, or one per folded tree', tone: 'indigo'},
+      {id: 'lc', lane: 1, col: 1, title: 'Nothing crosses', sub: 'while React renders', tone: 'green'},
+      {id: 'lp', lane: 1, col: 2, title: 'Changed props only', sub: 'compared in JS, written as numbers', tone: 'brand'},
+      {id: 'lb', lane: 1, col: 3, title: 'One buffer', sub: 'the whole commit', tone: 'brand'},
+      {id: 'ln', lane: 1, col: 4, title: 'One native call', sub: 'nodes updated in place', tone: 'brand'},
+    ],
+    edges: [
+      {from: 'fr', to: 'fc'}, {from: 'fc', to: 'fp'}, {from: 'fp', to: 'ft'}, {from: 'ft', to: 'fd'},
+      {from: 'lr', to: 'lc'}, {from: 'lc', to: 'lp'}, {from: 'lp', to: 'lb'}, {from: 'lb', to: 'ln'},
+    ],
+  },
+
+  listcells: {
+    title: 'LoomList: each row type has a small pool of React cells, rendered once. Scrolling picks a free cell, evaluates its bindings for the next item and lays it out, all in native code.',
+    lanes: ['JavaScript', 'Native (worker)', 'UI thread'],
+    cols: 5,
+    nodes: [
+      {id: 'data', lane: 0, col: 0, title: 'data changes', sub: 'fields sent, no rows rendered'},
+      {id: 'cells', lane: 0, col: 1, title: 'Cells rendered once', sub: 'per row type, with a real item', tone: 'indigo'},
+      {id: 'prog', lane: 0, col: 2, title: 'Bindings', sub: 'the compiler recorded how item fields reach views', tone: 'brand'},
+      {id: 'win', lane: 1, col: 1, title: 'Window moves', sub: 'scroll, fling, jump'},
+      {id: 'pick', lane: 1, col: 2, title: 'Free cell of the type', sub: 'recycled, never re-rendered', tone: 'brand'},
+      {id: 'eval', lane: 1, col: 3, title: 'Evaluate bindings', sub: 'item fields, item signals', tone: 'brand'},
+      {id: 'lay', lane: 1, col: 4, title: 'Measure and place', sub: 'sizes cached per item', tone: 'brand'},
+      {id: 'draw', lane: 2, col: 4, title: 'Apply and draw', sub: 'one batch per frame', tone: 'green'},
+    ],
+    edges: [
+      {from: 'data', to: 'win', dashed: true}, {from: 'cells', to: 'prog'}, {from: 'prog', to: 'eval', dashed: true},
+      {from: 'win', to: 'pick'}, {from: 'pick', to: 'eval'}, {from: 'eval', to: 'lay'}, {from: 'lay', to: 'draw'},
+    ],
+  },
+
+  listmodes: {
+    title: 'Each row type is bound natively when the compiler can follow how the item reaches its views; otherwise it falls back to values mode, where its cells render in JavaScript for each item, as FlashList does.',
+    lanes: ['Bound row type', 'Values-mode row type'],
+    cols: 4,
+    nodes: [
+      {id: 'b1', lane: 0, col: 0, title: 'item.title, item.likes + 1', sub: 'paths, choices, text, item signals'},
+      {id: 'b2', lane: 0, col: 1, title: 'Programs', sub: 'evaluated in C++', tone: 'brand'},
+      {id: 'b3', lane: 0, col: 2, title: 'Scroll', sub: 'no JavaScript', tone: 'green'},
+      {id: 'b4', lane: 0, col: 3, title: 'Tap', sub: 'one catch-up render, then the handler'},
+      {id: 'v1', lane: 1, col: 0, title: 'Something it cannot follow', sub: 'an unknown call, a hook given the item'},
+      {id: 'v2', lane: 1, col: 1, title: 'The reason', sub: 'logged once, and in devtools', tone: 'yellow'},
+      {id: 'v3', lane: 1, col: 2, title: 'Scroll', sub: 'the cell renders with each item', tone: 'yellow'},
+      {id: 'v4', lane: 1, col: 3, title: 'Still correct', sub: 'the cost is JS while scrolling'},
+    ],
+    edges: [
+      {from: 'b1', to: 'b2'}, {from: 'b2', to: 'b3'}, {from: 'b3', to: 'b4'},
+      {from: 'v1', to: 'v2'}, {from: 'v2', to: 'v3'}, {from: 'v3', to: 'v4'},
+    ],
+  },
+
   jsrflow: {
     title: 'One commit through the Loom JS renderer: React calls the host config, which writes a numeric buffer; loomCommit reads it on the JS thread, the worker applies it, and the main thread mounts the views.',
     lanes: ['JS thread', 'Worker', 'Main thread'],

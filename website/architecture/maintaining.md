@@ -26,7 +26,7 @@ apps/loom-test-app/              React Native test app wired through the integra
 apps/loom-bench-app/             product-style benchmark app and its runner (bench/)
 apps/loom-compat-app/            self-checking screens for third-party libraries
 packages/react-native-loom/plugin/         Expo config plugin (app.plugin.js)
-packages/react-native-loom/babel-plugin-loom-signals/   the signals Babel plugin
+packages/react-native-loom/babel/   the Babel plugin (fold, signals, listBind)
 packages/react-native-loom/hosts/headless/ headless C++ host and the core's tests
 examples/rn-tester/              benchmark screens + NativeTextBenchmarkActivity patch
 brand/                           logo, lockups, social preview (generate.py)

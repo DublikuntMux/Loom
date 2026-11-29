@@ -1,0 +1,51 @@
+---
+aside: false
+---
+
+# Coming from FlatList
+
+LoomList takes most of FlatList's props with the same names and meanings, so moving a list over is
+usually a few lines. This page lists what changes and what to check afterwards.
+
+## Change the import
+
+```tsx
+import {LoomList} from 'react-native-loom';
+
+<LoomList data={items} keyExtractor={i => i.id} renderItem={({item}) => <Row item={item} />} />
+```
+
+`keyExtractor` is required: LoomList identifies items by key, not by position.
+
+## Props that map directly
+
+`data`, `renderItem`, `keyExtractor`, `horizontal`, `numColumns`, `ListHeaderComponent`,
+`ListFooterComponent`, `ListEmptyComponent`, `initialScrollIndex`, `onEndReached`,
+`onEndReachedThreshold`, `onViewableItemsChanged`, `refreshControl`, `extraData` and
+`contentContainerStyle` (its padding) work as you know them. SectionList's `sections`,
+`renderSectionHeader`, `renderSectionFooter` and `stickySectionHeaders` work the same way too.
+FlashList's `getItemType` and `estimatedItemSize` work the same as in FlashList.
+
+## Props to replace
+
+| FlatList | LoomList |
+|---|---|
+| `inverted` (for a chat) | `alignItemsAtEnd`, `maintainScrollAtEnd`, and start at the end ([Chats](/guide/loomlist/scrolling#chats)) |
+| `getItemLayout` | not needed: rows are measured natively as they are placed |
+| `stickyHeaderIndices` | `isStickyItem` |
+| `maintainVisibleContentPosition` | built in: adding items above doesn't move what the user sees |
+| `viewabilityConfig` | not supported: viewability uses the visible area |
+| `ItemSeparatorComponent` | draw it in the row, using `previous` or `next` from `renderItem` |
+
+Development builds warn about props LoomList doesn't support.
+
+## Check your rows
+
+The one real change is that rows are recycled natively. After switching, open the screen in a
+development build and scroll. If a row type falls back to values mode, the console and the DevTools
+Compiler tab say why, and [Rows and state](/guide/loomlist/rows#what-doesn-t) lists the usual fixes.
+A list whose rows all bind scrolls with no JavaScript at all.
+
+If your rows kept state with `useState` (liked, expanded), that state now belongs to the cell and
+starts over when the cell shows another item. Move it to `useLoomSignal`, which keeps it per item
+([State per item](/guide/loomlist/rows#state-per-item)).

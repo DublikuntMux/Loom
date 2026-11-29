@@ -8,18 +8,18 @@ Writing a library that supports Loom is a different job: see
 [Supporting Loom in your library](/guide/supporting-loom).
 
 The renderer core has no iOS or Android code. It computes layout and emits ordered mount
-operations; a *host* turns them into native views and answers the few questions that need live
+operations; a _host_ turns them into native views and answers the few questions that need live
 native state. This page is the contract for writing one. iOS and Android implement it today, and
 `hosts/headless` implements it with no views at all.
 
 ## What a host provides
 
-| Piece | Header | Role |
-| --- | --- | --- |
-| `LoomHost` | `loom/host/LoomHost.h` | Mounting, per-node effects, live queries, the UI executor. |
-| `LoomTextServices` | `loom/text/LoomTextServices.h` | Text measurement and its optional capabilities. |
-| `LoomPlatformTraits` | `loom/host/LoomPlatformTraits.h` | Data the core reads once: component names, policies, logging, thread setup. |
-| Frame inputs | `runtimescheduler/RuntimeSchedulerFrameCallbackScope.h` | Optional display-clock feeds. |
+| Piece                | Header                                                  | Role                                                                        |
+| -------------------- | ------------------------------------------------------- | --------------------------------------------------------------------------- |
+| `LoomHost`           | `loom/host/LoomHost.h`                                  | Mounting, per-node effects, live queries, the UI executor.                  |
+| `LoomTextServices`   | `loom/text/LoomTextServices.h`                          | Text measurement and its optional capabilities.                             |
+| `LoomPlatformTraits` | `loom/host/LoomPlatformTraits.h`                        | Data the core reads once: component names, policies, logging, thread setup. |
+| Frame inputs         | `runtimescheduler/RuntimeSchedulerFrameCallbackScope.h` | Optional display-clock feeds.                                               |
 
 Fabric's `UIManager` and `Scheduler` are constructed as without Loom and carry no Loom methods.
 
@@ -34,8 +34,6 @@ With `loom.js=main` the JS thread is the UI thread, so the first two cards of th
 on the UI thread. `FrameClock::onFrame` and `FrameCallbackScope` feed the runtime scheduler,
 `flushAnimationFrames` feeds `LoomBinding`, and `setSurfaceConstraints`, `setPointScaleFactor`
 and `releaseSurface` are static calls on `LoomBinding`.
-
-
 
 ## Registering the host
 
@@ -87,8 +85,7 @@ for whatever the UI thread is doing, such as drawing a large frame. Pressability
 reads on every press-in, once per scroll view above the pressed view. A host that keeps scroll
 offsets and view locations under its own lock sets `LoomPlatformTraits::liveReadsOnAnyThread`.
 The core then calls these two methods directly on the reading thread, concurrently with UI-thread
-work, and treats an exception as "cannot answer". On a desktop host this took the first press
-after startup from 68 ms to 12 ms. iOS and Android keep the default, because their view state
+work, and treats an exception as "cannot answer". iOS and Android keep the default, because their view state
 belongs to the main thread.
 
 ### A dedicated UI thread for thread-agnostic hosts
@@ -125,23 +122,23 @@ still being computed.
 
 Only `uiExecutor` and `applyBatch` are required; everything else defaults to doing nothing.
 
-| Method | Called | Meaning |
-| --- | --- | --- |
-| `uiExecutor()` | any thread | Posts a function to the UI thread, FIFO, never inline on the caller's stack. An empty function means there is no separate UI thread. |
-| `applyBatch(surface, batch)` | UI | Applies one commit. The callee owns the batch. See below. |
-| `failSurface(surface, reason)` | UI | A commit failed part-way and the core stopped the surface. |
-| `updateViewProps(tag, props)` | UI | Applies flat changed props to a mounted view outside a batch: `setNativeProps` and animated paint. |
-| `registerEventTarget`, `unregisterEventTarget` | UI | The JS instance handle for a node; retain it until unregistered. |
-| `unregisterEventTargets(surface, tags)` | UI | Every event target an unmount or a surface teardown releases, in one call. The default calls `unregisterEventTarget` per tag; override it if a release is work on another thread, so an unmount becomes one task instead of thousands. |
-| `dispatchEvent(...)` | UI | An event the core raised for a tag (layout events and similar); forward it to React's event dispatcher. |
-| `updateComponentState(surface, tag, state)` | UI | A component's own `State`, as Fabric's UpdateState mutation. |
-| `updateTextState(update)` | UI | The resolved text payload of a paragraph or text input (`LoomTextStateUpdate`). |
-| `updateScrollContentBounds(...)` | UI | A scroll view's content bounds and props, in DIP. |
-| `dispatchCommand`, `sendAccessibilityEvent`, `setIsJSResponder` | UI | `UIManager` operations addressed by tag. |
-| `getScrollOffset(surface, tag)` | UI, or any thread with `liveReadsOnAnyThread` | Live scroll position in DIP. Default `{0, 0}`. |
-| `getViewLocationInSurface(surface, tag)` | UI, or any thread with `liveReadsOnAnyThread` | A mounted view's origin relative to its surface root, or `nullopt`. |
-| `textServices()` | once | The text engine, or null (text then uses an estimate). |
-| `traits()` | once, in `registerIn` | See below. |
+| Method                                                          | Called                                        | Meaning                                                                                                                                                                                                                                |
+| --------------------------------------------------------------- | --------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `uiExecutor()`                                                  | any thread                                    | Posts a function to the UI thread, FIFO, never inline on the caller's stack. An empty function means there is no separate UI thread.                                                                                                   |
+| `applyBatch(surface, batch)`                                    | UI                                            | Applies one commit. The callee owns the batch. See below.                                                                                                                                                                              |
+| `failSurface(surface, reason)`                                  | UI                                            | A commit failed part-way and the core stopped the surface.                                                                                                                                                                             |
+| `updateViewProps(tag, props)`                                   | UI                                            | Applies flat changed props to a mounted view outside a batch: `setNativeProps` and animated paint.                                                                                                                                     |
+| `registerEventTarget`, `unregisterEventTarget`                  | UI                                            | The JS instance handle for a node; retain it until unregistered.                                                                                                                                                                       |
+| `unregisterEventTargets(surface, tags)`                         | UI                                            | Every event target an unmount or a surface teardown releases, in one call. The default calls `unregisterEventTarget` per tag; override it if a release is work on another thread, so an unmount becomes one task instead of thousands. |
+| `dispatchEvent(...)`                                            | UI                                            | An event the core raised for a tag (layout events and similar); forward it to React's event dispatcher.                                                                                                                                |
+| `updateComponentState(surface, tag, state)`                     | UI                                            | A component's own `State`, as Fabric's UpdateState mutation.                                                                                                                                                                           |
+| `updateTextState(update)`                                       | UI                                            | The resolved text payload of a paragraph or text input (`LoomTextStateUpdate`).                                                                                                                                                        |
+| `updateScrollContentBounds(...)`                                | UI                                            | A scroll view's content bounds and props, in DIP.                                                                                                                                                                                      |
+| `dispatchCommand`, `sendAccessibilityEvent`, `setIsJSResponder` | UI                                            | `UIManager` operations addressed by tag.                                                                                                                                                                                               |
+| `getScrollOffset(surface, tag)`                                 | UI, or any thread with `liveReadsOnAnyThread` | Live scroll position in DIP. Default `{0, 0}`.                                                                                                                                                                                         |
+| `getViewLocationInSurface(surface, tag)`                        | UI, or any thread with `liveReadsOnAnyThread` | A mounted view's origin relative to its surface root, or `nullopt`.                                                                                                                                                                    |
+| `textServices()`                                                | once                                          | The text engine, or null (text then uses an estimate).                                                                                                                                                                                 |
+| `traits()`                                                      | once, in `registerIn`                         | See below.                                                                                                                                                                                                                             |
 
 ## The batch format
 
@@ -167,7 +164,7 @@ Other fields: `instructionCount` and `objectCount` size a host's own encoding;
 `requiresTagReplacement` says a tag is deleted and created in the same batch, so a host that keys
 views by tag must apply the delete first; `animationFrame` marks a batch produced by an
 animation lane rather than a React commit, whose resized text must be drawn in the same frame.
-The `componentName` in a create is the node's *host name* (see the component table).
+The `componentName` in a create is the node's _host name_ (see the component table).
 
 A new view gets five operations by default: create, insert, padding, overflow inset and layout.
 Early creates (`earlyCreate`) move the creates into an earlier batch but add no operations. Two
@@ -190,22 +187,22 @@ above, which iOS, Android and libraries rely on.
 `LoomPlatformTraits` is filled once and read through `LoomPlatformTraits::current()`. Every field is
 data or a function pointer, so a read is a load. The defaults are the generic host.
 
-| Field | Meaning |
-| --- | --- |
-| `components` | The component vocabulary: roles (box, paragraph, nested text, raw text, generic state wrapper, intrinsic measurement, core-rendered), React-to-host names, `getTagName` names, the host name of text leaves. Default: Fabric names with identity host names. `loomViewManagerComponentTable()` is the ViewManager-style vocabulary iOS and Android share. |
-| `sendsPropDiffs(hostName)` | Whether updates of that component carry only changed keys. Null: never. |
-| `republishTextStateOnResize` | Text is drawn in the state's content size, so a resize republishes it. |
-| `hasPreparedTextLayout` | `prepareTextForMount` returns a layout the host draws from. Without it the core publishes the content box with the text state. |
-| `parallelFor` | Runs `body(0..n-1)`, possibly in parallel. Null: no speculative text measurement, so the `parallelText` setting does nothing. |
-| `liveReadsOnAnyThread` | `getScrollOffset` and `getViewLocationInSurface` are thread-safe; JS-thread reads call them directly instead of waiting for the UI thread. |
-| `insertsCarryInitialLayout` | Opt-in: a new view's first frame rides on its insert (see the batch format). |
-| `removesSubtreeRootOnly` | Opt-in: an unmount removes only the subtree root (see the batch format). |
-| `log` | Receives every formatted log and profile line. Null: stderr. |
-| `profileWorker` | Enables profile lines and timing. |
-| `isUIThread` | True on the thread that owns views. Null: always true. |
-| `workerStackSize`, `workerThreadName`, `setCurrentThreadName` | Worker thread setup. Zero stack: the platform default. |
-| `withWorkerScope` | Wraps each worker job, for hosts that must attach the thread to a managed runtime. |
-| `runtime` | Hooks for the runtime-scheduler layer: `readIntSetting(name, fallback)` and `postDelayed(task, delayNanos)`. |
+| Field                                                         | Meaning                                                                                                                                                                                                                                                                                                                                                   |
+| ------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `components`                                                  | The component vocabulary: roles (box, paragraph, nested text, raw text, generic state wrapper, intrinsic measurement, core-rendered), React-to-host names, `getTagName` names, the host name of text leaves. Default: Fabric names with identity host names. `loomViewManagerComponentTable()` is the ViewManager-style vocabulary iOS and Android share. |
+| `sendsPropDiffs(hostName)`                                    | Whether updates of that component carry only changed keys. Null: never.                                                                                                                                                                                                                                                                                   |
+| `republishTextStateOnResize`                                  | Text is drawn in the state's content size, so a resize republishes it.                                                                                                                                                                                                                                                                                    |
+| `hasPreparedTextLayout`                                       | `prepareTextForMount` returns a layout the host draws from. Without it the core publishes the content box with the text state.                                                                                                                                                                                                                            |
+| `parallelFor`                                                 | Runs `body(0..n-1)`, possibly in parallel. Null: no speculative text measurement, so the `parallelText` setting does nothing.                                                                                                                                                                                                                             |
+| `liveReadsOnAnyThread`                                        | `getScrollOffset` and `getViewLocationInSurface` are thread-safe; JS-thread reads call them directly instead of waiting for the UI thread.                                                                                                                                                                                                                |
+| `insertsCarryInitialLayout`                                   | Opt-in: a new view's first frame rides on its insert (see the batch format).                                                                                                                                                                                                                                                                              |
+| `removesSubtreeRootOnly`                                      | Opt-in: an unmount removes only the subtree root (see the batch format).                                                                                                                                                                                                                                                                                  |
+| `log`                                                         | Receives every formatted log and profile line. Null: stderr.                                                                                                                                                                                                                                                                                              |
+| `profileWorker`                                               | Enables profile lines and timing.                                                                                                                                                                                                                                                                                                                         |
+| `isUIThread`                                                  | True on the thread that owns views. Null: always true.                                                                                                                                                                                                                                                                                                    |
+| `workerStackSize`, `workerThreadName`, `setCurrentThreadName` | Worker thread setup. Zero stack: the platform default.                                                                                                                                                                                                                                                                                                    |
+| `withWorkerScope`                                             | Wraps each worker job, for hosts that must attach the thread to a managed runtime.                                                                                                                                                                                                                                                                        |
+| `runtime`                                                     | Hooks for the runtime-scheduler layer: `readIntSetting(name, fallback)` and `postDelayed(task, delayNanos)`.                                                                                                                                                                                                                                              |
 
 Install the traits before the first surface starts; they are process-wide.
 
@@ -213,12 +210,12 @@ Install the traits before the first surface starts; they are process-wide.
 
 `LoomHost::textServices()` returns a `LoomTextServices`. Only `measureText` is required.
 
-| Method | Default |
-| --- | --- |
+| Method                                                        | Default                                       |
+| ------------------------------------------------------------- | --------------------------------------------- |
 | `measureText(surface, string, paragraphAttributes, min, max)` | required; `nullopt` falls back to an estimate |
-| `canMeasureOnWorker()` | false |
-| `parseTextAttributes(...)` | returns the inherited attributes unchanged |
-| `prepareText`, `prepareTextForMount` | invalid (no prepared layout) |
+| `canMeasureOnWorker()`                                        | false                                         |
+| `parseTextAttributes(...)`                                    | returns the inherited attributes unchanged    |
+| `prepareText`, `prepareTextForMount`                          | invalid (no prepared layout)                  |
 
 A host that only has React Native's `TextLayoutManager` uses `LoomTextLayoutManagerServices`
 (`loom/text/LoomTextLayoutManagerServices.h`, included by hosts, never by the core):
@@ -264,23 +261,23 @@ All optional. Without them the scheduler uses fixed time slices and commits land
 
 What each host drives today:
 
-| Host | `FrameClock` | `FrameCallbackScope` | Before-frame hook |
-| --- | --- | --- | --- |
-| Android | Choreographer frame callback | Choreographer animation phase | Frame callback, before mount dispatch |
-| iOS | `CADisplayLink` | none | end-of-task listener only |
-| headless | none | none | end-of-task listener only |
+| Host     | `FrameClock`                 | `FrameCallbackScope`          | Before-frame hook                     |
+| -------- | ---------------------------- | ----------------------------- | ------------------------------------- |
+| Android  | Choreographer frame callback | Choreographer animation phase | Frame callback, before mount dispatch |
+| iOS      | `CADisplayLink`              | none                          | end-of-task listener only             |
+| headless | none                         | none                          | end-of-task listener only             |
 
 ## First-screen snapshots
 
 Snapshots ([Snapshots](/architecture/snapshots)) need four things from a host; none is part of
 `LoomHost`, and a host that does none of them simply never replays (a launch is normal):
 
-| Piece | What the host does |
-|---|---|
-| Store | Before the first surface, call `LoomSnapshotStore::shared()`: `setDirectory` (a private, persistent directory, e.g. `loom-snapshots` under the app's files or caches directory), `setEnv` with a `LoomSnapshotEnv` (app version, color scheme, locale, font scale, window width and height in dp; a snapshot is used only when all match) and `setLaunchKey` (the route this launch leads to, `"default"` when the app has one launch screen). Android also calls `preload` early so the file is parsed before the replay needs it |
-| Setting | Read `snapshot` and `snapshotTrace` like the other settings, so a launch with snapshots off pays nothing |
-| Replay | When a surface starts, before JavaScript has loaded, call `LoomBinding::startSnapshotReplay(uiManager, surfaceId)`. The replay arrives through the normal `applyBatch` with the surface root tag, so the host mounts it like any batch. A surface that started before its binding existed is replayed when the binding is installed. The host may mount in time-boxed slices to keep the main thread free (iOS does, 4 ms per slice) |
-| First-frame hook | After the last replayed batch is applied and drawn, tell the app once per process that the first replayed frame is on screen, so a native splash can hide. Android: `LoomSnapshotEvents.addFirstFrameListener` fires after the next frame callback; iOS: the `LoomSnapshotFirstFrame` notification, posted in the Core Animation commit that shows the tree |
+| Piece            | What the host does                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Store            | Before the first surface, call `LoomSnapshotStore::shared()`: `setDirectory` (a private, persistent directory, e.g. `loom-snapshots` under the app's files or caches directory), `setEnv` with a `LoomSnapshotEnv` (app version, color scheme, locale, font scale, window width and height in dp; a snapshot is used only when all match) and `setLaunchKey` (the route this launch leads to, `"default"` when the app has one launch screen). Android also calls `preload` early so the file is parsed before the replay needs it |
+| Setting          | Read `snapshot` and `snapshotTrace` like the other settings, so a launch with snapshots off pays nothing                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| Replay           | When a surface starts, before JavaScript has loaded, call `LoomBinding::startSnapshotReplay(uiManager, surfaceId)`. The replay arrives through the normal `applyBatch` with the surface root tag, so the host mounts it like any batch. A surface that started before its binding existed is replayed when the binding is installed. The host may mount in time-boxed slices to keep the main thread free (iOS does, 4 ms per slice)                                                                                               |
+| First-frame hook | After the last replayed batch is applied and drawn, tell the app once per process that the first replayed frame is on screen, so a native splash can hide. Android: `LoomSnapshotEvents.addFirstFrameListener` fires after the next frame callback; iOS: the `LoomSnapshotFirstFrame` notification, posted in the Core Animation commit that shows the tree                                                                                                                                                                        |
 
 Capture needs no host code: the core exports the tree after layout and the host's `applyBatch`
 already has everything a replay recreates.

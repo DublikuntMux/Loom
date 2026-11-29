@@ -13,12 +13,12 @@ on the `example` screen.
 
 One C++ TurboModule, `LoomExample`, with four methods:
 
-| Method | What it asks of the renderer |
-|---|---|
-| `renderer()` | which renderer answered: `'loom'` or `'fabric'` |
-| `measure(tag)` | the node's frame in its surface, from the renderer's layout |
-| `setOpacity(tag, opacity)` | write a prop of a node from native code |
-| `frames()` | how many frames (Loom) or mounts (Fabric) the renderer reported |
+| Method                     | What it asks of the renderer                                    |
+| -------------------------- | --------------------------------------------------------------- |
+| `renderer()`               | which renderer answered: `'loom'` or `'fabric'`                 |
+| `measure(tag)`             | the node's frame in its surface, from the renderer's layout     |
+| `setOpacity(tag, opacity)` | write a prop of a node from native code                         |
+| `frames()`                 | how many frames (Loom) or mounts (Fabric) the renderer reported |
 
 ## 1. Detect Loom
 
@@ -157,12 +157,12 @@ Everything else, the TurboModule, its methods and the platform glue, is shared. 
 
 ## 4. How Loom differs from Fabric
 
-| Concept | Loom | Fabric |
-|---|---|---|
-| Surface | one root; owns a node tree, a Yoga tree and a mount queue | `ShadowTree` / `SurfaceHandler` |
-| Node | retained and mutable, identified by `Tag`; props are a merged dictionary | a new immutable `ShadowNode` per commit |
-| Frame | a surface's layout result, applied to views as one batch on the UI thread | a `MountingTransaction` |
-| Prop write | write to the node by `Tag`; layout runs only if a prop needs it | clone and commit |
+| Concept    | Loom                                                                      | Fabric                                  |
+| ---------- | ------------------------------------------------------------------------- | --------------------------------------- |
+| Surface    | one root; owns a node tree, a Yoga tree and a mount queue                 | `ShadowTree` / `SurfaceHandler`         |
+| Node       | retained and mutable, identified by `Tag`; props are a merged dictionary  | a new immutable `ShadowNode` per commit |
+| Frame      | a surface's layout result, applied to views as one batch on the UI thread | a `MountingTransaction`                 |
+| Prop write | write to the node by `Tag`; layout runs only if a prop needs it           | clone and commit                        |
 
 Loom does not clone a tree to change a prop. A library holding a `Tag` writes the prop to the node.
 
@@ -220,16 +220,16 @@ The API (all in `facebook::react::loom`, value types are React Native's own):
 A library that still uses Fabric's C++ contracts works: under Loom they are rerouted to Loom's own
 code, or are safe no-ops. This is the same in every flavor (debug, release, profiling).
 
-| Fabric contract | Under Loom |
-|---|---|
-| `ShadowTree::commit` on nodes the library holds | rerouted: the props the commit changes are applied to Loom's nodes; other commits run the transaction on the surface's empty root and its commit hooks |
-| `UIManager::registerCommitHook` / `registerMountHook` | kept: commit hooks run on those commits, mount hooks on `reportMount` |
-| `UIManager::getNewestCloneOfShadowNode`, `getRelativeLayoutMetrics` | rerouted to Loom's layout |
-| `ShadowTree::getCurrentRevision`, `ShadowTreeRegistry::enumerate/visit` | the surface's registry and its root revision (empty root) |
-| `MountingCoordinator::setMountingOverrideDelegate` | accepted; never called, because Loom produces no mounting transactions |
-| State updates from native code | rerouted to the node's component |
-| Animation backend | rerouted to Loom's animation lane |
-| Differentiator, `ShadowViewMutation` lists, `StubViewTree`, Fabric layout animations, the view-transition module, Fabric's mounting manager | no-ops (the code is not compiled; the symbols stay, so libraries still link) |
+| Fabric contract                                                                                                                             | Under Loom                                                                                                                                             |
+| ------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `ShadowTree::commit` on nodes the library holds                                                                                             | rerouted: the props the commit changes are applied to Loom's nodes; other commits run the transaction on the surface's empty root and its commit hooks |
+| `UIManager::registerCommitHook` / `registerMountHook`                                                                                       | kept: commit hooks run on those commits, mount hooks on `reportMount`                                                                                  |
+| `UIManager::getNewestCloneOfShadowNode`, `getRelativeLayoutMetrics`                                                                         | rerouted to Loom's layout                                                                                                                              |
+| `ShadowTree::getCurrentRevision`, `ShadowTreeRegistry::enumerate/visit`                                                                     | the surface's registry and its root revision (empty root)                                                                                              |
+| `MountingCoordinator::setMountingOverrideDelegate`                                                                                          | accepted; never called, because Loom produces no mounting transactions                                                                                 |
+| State updates from native code                                                                                                              | rerouted to the node's component                                                                                                                       |
+| Animation backend                                                                                                                           | rerouted to Loom's animation lane                                                                                                                      |
+| Differentiator, `ShadowViewMutation` lists, `StubViewTree`, Fabric layout animations, the view-transition module, Fabric's mounting manager | no-ops (the code is not compiled; the symbols stay, so libraries still link)                                                                           |
 
 Every symbol React Native exports stays exported, so a library built against React Native links
 and loads. The fallback keeps it working; the Loom API is how you get Loom's behavior and speed.
