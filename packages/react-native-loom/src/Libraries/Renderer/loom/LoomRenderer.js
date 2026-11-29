@@ -120,7 +120,7 @@ function render(element, rootTag, callback, concurrentRoot, options) {
       registerRoot(rootTag, container);
       return reconciler.getPublicRootInstance(entry.root);
     }
-    // A launch screen disabled for this build (a refused capture, repeated mismatches) records nothing: the
+    // A launch screen disabled for this build (repeated mismatches, `LoomSnapshot.disable`) records nothing: the
     // capture would be thrown away, and recording costs a digest per node of the first render.
     if (ui == null || typeof ui.loomSnapshotCaptures !== 'function' || ui.loomSnapshotCaptures(rootTag) !== false) {
       Snapshot.arm(rootTag);

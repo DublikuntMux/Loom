@@ -169,10 +169,11 @@ function digestProps(props, validAttributes) {
  * plain object with nulls, and replaying it makes the native view's props parse throw (which kills
  * the surface). Top-level functions are event handlers and never reach native, so they are fine.
  */
-function unsafePropName(props, validAttributes) {
+function unsafeKeys(props, validAttributes) {
   if (props == null) {
     return null;
   }
+  let keys = null;
   const unsafeValue = (value, depth) => {
     if (value === null || value === undefined) {
       return false;
@@ -222,10 +223,10 @@ function unsafePropName(props, validAttributes) {
       continue;
     }
     if (unsafeValue(props[key], 0)) {
-      return key;
+      (keys ??= []).push(key);
     }
   }
-  return null;
+  return keys;
 }
 
 /**
@@ -354,19 +355,6 @@ function annotateBlocks(rootFiber) {
   }
 }
 
-let unsafeReason = null;
-
-function noteUnsafe(node) {
-  if (unsafeReason !== null || node.currentProps == null) {
-    return;
-  }
-  const config = node.type.viewConfig;
-  const name = unsafePropName(node.currentProps, config != null ? config.validAttributes : null);
-  if (name !== null) {
-    unsafeReason = (node.hostType !== undefined ? node.hostType : node.type.name) + '.' + name;
-  }
-}
-
 /** Arms capture for a root: the first render of a root with no hydration tree (see LoomRenderer). */
 function arm(rootTag) {
   activeRootTag = rootTag;
@@ -375,7 +363,6 @@ function arm(rootTag) {
   }
   capturing = true;
   armedAt = Date.now();
-  unsafeReason = null;
   records.clear();
 }
 
@@ -394,26 +381,39 @@ function validAttributesOf(type) {
   return type != null && type.viewConfig != null ? type.viewConfig.validAttributes : null;
 }
 
+/**
+ * The digest hydration compares, and the props a snapshot cannot carry (a native object such as an image handle):
+ * those are left out of the capture, so the replay shows the view without them, and the digest is moved off the
+ * render's own so hydration writes the node's props, the left-out ones included.
+ */
+function digestOf(node) {
+  const attributes = validAttributesOf(node.type);
+  const hash = digestProps(node.currentProps, attributes);
+  const drop = unsafeKeys(node.currentProps, attributes);
+  return {hash: drop === null ? hash : (hash + 1) >>> 0, drop};
+}
+
 /** One host node was placed (or a raw text node). */
 function record(node) {
   if (capturing === false || stillCapturing() === false) {
     return;
   }
   if (node.type === undefined) {
-    records.set(node.nativeTag, {tag: node.nativeTag, type: null, nativeType: null, hash: 0, text: node.text, shell: null, sb: 0, se: 0});
+    records.set(node.nativeTag, {tag: node.nativeTag, type: null, nativeType: null, hash: 0, text: node.text, shell: null, sb: 0, se: 0, drop: null});
     return;
   }
-  noteUnsafe(node);
+  const {hash, drop} = digestOf(node);
   records.set(node.nativeTag, {
     tag: node.nativeTag,
     // What React passes as the host type (`LoomText` for an elided Text) and what the node really is.
     type: node.hostType !== undefined ? node.hostType : node.type.name,
     nativeType: node.type.name,
-    hash: digestProps(node.currentProps, validAttributesOf(node.type)),
+    hash,
     text: null,
     shell: shellOf(node.currentProps),
     sb: 0,
     se: 0,
+    drop,
   });
 }
 
@@ -428,13 +428,14 @@ function refresh(node) {
       existing.text = node.text;
       return;
     }
-    records.set(node.nativeTag, {tag: node.nativeTag, type: null, nativeType: null, hash: 0, text: node.text, shell: null, sb: 0, se: 0});
+    records.set(node.nativeTag, {tag: node.nativeTag, type: null, nativeType: null, hash: 0, text: node.text, shell: null, sb: 0, se: 0, drop: null});
     return;
   }
   const existing = records.get(node.nativeTag);
   if (existing !== undefined) {
-    noteUnsafe(node);
-    existing.hash = digestProps(node.currentProps, validAttributesOf(node.type));
+    const {hash, drop} = digestOf(node);
+    existing.hash = hash;
+    existing.drop = drop;
     existing.shell = shellOf(node.currentProps);
   }
 }
@@ -457,29 +458,6 @@ function capture(routeKey, options) {
     records.clear();
     return;
   }
-  if (unsafeReason !== null) {
-    // A node this screen holds cannot be replayed faithfully: no snapshot for the route (and an older
-    // one is dropped), so a launch never replays something that cannot be rebuilt.
-    if (tracing()) {
-      trace('capture skipped: unsupported prop ' + unsafeReason + ' route=' + routeKey);
-    }
-    if (__DEV__) {
-      const Devtools = require('./LoomDevtools');
-      Devtools.emit('snapshot:capture-refused', {route: routeKey, prop: unsafeReason});
-      Devtools.warnOnce(
-        'capture-refused:' + routeKey,
-        'Loom: no snapshot is captured for "' + routeKey + '" because ' + unsafeReason + ' cannot be replayed faithfully. ' +
-          'Remove that prop from the first screen, or wrap the region in <LoomShell> so it is stored as a placeholder.',
-      );
-    }
-    unsafeReason = null;
-    records.clear();
-    capturing = false;
-    if (typeof ui.loomSnapshotDisable === 'function') {
-      ui.loomSnapshotDisable(routeKey, true);
-    }
-    return;
-  }
   // A Suspense boundary is marked on its first host node (`sb`, opens before it) and on its last (`se`,
   // closes after it): hydration rebuilds the boundary from those two marks.
   if (rootFiberGetter !== null) {
@@ -497,7 +475,7 @@ function capture(routeKey, options) {
   }
   const list = [];
   for (const entry of records.values()) {
-    list.push([entry.tag, entry.type, entry.nativeType, entry.hash, entry.text, entry.shell, entry.sb, entry.se]);
+    list.push([entry.tag, entry.type, entry.nativeType, entry.hash, entry.text, entry.shell, entry.sb, entry.se, entry.drop]);
   }
   records.clear();
   capturing = false;
@@ -620,5 +598,5 @@ module.exports = {
   digestProps,
   validAttributesOf,
   flattenStyle,
-  unsafePropName,
+  unsafeKeys,
 };

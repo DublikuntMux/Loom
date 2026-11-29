@@ -155,7 +155,7 @@ describe('LoomSnapshot', () => {
     const byTag = new Map(records.map(row => [row[0], row]));
     // Every row has the sixth slot (shell) and the Suspense open/close counts; only the shell root
     // carries a marker, and the color is null when the app gave none (native applies the scheme default).
-    expect(records.every(row => row.length === 8)).toBe(true);
+    expect(records.every(row => row.length === 9)).toBe(true); // ... and the props left out (null: none)
     expect(byTag.get(shell.nativeTag)[5]).toEqual({id: 'messages', color: 4293453285});
     expect(byTag.get(plain.nativeTag)[5]).toBeNull();
     delete global.nativeFabricUIManager;
@@ -183,7 +183,7 @@ describe('LoomSnapshot', () => {
     expect(() => SnapshotModule.setVariant('pro')).not.toThrow();
   });
 
-  it('takes no snapshot of a screen holding a prop a JSON snapshot cannot carry', () => {
+  it('captures a screen holding a prop a JSON snapshot cannot carry, without that prop', () => {
     const container = {containerTag: 1, publicInstance: null};
     const place = props => {
       const capture = jest.fn();
@@ -198,26 +198,24 @@ describe('LoomSnapshot', () => {
       hostConfig.appendChildToContainer(container, node);
       SnapshotModule.capture('home');
       delete global.nativeFabricUIManager;
-      return {capture, disable};
+      expect(capture).toHaveBeenCalledTimes(1);
+      expect(disable).not.toHaveBeenCalled();
+      const row = capture.mock.calls[0][2][0];
+      return {drop: row[8]};
     };
-    // A host-object-like prop (an object holding functions), as a Nitro image is.
+    // A host-object-like prop (an object holding functions), as a Nitro image is: left out of the capture.
     const hybrid = {width: 128, toEncodedImageData: () => {}};
-    const bad = place({opacity: hybrid});
-    expect(bad.capture).not.toHaveBeenCalled();
-    expect(bad.disable).toHaveBeenCalledWith('home', true); // refused: the launch's key leads to the disabled route
-    // A JS-only prop the view config does not declare is never sent to native: not a reason to skip.
-    const config = {validAttributes: {opacity: true}};
-    expect(
-      SnapshotModule.unsafePropName({refreshControl: {type: () => {}}, opacity: 1}, config.validAttributes),
-    ).toBe(null);
-    expect(SnapshotModule.unsafePropName({image: {f: () => {}}}, {image: true})).toBe('image');
+    const image = place({opacity: hybrid, backgroundColor: 5});
+    expect(image.drop).toEqual(['opacity']);
     // A class instance.
     class Handle {}
-    expect(place({opacity: new Handle()}).capture).not.toHaveBeenCalled();
-    // An event handler (top level function), plain objects, arrays: fine.
+    expect(place({opacity: new Handle()}).drop).toEqual(['opacity']);
+    // An event handler (top level function), plain objects, arrays: kept, and the digest is the render's.
     const good = place({onPress: () => {}, source: {uri: 'x', width: 3}, list: [1, {a: 2}], opacity: 1});
-    expect(good.capture).toHaveBeenCalledTimes(1);
-    expect(good.disable).not.toHaveBeenCalled();
+    expect(good.drop).toBe(null);
+    // A JS-only prop the view config does not declare is never sent to native: nothing to leave out.
+    expect(SnapshotModule.unsafeKeys({refreshControl: {type: () => {}}, opacity: 1}, {opacity: true})).toBe(null);
+    expect(SnapshotModule.unsafeKeys({image: {f: () => {}}, opacity: 1}, {image: true, opacity: true})).toEqual(['image']);
   });
 
   it('answers the dev-only hydration validators without throwing', () => {

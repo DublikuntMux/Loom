@@ -583,6 +583,15 @@ void LoomBinding::snapshotCapture(
         node.boundaryOpen = static_cast<uint8_t>(record[6].asInt());
         node.boundaryClose = static_cast<uint8_t>(record[7].asInt());
       }
+      // Props a snapshot cannot carry (a native object such as an image handle): the replay shows the view
+      // without them, and hydration writes them (the JS digest of this node never matches, LoomSnapshot `digestOf`).
+      if (record.size() > 8 && record[8].isArray() && node.props.isObject()) {
+        for (const auto& key : record[8]) {
+          if (key.isString()) {
+            node.props.erase(key.getString());
+          }
+        }
+      }
     }
     store.save(snapshot, store.launchKey());
   };
@@ -590,12 +599,8 @@ void LoomBinding::snapshotCapture(
   submitWorkerJob(std::move(token), std::move(job));
 }
 
-void LoomBinding::snapshotDisable(std::string routeKey, bool refused) {
-  if (refused) {
-    LoomSnapshotStore::shared().refuseCapture(routeKey);
-  } else {
-    LoomSnapshotStore::shared().disable(routeKey);
-  }
+void LoomBinding::snapshotDisable(std::string routeKey) {
+  LoomSnapshotStore::shared().disable(routeKey);
 }
 
 bool LoomBinding::snapshotCaptures(SurfaceId surfaceId) {
@@ -736,9 +741,7 @@ jsi::Value LoomBinding::get(
             const jsi::Value* arguments,
             size_t count) -> jsi::Value {
           requireArguments(rt, "loomSnapshotDisable", 1, count);
-          // The second argument: a capture of this launch's screen was refused (LoomSnapshot `capture`).
-          snapshotDisable(
-              stringFromValue(rt, arguments[0]), count > 1 && arguments[1].isBool() && arguments[1].getBool());
+          snapshotDisable(stringFromValue(rt, arguments[0]));
           return jsi::Value::undefined();
         });
   }

@@ -237,11 +237,6 @@ class LoomSnapshotStore {
   void recordHydrated(const std::string& routeKey);
   /** Forgets the route's snapshots now (`LoomSnapshot.disable`): every variant, for good. */
   void disable(const std::string& routeKey);
-  /**
-   * A capture of this launch's screen was refused (a prop it cannot replay): the route is disabled as by `disable`,
-   * and this launch's key leads to it, so the next launch knows it is disabled before it records anything.
-   */
-  void refuseCapture(const std::string& routeKey);
   /** True when the route (or its current variant) has no usable snapshot any more. */
   bool disabled(const std::string& routeKey);
   /** Deletes the route's files (all variants) but leaves it enabled (the next capture writes again). */
@@ -314,7 +309,6 @@ class LoomSnapshotStore {
   std::filesystem::path filePath(const std::string& name) const;
   void readIndexLocked();
   void writeIndexLocked();
-  void disableLocked(const std::string& routeKey);
   void eraseFileLocked(const std::string& file);
   void trimLocked();
   bool writeFileAtomically(const std::filesystem::path& path, const std::string& contents);

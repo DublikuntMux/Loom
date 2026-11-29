@@ -645,7 +645,7 @@ class LoomBinding final : public UIManagerBinding {
   void snapshotTrace(std::string message);
   /** Temporary diagnostic (H1-H3): one warning-level line, only with the snapshot setting on. */
   void snapshotDebug(std::string message);
-  void snapshotDisable(std::string routeKey, bool refused);
+  void snapshotDisable(std::string routeKey);
   void snapshotMismatch(SurfaceId);
   void snapshotHydrated(SurfaceId);
   /** The platform's replay hook hands the mirror here; JS takes it once (S5). */
@@ -678,7 +678,7 @@ class LoomBinding final : public UIManagerBinding {
   struct SnapshotReplayState {
     LoomReplayGate gate;
     std::shared_future<void> done;
-    /** The launch's route is disabled (a refused capture or repeated mismatches): JS records nothing. */
+    /** The launch's route is disabled (repeated mismatches, or `LoomSnapshot.disable`): JS records nothing. */
     bool routeDisabled{false};
   };
   /** The module name each started surface runs: a capture stores it, a replay must match it. */

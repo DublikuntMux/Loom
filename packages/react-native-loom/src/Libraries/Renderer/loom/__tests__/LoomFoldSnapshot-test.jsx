@@ -397,6 +397,27 @@ describe('a launch that replays a snapshot', () => {
     expect(texts.join('')).toBe('2d #a #b');
   });
 
+  it('writes a prop the capture left out (a native object) when the view is adopted', () => {
+    // An image handle: an object holding functions, which a snapshot cannot carry.
+    const image = {width: 128, toEncodedImageData: () => {}};
+    const make = () => {
+      // A third-party image view (registered per module registry: each `build` starts a fresh one).
+      const Registry = require('react-native/Libraries/Renderer/shims/ReactNativeViewConfigRegistry');
+      Registry.register('TestImageView', () => ({uiViewClassName: 'TestImageView', validAttributes: {image: true, width: true}}));
+      return require('react').createElement('TestImageView', {image, width: 40});
+    };
+    const {list, tree} = captureOf(make, true);
+    expect(list[0][8]).toEqual(['image']);
+    const h = build({fold: true, replay: tree});
+    h.mount(make());
+    expect(h.calls.mismatch).toEqual([]);
+    expect(h.Buffer.writeCreate).not.toHaveBeenCalled();
+    // Adopted, then its props written: the replay never had the image.
+    expect(h.ops(OP_ADOPT).map(call => call[1])).toEqual([tree[0][0]]);
+    const written = h.Buffer.writeUpdate.mock.calls.map(call => call[2]);
+    expect(written).toEqual([expect.objectContaining({image, width: 40})]);
+  });
+
   it('drops the replayed nodes a hole no longer renders, as a plain parent drops its unclaimed children', () => {
     const {tree} = captureOf(() => screen('hello', 1, ['a', 'b']), true);
     const h = build({fold: true, replay: tree});
