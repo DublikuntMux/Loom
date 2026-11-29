@@ -73,7 +73,7 @@ else
     local streamer=$!
     sleep 2
     xcrun simctl launch "$SIM" "$PKG" -BenchScreen "$SCREEN" -BenchServer "$SERVER" -BenchShots "$shot" \
-      -LoomSnapshot 1 -LoomSnapshotTrace 1 -LoomJsRenderer loom -LoomJsFold YES -BenchSnapshotVariant "$variant" \
+      -LoomSnapshot 1 -LoomSnapshotLaunchKey "loombench://screen/$SCREEN" -LoomSnapshotTrace 1 -LoomJsRenderer loom -LoomJsFold YES -BenchSnapshotVariant "$variant" \
       ${LIST_ARM:+-BenchListArm "$LIST_ARM"} > /dev/null
     local waited=0
     while [ ! -f "$DATA/Library/Caches/shot-$shot.txt" ] && [ "$waited" -lt 30 ]; do sleep 1; waited=$((waited + 1)); done

@@ -14,6 +14,11 @@ function armArgs(request) {
   if (request.jsRenderer) args.push('-LoomJsRenderer', request.jsRenderer);
   args.push('-LoomJsFold', request.fold ? 'YES' : 'NO');
   args.push('-LoomSnapshot', request.snapshot ? '1' : '0');
+  // A snapshot is keyed by the launch key, so each screen needs its own (the URL Android launches with).
+  const key = request.suite
+    ? `loombench://suite/${request.suite}${request.screen ? `?screen=${request.screen}` : ''}`
+    : request.screen ? `loombench://screen/${request.screen}` : null;
+  if (key) args.push('-LoomSnapshotLaunchKey', key);
   if (request.listArm) args.push('-BenchListArm', request.listArm);
   return args;
 }
