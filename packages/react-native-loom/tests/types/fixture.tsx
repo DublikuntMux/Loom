@@ -53,7 +53,7 @@ if (isSignal(guarded)) {
 void sum;
 void read;
 
-// Hooks. With `jsxImportSource: "react-native-loom"`, a View or Text takes a signal wherever it takes a value.
+// Hooks. A view reads `.value`: a plain value to TypeScript, a binding once the plugin compiles it.
 function Counter() {
   const opacity = useLoomSignal(1, {name: 'opacity', native: true});
   const label = useLoomSignal('hello');
@@ -71,14 +71,14 @@ function Counter() {
   });
   const shown: boolean = doubled.value > 0; // a body read (the plugin re-renders on it)
   return (
-    <View style={[{flex: 1}, {opacity, backgroundColor: label}]} pointerEvents={pointer}>
-      <Text style={{opacity: doubled}} numberOfLines={1}>{label}</Text>
-      <Text>{count}</Text>
+    <View style={[{flex: 1}, {opacity: opacity.value, backgroundColor: label.value}]} pointerEvents={pointer.value}>
+      <Text style={{opacity: doubled.value}} numberOfLines={1}>{label.value}</Text>
+      <Text>{count.value}</Text>
       <Text>{count.value * 2}</Text>
-      <LoomShell id="list" ready={shown} style={{opacity}} color="#eee">
-        <Text>{name}</Text>
+      <LoomShell id="list" ready={shown} style={{opacity: opacity.value}} color="#eee">
+        <Text>{name.value}</Text>
       </LoomShell>
-      <View style={{transform: [{scale: opacity}]}} />
+      <View style={{transform: [{scale: opacity.value}]}} />
     </View>
   );
 }
@@ -103,8 +103,8 @@ frozen[0].done = true;
 
 // loomComponent: props arrive as signals.
 const Row = loomComponent<{title: string; opacity: number; onPress?: () => void}>(props$ => (
-  <View style={{opacity: props$.opacity}}>
-    <Text>{props$.title}</Text>
+  <View style={{opacity: props$.opacity.value}}>
+    <Text>{props$.title.value}</Text>
   </View>
 ));
 const row = <Row title="a" opacity={1} />;
@@ -126,14 +126,17 @@ void alias.signal;
 // Rejected: a signal is an honest object, not its value.
 // @ts-expect-error a number signal has no number methods
 count.toFixed();
-// @ts-expect-error a string signal is not a number
-const bad = <View style={{opacity: name}} />;
+// @ts-expect-error a view takes the value: read `.value`
+const bad = <View style={{opacity: count}} />;
 void bad;
+// @ts-expect-error a string is not a number
+const wrongType = <View style={{opacity: name.value}} />;
+void wrongType;
 // @ts-expect-error a component that is not a View or Text gets the signal object, so its own prop types hold
 const own = <Row title="a" opacity={count} />;
 void own;
 // @ts-expect-error a wrong value type is still an error
-const wrong = <Text numberOfLines={name} />;
+const wrong = <Text numberOfLines={name.value} />;
 void wrong;
 // @ts-expect-error read-only signals have no setter
 double.value = 2;

@@ -5,8 +5,8 @@
  *   const Row = loomComponent(function Row(props$) {
  *     const open = useLoomSignal(false); // one per instance, created on the first render
  *     return (
- *       <View style={{opacity: props$.opacity}}>
- *         <Text>{props$.title}</Text>
+ *       <View style={{opacity: props$.opacity.value}}>
+ *         <Text>{props$.title.value}</Text>
  *       </View>
  *     );
  *   });

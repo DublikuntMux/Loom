@@ -110,7 +110,10 @@ export interface SignalOptions {
   native?: boolean;
 }
 
-/** Children of a `View` or `Text` can be a signal of a string or number: `<Text>{count}</Text>`. */
+/**
+ * A text child may also be a signal of a string or number. Write `<Text>{count.value}</Text>`: the plugin compiles it to
+ * the signal itself, bound. This keeps code written the older way (`<Text>{count}</Text>`) type-checking.
+ */
 declare module 'react' {
   interface DO_NOT_USE_OR_YOU_WILL_BE_FIRED_EXPERIMENTAL_REACT_NODES {
     loomSignal: ReadonlySignal<string | number>;

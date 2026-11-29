@@ -3,7 +3,6 @@
     "strict": true,
     "noEmit": true,
     "jsx": "react-jsx",
-    "jsxImportSource": "react-native-loom",
     "module": "esnext",
     "moduleResolution": "bundler",
     "target": "esnext",
@@ -12,8 +11,6 @@
     "baseUrl": ".",
     "paths": {
       "react-native-loom": ["../../index.d.ts"],
-      "react-native-loom/jsx-runtime": ["../../jsx-runtime.d.ts"],
-      "react-native-loom/jsx-dev-runtime": ["../../jsx-dev-runtime.d.ts"],
       "react-native/Libraries/Loom": ["../../src/Libraries/Loom/index.d.ts"]
     }
   },

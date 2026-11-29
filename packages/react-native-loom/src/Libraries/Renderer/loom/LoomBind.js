@@ -1,6 +1,7 @@
 /**
  * Signal bindings: a signal used as a prop value, in a flat `style` object, or as a text child
- * updates its host view directly, without a React render.
+ * updates its host view directly, without a React render. Apps write `fade.value`; the compiler
+ * (react-native-loom/babel, `reactive`) hands the host the signal itself, which is what this file sees:
  *
  *   <View style={{opacity: fade}} />
  *   <Text>{title}</Text>
