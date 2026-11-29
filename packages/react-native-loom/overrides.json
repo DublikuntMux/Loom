@@ -1719,6 +1719,34 @@
     },
     {
       "type": "patch",
+      "file": "Libraries/Image/RCTImageUtils.mm",
+      "area": "views",
+      "layer": "ios",
+      "baseHash": "1b22ecc192372c2de0639d2b759f03da4381eed3c055a414fd92b16dfeff85fa"
+    },
+    {
+      "type": "patch",
+      "file": "Libraries/Image/RCTImageCache.mm",
+      "area": "views",
+      "layer": "ios",
+      "baseHash": "851db15f7ba9a1439151657e2193f7f2ba4c14c039e04e4040a21e2690d69b34"
+    },
+    {
+      "type": "patch",
+      "file": "Libraries/Image/RCTImageLoader.mm",
+      "area": "views",
+      "layer": "ios",
+      "baseHash": "8c6c19448465b0228a84cfa9a0c6d3cd4e6d5112010ec375989f89ba819bfd4d"
+    },
+    {
+      "type": "patch",
+      "file": "ReactCommon/react/renderer/imagemanager/platform/ios/react/renderer/imagemanager/RCTImageManager.mm",
+      "area": "views",
+      "layer": "ios",
+      "baseHash": "567dec441c1edc6b3f0b5af8f72c9bc509624b3e76d162a263c53ac26b22fcf7"
+    },
+    {
+      "type": "patch",
       "file": "ReactAndroid/src/main/java/com/facebook/react/modules/fresco/FrescoModule.kt",
       "area": "views",
       "layer": "android",
