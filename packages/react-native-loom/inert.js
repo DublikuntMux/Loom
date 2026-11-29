@@ -57,6 +57,7 @@ module.exports = {
   useLoomSignal: hooks.useLoomSignal,
   useLoomComputed: hooks.useLoomComputed,
   useLoomEffect: hooks.useLoomEffect,
+  useLoomLayoutEffect: hooks.useLoomLayoutEffect,
   useLoomMount: hooks.useLoomMount,
   useLoomStore: hooks.useLoomStore,
   // No host binds a signal here: an expression is its value, read while the tracked render runs.

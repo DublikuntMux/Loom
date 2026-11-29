@@ -145,6 +145,8 @@ export function useLoomSignal<T>(initial: T | (() => T), options?: SignalOptions
 export function useLoomComputed<T>(fn: () => T, options?: {name?: string}): Computed<T>;
 /** An effect with no dependency array: runs after commit and again when a signal it read changes. */
 export function useLoomEffect(fn: () => void | (() => void)): void;
+/** `useLoomEffect` before paint: after the commit's views are in place, before the frame is drawn. */
+export function useLoomLayoutEffect(fn: () => void | (() => void)): void;
 /** Runs once after the first commit; the cleanup `fn` returns runs on unmount. */
 export function useLoomMount(fn: () => void | (() => void)): void;
 

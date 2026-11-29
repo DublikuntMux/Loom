@@ -13,6 +13,7 @@ const {
   useLoomComputed,
   useLoomEffect,
   useLoomMount,
+  useLoomLayoutEffect,
   useLoomStore,
   useLoomTrack,
 } = require('../LoomHooks');
@@ -476,6 +477,63 @@ describe('Loom hooks', () => {
       expect(() => createStore(new Date())).toThrow(/plain object/);
       expect(() => createStore(3)).toThrow(/plain object/);
     });
+  });
+
+  it('runs a layout effect before passive effects, again on a signal change, and cleans it up', () => {
+    const size = signal(1);
+    const order = [];
+    function Measure() {
+      useLoomEffect(() => {
+        order.push('effect ' + size.value);
+      });
+      useLoomLayoutEffect(() => {
+        order.push('layout ' + size.value);
+        return () => order.push('cleanup ' + size.peek());
+      });
+      return null;
+    }
+    let root;
+    act(() => {
+      root = create(React.createElement(Measure));
+    });
+    expect(order).toEqual(['layout 1', 'effect 1']);
+    act(() => {
+      size.value = 2;
+    });
+    expect(order.slice(2)).toEqual(['cleanup 2', 'layout 2', 'effect 2']);
+    act(() => {
+      root.unmount();
+    });
+    expect(order[order.length - 1]).toBe('cleanup 2');
+  });
+
+  it('a listener added once on mount reads the live value of a signal: no dependency array, no re-subscribe', () => {
+    const enabled = signal(false);
+    const seen = [];
+    let emit = null;
+    let subscriptions = 0;
+    function Listener() {
+      useLoomMount(() => {
+        subscriptions++;
+        emit = event => {
+          if (enabled.value) {
+            seen.push(event);
+          }
+        };
+        return () => {
+          emit = null;
+        };
+      });
+      return null;
+    }
+    act(() => {
+      create(React.createElement(Listener));
+    });
+    emit('a'); // disabled: ignored
+    enabled.value = true;
+    emit('b');
+    expect(seen).toEqual(['b']);
+    expect(subscriptions).toBe(1);
   });
 
   it('runs an effect after commit and re-runs it on a signal change', () => {

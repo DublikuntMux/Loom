@@ -24,7 +24,7 @@
 const RUNTIME = 'react-native/Libraries/Lists/LoomListBind';
 const SIGNAL_HOOKS = new Set(['useLoomSignal', 'useLoomComputed']);
 const DEPS_HOOKS = new Set(['useEffect', 'useLayoutEffect', 'useInsertionEffect', 'useCallback', 'useMemo', 'useImperativeHandle']);
-const FREE_CALLBACK_HOOKS = new Set(['useEffect', 'useLayoutEffect', 'useInsertionEffect', 'useCallback', 'useImperativeHandle', 'useLoomEffect', 'useLoomMount']);
+const FREE_CALLBACK_HOOKS = new Set(['useEffect', 'useLayoutEffect', 'useInsertionEffect', 'useCallback', 'useImperativeHandle', 'useLoomEffect', 'useLoomLayoutEffect', 'useLoomMount']);
 const STRING_METHODS = new Set([
   'charAt', 'slice', 'substring', 'toUpperCase', 'toLowerCase', 'trim', 'trimStart', 'trimEnd', 'startsWith', 'endsWith',
   'includes', 'indexOf', 'padStart', 'padEnd', 'repeat', 'toString', 'toFixed',

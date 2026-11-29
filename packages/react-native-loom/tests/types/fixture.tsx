@@ -21,6 +21,7 @@ import {
   useLoomComputed,
   useLoomEffect,
   useLoomMount,
+  useLoomLayoutEffect,
   useLoomSignal,
   useLoomStore,
   type Computed,
@@ -65,6 +66,9 @@ function Counter() {
   useLoomEffect(() => {
     void label.value;
     return () => {};
+  });
+  useLoomLayoutEffect(() => {
+    void opacity.value;
   });
   useLoomMount(() => {
     opacity.value = opacity.peek() / 2;

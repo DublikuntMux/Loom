@@ -46,7 +46,7 @@ const FACTORIES = {
 // Callbacks that do not run while the component renders: a read in them is not a render read.
 const NOT_RENDER_CALLBACKS = new Set([
   'useEffect', 'useLayoutEffect', 'useInsertionEffect', 'useCallback', 'useImperativeHandle', 'useLoomEffect',
-  'useLoomMount', 'useLoomComputed', 'computed', 'effect', 'batch', 'untracked', 'setTimeout', 'setInterval',
+  'useLoomLayoutEffect', 'useLoomMount', 'useLoomComputed', 'computed', 'effect', 'batch', 'untracked', 'setTimeout', 'setInterval',
   'requestAnimationFrame', 'queueMicrotask',
 ]);
 const COMPONENT_WRAPPERS = new Set(['memo', 'forwardRef', 'loomComponent']);

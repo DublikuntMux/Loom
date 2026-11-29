@@ -13,7 +13,7 @@ const React = require('react');
 const {signal, computed, effect, observerCount, setRenderProbe, renderTracker, beginTrack, endTrack, stopTrack} = require('./LoomSignals');
 const {createStore} = require('./LoomStore');
 
-const {useContext, useDebugValue, useEffect, useRef, useSyncExternalStore} = React;
+const {useContext, useDebugValue, useEffect, useLayoutEffect, useRef, useSyncExternalStore} = React;
 
 // LoomList cells (Lists/LoomListBind.js): inside a cell, a signal belongs to the item the cell shows.
 let ListBind = null;
@@ -123,6 +123,18 @@ function useLoomEffect(fn) {
   }, []);
 }
 
+/**
+ * `useLoomEffect` before paint: it runs after the commit's views are in place but before the frame is drawn (for
+ * measuring, or a value that must be right in the first frame), and again whenever a signal it read changes.
+ */
+function useLoomLayoutEffect(fn) {
+  const latest = useRef(fn);
+  latest.current = fn;
+  useLayoutEffect(() => {
+    return effect(() => latest.current());
+  }, []);
+}
+
 /** `useEffect(fn, [])`: runs once after the first commit; a cleanup `fn` returns runs on unmount. */
 function useLoomMount(fn) {
   const latest = useRef(fn);
@@ -187,6 +199,7 @@ module.exports = {
   useLoomSignal,
   useLoomComputed,
   useLoomEffect,
+  useLoomLayoutEffect,
   useLoomMount,
   useLoomStore,
   useLoomTrack,
