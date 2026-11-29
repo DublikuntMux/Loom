@@ -282,10 +282,14 @@ describe('Loom hooks', () => {
     expect(root.root.findByType(Text).props.children).toBe('Bo');
   });
 
-  it('stops tracking on unmount: a later write renders nothing and leaves no subscriber', () => {
+  it('an unmounted component is dropped by the next write: it renders nothing and stays subscribed to nothing', () => {
     const {observerCount} = require('../LoomSignals');
     const sig = signal(0);
-    const Reader = compiled('Reader', () => React.createElement(Text, null, String(sig.value)));
+    let renders = 0;
+    const Reader = compiled('Reader', () => {
+      renders++;
+      return React.createElement(Text, null, String(sig.value));
+    });
     let root;
     act(() => {
       root = create(React.createElement(Reader));
@@ -294,7 +298,28 @@ describe('Loom hooks', () => {
     act(() => {
       root.unmount();
     });
+    act(() => {
+      sig.value = 1; // no cleanup effect: this notification finds it unmounted and unlinks it
+    });
+    expect(renders).toBe(1);
     expect(observerCount(sig)).toBe(0);
+  });
+
+  it('a mounted component stays subscribed across renders: unlinked when notified, linked again by the render', () => {
+    const {observerCount} = require('../LoomSignals');
+    const sig = signal(0);
+    const Reader = compiled('Reader', () => React.createElement(Text, null, String(sig.value)));
+    let root;
+    act(() => {
+      root = create(React.createElement(Reader));
+    });
+    for (let i = 1; i <= 3; i++) {
+      act(() => {
+        sig.value = i;
+      });
+      expect(observerCount(sig)).toBe(1);
+      expect(root.root.findByType(Text).props.children).toBe(String(i));
+    }
   });
 
   describe('stores', () => {
