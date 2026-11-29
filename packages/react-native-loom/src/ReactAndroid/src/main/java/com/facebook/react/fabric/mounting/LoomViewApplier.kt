@@ -1093,8 +1093,16 @@ internal object LoomDrawGuard {
 
   private val watched = java.util.WeakHashMap<android.view.ViewTreeObserver, Boolean>()
 
-  /** Watches the window `view` is drawn in: a surface's root view, or a Modal's dialog (its own window). */
+  /**
+   * Watches the window `view` is drawn in: a surface's root view, or a Modal's dialog (its own window).
+   * Registers on the UI thread: a surface starts on React's background executor, and a listener added from
+   * there while the UI thread draws throws ("Cannot call addOnDrawListener inside of onDraw").
+   */
   fun watch(view: android.view.View) {
+    if (android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) {
+      main.post { watch(view) }
+      return
+    }
     val observer = view.viewTreeObserver
     if (watched.put(observer, true) == null) observer.addOnDrawListener(listener)
   }
