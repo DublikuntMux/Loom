@@ -233,6 +233,28 @@ describe('Loom hooks', () => {
     expect(root.root.findByType(Text).props.children).toBe('30');
   });
 
+  it('a body that reads a computed value renders only when that value changes', () => {
+    const {computed} = require('../LoomSignals');
+    let renders = 0;
+    const likes = signal(0);
+    const popular = computed(() => likes.value > 2);
+    const Badge = compiled('Badge', () => {
+      renders++;
+      return React.createElement(Text, null, popular.value ? 'popular' : 'new');
+    });
+    let root;
+    act(() => {
+      root = create(React.createElement(Badge));
+    });
+    for (let i = 1; i <= 5; i++) {
+      act(() => {
+        likes.value = i;
+      });
+    }
+    expect(renders).toBe(2); // once on mount, once when it became popular
+    expect(root.root.findByType(Text).props.children).toBe('popular');
+  });
+
   it('a tracked hook re-renders the component that calls it', () => {
     let renders = 0;
     const name = signal('Ann');

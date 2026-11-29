@@ -151,7 +151,8 @@ function link(observer, source) {
 
 /** A new link from `source` to `observer`, at the end of both lists. */
 function addLink(observer, source) {
-  const l = {dep: source, sub: observer, prevSub: source.subsTail, nextSub: null, nextDep: null};
+  // `version`: the source's version when linked, so a render tracker can tell a real change from an eager mark.
+  const l = {dep: source, sub: observer, prevSub: source.subsTail, nextSub: null, nextDep: null, version: source.version};
   if (source.subsTail !== null) {
     source.subsTail.nextSub = l;
   } else {
@@ -432,10 +433,15 @@ function peekComputed(node) {
 function readComputed(node) {
   // Linked before the read: a computed that throws must stay a dependency, or the effect reading it
   // would never run again once the computed recovers.
-  if (activeObserver !== null) {
-    link(activeObserver, node);
+  const observer = activeObserver;
+  if (observer !== null) {
+    link(observer, node);
   }
-  return peekComputed(node);
+  const value = peekComputed(node);
+  if (observer !== null && observer.depsTail !== null && observer.depsTail.dep === node) {
+    observer.depsTail.version = node.version; // the version this read saw (a first read computes it just now)
+  }
+  return value;
 }
 
 /** A read-only, cached, lazy value derived from other signals. */
@@ -574,6 +580,27 @@ function stopTrack(tracker) {
 
 function runTracker(tracker) {
   tracker.state = CLEAN;
+  // Marks are eager: a computed value the render read may have recomputed to the same value. Render again only when
+  // something read has a new version (a computed value that throws counts as a change: the render shows the error).
+  let changed = false;
+  for (let l = tracker.deps; l !== null; l = l.nextDep) {
+    const dep = l.dep;
+    if (dep.fn !== undefined) {
+      try {
+        peekComputed(dep);
+      } catch (error) {
+        changed = true;
+        break;
+      }
+    }
+    if (dep.version !== l.version) {
+      changed = true;
+      break;
+    }
+  }
+  if (!changed) {
+    return;
+  }
   tracker.version++;
   if (tracker.notify !== null) {
     const notify = tracker.notify;
