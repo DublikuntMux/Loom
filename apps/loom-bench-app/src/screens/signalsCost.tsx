@@ -8,7 +8,7 @@
 //   native  useLoomSignal(.., {native: true}): the value goes to the native signal table
 import React, {memo, useEffect, useState} from 'react';
 import {StyleSheet, Text, View} from 'react-native';
-import {batch, bind, useLoomSignal} from 'react-native/Libraries/Loom';
+import {batch, useLoomSignal} from 'react-native/Libraries/Loom';
 import {Screen, useScreenReady} from '../components/common';
 import {registerController} from '../bench/bridge';
 import {log, windowStart, windowStop} from '../bench/probe';
@@ -171,7 +171,7 @@ function StyleLoom({native}: {native: boolean}) {
       w.value = widthOf(i);
     });
   };
-  return <View style={[styles.swatch, {opacity: bind(o), width: bind(w)}]} />;
+  return <View style={[styles.swatch, {opacity: o.value, width: w.value}]} />;
 }
 
 // ---- parent: the parent re-renders for its own reasons while a child shows the value ------------

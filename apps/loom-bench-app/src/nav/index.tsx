@@ -21,6 +21,7 @@ import {Dashboard, Calendar} from '../screens/dashboard';
 import {Settings, Profile} from '../screens/settings';
 import {CommitsScreen} from '../screens/commits';
 import {SignalsCostScreen} from '../screens/signalsCost';
+import {ReactiveScreen} from '../screens/reactive';
 import {LongList} from '../screens/longlist';
 import {LLBenchChat, LLBenchFeed} from '../screens/llbench';
 import {LLStateChat, LLStateFeed} from '../screens/llstate';
@@ -133,6 +134,7 @@ const ProfileStack = makeStack([
   ['stress-mount', StressMount],
   ['commits', CommitsScreen],
   ['signals-cost', SignalsCostScreen],
+  ['reactive', ReactiveScreen],
   ['ll-feed', LLBenchFeed],
   ['ll-chat', LLBenchChat],
   ['ll-state-feed', LLStateFeed],

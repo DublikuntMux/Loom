@@ -30,6 +30,7 @@ export const SCREEN_TAB: Record<string, TabName> = {
   'stress-mount': 'ProfileTab',
   commits: 'ProfileTab',
   'signals-cost': 'ProfileTab',
+  reactive: 'ProfileTab',
   longlist: 'ProfileTab',
   'longlist-center': 'ProfileTab',
   'll-feed': 'ProfileTab',

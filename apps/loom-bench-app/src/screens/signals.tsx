@@ -1,6 +1,6 @@
 import React, {useEffect, useRef, useState as reactUseState} from 'react';
 import {Pressable, ScrollView, StyleSheet, Text, View} from 'react-native';
-import {LoomDevOverlay, bind, loomComponent, useLoomComputed, useLoomSignal, useLoomValue} from 'react-native/Libraries/Loom';
+import {LoomDevOverlay, loomComponent, useLoomComputed, useLoomSignal} from 'react-native/Libraries/Loom';
 import {Screen, Sub, Title, useScreenReady} from '../components/common';
 import {getLog, launchConfig, windowStart, windowStop} from '../bench/probe';
 import {useTheme} from '../theme';
@@ -12,7 +12,7 @@ let rowBodyRuns = 0;
 const SignalRow = loomComponent(function SignalRow(props$: {title: any; opacity: any}) {
   rowBodyRuns++;
   return (
-    <View testID="row" style={[styles.row, {opacity: bind(props$.opacity)}]}>
+    <View testID="row" style={[styles.row, {opacity: props$.opacity.value}]}>
       <Text testID="row-title" style={styles.rowTitle}>
         {props$.title}
       </Text>
@@ -22,15 +22,14 @@ const SignalRow = loomComponent(function SignalRow(props$: {title: any; opacity:
 });
 
 /**
- * `count` and `doubled` are display-only bindings; `isBig` subscribes explicitly with `useLoomValue`,
- * so only this component re-renders for it.
+ * `count` and `doubled` are read in JSX, so they are bindings (no render); `big` is read in the body to pick
+ * an element, so this component renders again when it flips (the compiler tracks that read).
  */
 function CounterCard() {
   const {colors} = useTheme();
   const count = useLoomSignal(0);
   const doubled = useLoomComputed(() => count.value * 2);
   const big = useLoomComputed(() => count.value > 3);
-  const isBig = useLoomValue(big);
   const renders = useRef(0);
   renders.current++;
   return (
@@ -39,7 +38,7 @@ function CounterCard() {
       <View style={styles.line}>
         <Text style={styles.label}>count</Text>
         <Text testID="count" style={[styles.value, {color: colors.text}]}>
-          {count}
+          {count.value}
         </Text>
         <Text style={styles.label}>renders</Text>
         <Text testID="renders" style={[styles.value, {color: colors.text}]}>
@@ -47,13 +46,13 @@ function CounterCard() {
         </Text>
         <Text style={styles.label}>doubled</Text>
         <Text testID="doubled" style={[styles.value, {color: colors.text}]}>
-          {doubled}
+          {doubled.value}
         </Text>
       </View>
       <Pressable testID="inc" style={styles.button} onPress={() => (count.value += 1)}>
         <Text style={styles.buttonText}>+1</Text>
       </Pressable>
-      <View style={styles.bigRow}>{isBig ? <Text testID="big">big</Text> : null}</View>
+      <View style={styles.bigRow}>{big.value ? <Text testID="big">big</Text> : null}</View>
     </View>
   );
 }
@@ -93,14 +92,14 @@ function FadeCard() {
     <View style={styles.card} testID="fade-card">
       <Sub>Bound style (opacity)</Sub>
       <View style={styles.line}>
-        <View testID="fade-native" style={[styles.swatch, {backgroundColor: colors.accent, opacity: bind(fadeNative)}]} />
+        <View testID="fade-native" style={[styles.swatch, {backgroundColor: colors.accent, opacity: fadeNative.value}]} />
         <Pressable
           testID="fade-native-toggle"
           style={styles.button}
           onPress={() => (fadeNative.value = fadeNative.peek() === 1 ? 0.25 : 1)}>
           <Text style={styles.buttonText}>fade native</Text>
         </Pressable>
-        <View testID="fade-js" style={[styles.swatch, {backgroundColor: colors.primary, opacity: bind(fadeJs)}]} />
+        <View testID="fade-js" style={[styles.swatch, {backgroundColor: colors.primary, opacity: fadeJs.value}]} />
         <Pressable testID="fade-js-toggle" style={styles.button} onPress={() => (fadeJs.value = fadeJs.peek() === 1 ? 0.25 : 1)}>
           <Text style={styles.buttonText}>fade js</Text>
         </Pressable>
@@ -157,7 +156,6 @@ function PerfRun({variant}: {variant: 'A' | 'B' | 'C'}) {
   const jsOpacity = useLoomSignal(1);
   const nativeOpacity = useLoomSignal(1, {native: true});
   const result = useLoomSignal('');
-  const shown = useLoomValue(result);
 
   useEffect(() => {
     const label = `signals-${variant}`;
@@ -193,6 +191,8 @@ function PerfRun({variant}: {variant: 'A' | 'B' | 'C'}) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // The signal itself (not its `.value`): every node binds the same one, and the React arm stays plain.
+  const bound = variant === 'B' ? jsOpacity : nativeOpacity;
   const nodes = [];
   for (let i = 0; i < PERF_NODES; i++) {
     nodes.push(
@@ -204,7 +204,7 @@ function PerfRun({variant}: {variant: 'A' | 'B' | 'C'}) {
           height: 6,
           margin: 1,
           backgroundColor: '#3366ff',
-          opacity: variant === 'A' ? reactOpacity : bind(variant === 'B' ? jsOpacity : nativeOpacity),
+          opacity: variant === 'A' ? reactOpacity : bound,
         }}
       />,
     );
@@ -215,7 +215,7 @@ function PerfRun({variant}: {variant: 'A' | 'B' | 'C'}) {
       <Text testID="perf-variant" style={styles.label}>{`variant ${variant}`}</Text>
       <View style={styles.nodes}>{nodes}</View>
       <Text testID="perf-result" style={styles.mono}>
-        {shown || 'running'}
+        {result.value || 'running'}
       </Text>
     </View>
   );

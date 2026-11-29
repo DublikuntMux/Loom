@@ -1,5 +1,16 @@
 {
   "extends": "@react-native/typescript-config",
-  "include": ["**/*.ts", "**/*.tsx"],
-  "exclude": ["**/node_modules", "**/Pods", "server", "bench"]
+  "include": [
+    "**/*.ts",
+    "**/*.tsx"
+  ],
+  "exclude": [
+    "**/node_modules",
+    "**/Pods",
+    "server",
+    "bench"
+  ],
+  "compilerOptions": {
+    "jsxImportSource": "react-native-loom"
+  }
 }
