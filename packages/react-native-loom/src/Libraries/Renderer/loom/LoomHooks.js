@@ -150,13 +150,13 @@ function useLoomTrack(component, place) {
   const ref = useRef(null);
   if (ref.current === null) {
     const tracker = renderTracker();
-    if (__DEV__) {
+    if (__DEV__ && Devtools !== null) {
       tracker.name = component;
       tracker.place = place;
       Devtools.renderTracked(component, place);
     }
     tracker.subscribe = notify => {
-      tracker.notify = __DEV__
+      tracker.notify = __DEV__ && Devtools !== null
         ? () => {
             Devtools.signalRendered(component, place, tracker.cause);
             notify();

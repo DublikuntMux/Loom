@@ -18,8 +18,9 @@
  *    such as a FlatList's `data`) is passed as `_loomR.snapshot(part)`: an immutable copy whose identity changes when
  *    anything inside it changes, which is what such components compare. An app component gets the store itself.
  *
- * 2. A component (a capitalised function with JSX) or a hook (`use*`) whose body still reads a signal or a store gets
- *    one hook and a `finally`:
+ * 2. A component (a capitalised function with JSX) or a hook (`use*`) whose body still reads a signal or a store, or
+ *    reads a member of something it was handed (a prop, a context value: it may be a store), gets one hook and a
+ *    `finally`:
  *      function Profile() { const _t = _loomR.track(); try { ...body... } finally { _t.end(); } }
  *    Every signal read while the body runs subscribes the component, so a write renders it again, as React state
  *    would. Reads in handlers, effects and callbacks are not render reads and subscribe nothing.
@@ -300,9 +301,34 @@ module.exports = function reactiveFeature(api) {
     return false;
   }
 
+  /**
+   * A member read on something the component was handed (a prop, or a context value): it may be a store, which the
+   * compiler cannot see here. A component that reads one is tracked, so a store passed in props renders it on change;
+   * a plain prop costs the tracking hook and nothing else.
+   */
+  function isHandedRead(path) {
+    if ((!path.isMemberExpression() && !path.isOptionalMemberExpression()) || isWriteTarget(path)) {
+      return false;
+    }
+    const root = rootOf(path);
+    if (!root.isIdentifier()) {
+      return false;
+    }
+    const binding = root.scope.getBinding(root.node.name);
+    if (binding === undefined) {
+      return false;
+    }
+    if (binding.kind === 'param') {
+      return true;
+    }
+    const init = binding.path.isVariableDeclarator() ? binding.path.node.init : null;
+    return t.isCallExpression(init) && calleeName({node: init}) === 'useContext';
+  }
+
   /** Whether `path` (or anything in it) reads a signal or a store. `everyFunction`: skip all nested functions. */
-  function reads(ctx, path, everyFunction) {
-    if (isTrackedRead(ctx, path)) {
+  function reads(ctx, path, everyFunction, handed) {
+    const tracked = inner => isTrackedRead(ctx, inner) || (handed === true && isHandedRead(inner));
+    if (tracked(path)) {
       return true;
     }
     let found = false;
@@ -313,7 +339,7 @@ module.exports = function reactiveFeature(api) {
         }
       },
       'MemberExpression|OptionalMemberExpression'(inner) {
-        if (!found && isTrackedRead(ctx, inner)) {
+        if (!found && tracked(inner)) {
           found = true;
           inner.stop();
         }
@@ -620,7 +646,7 @@ module.exports = function reactiveFeature(api) {
           if (!isComponentOrHook(fn, name)) {
             return;
           }
-          if (reads(ctx, fn.get('body'), false)) {
+          if (reads(ctx, fn.get('body'), false, true)) {
             injectTracking(ctx, fn, name);
           }
         },

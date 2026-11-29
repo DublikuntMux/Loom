@@ -151,3 +151,16 @@ test('the alias path is the same API: its file is compiled, and the helpers come
   assert.match(out, /import \{ __loom as _loomR \} from "react-native\/Libraries\/Loom"/);
   assert.match(out, /_loomR\.derive\(\(\) => n\.value \+ 1/);
 });
+
+test('a component that reads a member of a prop or a context value is tracked: it may be a store passed in', () => {
+  const out = compile(
+    HEAD +
+      "import {useContext} from 'react';\n" +
+      'export function Field({form}) { return <FlatList data={[]} extraData={form.email} />; }\n' +
+      'export function Themed() { const theme = useContext(Ctx); return theme.dark ? <View /> : null; }\n' +
+      'export function Plain() { return <View />; }',
+  );
+  assert.match(out, /_loomR\.track\("Field"/);
+  assert.match(out, /_loomR\.track\("Themed"/);
+  assert.doesNotMatch(out, /_loomR\.track\("Plain"/);
+});

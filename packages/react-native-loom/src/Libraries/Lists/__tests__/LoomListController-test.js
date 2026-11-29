@@ -149,7 +149,11 @@ function evaluate(code) {
       return require(name);
     }
     if (name === 'react-native-loom') {
-      return require('../../Renderer/loom/LoomHooks');
+      // The hooks, and what code compiled by the `reactive` feature calls (Libraries/Loom/index.js `__loom`).
+      const hooks = require('../../Renderer/loom/LoomHooks');
+      const core = require('../../Renderer/loom/LoomSignals');
+      const {snapshot} = require('../../Renderer/loom/LoomStore');
+      return {...hooks, __loom: {derive: core.derive, read: core.read, snapshot, track: hooks.useLoomTrack, report: () => {}}};
     }
     if (name.endsWith('LoomListBind')) {
       return require('../LoomListBind');

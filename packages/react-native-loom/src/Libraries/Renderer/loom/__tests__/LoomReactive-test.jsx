@@ -39,6 +39,8 @@ jest.mock('../../../Components/View/ViewNativeComponent', () => ({__esModule: tr
 jest.mock('../../../Text/TextNativeComponent', () => ({NativeText: 'RCTText', NativeVirtualText: 'RCTVirtualText'}), {virtual: true});
 jest.mock('../../../Text/Text', () => ({__esModule: true, default: function Text() {}, loomHostTextProps: props => props, loomBlockTextProps: props => ({...props}), loomBlockTextStyle: style => style}), {virtual: true});
 
+// A component with props is registered for LoomList rows by the compiler.
+jest.mock('react-native/Libraries/Lists/LoomListBind', () => require('../../../Lists/LoomListBind'), {virtual: true});
 jest.mock('../LoomShell', () => ({LoomShell: 'RCTView'}));
 jest.mock('../LoomDevOverlay', () => ({LoomDevOverlay: () => null}));
 // The package entry is the renderer's API of the current module registry (each test builds a fresh one).
@@ -162,6 +164,31 @@ describe.each([['folded', true], ['unfolded', false]])('reactive reads (react-na
     await flushBound();
     expect(h.texts()).toEqual(['Bo']);
     expect(renders).toBe(1);
+  });
+
+  it('a store passed in props renders the child that reads it, not the parent', () => {
+    const form = createStore({email: 'a@b.c'});
+    let parentRenders = 0;
+    let childRenders = 0;
+    function Email({value}) {
+      childRenders++;
+      return <Text>{value.email + '!'}</Text>;
+    }
+    function Form() {
+      parentRenders++;
+      return (
+        <View>
+          <Email value={form} />
+          <View />
+        </View>
+      );
+    }
+    h.mount(<Form />);
+    h.act(() => {
+      form.email = 'x@y.z';
+    });
+    expect(parentRenders).toBe(1);
+    expect(childRenders).toBe(2);
   });
 
   it('a `.value` that is not a signal is passed as written', () => {

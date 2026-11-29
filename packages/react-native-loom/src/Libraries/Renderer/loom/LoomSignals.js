@@ -509,21 +509,40 @@ function makeComputed(fn, options, derived) {
  * none (`option.value` of a plain object) is its plain value, exactly what the JSX would have passed. The computed is
  * linked to its sources only while something binds it, so a render that is thrown away leaves nothing behind.
  */
+// What `derive` runs an expression under: it only notes whether a signal was read, so an expression that read none
+// allocates nothing. Not re-entrant (the compiler never nests one derive in another; a nested call takes the slow path).
+const probe = {deps: null, depsTail: null, epoch: 0, state: CLEAN, isEffect: false};
+
 function derive(fn, meta) {
+  if (activeObserver === probe) {
+    return deriveComputed(fn, meta);
+  }
+  probe.deps = null;
+  probe.depsTail = null;
+  probe.epoch = ++runEpoch;
+  const previousObserver = activeObserver;
+  activeObserver = probe;
+  let value;
+  try {
+    value = fn();
+  } catch (error) {
+    activeObserver = previousObserver;
+    unlink(probe);
+    throw error;
+  }
+  activeObserver = previousObserver;
+  if (probe.deps === null) {
+    return value; // read no signal: exactly what the JSX would have passed
+  }
+  unlink(probe);
+  return deriveComputed(fn, meta);
+}
+
+/** A derived computed value, off its sources until a binding registers it (`register` computes it then). */
+function deriveComputed(fn, meta) {
   const source = makeComputed(fn, meta !== undefined ? meta : null, true);
-  const node = nodes.get(source);
-  recompute(node);
-  if (node.error !== null) {
-    throw node.error;
-  }
-  if (node.deps === null) {
-    return node.value;
-  }
-  // Read a signal: bindable. Off its sources until a binding registers (`register` computes it again then).
-  unlink(node);
-  node.state = DIRTY;
   if (__DEV__) {
-    Devtools.signalCreated(source, node, 'derived');
+    Devtools.signalCreated(source, nodes.get(source), 'derived');
   }
   return source;
 }
