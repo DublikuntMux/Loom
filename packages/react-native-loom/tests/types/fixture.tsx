@@ -2,6 +2,7 @@ import {Text, View} from 'react-native';
 import {
   Loom,
   LoomShell,
+  LoomList,
   LoomDevOverlay,
   LoomDevtools,
   LoomSnapshot,
@@ -147,3 +148,19 @@ function Devtools() {
   return <LoomDevOverlay bottom={40} />;
 }
 void Devtools;
+
+// LoomList.
+type Post = {id: string; title: string};
+function Feed({posts}: {posts: Post[]}) {
+  return (
+    <LoomList
+      data={posts}
+      keyExtractor={p => p.id}
+      renderItem={({item, previous}) => <Text>{item.title + (previous ? '' : ' (first)')}</Text>}
+      numColumns={2}
+      maintainScrollAtEnd={{threshold: 0.2}}
+      onItemsShown={keys => void keys.length}
+    />
+  );
+}
+void Feed;

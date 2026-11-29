@@ -1293,6 +1293,7 @@ class LoomListController {
       }
     }
     if (__DEV__) {
+      require('../Renderer/loom/LoomDevtools').emit('list:values', {type: String(this.typeNames[type] ?? type), reason});
       console.info(
         `LoomList: rows of type "${String(this.typeNames[type] ?? type)}" are values-mode cells: they render in JS for each ` +
           `item they show while scrolling. Reason: ${reason}`,

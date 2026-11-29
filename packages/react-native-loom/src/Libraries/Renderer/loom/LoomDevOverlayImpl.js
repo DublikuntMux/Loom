@@ -134,9 +134,12 @@ const KIND_TEXT = {
 function CompilerTab({c}) {
   const files = Devtools.listCompiled();
   const {Text, View} = rn();
+  const lists = Devtools.getEvents().filter(e => e.type === 'list:values');
   return h(
     View,
     null,
+    lists.length > 0 ? h(Text, {style: {color: c.accent, fontSize: 12}}, 'LoomList row types rendered in JS (values mode)') : null,
+    lists.map(e => h(Row, {key: e.seq, c, style: {color: c.warn}}, e.type + ': ' + e.reason)),
     files.length === 0 ? h(Row, {c}, 'Nothing compiled yet (react-native-loom/babel, the reactive feature).') : null,
     files.map(f =>
       h(

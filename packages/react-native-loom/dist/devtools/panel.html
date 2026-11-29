@@ -217,6 +217,11 @@
   var KIND_TEXT = {bind: 'bound, no render', derive: 'bound as a computed, no render', track: 're-renders on the signals its body reads', render: 'left to a re-render', snapshot: 'passed as an immutable snapshot'};
   function compilerTab(root) {
     var files = state.compiled || [];
+    var lists = events.filter(function (e) { return e.type === 'list:values'; });
+    if (lists.length > 0) {
+      root.appendChild(el('h3', {text: 'LoomList row types rendered in JS (values mode)'}));
+      lists.forEach(function (e) { root.appendChild(el('div', {class: 'warn', text: e.type + ': ' + e.reason})); });
+    }
     root.appendChild(el('div', {class: 'dim', text: 'What react-native-loom/babel (the reactive feature) rewrote, per file. Development builds only.'}));
     if (files.length === 0) { root.appendChild(el('div', {class: 'empty', text: 'Nothing compiled yet.'})); return; }
     files.forEach(function (f) {

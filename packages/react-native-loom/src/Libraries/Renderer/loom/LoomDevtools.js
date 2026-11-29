@@ -23,6 +23,7 @@
  *   fold:compiled     {type, place}
  *   fold:fallback     {reason, place}
  *   component:rerun   {component}   a loomComponent body ran again after mount
+ *   list:values       {type, reason}   a LoomList row type the compiler could not bind natively: its cells render in JS
  *   commit            {ops, ms}
  *   snapshot:*        capture / refused / hydrate / mismatch / list
  *   warning           {key, message}
