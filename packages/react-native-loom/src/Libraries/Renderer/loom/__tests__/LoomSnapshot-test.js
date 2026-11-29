@@ -98,6 +98,14 @@ describe('LoomSnapshot', () => {
     expect(digestProps({a: 'x'})).not.toBe(digestProps({a: 'y'}));
   });
 
+  it('digests only the props a view config sends to native', () => {
+    const valid = {opacity: true, style: {width: true}};
+    const data = Array.from({length: 3}, (_, i) => ({id: i}));
+    expect(digestProps({opacity: 1, data, controller: {rows: data}}, valid)).toBe(digestProps({opacity: 1}, valid));
+    expect(digestProps({opacity: 1, style: {width: 10}}, valid)).not.toBe(digestProps({opacity: 1}, valid));
+    expect(digestProps({opacity: 1}, valid)).not.toBe(digestProps({opacity: 2}, valid));
+  });
+
   it('digests a signal as the value it holds', () => {
     expect(digestProps({opacity: signal(0.5)})).toBe(digestProps({opacity: 0.5}));
   });

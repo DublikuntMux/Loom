@@ -94,9 +94,21 @@ function feed(hash, text) {
 /**
  * A 32-bit FNV-1a of a stable serialization of `props` as the JS host holds them: keys in object
  * order, `style` flattened, functions as `f`, `children`/`ref`/`nativeID` ignored, nested values recursed.
+ * With the view config's `validAttributes`, only the props that reach native are digested, as the
+ * snapshot only replays those: a JS-only prop can be any size (a list host's `data`, its controller), and
+ * digesting one walked the whole data set on every capture and every hydration.
  */
-function digestProps(props) {
+const DIGEST_BUDGET = 20000;
+
+function digestProps(props, validAttributes) {
+  // A bound on the values visited: the depth limit alone still walks a wide object graph (a controller reachable
+  // from a prop no view config names) for minutes. The same props always stop at the same value, so capture and
+  // hydration still agree.
+  let budget = DIGEST_BUDGET;
   const feedValue = (hash, value, styleSlot, depth) => {
+    if (--budget < 0) {
+      return hash;
+    }
     // A signal prop is what the record saw once resolved: its current value.
     if (isSignal(value)) {
       value = value.peek();
@@ -134,6 +146,9 @@ function digestProps(props) {
       // Not part of the digest: Reanimated numbers every animated view with a module counter, so the id
       // depends on how many components rendered before it. Hydration writes the current id onto the view.
       if (key === 'nativeID' && depth === 0) {
+        continue;
+      }
+      if (depth === 0 && validAttributes != null && !validAttributes[key]) {
         continue;
       }
       if (key === 'style' && styleSlot) {
@@ -374,6 +389,11 @@ function stillCapturing() {
   return true;
 }
 
+/** The props a host type sends to native (its view config's `validAttributes`), or null when unknown. */
+function validAttributesOf(type) {
+  return type != null && type.viewConfig != null ? type.viewConfig.validAttributes : null;
+}
+
 /** One host node was placed (or a raw text node). */
 function record(node) {
   if (capturing === false || stillCapturing() === false) {
@@ -389,7 +409,7 @@ function record(node) {
     // What React passes as the host type (`LoomText` for an elided Text) and what the node really is.
     type: node.hostType !== undefined ? node.hostType : node.type.name,
     nativeType: node.type.name,
-    hash: digestProps(node.currentProps),
+    hash: digestProps(node.currentProps, validAttributesOf(node.type)),
     text: null,
     shell: shellOf(node.currentProps),
     sb: 0,
@@ -414,7 +434,7 @@ function refresh(node) {
   const existing = records.get(node.nativeTag);
   if (existing !== undefined) {
     noteUnsafe(node);
-    existing.hash = digestProps(node.currentProps);
+    existing.hash = digestProps(node.currentProps, validAttributesOf(node.type));
     existing.shell = shellOf(node.currentProps);
   }
 }
@@ -598,6 +618,7 @@ module.exports = {
   isCapturing,
   isSnapshotEnabled,
   digestProps,
+  validAttributesOf,
   flattenStyle,
   unsafePropName,
 };
