@@ -1709,6 +1709,20 @@
       "area": "lists",
       "layer": "core",
       "baseHash": "18fe1106553daed73ee6e72ceef3eb94c632a825920023d853bc2b5fcc8a46fd"
+    },
+    {
+      "type": "patch",
+      "file": "ReactAndroid/src/main/java/com/facebook/react/views/image/ReactImageView.kt",
+      "area": "views",
+      "layer": "android",
+      "baseHash": "64645cbb61997c604a55196dc1946f200236b4df5777498799f2b14c2c1d3de3"
+    },
+    {
+      "type": "patch",
+      "file": "ReactAndroid/src/main/java/com/facebook/react/modules/fresco/FrescoModule.kt",
+      "area": "views",
+      "layer": "android",
+      "baseHash": "5d2b286c7365cb16e874ee2eda7597b2551df8035623d8f8b310cbb07bc7fbd8"
     }
   ]
 }
