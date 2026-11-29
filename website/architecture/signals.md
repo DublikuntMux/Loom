@@ -62,12 +62,16 @@ or a store from a relative module (found by parsing that module, cached by mtime
   last subscriber leaves, `removeSub` unlinks it again, so a discarded render leaves nothing linked.
 - **Render tracking.** A component or `use*` hook whose body still reads `.value`, a known store, or a
   member of a param or a `useContext` value gets `const t = __loom.track(name, place)` and a
-  `try/finally` calling `t.end()`. `useLoomTrack` keeps a tracker record (an effect-kind node with
-  `isTracker`) and subscribes React through `useSyncExternalStore`. `beginTrack` unlinks the previous
-  render's deps and makes the tracker the active observer, and `endTrack` restores the previous one.
-  Links record the source version they saw (a computed's, after it computed), and `runTracker`
-  re-renders only if some dep's version moved, so a computed recomputed to an equal value doesn't
-  render.
+  `try/finally` calling `t.end()`. `useLoomTrack` is one `useReducer` slot whose state holds the tracker
+  record (an effect-kind node with `isTracker`) and whose dispatch is the re-render. It has no effect and
+  no closure per component. `beginTrack` unlinks the previous render's deps and makes the tracker the
+  active observer, and `endTrack` restores the previous one. Links record the source version they saw (a
+  computed's, after it computed), and `runTracker` acts only if some dep's version moved, so a computed
+  recomputed to an equal value doesn't render. When it acts, it unlinks the tracker before dispatching:
+  the render relinks what it reads, and an unmounted component (it has no cleanup effect) is dropped by
+  that one notification. The trade against `useSyncExternalStore`: no tearing protection in concurrent
+  renders, and no subscribe effect on mount. Measured cost per component:
+  `apps/loom-bench-app/bench/results/trackcost-infinix-2026-11-30.jsonl`.
 - **Library props.** A store part passed to a component imported from a package becomes
   `__loom.snapshot(part)`.
 - **Report.** Development builds append `__loom.report(file, entries)`, which feeds the DevTools
