@@ -476,7 +476,7 @@ function capture(routeKey, options) {
     records.clear();
     capturing = false;
     if (typeof ui.loomSnapshotDisable === 'function') {
-      ui.loomSnapshotDisable(routeKey);
+      ui.loomSnapshotDisable(routeKey, true);
     }
     return;
   }

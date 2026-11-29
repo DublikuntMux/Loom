@@ -120,7 +120,11 @@ function render(element, rootTag, callback, concurrentRoot, options) {
       registerRoot(rootTag, container);
       return reconciler.getPublicRootInstance(entry.root);
     }
-    Snapshot.arm(rootTag);
+    // A launch screen disabled for this build (a refused capture, repeated mismatches) records nothing: the
+    // capture would be thrown away, and recording costs a digest per node of the first render.
+    if (ui == null || typeof ui.loomSnapshotCaptures !== 'function' || ui.loomSnapshotCaptures(rootTag) !== false) {
+      Snapshot.arm(rootTag);
+    }
     const root = reconciler.createContainer(
       container,
       CONCURRENT_ROOT,

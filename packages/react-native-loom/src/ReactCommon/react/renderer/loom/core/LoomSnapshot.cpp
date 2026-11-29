@@ -1088,6 +1088,22 @@ void LoomSnapshotStore::disable(const std::string& routeKey) {
     return;
   }
   readIndexLocked();
+  disableLocked(routeKey);
+  writeIndexLocked();
+}
+
+void LoomSnapshotStore::refuseCapture(const std::string& routeKey) {
+  std::lock_guard lock(mutex_);
+  if (directory_.empty()) {
+    return;
+  }
+  readIndexLocked();
+  disableLocked(routeKey);
+  launchKeys_[launchKey_] = routeKey;
+  writeIndexLocked();
+}
+
+void LoomSnapshotStore::disableLocked(const std::string& routeKey) {
   auto& route = routes_[routeKey];
   route.disabled = true;
   route.disabledAtVersion = env_.appVersion;
@@ -1096,7 +1112,6 @@ void LoomSnapshotStore::disable(const std::string& routeKey) {
     eraseFileLocked(variant.file);
   }
   route.variants.clear();
-  writeIndexLocked();
 }
 
 bool LoomSnapshotStore::disabled(const std::string& routeKey) {

@@ -204,7 +204,7 @@ describe('LoomSnapshot', () => {
     const hybrid = {width: 128, toEncodedImageData: () => {}};
     const bad = place({opacity: hybrid});
     expect(bad.capture).not.toHaveBeenCalled();
-    expect(bad.disable).toHaveBeenCalledWith('home');
+    expect(bad.disable).toHaveBeenCalledWith('home', true); // refused: the launch's key leads to the disabled route
     // A JS-only prop the view config does not declare is never sent to native: not a reason to skip.
     const config = {validAttributes: {opacity: true}};
     expect(

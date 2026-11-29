@@ -273,6 +273,30 @@ TEST(LoomSnapshotTest, TwoMismatchesDisableTheRouteAndHydrationResetsTheStreak) 
   EXPECT_FALSE(store.load("shop", sampleEnv()).has_value());
 }
 
+TEST(LoomSnapshotTest, ARefusedCaptureDisablesTheLaunchScreenForTheNextLaunch) {
+  freshDirectory("refused");
+  auto& store = LoomSnapshotStore::shared();
+  store.setEnv(sampleEnv());
+  store.setLaunchKey("app://feed");
+  // A first launch: nothing knows the key yet, so it records; its capture is refused (an unsupported prop).
+  EXPECT_FALSE(store.load("app://feed", sampleEnv()).has_value());
+  EXPECT_EQ(store.lastOutcome(), "unknown-launch");
+  store.refuseCapture("feed");
+  // The next launch knows its screen is disabled before rendering, so it records nothing.
+  EXPECT_FALSE(store.load("app://feed", sampleEnv()).has_value());
+  EXPECT_EQ(store.lastOutcome(), "route-disabled");
+  // An app's own disable of another route does not take this launch's key.
+  store.disable("cart");
+  EXPECT_FALSE(store.load("app://feed", sampleEnv()).has_value());
+  EXPECT_EQ(store.lastOutcome(), "route-disabled");
+  // A new version tries again.
+  auto next = sampleEnv();
+  next.appVersion = "2.0";
+  store.setEnv(next);
+  EXPECT_FALSE(store.load("app://feed", next).has_value());
+  EXPECT_EQ(store.lastOutcome(), "no-file-for-this-environment");
+}
+
 TEST(LoomSnapshotTest, ANewAppVersionReEnablesADisabledRoute) {
   freshDirectory("version");
   auto& store = LoomSnapshotStore::shared();

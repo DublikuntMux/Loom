@@ -267,8 +267,11 @@ void LoomBinding::startSnapshotReplayInternal(SurfaceId surfaceId, std::string a
     snapshot.reset();
   }
   if (!snapshot.has_value()) {
+    const bool routeDisabled = store.lastOutcome() == "route-disabled";
     std::lock_guard lock(snapshotMutex_);
-    snapshotReplays_[surfaceId].gate.skip();
+    auto& state = snapshotReplays_[surfaceId];
+    state.routeDisabled = routeDisabled;
+    state.gate.skip();
     return;
   }
   // The replay is the surface's first work: create its renderer now, as the first commit would.
@@ -587,8 +590,18 @@ void LoomBinding::snapshotCapture(
   submitWorkerJob(std::move(token), std::move(job));
 }
 
-void LoomBinding::snapshotDisable(std::string routeKey) {
-  LoomSnapshotStore::shared().disable(routeKey);
+void LoomBinding::snapshotDisable(std::string routeKey, bool refused) {
+  if (refused) {
+    LoomSnapshotStore::shared().refuseCapture(routeKey);
+  } else {
+    LoomSnapshotStore::shared().disable(routeKey);
+  }
+}
+
+bool LoomBinding::snapshotCaptures(SurfaceId surfaceId) {
+  std::lock_guard lock(snapshotMutex_);
+  const auto state = snapshotReplays_.find(surfaceId);
+  return state == snapshotReplays_.end() || !state->second.routeDisabled;
 }
 
 void LoomBinding::snapshotMismatch(SurfaceId surfaceId) {
@@ -723,7 +736,9 @@ jsi::Value LoomBinding::get(
             const jsi::Value* arguments,
             size_t count) -> jsi::Value {
           requireArguments(rt, "loomSnapshotDisable", 1, count);
-          snapshotDisable(stringFromValue(rt, arguments[0]));
+          // The second argument: a capture of this launch's screen was refused (LoomSnapshot `capture`).
+          snapshotDisable(
+              stringFromValue(rt, arguments[0]), count > 1 && arguments[1].isBool() && arguments[1].getBool());
           return jsi::Value::undefined();
         });
   }
@@ -840,6 +855,20 @@ jsi::Value LoomBinding::get(
           requireArguments(rt, "loomSnapshotHydrated", 1, count);
           snapshotHydrated(surfaceIdFromValue(rt, arguments[0]));
           return jsi::Value::undefined();
+        });
+  }
+  if (method == "loomSnapshotCaptures") {
+    return jsi::Function::createFromHostFunction(
+        runtime,
+        name,
+        1,
+        [this](
+            jsi::Runtime& rt,
+            const jsi::Value&,
+            const jsi::Value* arguments,
+            size_t count) -> jsi::Value {
+          requireArguments(rt, "loomSnapshotCaptures", 1, count);
+          return jsi::Value(snapshotCaptures(surfaceIdFromValue(rt, arguments[0])));
         });
   }
   if (method == "loomSnapshotReplayed") {
