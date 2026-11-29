@@ -164,3 +164,19 @@ test('a component that reads a member of a prop or a context value is tracked: i
   assert.match(out, /_loomR\.track\("Themed"/);
   assert.doesNotMatch(out, /_loomR\.track\("Plain"/);
 });
+
+test('Reanimated shared values are not Loom state: their .value reads and worklets are left alone', () => {
+  const out = compile(
+    HEAD +
+      "import Animated, {useSharedValue, useAnimatedStyle, withTiming} from 'react-native-reanimated';\n" +
+      'export function Fade() {\n' +
+      '  const sv = useSharedValue(0);\n' +
+      '  const style = useAnimatedStyle(() => ({opacity: sv.value}));\n' +
+      "  function onEnd() { 'worklet'; sv.value = withTiming(1, {}, () => sv.value); }\n" +
+      '  return <View><Animated.View style={style} /><Text>{sv.value}</Text></View>;\n' +
+      '}',
+  );
+  assert.match(out, /<Text>\{sv\.value\}<\/Text>/); // not wrapped
+  assert.doesNotMatch(out, /_loomR\.track/); // no render subscription
+  assert.doesNotMatch(out, /_loomR\.read\(sv\)/);
+});

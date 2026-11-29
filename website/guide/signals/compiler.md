@@ -88,6 +88,17 @@ renders when the hook's values change.
 Reads in event handlers (`on...` props), effects, `useCallback`, timers and computed values don't
 count: they don't run during the render.
 
+## Reanimated
+
+Reanimated's shared values also use `.value`, and the plugin leaves them alone. A `.value` read on
+something made by `useSharedValue`, `useDerivedValue` or `makeMutable` is not rewritten. Callbacks that
+run on the UI thread or when a shared value changes (`useAnimatedStyle`, `useAnimatedProps`,
+`useDerivedValue`, `useAnimatedReaction`, the `with...` animation callbacks, `runOnUI`, and any function
+marked `'worklet'`) don't count as render reads.
+
+A shared value that reaches a component through a prop can't be recognized. Its `.value` in a view
+goes through the plugin's check and comes out as the plain value, exactly as written.
+
 ## Inside a LoomList row
 
 A row of a [LoomList](/guide/loomlist/) goes through a second compiler step that turns how the item

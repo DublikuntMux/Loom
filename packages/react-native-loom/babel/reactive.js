@@ -49,6 +49,14 @@ const NOT_RENDER_CALLBACKS = new Set([
   'useLoomLayoutEffect', 'useLoomMount', 'useLoomComputed', 'computed', 'effect', 'batch', 'untracked', 'setTimeout', 'setInterval',
   'requestAnimationFrame', 'queueMicrotask',
 ]);
+// Reanimated and worklets: their callbacks run on the UI runtime or when a shared value changes, never during the
+// render, and a shared value's `.value` is not Loom state.
+const WORKLET_CALLBACKS = new Set([
+  'useAnimatedStyle', 'useAnimatedProps', 'useDerivedValue', 'useAnimatedReaction', 'useAnimatedScrollHandler',
+  'useAnimatedGestureHandler', 'useFrameCallback', 'useWorkletCallback', 'runOnUI', 'runOnJS', 'scheduleOnUI',
+  'scheduleOnRN', 'withTiming', 'withSpring', 'withDecay', 'withDelay', 'withSequence', 'withRepeat',
+]);
+const SHARED_VALUE_FACTORIES = new Set(['useSharedValue', 'useDerivedValue', 'makeMutable', 'useScrollViewOffset', 'useScrollOffset']);
 const COMPONENT_WRAPPERS = new Set(['memo', 'forwardRef', 'loomComponent']);
 const HOSTS = new Set(['View', 'Text']);
 const SOURCE_EXTENSIONS = ['.tsx', '.ts', '.jsx', '.js'];
@@ -262,7 +270,17 @@ module.exports = function reactiveFeature(api) {
     return current;
   }
 
-  /** A read the compiler tracks: `x.value` (not a write), or any member read on a store. */
+  /** `x` holds a Reanimated shared value: a binding initialised by `useSharedValue(...)` and the like. */
+  function isSharedValue(path) {
+    if (!path.isIdentifier()) {
+      return false;
+    }
+    const binding = path.scope.getBinding(path.node.name);
+    const init = binding !== undefined && binding.path.isVariableDeclarator() ? binding.path.node.init : null;
+    return t.isCallExpression(init) && SHARED_VALUE_FACTORIES.has(calleeName({node: init}));
+  }
+
+  /** A read the compiler tracks: `x.value` (not a write, not a shared value), or any member read on a store. */
   function isTrackedRead(ctx, path) {
     if (!path.isMemberExpression() && !path.isOptionalMemberExpression()) {
       return false;
@@ -271,7 +289,7 @@ module.exports = function reactiveFeature(api) {
       return false;
     }
     if (!path.node.computed && t.isIdentifier(path.node.property, {name: 'value'})) {
-      return true;
+      return !isSharedValue(path.get('object'));
     }
     return kindOf(ctx, rootOf(path)) === 'store';
   }
@@ -296,9 +314,13 @@ module.exports = function reactiveFeature(api) {
     }
     if (parent.isCallExpression() && parent.node.callee !== fn.node) {
       const name = calleeName(parent);
-      return name !== null && (NOT_RENDER_CALLBACKS.has(name) || name === 'derive');
+      if (name !== null && (NOT_RENDER_CALLBACKS.has(name) || WORKLET_CALLBACKS.has(name) || name === 'derive')) {
+        return true;
+      }
     }
-    return false;
+    // A worklet (`'worklet'` directive) runs on the UI runtime.
+    const body = fn.node.body;
+    return t.isBlockStatement(body) && body.directives.some(d => d.value.value === 'worklet');
   }
 
   /**
