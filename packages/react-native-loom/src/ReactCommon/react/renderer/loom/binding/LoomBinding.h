@@ -18,7 +18,6 @@
 #include <future>
 #include <memory>
 #include <mutex>
-#include <folly/MicroSpinLock.h>
 #include <optional>
 #include <shared_mutex>
 #include <unordered_map>
@@ -66,6 +65,23 @@ inline std::atomic<uint64_t> gLoomNextPublishSequenceBase{1};
 inline uint64_t nextPublishSequenceBase() {
   return gLoomNextPublishSequenceBase.fetch_add(uint64_t{1} << 40);
 }
+
+/**
+ * A one-byte lock for the few loads and stores of a NodeRef's cached Fabric node (never held across
+ * other work): uncontended it is one atomic exchange. Lockable, for std::lock_guard.
+ */
+struct NodeRefSpinLock {
+  void lock() noexcept {
+    while (flag_.test_and_set(std::memory_order_acquire)) {
+    }
+  }
+  void unlock() noexcept {
+    flag_.clear(std::memory_order_release);
+  }
+
+ private:
+  std::atomic_flag flag_ = ATOMIC_FLAG_INIT;
+};
 
 class LoomBinding final : public UIManagerBinding {
  public:
@@ -474,7 +490,7 @@ class LoomBinding final : public UIManagerBinding {
     /** What `fabricNode` was made from: the draft's identity and compat props then. */
     mutable uint64_t fabricNodeIdentity{0};
     mutable const Props* fabricNodeCompatProps{nullptr};
-    mutable folly::MicroSpinLock fabricNodeLock{0};
+    mutable NodeRefSpinLock fabricNodeLock;
   };
 
   /** The child list React accumulates over a commit, handed to `completeRoot`.
