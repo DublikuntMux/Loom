@@ -10,10 +10,10 @@
 'use strict';
 
 const React = require('react');
-const {signal, computed, effect, observerCount, setRenderProbe, renderTracker, beginTrack} = require('./LoomSignals');
+const {signal, computed, effect, observerCount, setRenderProbe, renderTracker, beginTrack, endTrack, stopTrack} = require('./LoomSignals');
 const {createStore} = require('./LoomStore');
 
-const {useContext, useDebugValue, useEffect, useLayoutEffect, useReducer, useRef} = React;
+const {useContext, useDebugValue, useEffect, useLayoutEffect, useRef, useSyncExternalStore} = React;
 
 // LoomList cells (Lists/LoomListBind.js): inside a cell, a signal belongs to the item the cell shows.
 let ListBind = null;
@@ -157,35 +157,40 @@ function useLoomStore(initial, options) {
  * The compiler's render subscription (react-native-loom/babel injects it at the top of a component or a hook that
  * reads a signal, and calls `end()` in a `finally`): every signal read while the body runs subscribes this component,
  * and a write to one of them renders it again. Each render records its reads afresh.
- *
- * One `useReducer` slot: its state holds the tracker, its dispatch is "render again". No effect and no closure per
- * component: a component that reads nothing costs the slot and the begin/end. A notified tracker unlinks itself (see
- * LoomSignals `runTracker`), which is what drops an unmounted component without a cleanup effect.
  */
-function trackerReducer(state) {
-  return {tracker: state.tracker, renders: state.renders + 1};
-}
-
-function createTrackerState() {
-  return {tracker: renderTracker(), renders: 0};
-}
-
 function useLoomTrack(component, place) {
-  const [state, dispatch] = useReducer(trackerReducer, undefined, createTrackerState);
-  const tracker = state.tracker;
-  if (tracker.notify === null) {
+  const ref = useRef(null);
+  if (ref.current === null) {
+    const tracker = renderTracker();
     if (__DEV__ && Devtools !== null) {
       tracker.name = component;
       tracker.place = place;
       Devtools.renderTracked(component, place);
-      tracker.notify = () => {
-        Devtools.signalRendered(component, place, tracker.cause);
-        dispatch();
-      };
-    } else {
-      tracker.notify = dispatch;
     }
+    tracker.subscribe = notify => {
+      tracker.notify = __DEV__ && Devtools !== null
+        ? () => {
+            Devtools.signalRendered(component, place, tracker.cause);
+            notify();
+          }
+        : notify;
+      if (tracker.unlinked === true) {
+        // StrictMode's second mount, after an unsubscribe dropped the reads: render again to record them.
+        tracker.unlinked = false;
+        tracker.version++;
+        notify();
+      }
+      return () => {
+        stopTrack(tracker);
+        tracker.unlinked = true;
+      };
+    };
+    tracker.getVersion = () => tracker.version;
+    tracker.end = () => endTrack(tracker);
+    ref.current = tracker;
   }
+  const tracker = ref.current;
+  useSyncExternalStore(tracker.subscribe, tracker.getVersion);
   beginTrack(tracker);
   return tracker;
 }

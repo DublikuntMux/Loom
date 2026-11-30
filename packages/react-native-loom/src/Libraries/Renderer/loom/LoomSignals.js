@@ -560,14 +560,8 @@ function read(target) {
  * signal read links to this record; a later write to any of them calls `notify` (React's store listener) once per
  * batch. Each render starts with no links, so the set always matches what the last render read.
  */
-/** `tracker.end()`, shared by every tracker (no closure per component). */
-function endSelf() {
-  endTrack(this);
-}
-
 function renderTracker() {
   return {
-    end: endSelf,
     state: CLEAN,
     isEffect: true,
     isTracker: true,
@@ -627,9 +621,6 @@ function runTracker(tracker) {
     return;
   }
   tracker.version++;
-  // Off its sources now: the render this schedules records its reads again, and a component that unmounted (it has no
-  // cleanup of its own) gets this one notification, a no-op for React, and is linked to nothing after it.
-  unlink(tracker);
   if (tracker.notify !== null) {
     const notify = tracker.notify;
     const previousObserver = activeObserver;
