@@ -38,6 +38,8 @@ jest.mock('../../../Components/View/View', () => ({__esModule: true, default: fu
 jest.mock('../../../Components/View/ViewNativeComponent', () => ({__esModule: true, default: 'RCTView'}), {virtual: true});
 jest.mock('../../../Text/TextNativeComponent', () => ({NativeText: 'RCTText', NativeVirtualText: 'RCTVirtualText'}), {virtual: true});
 jest.mock('../../../Text/Text', () => ({__esModule: true, default: function Text() {}, loomHostTextProps: props => props, loomBlockTextProps: props => ({...props}), loomBlockTextStyle: style => style}), {virtual: true});
+// A component with props is registered for LoomList rows by the compiler.
+jest.mock('react-native/Libraries/Lists/LoomListBind', () => require('../../../Lists/LoomListBind'), {virtual: true});
 
 const {setup} = require('../../../../../tests/helpers/eventsHarness');
 

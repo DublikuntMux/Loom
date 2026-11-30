@@ -6,8 +6,25 @@
 'use strict';
 
 const babel = require('@babel/core');
+const crypto = require('crypto');
+const fs = require('fs');
+const path = require('path');
+
+// The compiler's own sources are part of the key: a changed compiler must not reuse a cached test transform.
+const BABEL_DIR = path.join(__dirname, '..', '..', 'babel');
+function compilerHash() {
+  const hash = crypto.createHash('sha1');
+  for (const name of fs.readdirSync(BABEL_DIR).sort()) {
+    hash.update(name);
+    hash.update(fs.readFileSync(path.join(BABEL_DIR, name)));
+  }
+  return hash.digest('hex');
+}
 
 module.exports = {
+  getCacheKey(src, filename) {
+    return crypto.createHash('sha1').update(src).update(filename).update(compilerHash()).update(fs.readFileSync(__filename)).digest('hex');
+  },
   process(src, filename) {
     const result = babel.transformSync(src, {
       filename,
