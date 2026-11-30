@@ -18,5 +18,8 @@
   },
   "engines": {
     "node": ">=20"
+  },
+  "devDependencies": {
+    "@rozenite/metro": "2.8.0"
   }
 }

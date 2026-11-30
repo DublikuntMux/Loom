@@ -50,6 +50,7 @@ import com.facebook.react.uimanager.ViewManager
 import com.facebook.react.views.drawer.ReactDrawerLayoutManager
 import com.facebook.react.views.image.ReactImageManager
 import com.facebook.react.views.modal.ReactModalHostManager
+import com.facebook.react.views.loomlist.LoomListViewManager
 import com.facebook.react.views.progressbar.ReactProgressBarViewManager
 import com.facebook.react.views.safeareaview.ReactSafeAreaViewManager
 import com.facebook.react.views.scroll.ReactHorizontalScrollContainerViewManager
@@ -138,7 +139,9 @@ constructor(private val config: MainPackageConfig? = null) :
       }
 
   @Suppress("DEPRECATION")
-  override fun createViewManagers(reactContext: ReactApplicationContext): List<ViewManager<*, *>> =
+  override fun createViewManagers(
+      reactContext: ReactApplicationContext,
+  ): List<ViewManager<*, *>> =
       listOf(
           ReactDrawerLayoutManager(),
           ReactHorizontalScrollViewManager(),
@@ -157,6 +160,7 @@ constructor(private val config: MainPackageConfig? = null) :
           else ReactTextViewManager(),
           SelectableTextViewManager(),
           ReactViewManager(),
+          LoomListViewManager(),
           ReactVirtualViewManager(),
           ReactUnimplementedViewManager(),
       )
@@ -171,6 +175,7 @@ constructor(private val config: MainPackageConfig? = null) :
       mapOf(
           ReactDrawerLayoutManager.REACT_CLASS to
               ModuleSpec.viewManagerSpec { ReactDrawerLayoutManager() },
+          LoomListViewManager.REACT_CLASS to ModuleSpec.viewManagerSpec { LoomListViewManager() },
           ReactHorizontalScrollViewManager.REACT_CLASS to
               ModuleSpec.viewManagerSpec { ReactHorizontalScrollViewManager() },
           ReactHorizontalScrollContainerViewManager.REACT_CLASS to

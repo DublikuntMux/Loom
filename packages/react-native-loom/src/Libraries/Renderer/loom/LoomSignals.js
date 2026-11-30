@@ -1,0 +1,939 @@
+/**
+ * Loom signals: the reactive core behind `useLoomSignal`, the host bindings (LoomBind.js) and
+ * `loomComponent`. No React import: hooks live in LoomHooks.js, and this module only knows
+ * plain nodes.
+ *
+ * Push-dirty, pull-value. A write marks every observer DIRTY (computed values propagate the
+ * mark to their own observers) and queues effects; the queue is drained once, at the outermost
+ * `batch` exit, in insertion order. Dependencies are links in two intrusive lists (a source's
+ * subscribers, an observer's dependencies), as in SolidJS 2.0 and alien-signals: linking, unlinking
+ * and walking cost no Set or Map operation and no allocation beyond the link itself. A computed value recomputes itself the first time it is read
+ * while dirty, so an effect that reads a diamond of computeds sees every branch's new value and
+ * runs once.
+ *
+ *   const a = signal(1);
+ *   const b = computed(() => a.value * 2);
+ *   effect(() => console.log(b.value)); // 2, then re-runs on every write to `a`
+ *   a.value = 3;                        // logs 6
+ */
+'use strict';
+
+const IS_SIGNAL = Symbol.for('react-native-loom.signal');
+
+// Development only: the event stream (LoomDevtools.js). Production bundles drop the require.
+const Devtools = __DEV__ ? require('./LoomDevtools') : null;
+
+const CLEAN = 0;
+const DIRTY = 1;
+
+// A write inside an effect queues the effect again. A well-formed graph settles in a few passes;
+// more passes than this is a cycle, and looping forever would freeze the app. This counts passes,
+// not effects: one pass may run any number of independent effects (200 bound views are not a loop).
+const MAX_EFFECT_PASSES = 100;
+
+let activeObserver = null;
+let batchDepth = 0;
+let flushing = false;
+let pendingEffects = []; // queued effects, in order; a disposed one is skipped when its turn comes
+// Each observer run gets a fresh epoch: a source read again in the same run is linked once (`link`).
+let runEpoch = 0;
+let signalsUsed = false;
+// Names of the signals written while effects were flushing: what an effect loop reports.
+const writtenWhileFlushing = new Set();
+let nextSignalId = 0;
+// Development only: the signal being written while its observers are marked, so a re-render can name its cause.
+let writing = null;
+
+// A signal is not a number or a string: using one where a primitive is expected (`count > 3`,
+// `${count}`) would silently read an untracked value. Development throws; production returns a
+// constant, so the check costs nothing there.
+const toPrimitive = __DEV__
+  ? function signalToPrimitive() {
+      throw new Error(
+        'Loom: a signal was used as a primitive value. Read `.value` (in JSX or in a component compiled by react-native-loom/babel, the read is tracked).',
+      );
+    }
+  : function signalToPrimitive(hint) {
+      return hint === 'number' ? NaN : '';
+    };
+
+// Development only: React sets its hooks dispatcher while it renders, and LoomHooks installs the probe
+// that reads it. A `.value` read during render that nothing tracks is a stale read waiting to happen.
+let renderProbe = null;
+let ownerProbe = null; // the name of the component rendering now (LoomHooks)
+const warnedReadSites = new Set();
+// Development only: what the compiler did with each component it saw (`__loom.report`): 'track' or 'untracked'.
+const compiledComponents = new Map();
+
+function noteCompiled(entries) {
+  for (const entry of entries) {
+    if ((entry.kind === 'track' || entry.kind === 'untracked') && typeof entry.component === 'string') {
+      compiledComponents.set(entry.component, entry.kind);
+    }
+  }
+}
+// Development only: the component a signal was last passed to as a prop, named in the render-read warning.
+const passedTo = new WeakMap();
+
+function notePassedTo(sig, componentName) {
+  passedTo.set(sig, componentName);
+}
+
+function setRenderProbe(probe, owner) {
+  renderProbe = probe;
+  ownerProbe = owner || null;
+}
+
+/**
+ * Development only: Loom state read while a component renders, with nothing tracking the read: that component will
+ * not render again when the value changes. The compiler follows Loom state across the app, so this is the rare read
+ * it cannot see; it is a LogBox error (once per call site) naming the component, what it read and why.
+ */
+function checkRenderRead(node, passed) {
+  if (renderProbe === null || renderProbe() !== true) {
+    return;
+  }
+  const site = callSite();
+  if (warnedReadSites.has(site)) {
+    return;
+  }
+  warnedReadSites.add(site);
+  const owner = ownerProbe !== null ? ownerProbe() : null;
+  const who = owner !== null ? '<' + owner + '>' : 'A component';
+  const what = node.kind === 'store' ? '`' + node.name + '`' : '`' + (node.name || 'a signal') + '.value`';
+  const component = passed !== undefined ? passed : node.source !== undefined ? passedTo.get(node.source) : undefined;
+  const seen = owner !== null ? compiledComponents.get(owner) : undefined;
+  let reason;
+  if (component !== undefined && component !== owner) {
+    reason = 'It was passed to <' + component + '>, which the compiler does not compile (a library, or code outside the app), so nothing tracks it there.';
+  } else if (seen === 'untracked') {
+    reason = 'The compiler compiled ' + who + ' but did not see Loom state reach it: it came through code the compiler does not follow (a library, or code outside the app).';
+  } else {
+    reason = 'The compiler did not see Loom state reach ' + who + '. If you just changed which component this value is passed to, restart Metro so the components it now reaches are compiled again.';
+  }
+  console.error(
+    'Loom: ' + who + ' read ' + what + ' while rendering (' + site + '), but nothing tracks it, so it will not render again when the value changes. ' +
+      reason + ' To fix it, read the value in a component that receives it as a prop, or hand code outside the app a snapshot(value).',
+  );
+}
+
+// Frames of these functions belong to the signal modules. A bundled app has no file names to tell them
+// apart by (Metro serves one bundle URL), so they are skipped by function name as well as by file.
+const OWN_FRAMES = new Set([
+  'callSite', 'signal', 'computed', 'checkRenderRead', 'checkUntrackedRead', 'get value', 'Object.get value',
+  'useLoomSignal', 'useLoomComputed', 'useLoomStore', 'derive', 'read', 'get', 'Object.get',
+]);
+
+/** Development only: the first stack frame outside the Loom signal modules (`fn (location)`). */
+function callSite() {
+  const stack = new Error().stack;
+  if (typeof stack !== 'string') {
+    return 'unknown';
+  }
+  const lines = stack.split('\n');
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i].trim().replace(/^at\s+/, '');
+    const name = line.split(/ \(|@/)[0];
+    if (line === '' || line.indexOf('Error') === 0 || OWN_FRAMES.has(name) || line.indexOf('LoomSignals.js') !== -1 || line.indexOf('LoomHooks.js') !== -1 || line.indexOf('LoomStore.js') !== -1) {
+      continue;
+    }
+    // A bundle URL tells nothing (and is long): name it by the function and the bundle line.
+    const url = line.match(/^(.*?) \(https?:\/\/.*?:(\d+):\d+\)$/);
+    return url !== null ? url[1] + ':' + url[2] : line;
+  }
+  return 'unknown';
+}
+
+/** True while a computed value, an effect, a binding or a compiled render is recording what it reads. */
+function isTracking() {
+  return activeObserver !== null;
+}
+
+/** Development only: a store field read while a component renders that nothing tracks (see `checkRenderRead`). */
+function checkUntrackedRead(name, passed) {
+  checkRenderRead({name, kind: 'store', source: undefined}, passed);
+}
+
+/** True once any `signal()` was created; the renderer's binding hooks are inert before that. */
+function isSignalsUsed() {
+  return signalsUsed;
+}
+
+/** The signal's node, so helper modules can attach a read hook without a second registry. */
+const nodes = new WeakMap();
+
+function link(observer, source) {
+  if (source.linkEpoch === observer.epoch) {
+    return; // the same signal read again in one run: already linked
+  }
+  source.linkEpoch = observer.epoch;
+  const tail = observer.depsTail;
+  if (tail !== null && tail.dep === source) {
+    return;
+  }
+  addLink(observer, source);
+}
+
+/** A new link from `source` to `observer`, at the end of both lists. */
+function addLink(observer, source) {
+  // `version`: the source's version when linked, so a render tracker can tell a real change from an eager mark.
+  const l = {dep: source, sub: observer, prevSub: source.subsTail, nextSub: null, nextDep: null, version: source.version};
+  if (source.subsTail !== null) {
+    source.subsTail.nextSub = l;
+  } else {
+    source.subs = l;
+  }
+  source.subsTail = l;
+  source.subCount++;
+  if (observer.depsTail !== null) {
+    observer.depsTail.nextDep = l;
+  } else {
+    observer.deps = l;
+  }
+  observer.depsTail = l;
+  return l;
+}
+
+/** Takes `l` out of its source's subscriber list. */
+function removeSub(l) {
+  const source = l.dep;
+  if (l.prevSub !== null) {
+    l.prevSub.nextSub = l.nextSub;
+  } else {
+    source.subs = l.nextSub;
+  }
+  if (l.nextSub !== null) {
+    l.nextSub.prevSub = l.prevSub;
+  } else {
+    source.subsTail = l.prevSub;
+  }
+  source.subCount--;
+  if (source.derived === true && source.subCount === 0) {
+    // A JSX expression's computed (`derive`) nothing binds any more: off its sources, so it can be collected.
+    unlink(source);
+    source.state = DIRTY;
+  }
+}
+
+function unlink(observer) {
+  for (let l = observer.deps; l !== null; l = l.nextDep) {
+    removeSub(l);
+  }
+  observer.deps = null;
+  observer.depsTail = null;
+}
+
+/**
+ * Marks `node` dirty and, for a computed value, its observers too (the notification is eager and
+ * value-agnostic: an effect whose computed input did not actually change may run again, which is
+ * the safe direction). A node already dirty needs no second visit: whatever marked it first
+ * propagated the same information.
+ */
+function markDirty(node) {
+  if (node.state === DIRTY) {
+    return;
+  }
+  node.state = DIRTY;
+  if (node.isEffect === true) {
+    if (__DEV__ && node.isTracker === true) {
+      node.cause = writing;
+    }
+    pendingEffects.push(node);
+    return;
+  }
+  for (let l = node.subs; l !== null; l = l.nextSub) {
+    markDirty(l.sub);
+  }
+}
+
+/** Runs the queued effects. Writes made by an effect join the next pass of this same loop. */
+function flush() {
+  if (flushing) {
+    return; // an effect wrote: the outer loop takes it
+  }
+  flushing = true;
+  writtenWhileFlushing.clear();
+  // One effect throwing must not strand the others of its pass: a node left DIRTY outside the queue
+  // would never run again (`markDirty` skips a node that is already DIRTY). Run them all, then
+  // rethrow the first error.
+  let failed = false;
+  let firstError;
+  try {
+    let passes = 0;
+    while (pendingEffects.length !== 0) {
+      if (++passes > MAX_EFFECT_PASSES) {
+        for (let i = 0; i < pendingEffects.length; i++) {
+          pendingEffects[i].state = CLEAN; // out of the queue: a later write must queue it again
+        }
+        pendingEffects = [];
+        const names = Array.from(writtenWhileFlushing).slice(0, 8).join(', ');
+        throw new Error(
+          'Loom signals: effect loop (more than ' + MAX_EFFECT_PASSES + ' passes); a signal write keeps triggering effects' +
+            (names !== '' ? ' (written by effects: ' + names + ')' : ''),
+        );
+      }
+      const ready = pendingEffects;
+      pendingEffects = [];
+      for (let i = 0; i < ready.length; i++) {
+        const node = ready[i];
+        if (node.disposed === true) {
+          continue;
+        }
+        try {
+          runEffect(node);
+        } catch (error) {
+          if (!failed) {
+            failed = true;
+            firstError = error;
+          }
+        }
+      }
+    }
+  } finally {
+    flushing = false;
+  }
+  if (failed) {
+    throw firstError;
+  }
+}
+
+function runEffect(node) {
+  if (node.isTracker === true) {
+    runTracker(node);
+    return;
+  }
+  if (node.isListener === true) {
+    runListener(node);
+    return;
+  }
+  if (__DEV__) {
+    Devtools.effectRan(node);
+  }
+  node.state = CLEAN;
+  unlink(node);
+  if (node.cleanup !== null) {
+    const cleanup = node.cleanup;
+    node.cleanup = null;
+    cleanup();
+  }
+  node.epoch = ++runEpoch;
+  const previousObserver = activeObserver;
+  activeObserver = node;
+  let result;
+  try {
+    result = node.fn();
+  } finally {
+    activeObserver = previousObserver;
+  }
+  node.cleanup = typeof result === 'function' ? result : null;
+}
+
+/** A writable source. `peek()` and the getters read it without tracking; nothing schedules a render. */
+function signal(initial, options) {
+  signalsUsed = true;
+  const node = {
+    value: initial,
+    version: 0,
+    subs: null,
+    subsTail: null,
+    subCount: 0,
+    linkEpoch: 0,
+    state: CLEAN,
+    nativeGroup: null, // the one observer of every native-lane binding of this signal (LoomBind.js)
+    jsGroup: null, // the same for its JS-lane bindings
+  };
+  const source = {
+    get value() {
+      if (activeObserver !== null) {
+        link(activeObserver, node);
+      } else if (__DEV__) {
+        checkRenderRead(node);
+      }
+      return node.value;
+    },
+    set value(next) {
+      if (Object.is(node.value, next)) {
+        return; // an equal write changes nothing: no version bump, no effect
+      }
+      if (__DEV__) {
+        Devtools.signalWritten(source, node, node.value, next);
+      }
+      node.value = next;
+      node.version++;
+      if (flushing === true && node.name !== undefined) {
+        writtenWhileFlushing.add(node.name);
+      }
+      if (__DEV__) {
+        writing = node.name;
+      }
+      for (let l = node.subs; l !== null; l = l.nextSub) {
+        markDirty(l.sub);
+      }
+      if (__DEV__) {
+        writing = null;
+      }
+      if (batchDepth === 0) {
+        flush();
+      }
+    },
+    peek() {
+      return node.value;
+    },
+    subscribe(listener) {
+      return subscribeTo(node, readSource, listener);
+    },
+    [Symbol.toPrimitive]: toPrimitive,
+    [IS_SIGNAL]: true,
+  };
+  if (__DEV__) {
+    node.name = options != null && options.name != null ? options.name : callSite();
+    node.place = options != null && options.source != null ? options.source : undefined; // the Babel plugin's file:line
+    node.source = source;
+    source.name = node.name;
+  } else if (options != null && options.name != null) {
+    node.name = options.name;
+    source.name = options.name;
+  }
+  if (options != null && options.native === true) {
+    // The native signal table (phase 4) addresses a signal by this id.
+    source.native = true;
+    source.signalId = ++nextSignalId;
+  }
+  nodes.set(source, node);
+  if (__DEV__) {
+    Devtools.signalCreated(source, node, options != null && options.kind != null ? options.kind : 'signal');
+  }
+  return source;
+}
+
+function readSource(node) {
+  if (activeObserver !== null) {
+    link(activeObserver, node);
+  }
+  return node.value;
+}
+
+function recompute(node) {
+  if (node.computing === true) {
+    throw new Error('Loom signals: a computed value reads itself');
+  }
+  unlink(node);
+  node.computing = true;
+  node.error = null;
+  node.state = CLEAN;
+  node.epoch = ++runEpoch;
+  const previousObserver = activeObserver;
+  activeObserver = node;
+  let next;
+  try {
+    next = node.fn();
+  } catch (error) {
+    node.computing = false;
+    node.error = error;
+    activeObserver = previousObserver;
+    return;
+  }
+  activeObserver = previousObserver;
+  node.computing = false;
+  if (__DEV__ && node.source !== undefined) {
+    Devtools.computedRan(node.source, node);
+  }
+  if (!Object.is(node.value, next)) {
+    node.value = next;
+    node.version++;
+  }
+}
+
+function peekComputed(node) {
+  if (node.state === DIRTY) {
+    recompute(node);
+  }
+  if (node.error !== null) {
+    // Rethrown on every read until a dependency changes and the recompute succeeds.
+    throw node.error;
+  }
+  return node.value;
+}
+
+function readComputed(node) {
+  // Linked before the read: a computed that throws must stay a dependency, or the effect reading it
+  // would never run again once the computed recovers.
+  const observer = activeObserver;
+  if (observer !== null) {
+    link(observer, node);
+  }
+  const value = peekComputed(node);
+  if (observer !== null && observer.depsTail !== null && observer.depsTail.dep === node) {
+    observer.depsTail.version = node.version; // the version this read saw (a first read computes it just now)
+  }
+  return value;
+}
+
+/** A read-only, cached, lazy value derived from other signals. */
+function computed(fn, options) {
+  return makeComputed(fn, options, false);
+}
+
+function makeComputed(fn, options, derived) {
+  const node = {
+    fn,
+    value: undefined,
+    error: null,
+    version: 0,
+    subs: null,
+    subsTail: null,
+    subCount: 0,
+    linkEpoch: 0,
+    deps: null,
+    depsTail: null,
+    epoch: 0,
+    state: DIRTY,
+    isEffect: false,
+    computing: false,
+    nativeGroup: null,
+    jsGroup: null,
+    derived,
+  };
+  const source = {
+    get value() {
+      if (__DEV__ && activeObserver === null) {
+        checkRenderRead(node);
+      }
+      return readComputed(node);
+    },
+    peek() {
+      return peekComputed(node);
+    },
+    subscribe(listener) {
+      return subscribeTo(node, readComputed, listener);
+    },
+    [Symbol.toPrimitive]: toPrimitive,
+    [IS_SIGNAL]: true,
+  };
+  if (options != null && options.name != null) {
+    source.name = options.name;
+  } else if (__DEV__ && !derived) {
+    source.name = callSite();
+  }
+  node.name = source.name;
+  if (__DEV__) {
+    node.place = options != null && options.source != null ? options.source : undefined;
+  }
+  node.source = source;
+  nodes.set(source, node);
+  if (__DEV__ && !derived) {
+    Devtools.signalCreated(source, node, 'computed');
+  }
+  return source;
+}
+
+/**
+ * The compiler's form of a JSX expression on a host element that reads a signal (react-native-loom/babel, `reactive`):
+ * `<Text>{count.value * 2}</Text>` becomes `<Text>{derive(() => count.value * 2)}</Text>`. Evaluated once here: an
+ * expression that read a signal is a computed value the host binds (it updates the view with no render), one that read
+ * none (`option.value` of a plain object) is its plain value, exactly what the JSX would have passed. The computed is
+ * linked to its sources only while something binds it, so a render that is thrown away leaves nothing behind.
+ */
+// What `derive` runs an expression under: it only notes whether a signal was read, so an expression that read none
+// allocates nothing. Not re-entrant (the compiler never nests one derive in another; a nested call takes the slow path).
+const probe = {deps: null, depsTail: null, epoch: 0, state: CLEAN, isEffect: false};
+
+function derive(fn, meta) {
+  if (activeObserver === probe) {
+    return deriveComputed(fn, meta);
+  }
+  probe.deps = null;
+  probe.depsTail = null;
+  probe.epoch = ++runEpoch;
+  const previousObserver = activeObserver;
+  activeObserver = probe;
+  let value;
+  try {
+    value = fn();
+  } catch (error) {
+    activeObserver = previousObserver;
+    unlink(probe);
+    throw error;
+  }
+  activeObserver = previousObserver;
+  if (probe.deps === null) {
+    return value; // read no signal: exactly what the JSX would have passed
+  }
+  unlink(probe);
+  return deriveComputed(fn, meta);
+}
+
+/** A derived computed value, off its sources until a binding registers it (`register` computes it then). */
+function deriveComputed(fn, meta) {
+  const source = makeComputed(fn, meta !== undefined ? meta : null, true);
+  if (__DEV__) {
+    Devtools.signalCreated(source, nodes.get(source), 'derived');
+  }
+  return source;
+}
+
+/**
+ * `sig.value` in a host prop when the compiler cannot see that `sig` is a signal: the signal itself (bound), or the
+ * plain `.value` of anything else.
+ */
+function read(target) {
+  return isSignal(target) ? target : target.value;
+}
+
+/**
+ * A component's render subscription (the compiler's `useLoomTrack`): while `begin`..`end` brackets a render, every
+ * signal read links to this record; a later write to any of them calls `notify` (React's store listener) once per
+ * batch. Each render starts with no links, so the set always matches what the last render read.
+ */
+function renderTracker() {
+  return {
+    state: CLEAN,
+    isEffect: true,
+    isTracker: true,
+    disposed: false,
+    deps: null,
+    depsTail: null,
+    epoch: 0,
+    version: 0,
+    notify: null,
+    previous: null,
+    name: undefined,
+  };
+}
+
+function beginTrack(tracker) {
+  unlink(tracker);
+  tracker.state = CLEAN;
+  tracker.epoch = ++runEpoch;
+  tracker.previous = activeObserver;
+  activeObserver = tracker;
+}
+
+function endTrack(tracker) {
+  if (activeObserver === tracker) {
+    activeObserver = tracker.previous;
+  }
+  tracker.previous = null;
+}
+
+/** React unsubscribed (unmount): the tracker leaves its sources. */
+function stopTrack(tracker) {
+  tracker.notify = null;
+  unlink(tracker);
+}
+
+function runTracker(tracker) {
+  tracker.state = CLEAN;
+  // Marks are eager: a computed value the render read may have recomputed to the same value. Render again only when
+  // something read has a new version (a computed value that throws counts as a change: the render shows the error).
+  let changed = false;
+  for (let l = tracker.deps; l !== null; l = l.nextDep) {
+    const dep = l.dep;
+    if (dep.fn !== undefined) {
+      try {
+        peekComputed(dep);
+      } catch (error) {
+        changed = true;
+        break;
+      }
+    }
+    if (dep.version !== l.version) {
+      changed = true;
+      break;
+    }
+  }
+  if (!changed) {
+    return;
+  }
+  tracker.version++;
+  if (tracker.notify !== null) {
+    const notify = tracker.notify;
+    const previousObserver = activeObserver;
+    activeObserver = null;
+    try {
+      notify();
+    } finally {
+      activeObserver = previousObserver;
+    }
+  }
+}
+
+/** `fn` runs now and again whenever a signal it read changes; it may return a cleanup. */
+function effect(fn) {
+  const node = {
+    fn,
+    cleanup: null,
+    deps: null,
+    depsTail: null,
+    epoch: 0,
+    state: DIRTY,
+    isEffect: true,
+    disposed: false,
+  };
+  pendingEffects.push(node);
+  if (batchDepth === 0) {
+    flush();
+  }
+  return function dispose() {
+    if (node.disposed === true) {
+      return;
+    }
+    node.disposed = true; // a queued run is skipped (`flush`)
+    unlink(node);
+    if (node.cleanup !== null) {
+      const cleanup = node.cleanup;
+      node.cleanup = null;
+      cleanup();
+    }
+  };
+}
+
+/**
+ * An effect that reads `read(node)` and calls `listener(value)` on every change after the first
+ * read (which only registers the subscription). It is what a signal's `subscribe` is made of.
+ */
+function subscribeTo(node, read, listener) {
+  let primed = false;
+  return effect(() => {
+    const value = read(node);
+    if (primed === true) {
+      // The listener is not a dependency of the subscription: what it reads must not re-run it.
+      untracked(() => listener(value));
+    }
+    primed = true;
+  });
+}
+
+/**
+ * The subscription a host binding makes. Like `subscribe`, but a computed value that throws does not
+ * break the write that triggered it: the binding keeps its last value, the error is reported once
+ * (to LogBox, through `console.error`) with the signal's name, and the next successful recompute
+ * resumes updates.
+ */
+function subscribeBound(source, listener) {
+  const node = nodes.get(source);
+  if (node === undefined) {
+    return source.subscribe(listener);
+  }
+  // A binding observes exactly one signal and never changes what it observes, so it needs none of an
+  // effect's machinery (a function, a dependency list, a cleanup, two closures). It is one small
+  // record and one link in the signal's subscribers; a write queues it like an effect and `runListener` calls `listener`.
+  const observer = {state: CLEAN, isEffect: true, isListener: true, disposed: false, node, listener, fire: undefined, deps: null, depsTail: null};
+  register(node, observer);
+  return function dispose() {
+    unobserve(observer);
+  };
+}
+
+function register(node, observer) {
+  addLink(observer, node);
+  if (node.fn !== undefined) {
+    // A computed value is computed (and linked to what it reads) on first use; an error is reported the
+    // same way a later one is.
+    try {
+      peekComputed(node);
+    } catch (error) {
+      reportBoundError(node, error);
+    }
+  }
+}
+
+/**
+ * Observes `source` with `record` itself (an object the caller made with `state` (CLEAN), `disposed` (false) and `node`, whose
+ * prototype has `isEffect` and `isListener` true, `listener` undefined and a `fire(value)` method): no closure, no separate record. False when
+ * `source` is not a Loom signal. Stop with `unobserve(record)`.
+ */
+function observeWith(source, record) {
+  const node = nodes.get(source);
+  if (node === undefined) {
+    return false;
+  }
+  record.node = node;
+  register(node, record);
+  return true;
+}
+
+function unobserve(observer) {
+  if (observer.disposed === true) {
+    return;
+  }
+  observer.disposed = true;
+  unlink(observer); // its one link; a queued run is skipped (`flush`)
+}
+
+function reportBoundError(node, error) {
+  if (node.reportedError !== true) {
+    node.reportedError = true;
+    console.error(
+      'Loom: the computed value "' + (node.name || 'unnamed') + '" threw while updating a binding; the view keeps ' +
+        'its last value. ' + (error != null && error.message != null ? error.message : String(error)),
+    );
+  }
+}
+
+function runListener(observer) {
+  observer.state = CLEAN;
+  const node = observer.node;
+  let value;
+  try {
+    value = node.fn !== undefined ? peekComputed(node) : node.value;
+  } catch (error) {
+    reportBoundError(node, error);
+    return;
+  }
+  node.reportedError = false;
+  // The listener is not a dependency of anything: what it reads must not link to the running observer.
+  const previousObserver = activeObserver;
+  activeObserver = null;
+  try {
+    if (observer.listener !== undefined) {
+      observer.listener(value);
+    } else {
+      observer.fire(value);
+    }
+  } finally {
+    activeObserver = previousObserver;
+  }
+}
+
+/** Writes inside `fn` notify once, at the outermost exit. */
+function batch(fn) {
+  batchDepth++;
+  try {
+    return fn();
+  } finally {
+    if (--batchDepth === 0) {
+      flush();
+    }
+  }
+}
+
+/**
+ * Tells whatever observes `source` that it changed although its value is the same object (a store object whose keys
+ * changed, an array whose contents did). Bumps its version, so trackers see a change.
+ */
+function notify(source) {
+  const node = nodes.get(source);
+  if (node === undefined) {
+    return;
+  }
+  node.version++;
+  if (__DEV__) {
+    writing = node.name;
+  }
+  for (let l = node.subs; l !== null; l = l.nextSub) {
+    markDirty(l.sub);
+  }
+  if (__DEV__) {
+    writing = null;
+  }
+  if (batchDepth === 0) {
+    flush();
+  }
+}
+
+/** `batch` without a closure, for hot internal callers (stores): every `startBatch` needs its `endBatch`. */
+function startBatch() {
+  batchDepth++;
+}
+
+function endBatch() {
+  if (--batchDepth === 0) {
+    flush();
+  }
+}
+
+/** Runs `fn` without recording the signals it reads as dependencies of the active observer. */
+function untracked(fn) {
+  const previousObserver = activeObserver;
+  activeObserver = null;
+  try {
+    return fn();
+  } finally {
+    activeObserver = previousObserver;
+  }
+}
+
+/** Development only: what a consumer shows for a signal: its value, the signals it reads, and who observes it. */
+function describeSignal(source) {
+  const node = nodes.get(source);
+  if (node === undefined) {
+    return {value: Devtools.show(undefined), sources: [], observers: []};
+  }
+  let value;
+  try {
+    value = Devtools.show(node.fn !== undefined && node.state === DIRTY ? '(stale)' : node.value);
+  } catch {
+    value = '[error]';
+  }
+  const sources = [];
+  for (let l = node.deps !== undefined ? node.deps : null; l !== null; l = l.nextDep) {
+    sources.push(l.dep.name || 'unnamed');
+  }
+  const observers = [];
+  for (let l = node.subs; l !== null; l = l.nextSub) {
+    const observer = l.sub;
+    if (observer.isGroup === true) {
+      for (let i = 0; i < observer.count; i++) {
+        observers.push('effect'); // each native-lane binding in the signal's group
+      }
+    } else {
+      observers.push(observer.isEffect === true ? 'effect' : observer.name || 'computed');
+    }
+  }
+  return {value, sources, observers};
+}
+
+/** The number of nodes (bindings, effects, computed values) observing `sig`; 0 for anything else. */
+function observerCount(sig) {
+  const node = nodes.get(sig);
+  if (node === undefined) {
+    return 0;
+  }
+  // The bindings of each lane share one subscriber (their group): count them, not it.
+  let count = node.subCount;
+  if (node.nativeGroup != null) {
+    count += node.nativeGroup.count - 1;
+  }
+  if (node.jsGroup != null) {
+    count += node.jsGroup.count - 1;
+  }
+  return count;
+}
+
+function isSignal(value) {
+  // A primitive is never a signal: no property read on it (Hermes boxes a number to look a symbol up).
+  const type = typeof value;
+  return (type === 'object' || type === 'function') && value !== null && value[IS_SIGNAL] === true;
+}
+
+module.exports = {
+  IS_SIGNAL,
+  signal,
+  computed,
+  effect,
+  batch,
+  untracked,
+  isSignal,
+  derive,
+  read,
+  renderTracker,
+  beginTrack,
+  endTrack,
+  stopTrack,
+  isTracking,
+  checkUntrackedRead,
+  noteCompiled,
+  startBatch,
+  endBatch,
+  notify,
+  subscribeBound,
+  observeWith,
+  unobserve,
+  isSignalsUsed,
+  observerCount,
+  describeSignal,
+  notePassedTo,
+  setRenderProbe,
+  callSite,
+};

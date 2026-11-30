@@ -1247,7 +1247,10 @@ internal object TextLayoutManager {
     // These fields can require character spans or change text semantics. Unknown future fields
     // intentionally fall back to the general path until explicitly reviewed.
     for (entry in textAttributes) {
-      if (entry.key !in SIMPLE_TEXT_ATTRIBUTE_KEYS) return null
+      if (entry.key in SIMPLE_TEXT_ATTRIBUTE_KEYS) continue
+      // The default text attributes set a clear background on every paragraph; it draws nothing.
+      if (entry.key == TextAttributeProps.TA_KEY_BACKGROUND_COLOR && entry.intValue == 0) continue
+      return null
     }
 
     val text = SpannableString(fragment.getString(FR_KEY_STRING))

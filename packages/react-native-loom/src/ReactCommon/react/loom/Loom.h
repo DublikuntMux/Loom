@@ -6,7 +6,7 @@
  */
 
 /**
- * Loom's native API for libraries (LOOM_API_VERSION 2).
+ * Loom's native API for libraries (LOOM_API_VERSION 3).
  *
  * With `LOOM_RENDERER` defined, a library talks to Loom directly instead of going through the Fabric
  * compatibility layer (which stays as the fallback for libraries that have not adopted this API).
@@ -16,7 +16,7 @@
  *   #endif
  *   #if defined(LOOM_RENDERER) && LOOM_RENDERER
  *   #include <react/loom/Loom.h>
- *   static_assert(LOOM_API_VERSION >= 2, "needs Loom API 2");
+ *   static_assert(LOOM_API_VERSION >= 3, "needs Loom API 3");
  *   // ... facebook::react::loom::Runtime ...
  *   #else
  *   // ... Fabric ...
@@ -44,8 +44,31 @@
  * `onLayoutCommitted` callbacks; do not touch views there. With `loom.js=main` those threads are the
  * same thread and the rules above still hold; do not assume they differ.
  *
- * Value types are React Native's own (`Tag`, `SurfaceId`, `LayoutMetrics`, `Size`, `folly::dynamic`).
- * No ShadowNode, ShadowTree, ShadowNodeFamily or MountingCoordinator appears in this API.
+ * Props. Every prop write and read has two forms. `folly::dynamic` is React Native's: convenient, and
+ * converted at the boundary (a map of strings per call). `loom::Props` is Loom's own form, the one its
+ * renderer, lanes and platform hosts use end to end: a sorted list of (key id, value), shared and
+ * copy-on-write, so passing one costs a reference count and nothing is converted on any lane. Use it on
+ * hot paths (every frame, every list cell):
+ *
+ *   using namespace facebook::react::loom;
+ *   Props props;
+ *   props.set(Key::Opacity, 0.5);                                // fixed keys: compile-time ids
+ *   props.set(PropKeys::idOf("myCustomProp"), "on");             // any name: look the id up once, keep it
+ *   auto* transform = new PropTransform();
+ *   transform->operations.push_back({PropTransform::Op::TranslateX, PropTransform::Unit::Number, 0, 12});
+ *   props.set(Key::Transform, PropValue::adopt(transform));
+ *   runtime.updateAnimatedProps(surfaceId, tag, props);
+ *
+ * A key's value takes the form the same JS prop takes (numbers, strings such as "50%" or "auto", colors
+ * as processed ints, objects, arrays, a parsed transform), and `style` is never nested: its keys are
+ * top-level, as `Props::hoisted` makes them from a React props object. A null value resets the prop.
+ * An animation that writes the same keys every frame can keep its `Props` and overwrite the values
+ * (`mutableEntries()`, or `assignValues`): once the frame that carried them is done the list is the
+ * caller's alone again and no allocation happens.
+ *
+ * Value types are React Native's own (`Tag`, `SurfaceId`, `LayoutMetrics`, `Size`, `folly::dynamic`)
+ * and Loom's props (`Props`). No ShadowNode, ShadowTree, ShadowNodeFamily or MountingCoordinator appears
+ * in this API.
  */
 
 #pragma once
@@ -72,6 +95,7 @@
 #include <react/renderer/core/ReactPrimitives.h>
 #include <react/renderer/core/StateUpdate.h>
 #include <react/renderer/graphics/Size.h>
+#include <react/renderer/loom/props/LoomProps.h>
 #include <react/renderer/runtimescheduler/LoomSettings.h>
 #include <react/utils/ContextContainer.h>
 
@@ -82,6 +106,19 @@ namespace facebook::react::loom {
  * layout props, ...), with no `folly::dynamic` on the per-frame path.
  */
 using AnimatedPropBag = facebook::react::AnimatedProps;
+
+/** Loom's typed props (see "Props" above). */
+using Props = facebook::react::LoomProps;
+/** A prop's key id: fixed for React Native's props (`Key::`), assigned once per process for others. */
+using PropKey = facebook::react::LoomPropKey;
+/** A prop value (16 bytes; strings, objects, arrays and transforms are shared, never copied). */
+using PropValue = facebook::react::LoomValue;
+/** A parsed transform: ops with units, and matrices. */
+using PropTransform = facebook::react::LoomTransform;
+/** Key ids by name (`idOf`, any thread, lock-free once the name is known) and names by id (`nameOf`). */
+using PropKeys = facebook::react::LoomPropKeys;
+/** The fixed key ids of React Native's props (`Key::Opacity`, `Key::Transform`, `Key::Width`, ...). */
+namespace Key = facebook::react::LoomKey;
 
 /**
  * A size the host measured natively (a native view tree laid out on the UI thread, for instance).
@@ -163,6 +200,8 @@ class Reads {
   std::optional<bool> hasNode(SurfaceId surfaceId, Tag tag) const;
   /** The node's merged props. */
   std::optional<folly::dynamic> props(SurfaceId surfaceId, Tag tag) const;
+  /** The node's props in Loom's form, shared (no copy, no conversion). `style` is hoisted. (API 3) */
+  std::optional<Props> typedProps(SurfaceId surfaceId, Tag tag) const;
   /** The node's frame in its parent. */
   std::optional<LayoutMetrics> layout(SurfaceId surfaceId, Tag tag) const;
   /** The node's frame relative to `ancestor` (nullopt: the surface root). Nullopt when `ancestor` is not one. */
@@ -216,11 +255,28 @@ class Runtime {
   // ---- Prop writes: the three lanes ----------------------------------------------------------------
   /** JS lane, any thread: the same as a React commit of those props; layout runs if a prop needs it. */
   void updateProps(SurfaceId surfaceId, Tag tag, folly::dynamic props) const;
+  /** `updateProps` with typed props: nothing is converted. (API 3) */
+  void updateProps(SurfaceId surfaceId, Tag tag, Props props) const;
   /**
    * Animation lane, any thread: not committed, no JS work. Coalesced into the frame; a layout prop in the
    * bag makes Loom lay the node out, a paint-only bag is written to the view directly.
    */
   void updateAnimatedProps(SurfaceId surfaceId, Tag tag, AnimatedPropBag props) const;
+  /**
+   * `updateAnimatedProps` with typed props: nothing is converted, the cheapest way to animate a view from
+   * native code. (API 3) A bag's `loomProps` member is taken the same way, for a library that already
+   * builds a bag.
+   */
+  void updateAnimatedProps(SurfaceId surfaceId, Tag tag, Props props) const;
+  /**
+   * A whole animation frame of one surface: every view's typed props in one call (the way an animation
+   * driver produces them). On the UI thread, paint-only writes to mounted views reach the views in one
+   * host call, the same path as React Native's animation backend; any other write takes the animation
+   * lane as `updateAnimatedProps` would. The props are shared, not copied: a driver can keep its `Props`
+   * per view and write new values into them every frame (they are its alone again once this returns
+   * and the frame is applied), so a running animation allocates nothing. (API 3)
+   */
+  void updateAnimatedFrame(SurfaceId surfaceId, const std::vector<std::pair<Tag, Props>>& frame) const;
   /**
    * Native lane, any thread: paint props are applied to the view and remembered, so the next commit does
    * not undo it. Layout props are applied once (like `updateAnimatedProps`): a later React commit that
@@ -232,6 +288,8 @@ class Runtime {
    * node, so the caller knows to retry.
    */
   bool updateNativeProps(SurfaceId surfaceId, Tag tag, folly::dynamic props) const;
+  /** `updateNativeProps` with typed props: nothing is converted. (API 3) */
+  bool updateNativeProps(SurfaceId surfaceId, Tag tag, Props props) const;
   /**
    * Sets the node's host-measured size (see `MeasuredSize`); an empty size clears it. Native lane, any
    * thread, with the same acceptance and the same one-pass-per-frame batching as `updateNativeProps`.
@@ -246,6 +304,12 @@ class Runtime {
    */
   using MeasuredSizeProvider = std::function<std::optional<MeasuredSize>(const folly::dynamic& props)>;
   Subscription setInitialMeasuredSize(std::string componentName, MeasuredSizeProvider provider) const;
+  /**
+   * `setInitialMeasuredSize` with the node's props in Loom's form: the provider reads the keys it needs
+   * (`props.get(PropKeys::idOf("text"))`) and no props map is built for each created node. (API 3)
+   */
+  using TypedMeasuredSizeProvider = std::function<std::optional<MeasuredSize>(const Props& props)>;
+  Subscription setInitialMeasuredSizeTyped(std::string componentName, TypedMeasuredSizeProvider provider) const;
 
   // ---- Frames --------------------------------------------------------------------------------------
   using FrameListener = std::function<void(const FrameInfo&)>;

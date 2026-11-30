@@ -7,18 +7,21 @@ through `<react/loom/Loom.h>`, and the same codebase keeps its Fabric path for s
 
 This guide walks through `examples/loom-example-library`, a small library that supports both
 renderers on Android and iOS from one C++ file. It is linked into `apps/loom-test-app` and shown
-on the `example` screen.
+on the `example` screen, and into `apps/loom-bench-app`, whose `anim-loom-api` screen runs its
+animation driver.
 
 ## What the example does
 
-One C++ TurboModule, `LoomExample`, with four methods:
+One C++ TurboModule, `LoomExample`, with six methods:
 
-| Method | What it asks of the renderer |
-|---|---|
-| `renderer()` | which renderer answered: `'loom'` or `'fabric'` |
-| `measure(tag)` | the node's frame in its surface, from the renderer's layout |
-| `setOpacity(tag, opacity)` | write a prop of a node from native code |
-| `frames()` | how many frames (Loom) or mounts (Fabric) the renderer reported |
+| Method                     | What it asks of the renderer                                    |
+| -------------------------- | --------------------------------------------------------------- |
+| `renderer()`               | which renderer answered: `'loom'` or `'fabric'`                 |
+| `measure(tag)`             | the node's frame in its surface, from the renderer's layout     |
+| `setOpacity(tag, opacity)` | write a prop of a node from native code                         |
+| `frames()`                 | how many frames (Loom) or mounts (Fabric) the renderer reported |
+| `animate(tags)`            | animate views from C++ every frame, with no JavaScript          |
+| `stopAnimating()`          | stop that animation                                             |
 
 ## 1. Detect Loom
 
@@ -31,7 +34,7 @@ Stock React Native has no Loom header, so test for it first:
 
 #if defined(LOOM_RENDERER) && LOOM_RENDERER
 #include <react/loom/Loom.h>
-static_assert(LOOM_API_VERSION >= 2, "needs Loom API 2");
+static_assert(LOOM_API_VERSION >= 3, "needs Loom API 3");
 #else
 // Fabric
 #endif
@@ -40,7 +43,7 @@ static_assert(LOOM_API_VERSION >= 2, "needs Loom API 2");
 - `LOOM_RENDERER` is `1` only in Loom builds. A Loom build with `loom.renderer=false` defines it as
   `0`; stock React Native defines nothing and has no `LoomConfig.h`, so the Fabric branch is taken.
 - `LOOM_API_VERSION` is the version of Loom's own API (not of React Native). A library compiles
-  against the version it needs and checks `LOOM_API_VERSION >= n`. See [Versioning](#_8-versioning).
+  against the version it needs and checks `LOOM_API_VERSION >= n`. See [Versioning](#_10-versioning).
 - The header is the same in the prebuilt and in a source build. Android publishes it through the
   `ReactAndroid::reactnative` prefab module (`include/react/renderer/LoomConfig.h` and
   `include/react/loom/Loom.h`); iOS ships both in the headers xcframework and in the `React-Fabric`
@@ -101,13 +104,13 @@ class Backend {
     return std::nullopt;
   }
 
-  // the animation lane: a typed prop bag, no clone, no commit, no JS
+  // the animation lane: Loom's typed props, no clone, no commit, no JS, nothing converted
   bool setOpacity(Tag tag, double opacity) const {
     auto surfaceId = surfaceOf(tag);
     if (!surfaceId) return false;
-    loom::AnimatedPropBag bag;
-    bag.props.push_back(std::make_unique<AnimatedProp<Float>>(OPACITY, opacity));
-    runtime_.updateAnimatedProps(*surfaceId, tag, std::move(bag));
+    loom::Props props;
+    props.set(loom::Key::Opacity, opacity);
+    runtime_.updateAnimatedProps(*surfaceId, tag, std::move(props));
     return true;
   }
   // ...
@@ -157,16 +160,51 @@ Everything else, the TurboModule, its methods and the platform glue, is shared. 
 
 ## 4. How Loom differs from Fabric
 
-| Concept | Loom | Fabric |
-|---|---|---|
-| Surface | one root; owns a node tree, a Yoga tree and a mount queue | `ShadowTree` / `SurfaceHandler` |
-| Node | retained and mutable, identified by `Tag`; props are a merged dictionary | a new immutable `ShadowNode` per commit |
-| Frame | a surface's layout result, applied to views as one batch on the UI thread | a `MountingTransaction` |
-| Prop write | write to the node by `Tag`; layout runs only if a prop needs it | clone and commit |
+| Concept    | Loom                                                                      | Fabric                                  |
+| ---------- | ------------------------------------------------------------------------- | --------------------------------------- |
+| Surface    | one root; owns a node tree, a Yoga tree and a mount queue                 | `ShadowTree` / `SurfaceHandler`         |
+| Node       | retained and mutable, identified by `Tag`; props are a merged dictionary  | a new immutable `ShadowNode` per commit |
+| Frame      | a surface's layout result, applied to views as one batch on the UI thread | a `MountingTransaction`                 |
+| Prop write | write to the node by `Tag`; layout runs only if a prop needs it           | clone and commit                        |
 
 Loom does not clone a tree to change a prop. A library holding a `Tag` writes the prop to the node.
 
-The API (all in `facebook::react::loom`, value types are React Native's own):
+The whole API in one sketch:
+
+```cpp
+using namespace facebook::react;
+
+auto runtime = loom::Runtime::from(jsRuntime);       // std::nullopt when the app doesn't run Loom
+if (!runtime) return;                                 // → take your Fabric path
+
+auto surface = runtime->surfaceOf(tag);              // which surface the node is on
+
+// Reads: latest() never blocks; synced() waits until JS's own commits are applied
+auto frame = runtime->latest().layout(*surface, tag);        // UI thread
+auto props = runtime->synced().props(*surface, tag);         // JS thread: sees what JS just wrote
+
+// Writes: three lanes, each taking Loom's typed props (or a folly::dynamic, converted at the call)
+loom::Props props;
+props.set(loom::Key::Opacity, 0.5);
+runtime->updateProps(*surface, tag, props);          // like a React commit
+runtime->updateAnimatedProps(*surface, tag, props);  // per frame, no commit
+runtime->updateAnimatedFrame(*surface, views);       // a whole frame: views is [(tag, props)], one host call
+runtime->updateNativeProps(*surface, tag, props);    // like setNativeProps
+auto typed = runtime->latest().typedProps(*surface, tag);    // the node's props, shared, no copy
+
+// Frames: subscriptions unsubscribe when the handle is destroyed
+auto sub = runtime->onFrameApplied([](const loom::FrameInfo& frame) { /* UI thread, after a batch */ });
+runtime->beforeNextFrame(*surface, [] { /* UI thread, before this surface's next batch */ });
+```
+
+::: tip Think of a shared notebook
+Fabric hands you a photocopy of the page for every change: you edit the copy and hand it back. Loom
+has one notebook, and each line has a number (the `Tag`), so you write on the line directly.
+`latest()` is reading over someone's shoulder, which is instant but may miss the sentence they're
+writing. `synced()` waits until they put the pen down.
+:::
+
+The details (all in `facebook::react::loom`, value types are React Native's own):
 
 - **Entry:** `Runtime::from(jsi::Runtime&)` on the JS thread, or `Runtime::from(const ContextContainer&)`
   anywhere you have the container. Both return `std::nullopt` when the app does not run Loom. A
@@ -181,12 +219,12 @@ The API (all in `facebook::react::loom`, value types are React Native's own):
     so JavaScript reads its own writes. On the UI thread it returns `std::nullopt` (use
     `latest()`), except with `loom.js=main`, where the UI thread is the JS thread and applies the
     pending commits itself before reading.
-  - Both offer `surfaceSize`, `hasNode`, `props`, `layout`, `layoutRelativeTo`, `componentName`,
-    `children` and `parent`, each returning `std::optional`. Inside an `onLayoutCommitted` listener
+  - Both offer `surfaceSize`, `hasNode`, `props`, `typedProps`, `layout`, `layoutRelativeTo`,
+    `componentName`, `children` and `parent`, each returning `std::optional`. Inside an `onLayoutCommitted` listener
     both read the commit being reported, at once.
 - **Prop writes, three lanes:** `updateProps` (the JS lane, like a React commit),
-  `updateAnimatedProps` (the animation lane, a typed `AnimatedPropBag`, coalesced per frame; a layout
-  prop makes Loom lay the node out), `updateNativeProps(surfaceId, tag, props)` (paint props are applied to the view and
+  `updateAnimatedProps` (the animation lane, coalesced per frame; a layout prop makes Loom lay the
+  node out; it also takes React Native's `AnimatedPropBag`, converted value by value), `updateNativeProps(surfaceId, tag, props)` (paint props are applied to the view and
   remembered so the next commit does not undo it; layout props apply once, like the animation lane, so a later React
   commit that sends the same key replaces them). It returns `false` when the surface has no such node, and it accepts a
   node a submitted commit created that is not mounted yet. Writes of one UI frame are laid out together, in one pass and
@@ -196,17 +234,145 @@ The API (all in `facebook::react::loom`, value types are React Native's own):
   a commit that sends the same key does not replace it, and an axis left unset follows the style. An empty size clears
   it. `setInitialMeasuredSize(componentName, provider)` supplies a starting size from the props when a node of that
   component is created, so the first layout is already right (what `adopt()` does under Fabric).
+  `setInitialMeasuredSizeTyped` hands the provider Loom's typed props instead of a `folly::dynamic`, so no props map is
+  built for each created node.
 - **Frames:** `onFrameApplied` (UI thread), `onLayoutCommitted` (commit thread),
   `beforeNextFrame(surfaceId, callback)` (runs on the UI thread right before that surface's next
   batch). Subscriptions are RAII: destroying the handle unsubscribes.
 - **Native state:** `updateState` for components with their own descriptor and state.
 - **Settings:** `setting(LoomSettingId)`.
 
-## 5. Threading rules
+## 5. Typed props
+
+Every prop write and read has two forms. `folly::dynamic` is React Native's: convenient, and converted
+at the call (a map of strings each time). `loom::Props` is Loom's own form, the one its renderer, lanes
+and platform hosts use end to end, so nothing is converted anywhere between your call and the view. Use
+it on hot paths: every frame, every list cell.
+
+```cpp
+using namespace facebook::react;
+
+loom::Props props;
+props.set(loom::Key::Opacity, 0.5);                         // React Native's props: fixed ids
+static const auto kMyProp = loom::PropKeys::idOf("myProp");  // any other name: look the id up once
+props.set(kMyProp, "on");
+
+auto* transform = new loom::PropTransform();                 // a parsed transform
+transform->operations.push_back(
+    {loom::PropTransform::Op::TranslateX, loom::PropTransform::Unit::Number, 0, 12});
+props.set(loom::Key::Transform, loom::PropValue::adopt(transform));
+
+runtime->updateAnimatedProps(surfaceId, tag, props);
+```
+
+- **Keys** are small ids. React Native's props have fixed ones (`loom::Key::Opacity`, `Key::Width`,
+  `Key::Transform`, ...); any other name gets an id the first time `PropKeys::idOf` sees it, the same
+  for the life of the process. Look it up once and keep it.
+- **Values** take the form the same JS prop takes: numbers, strings (`"50%"`, `"auto"`), colors as
+  processed ints, objects, arrays, a parsed transform. `nullptr` resets the prop. A value is 16 bytes;
+  strings, objects and transforms are shared, never copied.
+- **`style` is never nested:** its keys are top level, as React's props are after Loom reads them
+  (`Props::hoisted` does that for a `folly::dynamic` or a JS object).
+- **Sharing:** a `Props` is copy-on-write. Passing it costs a reference count. A writer that changes
+  the same keys every frame can keep its `Props` and write the values in place (`mutableEntries()`,
+  or `assignValues(next)`): once the frame that carried it is done, the list is yours alone again and
+  nothing is allocated.
+- **A whole frame at once:** an animation driver that moves many views calls
+  `updateAnimatedFrame(surfaceId, frame)` with every view's `(tag, Props)`. Paint-only writes reach the
+  views in one host call, the same path React Native's own animations take on Loom; keep one `Props` per
+  view and write the new values into it each frame, and a running animation allocates nothing. The
+  example library's `animate()` is a complete driver (`examples/loom-example-library/cpp/LoomExample.cpp`).
+  See [Animating from C++](#_6-animating-from-c).
+- **React Native's bag still works:** `updateAnimatedProps(AnimatedPropBag)` reads a bag's typed props
+  value by value (layout props included), its `rawProps` in place, and a `loomProps` member as it is.
+  Only a prop with no direct form (filter, box shadow, cursor, the layout enums) goes through React
+  Native's serializer.
+
+The same holds for animation libraries that use React Native's animation backend instead of this API:
+C++ Animated writes typed props, and Reanimated's frames are read from its JS objects directly.
+
+## 6. Animating from C++
+
+An animation driver needs a frame clock and a way to write each frame. Both renderers take the clock
+from React Native's animation backend: `start(callback)` calls it once per frame on the UI thread,
+and `stop(callback)` ends it. On Loom the callback writes the frame through
+`updateAnimatedFrame` and returns no mutations. On Fabric it returns the frame as React Native's
+typed `AnimatedProps` for the backend to apply.
+
+::: code-group
+
+```cpp [Loom]
+// Set up once: one typed Props per view, kept for the life of the animation.
+std::map<SurfaceId, std::vector<std::pair<Tag, loom::Props>>> surfaces;
+for (auto tag : tags) {
+  loom::Props props;
+  props.set(loom::Key::Opacity, 1.0);
+  auto* transform = new loom::PropTransform();
+  transform->operations.push_back(
+      {loom::PropTransform::Op::TranslateX, loom::PropTransform::Unit::Number, 0, 0});
+  props.set(loom::Key::Transform, loom::PropValue::adopt(transform));
+  surfaces[*runtime.surfaceOf(tag)].emplace_back(tag, std::move(props));
+}
+
+// Every frame: write the new values in place, then send each surface's frame in one call.
+callback_ = backend->start([this, runtime](AnimationTimestamp now) {
+  for (auto& [surfaceId, views] : surfaces) {
+    for (auto& [tag, props] : views) {
+      for (auto& entry : props.mutableEntries()) {        // no copy: the list is the driver's alone
+        if (entry.key == loom::Key::Opacity) {
+          entry.value = opacityAt(tag, now);
+        } else if (auto* transform = entry.value.uniqueTransform()) {
+          transform->operations[0].value = translateXAt(tag, now);
+        } else {                                          // still shared: a fresh transform
+          entry.value = loom::PropValue::adopt(translateXTransform(translateXAt(tag, now)));
+        }
+      }
+    }
+    runtime.updateAnimatedFrame(surfaceId, views);
+  }
+  return AnimationMutations{};
+});
+```
+
+```cpp [Fabric]
+callback_ = backend->start([views](AnimationTimestamp now) {
+  AnimationMutations mutations;
+  for (const auto& [tag, family] : *views) {
+    AnimatedProps props;
+    props.props.push_back(std::make_unique<AnimatedProp<Float>>(OPACITY, opacityAt(tag, now)));
+    props.props.push_back(std::make_unique<AnimatedProp<Transform>>(
+        TRANSFORM, Transform::Translate(translateXAt(tag, now), 0, 0)));
+    mutations.batch.push_back(AnimationMutation{tag, family, std::move(props), false});
+  }
+  return mutations;
+});
+```
+
+:::
+
+- **The backend:** `UIManagerBinding::getBinding(rt)->getUIManager().unstable_getAnimationBackend()`.
+  React Native without Loom has it only when its shared animation backend is enabled; without it,
+  `animate()` returns `false`.
+- **Nothing is allocated per frame.** `mutableEntries()` and `uniqueTransform()` hand back the
+  driver's own values once the previous frame was applied. If a frame still holds them, the write
+  makes a fresh value, and the driver's list is its own again from the next frame on.
+- **Paint and layout:** paint-only writes to mounted views reach the views in one host call per
+  frame. A layout prop, a text node or a view not mounted yet takes the animation lane, as
+  `updateAnimatedProps` would, so the same driver can animate `width` or `top`.
+- **Cost:** 60 views, `opacity` and `translateX`, take 1.95 ms of main-thread time per frame on a
+  low-end Android phone. That is less than `Animated` (2.67 ms) and Reanimated (7.94 ms) on Loom
+  ([Benchmarks](/benchmarks#animation-frame-cost)).
+
+The complete driver, including the easing, `stopAnimating()` and stopping in the destructor, is
+`examples/loom-example-library/cpp/LoomExample.cpp`.
+
+## 7. Threading rules
 
 - **JS thread:** `Runtime::from(jsi::Runtime&)`.
-- **Any thread:** `latest()` reads, `updateProps`, `updateAnimatedProps`, `updateNativeProps`,
-  subscriptions.
+- **Any thread:** `latest()` reads, `updateProps`, `updateAnimatedProps`, `updateAnimatedFrame`,
+  `updateNativeProps`, subscriptions. `updateAnimatedFrame` sends paint straight to the views only on
+  the UI thread (an animation backend callback runs there); from another thread each write takes the
+  animation lane.
 - **The JS thread, or any thread but the UI thread:** `synced()` reads (they wait for the worker;
   the UI thread never waits for it, except with `loom.js=main`, where it is the JS thread).
 - **UI thread:** `onFrameApplied` and `beforeNextFrame` callbacks.
@@ -215,46 +381,53 @@ The API (all in `facebook::react::loom`, value types are React Native's own):
 - With `loom.js=main` the JS thread is the UI thread. The rules above still hold and callbacks may
   simply run on the same thread. Do not assume they differ.
 
-## 6. When a library does not adopt the API
+## 8. When a library does not adopt the API
 
 A library that still uses Fabric's C++ contracts works: under Loom they are rerouted to Loom's own
 code, or are safe no-ops. This is the same in every flavor (debug, release, profiling).
 
-| Fabric contract | Under Loom |
-|---|---|
-| `ShadowTree::commit` on nodes the library holds | rerouted: the props the commit changes are applied to Loom's nodes; other commits run the transaction on the surface's empty root and its commit hooks |
-| `UIManager::registerCommitHook` / `registerMountHook` | kept: commit hooks run on those commits, mount hooks on `reportMount` |
-| `UIManager::getNewestCloneOfShadowNode`, `getRelativeLayoutMetrics` | rerouted to Loom's layout |
-| `ShadowTree::getCurrentRevision`, `ShadowTreeRegistry::enumerate/visit` | the surface's registry and its root revision (empty root) |
-| `MountingCoordinator::setMountingOverrideDelegate` | accepted; never called, because Loom produces no mounting transactions |
-| State updates from native code | rerouted to the node's component |
-| Animation backend | rerouted to Loom's animation lane |
-| Differentiator, `ShadowViewMutation` lists, `StubViewTree`, Fabric layout animations, the view-transition module, Fabric's mounting manager | no-ops (the code is not compiled; the symbols stay, so libraries still link) |
+| Fabric contract                                                                                                                             | Under Loom                                                                                                                                             |
+| ------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `ShadowTree::commit` on nodes the library holds                                                                                             | rerouted: the props the commit changes are applied to Loom's nodes; other commits run the transaction on the surface's empty root and its commit hooks |
+| `UIManager::registerCommitHook` / `registerMountHook`                                                                                       | kept: commit hooks run on those commits, mount hooks on `reportMount`                                                                                  |
+| `UIManager::getNewestCloneOfShadowNode`, `getRelativeLayoutMetrics`                                                                         | rerouted to Loom's layout                                                                                                                              |
+| `ShadowTree::getCurrentRevision`, `ShadowTreeRegistry::enumerate/visit`                                                                     | the surface's registry and its root revision (empty root)                                                                                              |
+| `MountingCoordinator::setMountingOverrideDelegate`                                                                                          | accepted; never called, because Loom produces no mounting transactions                                                                                 |
+| State updates from native code                                                                                                              | rerouted to the node's component                                                                                                                       |
+| Animation backend                                                                                                                           | rerouted to Loom's animation lane; C++ Animated writes typed props, Reanimated's JS props and RN's typed `AnimatedProps` are read directly (no `folly::dynamic`) |
+| Differentiator, `ShadowViewMutation` lists, `StubViewTree`, Fabric layout animations, the view-transition module, Fabric's mounting manager | no-ops (the code is not compiled; the symbols stay, so libraries still link)                                                                           |
 
 Every symbol React Native exports stays exported, so a library built against React Native links
 and loads. The fallback keeps it working; the Loom API is how you get Loom's behavior and speed.
 
-## 7. Testing
+## 9. Testing
 
 - Run the example screen: `apps/loom-test-app` with `--es scenario example` on Android
   (`-scenario example` on iOS). It prints `[example] {...}` with the renderer, a frame
   measured from native, the result of `setOpacity` and the frame count.
+- Run the driver: the `anim-loom-api` screen of `apps/loom-bench-app` animates 60 views with
+  `animate()` and logs `[bench] anim-loom-api started=...`; `started=false` means the renderer
+  offered no animation backend.
 - Build the library both ways: with `loom.renderer=true` (the Loom branch) and with
   `loom.renderer=false` (stock React Native, the Fabric branch).
 - A Loom build with `loom.renderer=false` defines `LOOM_RENDERER` as `0`; a stock build has no
   header. Test both.
 
-## 8. Versioning
+## 10. Versioning
 
 `LOOM_API_VERSION` versions Loom's own API, never React Native's. Each Loom release supports exactly
 one React Native minor (Loom 0.87.x runs only on React Native 0.87.x; packaging enforces it), so the
 API version does not move with React Native.
 
-- Additions keep the version. The `Runtime` handle holds only a pointer to its instance, so adding
-  methods never changes its size or layout.
-- An incompatible change bumps it, and is listed in `react/renderer/LoomConfig.h`.
+- An addition raises the version and keeps the minimum (`LOOM_API_MIN_SUPPORTED_VERSION`), so
+  libraries built against an older version keep working; check `LOOM_API_VERSION >= n` for what you
+  use. The `Runtime` handle holds only a pointer to its instance, so adding methods never changes its
+  size or layout.
+- An incompatible change raises the minimum too. Every version is listed in `react/renderer/LoomConfig.h`.
   - **2:** `Runtime` is per React instance; reads became explicit (`latest()`, `synced()`);
     `updateNativeProps` takes the `SurfaceId`; `surfaceOf(tag)` was added.
+  - **3:** typed props: `loom::Props` on every write lane, `updateAnimatedFrame`, `typedProps` reads,
+    `setInitialMeasuredSizeTyped`.
 - Check the version you compile against with a `static_assert`. `Runtime::from` also checks it at
   run time: a library compiled against an API this Loom no longer provides gets `std::nullopt` (and
   one log line), and takes its Fabric path instead of misbehaving.

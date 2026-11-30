@@ -1,0 +1,1 @@
+{"name":"react-native-loom","version":"0.0.0","description":"Loom signals, renders, snapshots and renderer in React Native DevTools.","panels":[{"name":"Loom","source":"/devtools/panel.html"}]}

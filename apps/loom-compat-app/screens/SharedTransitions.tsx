@@ -33,7 +33,8 @@ const transitions: Transition[] = [];
 function started(source: Values, target: Values) {
   transitions.push({source, target, started: Date.now()});
 }
-// A transition that is restarted ends (cancelled) before the one that replaces it.
+// Ends are recorded in order, not matched to starts: Reanimated 4.7 ends a restarted transition
+// (cancelled) before the one that replaces it, 4.8 retargets it and ends once.
 function ended(finished: boolean) {
   const first = transitions.find(t => t.ended === undefined);
   if (first) {
@@ -47,16 +48,34 @@ const base = SharedTransition.duration(DURATION).reduceMotion(ReduceMotion.Never
   'worklet';
   runOnJS(ended)(finished);
 });
-const probe = {
+// Derived from base, so what Reanimated reads from a transition (getReduceMotion, fadeContentV, ...) comes
+// from the real one; only `build` is replaced, to record the values the animation starts with.
+// One side of what the animation starts with: Reanimated 4.7 passes {source, target} (the keys that differ),
+// 4.8 passes flat snapshots (currentOriginX, targetWidth, ...).
+function side(values: Record<string, any>, nested: 'source' | 'target', prefix: 'current' | 'target'): Values {
+  'worklet';
+  if (values[nested]) {
+    return values[nested];
+  }
+  const out: Values = {};
+  const keys: Array<[string, string]> = [['originX', 'OriginX'], ['originY', 'OriginY'], ['width', 'Width'], ['height', 'Height']];
+  for (const [name, key] of keys) {
+    if (values[prefix + key] !== undefined) {
+      out[name] = values[prefix + key];
+    }
+  }
+  return out;
+}
+const probe = Object.assign(Object.create(base), {
   build: () => {
     const animation = base.build();
-    return (values: {source: Values; target: Values}) => {
+    return (values: Record<string, any>) => {
       'worklet';
-      runOnJS(started)(values.source, values.target);
+      runOnJS(started)(side(values, 'source', 'current'), side(values, 'target', 'target'));
       return animation(values as never);
     };
   },
-};
+});
 
 const refs: Record<string, React.RefObject<View | null>> = {};
 function Box({id, size, color}: {id: string; size: number; color: string}) {
@@ -151,7 +170,9 @@ export default function SharedTransitions() {
         pushTarget: fmt(push?.target),
         transitions: transitions.length,
         popTransitions: transitions.filter(t => t.started >= popAt).length,
-        push: !!push?.finished && push.ended! - pushes[0].started > DURATION * 0.6,
+        push: transitions.some(
+          t => t.finished && t.ended !== undefined && t.ended < popAt && t.ended - pushes[0].started > DURATION * 0.6,
+        ),
         pushFrom: matches(pushes[0]?.source, home),
         pushTo: matches(push?.target, detail),
         homeKept: !!home && !!homeAgain && Math.abs(home.y - homeAgain.y) < 1.5,
@@ -159,7 +180,10 @@ export default function SharedTransitions() {
       if (Platform.OS === 'android') {
         checks.popSource = fmt(pop?.source);
         checks.popTarget = fmt(pop?.target);
-        checks.pop = !!pop?.finished && matches(pop.source, detail) && matches(pop.target, home);
+        checks.pop =
+          transitions.some(t => t.finished && t.ended !== undefined && t.ended >= popAt) &&
+          matches(pop?.source, detail) &&
+          matches(pop?.target, home);
       }
       report('react-native-reanimated shared transitions', checks);
     })();

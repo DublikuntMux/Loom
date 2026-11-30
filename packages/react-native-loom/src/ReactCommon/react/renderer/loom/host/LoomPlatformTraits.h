@@ -209,6 +209,14 @@ struct LoomPlatformTraits {
   bool hasPreparedTextLayout{false};
 
   /**
+   * Android: Fabric unsets `FormsStackingContext` on `ParagraphShadowNode` (`ParagraphShadowNode.h`),
+   * because views cannot be mounted inside `TextView`. Inline views therefore mount next to the
+   * paragraph in its host ancestor, with frames offset by the paragraph's origin. iOS keeps the
+   * trait and nests them.
+   */
+  bool paragraphHoistsAttachments{false};
+
+  /**
    * `LoomHost::getScrollOffset` and `getViewLocationInSurface` are safe to call
    * from any thread (the host keeps that state under its own lock). A
    * JavaScript-thread read, such as Pressability measuring the pressed view,

@@ -9,6 +9,8 @@
 // LoomBinding: worker jobs, and publishing and reconciling React commits.
 
 #include "LoomBindingInternals.h"
+#include "../core/LoomMarks.h"
+#include "../core/LoomSnapshot.h"
 
 #if LOOM_RENDERER
 namespace facebook::react {
@@ -49,8 +51,23 @@ void LoomBinding::submitWorkerJob(
       reason += exception.what();
     } catch (...) {
     }
+    // A surface that failed after a snapshot replay must never replay it again: the next launch is
+    // a normal one (and its capture writes a fresh snapshot).
+    if (const auto route = snapshotRouteFor(token->surfaceId); !route.empty()) {
+      LoomSnapshotStore::shared().disable(route);
+      LoomMarks::trace("replay surface failed", "route disabled route=" + route + " reason=" + reason);
+    }
     host_->failSurface(token->surfaceId, reason);
   };
+  // Animated paint the views already show is folded into the nodes first, so what the job reads and
+  // emits includes it (`paintLedger_`).
+  if (job->compute) {
+    auto compute = std::move(job->compute);
+    job->compute = [this, surfaceId = token->surfaceId, compute = std::move(compute)]() mutable {
+      foldPaintLedger(surfaceId);
+      compute();
+    };
+  }
   if (const auto scope = LoomPlatformTraits::current().withWorkerScope;
       scope != nullptr && job->compute) {
     auto compute = std::move(job->compute);
@@ -146,11 +163,11 @@ void LoomBinding::publishWorkerCommit(
         DraftNode::FreezeFacts facts;
         facts.retainsLiveSnapshot = !draft->childrenExplicit;
         facts.unsafeTextProps = draft->retainedUnsafeTextProps;
-        if (draft->initialProps) {
+        if (!draft->initialProps.empty()) {
           if (!draft->initialPropsTextScanned) {
             draft->initialPropsTextScanned = true;
             draft->initialPropsHasTextEffects =
-                propsContainTextEffects(*draft->initialProps);
+                propsContainTextEffects(draft->initialProps);
           }
           facts.unsafeTextProps |= draft->initialPropsHasTextEffects;
         }
@@ -215,12 +232,8 @@ void LoomBinding::publishWorkerCommit(
   const bool synchronousText =
       retainsLiveSnapshot || (hasText && (!textSafe || unsafeTextProps));
   forceSync = forceSync || synchronousText;
-  auto& live = renderer(surfaceId);
-  std::shared_ptr<LoomRenderer> owner;
-  {
-    std::lock_guard state(stateMutex_);
-    owner = renderers_.at(surfaceId);
-  }
+  auto owner = renderer(surfaceId);
+  auto& live = *owner;
   auto token = packet->token;
   // Filled by the compute step: the tags the renderer dropped, or nothing with
   // `fullIdentities` set when that commit walked the whole tree.
@@ -450,10 +463,6 @@ void LoomBinding::reconcileWorkerCommit(
     auto& selected = commitSelection.selected;
     const auto rootTag = commitSelection.rootTag;
     const auto& rootChildren = commitSelection.rootChildren;
-    if (commitSelection.unsupportedAttachmentTag != 0) {
-      throw std::logic_error(
-          "Direct worker commit contains an unsupported inline text attachment");
-    }
 
     // Frozen drafts retain their complete graph and this path never marks them
     // `committedSnapshot` (it does not compact), so paint-only is detected
@@ -465,7 +474,7 @@ void LoomBinding::reconcileWorkerCommit(
     // that mode.
     bool paintOnly =
         !selected.empty() && liveRenderer.childrenOf(rootTag) == rootChildren;
-    std::vector<std::pair<Tag, folly::dynamic>> paintPatches;
+    std::vector<std::pair<Tag, LoomProps>> paintPatches;
     for (const auto& entry : selected) {
       if (!paintOnly)
         break;
@@ -535,7 +544,6 @@ LoomBinding::selectCommitDrafts(
     Visit visit{Visit::Unseen};
     bool selected{false};
   };
-  constexpr auto noSelectedIndex = std::numeric_limits<size_t>::max();
 
   CommitSelection selection;
   auto& selected = selection.selected;
@@ -684,9 +692,6 @@ LoomBinding::selectCommitDrafts(
   rootRecord.selected = true;
   rootRecord.visit = SelectionRecord::Visit::Done;
 
-  // Reject inline view attachments while the selected graph is still only a
-  // draft. `prepare()` used to discover these after nodes, Yoga, event
-  // targets, and child lists had already been changed in the live renderer.
   selection.selectedIdentities.reserve(selectionByTag.size());
   for (const auto& [tag, record] : selectionByTag) {
     if (!record.selected) {
@@ -694,21 +699,7 @@ LoomBinding::selectCommitDrafts(
     }
     selection.selectedIdentities.emplace(tag, record.identity);
   }
-  // Removal roots and the inline-attachment check, both limited to the parents
-  // whose child lists changed. Only such a parent can drop a child or gain an
-  // unsupported one: an unchanged parent keeps its (already validated)
-  // children.
-  const auto rolesOf = [&](Tag tag) -> LoomComponentTable::Roles {
-    const auto record = selectionByTag.find(tag);
-    if (record != selectionByTag.end() &&
-        record->second.selectedIndex != noSelectedIndex) {
-      const auto& draft = selected[record->second.selectedIndex].draft;
-      if (draft->componentName != nullptr) {
-        return draft->roles;
-      }
-    }
-    return liveRenderer.componentRoles(tag);
-  };
+  // Removal roots, limited to the parents whose child lists changed: only such a parent can drop a child.
   const auto noteRemovedChildren = [&](Tag parentTag,
                                        const std::vector<Tag>& next) {
     const auto* live = liveRenderer.childrenOfRef(parentTag);
@@ -734,19 +725,6 @@ LoomBinding::selectCommitDrafts(
       selection.removalRoots.push_back(draft.tag);
     } else if (entry.childrenChanged) {
       noteRemovedChildren(draft.tag, entry.childTags);
-    }
-    if (!entry.childrenChanged || selection.unsupportedAttachmentTag != 0) {
-      continue;
-    }
-    const auto parentRoles = rolesOf(draft.tag);
-    if (!parentRoles.isText() && !parentRoles.textInput) {
-      continue;
-    }
-    for (const auto child : entry.childTags) {
-      if (!rolesOf(child).isTextStack()) {
-        selection.unsupportedAttachmentTag = child;
-        break;
-      }
     }
   }
   return selection;
@@ -775,7 +753,7 @@ void LoomBinding::reconcileSelectedDrafts(
         currentIdentity != 0 && currentIdentity == draft.identity;
     if (!sameLiveIdentity) {
       if (!draft.hasInitialProps || draft.componentName == nullptr ||
-          (draft.initialProps == nullptr && draft.initialRawText == nullptr)) {
+          (!draft.hasInitialProps && draft.initialRawText == nullptr)) {
         throw std::logic_error("Stale UI-thread renderer draft identity");
       }
       if (draft.initialRawText != nullptr) {
@@ -849,7 +827,7 @@ void LoomBinding::reconcileSelectedDrafts(
     draft.propsTail = nullptr;
     draft.committedSnapshot = true;
     draft.hasInitialProps = false;
-    draft.initialProps.reset();
+    draft.initialProps.clear();
     draft.initialPropsTextScanned = false;
     draft.initialPropsHasTextEffects = false;
     draft.initialRawText.reset();
@@ -887,8 +865,8 @@ void LoomBinding::publishRootCommit(
         {surfaceToken, children, profileGeneration});
     return;
   }
-  auto& currentRenderer = renderer(surfaceId);
-  if (currentRenderer.isCommitting()) {
+  auto liveRendererOwner = renderer(surfaceId);
+  if (liveRendererOwner->isCommitting()) {
     pendingRootCommits_[surfaceId].push_back(
         {surfaceToken, children, profileGeneration});
     return;
@@ -901,7 +879,6 @@ void LoomBinding::publishRootCommit(
   // releaseSurfaceInternal removes the map entry immediately, but this strong
   // local reference keeps the active commit's renderer alive until callbacks
   // have unwound. A restarted surface gets a new renderer and new token.
-  auto liveRendererOwner = renderers_.at(surfaceId);
   auto& liveRenderer = *liveRendererOwner;
   try {
 #if LOOM_PROFILE
@@ -924,22 +901,6 @@ void LoomBinding::publishRootCommit(
     auto& selected = commitSelection.selected;
     const auto rootTag = commitSelection.rootTag;
     const auto& rootChildren = commitSelection.rootChildren;
-    if (commitSelection.unsupportedAttachmentTag != 0) {
-      // A host view inside Text is not supported. Stop the surface exactly like
-      // the worker path does; returning here alone would report the commit as
-      // applied and freeze the surface on its previous contents, and every later
-      // commit carrying the attachment would be dropped the same way.
-      surfaceToken->active = false;
-      host_->reportUnsupportedInlineAttachment(
-          surfaceId, commitSelection.unsupportedAttachmentTag);
-      host_->failSurface(
-          surfaceId,
-          "Loom renderer commit contains an unsupported inline text attachment");
-      publishingRootCommits_.erase(surfaceId);
-      drainPendingRootCommits(surfaceId);
-      return;
-    }
-
     // A deliberately small direct path handles commits that change only known
     // paint props. Require an unchanged, already-mounted identity/child graph;
     // unknown props, new nodes, changed handles, pending NativeDOM root setup,
@@ -954,7 +915,7 @@ void LoomBinding::publishRootCommit(
     bool paintOnlyCandidate =
         pendingDocumentInstanceHandles_.count(surfaceId) == 0 &&
         !selected.empty() && liveRenderer.childrenOf(rootTag) == rootChildren;
-    std::vector<std::pair<Tag, folly::dynamic>> paintOnlyPatches;
+    std::vector<std::pair<Tag, LoomProps>> paintOnlyPatches;
     if (paintOnlyCandidate) {
       for (const auto& entry : selected) {
         const auto& draft = *entry.draft;
@@ -1006,7 +967,7 @@ void LoomBinding::publishRootCommit(
         draft.propsTail = nullptr;
         draft.committedSnapshot = true;
         draft.hasInitialProps = false;
-        draft.initialProps.reset();
+        draft.initialProps.clear();
     draft.initialPropsTextScanned = false;
     draft.initialPropsHasTextEffects = false;
         draft.initialRawText.reset();
@@ -1143,7 +1104,7 @@ void LoomBinding::flushPendingPatches(SurfaceId surfaceId) {
   // Queued like a commit, so it applies after every commit React made before
   // it, and its view operations reach the UI thread the same way.
   job->compute = [owner, patches] {
-    std::vector<std::pair<Tag, folly::dynamic>> props;
+    std::vector<std::pair<Tag, LoomProps>> props;
     bool text = false;
     for (auto& patch : *patches) {
       // A node that is gone, or whose tag now names another node, is skipped.

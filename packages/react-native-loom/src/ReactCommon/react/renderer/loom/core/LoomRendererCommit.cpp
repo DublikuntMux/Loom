@@ -4,6 +4,7 @@
 // (finishCommitAfterLayout, flush), surface failure, and constraints.
 
 #include "LoomRendererShared.h"
+#include "../binding/LoomCommitProfile.h"
 
 #if LOOM_RENDERER
 namespace facebook::react {
@@ -58,7 +59,8 @@ void LoomRenderer::prepare(
     LayoutParent parentView,
     std::vector<Tag>& traversal,
     std::vector<LayoutParent>& layoutParents,
-    std::vector<Node*>& nodes) {
+    std::vector<Node*>& nodes,
+    bool parentKeepsChildViews) {
   traversal.push_back(node.tag);
   nodes.push_back(&node);
   node.visitedStamp = commitStamp_;
@@ -81,6 +83,9 @@ void LoomRenderer::prepare(
   if (!node.roleFlagsValid) {
     refreshRoleFlags(node);
   }
+  // The children's layout-only decision reads this node's ChildrenFormStackingContext trait
+  // (`roleCollapsableChildrenFalse`), which `refreshRoleFlags` has just made current. The stacking
+  // role is refreshed lazily by `hoistsChildrenUnder`.
   const bool text = node.roleIsText;
   const bool paragraph = node.roleIsParagraph;
   const bool textInput = node.roleIsTextInput;
@@ -92,10 +97,24 @@ void LoomRenderer::prepare(
   }
   node.inlineAttachment = insideText && !node.hostOwned && !text;
   node.textRoot = !node.hostOwned && (paragraph || textInput) && !insideText;
-  node.virtualNode = !node.hostOwned &&
-      (node.inlineAttachment || insideText || (text && !node.textRoot));
-  node.layoutOnlyNode =
-      !node.hostOwned && !node.virtualNode && node.roleIsLayoutOnlyView;
+  // ParagraphShadowNode (Android) forms no stacking context: its inline views mount in its host
+  // ancestor. That is a platform trait, so it is known before the children are prepared; the
+  // Box hoisting decision cannot be (it needs `orderChain`, computed bottom-up).
+  if (node.textRoot) {
+    const bool hoists =
+        LoomPlatformTraits::current().paragraphHoistsAttachments;
+    if (node.hoistsChildren != hoists) {
+      node.hoistsChildren = hoists;
+      node.childrenDirty = true;
+      node.hoistFlipped = true;
+    }
+  }
+  // An inline view is a real view, mounted in the paragraph's view (never flattened: its frame comes from the
+  // text layout). Its own subtree is ordinary, so nothing below it is inside text.
+  node.virtualNode = !node.hostOwned && !node.inlineAttachment &&
+      (insideText || (text && !node.textRoot));
+  node.layoutOnlyNode = !node.hostOwned && !node.virtualNode &&
+      !node.inlineAttachment && node.roleIsLayoutOnlyView && !parentKeepsChildViews;
   // A role change moves this node in or out of its host parent's mounted
   // list (or flattens its children into it); the parent must re-derive it.
   if (hadPrepared &&
@@ -114,7 +133,7 @@ void LoomRenderer::prepare(
   }
   layoutParents.push_back(parentView);
 
-  const bool childrenInsideText = insideText || node.textRoot;
+  const bool childrenInsideText = node.inlineAttachment ? false : (insideText || node.textRoot);
   syncYogaNode(node);
   if (node.yogaNode != nullptr) {
     const auto config = node.strictLayout ? strictYogaConfig_ : yogaConfig_;
@@ -139,8 +158,8 @@ void LoomRenderer::prepare(
       // this walk would compute for it, so it is not visited at all - unless
       // this node's props moved it between hoisting and keeping its children,
       // which re-derives its mounted list.
-      const bool skip = !fullPrepare_ && !child->prepareSelf &&
-          !child->prepareDescendant && child->preparedOnce &&
+      const bool skip = !fullPrepare_ && !node.roleCollapsableChildrenFlipped &&
+          !child->prepareSelf && !child->prepareDescendant && child->preparedOnce &&
           child->lastInsideText == childrenInsideText &&
           child->inheritedStrictLayout == node.strictLayout &&
           child->lastParentViewTag == childParentView.tag &&
@@ -153,7 +172,8 @@ void LoomRenderer::prepare(
             childParentView,
             traversal,
             layoutParents,
-            nodes);
+            nodes,
+            node.roleCollapsableChildrenFalse);
       }
       if (child->virtualNode) {
         if (child->hoistsChildren) {
@@ -166,7 +186,9 @@ void LoomRenderer::prepare(
       }
       // Fabric's third mounting class: a view that is not a stacking context
       // is mounted as a leaf and its children join its host's list after it.
-      const bool hoists = hoistsChildrenUnder(node, *child);
+      // An inline view is mounted whole in the paragraph: it must never flatten.
+      const bool hoists =
+          !child->inlineAttachment && hoistsChildrenUnder(node, *child);
       if (hoists != child->hoistsChildren) {
         child->hoistsChildren = hoists;
         // Its own list empties or fills, and the host's loses or gains its
@@ -185,14 +207,15 @@ void LoomRenderer::prepare(
     }
   }
   node.orderChain = orderChain;
+  node.roleCollapsableChildrenFlipped = false;
   if (!node.virtualNode) {
     syncYogaChildren(node);
   }
   if (!node.hostOwned && !node.textRoot &&
       node.roleRequiresIntrinsicMeasurement &&
       !(node.compatNode() != nullptr && node.compatNode()->measurable()) &&
-      findProp(node.props, "width") == nullptr &&
-      findProp(node.props, "height") == nullptr &&
+      node.props.get(LoomKey::Width) == nullptr &&
+      node.props.get(LoomKey::Height) == nullptr &&
       !node.intrinsicMeasurementReported) {
     if (operations_.reportUnsupportedIntrinsicMeasurement) {
       operations_.reportUnsupportedIntrinsicMeasurement(
@@ -257,48 +280,6 @@ void LoomRenderer::abortCommit(const std::string& reason) noexcept {
 
 bool LoomRenderer::hasFailed() const {
   return surfaceFailed_;
-}
-
-Tag LoomRenderer::findUnsupportedInlineAttachment(
-    const std::vector<Tag>& rootChildren,
-    const std::function<LoomComponentTable::Roles(Tag)>& rolesFor,
-    const std::function<const std::vector<Tag>* (Tag)>& childrenFor) {
-  TagHashSet visited;
-  std::function<Tag(Tag, bool)> visit;
-  visit = [&](Tag tag, bool insideText) -> Tag {
-    if (!visited.insert(tag).second) {
-      return 0;
-    }
-    // A tag this commit does not know has no roles and no children, so it
-    // cannot be an unsupported attachment.
-    const auto roles = rolesFor(tag);
-    const bool paragraph = roles.isParagraph();
-    if (insideText && !roles.isTextStack()) {
-      return tag;
-    }
-    if (roles.isRawText()) {
-      return 0;
-    }
-    const auto* children = childrenFor(tag);
-    if (children == nullptr) {
-      return 0;
-    }
-    for (const auto childTag : *children) {
-      if (const auto unsupported =
-              visit(childTag, insideText || paragraph || roles.textInput);
-          unsupported != 0) {
-        return unsupported;
-      }
-    }
-    return 0;
-  };
-
-  for (const auto rootTag : rootChildren) {
-    if (const auto unsupported = visit(rootTag, false); unsupported != 0) {
-      return unsupported;
-    }
-  }
-  return 0;
 }
 
 void LoomRenderer::collectUnreachable() {
@@ -570,7 +551,6 @@ bool LoomRenderer::beginCommitLayout() {
     profileTextBoringLayouts_ = 0;
     profileTextStaticLayouts_ = 0;
 #endif
-    unsupportedInlineAttachment_ = false;
     // Opening a new commit invalidates every previous mark at once. The counter
     // starts above zero, and zero is what an untouched node still carries, so a
     // node that was reached in commit k is not mistaken for one reached in k+1.
@@ -613,8 +593,12 @@ bool LoomRenderer::beginCommitLayout() {
 void LoomRenderer::calculateCommitLayout() {
   if (!commitPrepared_)
     return;
+  LOOM_TRACE("loomLayout.calc");
   try {
-    speculateTextMeasurements();
+    {
+      LOOM_TRACE("loomLayout.speculateText");
+      speculateTextMeasurements();
+    }
     layoutTree();
     workerLaidOutAt_ = LoomWorkerProfile::enabled()
         ? LoomWorkerProfile::Clock::now()
@@ -641,25 +625,6 @@ void LoomRenderer::finishCommitAfterLayout() {
   try {
     using WorkerProfile = LoomWorkerProfile;
     const bool workerProfiling = WorkerProfile::enabled();
-    if (unsupportedInlineAttachment_) {
-      // Do not mount a misleading attachment character or a partial tree. The
-      // Loom renderer has no safe generic inline-child host contract; leave
-      // the previous host tree intact and fail the surface explicitly. Silently
-      // dropping the commit would let React believe it was applied while the
-      // host keeps its previous contents, so every later commit carrying the
-      // attachment would be dropped the same way.
-      pendingOperations_.clear();
-      stateUpdates_.clear();
-      layoutEvents_.clear();
-      insideCommit_ = false;
-      commitPrepared_ = false;
-      failSurface(
-          "Loom renderer commit contains an unsupported inline text attachment");
-      if (operations_.commitFinished) {
-        operations_.commitFinished(surfaceId_);
-      }
-      return;
-    }
     hasCommittedLayout_ = true;
 
     const bool deferHidden = LoomSettings::enabled(LoomSettingId::DeferHiddenViews);
@@ -706,7 +671,14 @@ void LoomRenderer::finishCommitAfterLayout() {
                                    const Node& parent) -> void {
       for (const Tag childTag : parent.children) {
         const auto* child = find(childTag);
-        if (child == nullptr || child->virtualNode || child->hostDeferred) {
+        if (child == nullptr || child->hostDeferred) {
+          continue;
+        }
+        if (child->virtualNode) {
+          // A text span has no view; an inline view inside it is mounted in the paragraph's view.
+          if (child->textLike) {
+            self(self, *child);
+          }
           continue;
         }
         if (child->layoutOnlyNode) {
@@ -729,7 +701,8 @@ void LoomRenderer::finishCommitAfterLayout() {
       for (size_t index = commitNodes_.size(); index-- > 0;) {
         auto* node = commitNodes_[index];
         if (node->childrenDirty &&
-            (node->layoutOnlyNode || node->hoistsChildren)) {
+            (node->layoutOnlyNode || node->hoistsChildren ||
+             (node->virtualNode && node->textLike))) {
           if (auto* parentNode = find(node->parent); parentNode != nullptr) {
             parentNode->childrenDirty = true;
           }
@@ -971,7 +944,7 @@ void LoomRenderer::finishCommitAfterLayout() {
     }
     for (size_t index = 0; index < layoutNodes_.size(); ++index) {
       auto* node = layoutNodes_[index];
-      if (node->componentName != scrollViewName_ ||
+      if (!isScrollViewName(node->componentName) ||
           node->yogaNode == nullptr || node->hostDeferred) {
         continue;
       }

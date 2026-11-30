@@ -20,6 +20,9 @@ LoomRenderer::LoomRenderer(
       operations_(std::move(operations)),
       scrollViewName_(
           LoomPlatformTraits::current().components.hostName("ScrollView")),
+      horizontalScrollViewName_(
+          LoomPlatformTraits::current().components.hostName(
+              "AndroidHorizontalScrollView")),
       yogaConfig_(YGConfigNew()),
       strictYogaConfig_(YGConfigNew()) {
   // Measure functions find their renderer through the node's config.
@@ -56,7 +59,7 @@ LoomRenderer::~LoomRenderer() {
   if (isSurfaceActive()) {
     std::vector<Tag> released;
     for (const auto& entry : nodes_) {
-      if (entry.second->hasEventTarget) {
+      if (entry.second->hasEventTarget || entry.first >= kReplayTagOffset) {
         released.push_back(entry.first);
       }
     }
@@ -136,7 +139,9 @@ void LoomRenderer::dropSubtree(Tag tag) {
   for (const Tag childTag : children) {
     dropSubtree(childTag);
   }
-  if (node->hasEventTarget) {
+  // A replayed node that was never adopted has no event target, but events its view emitted while it
+  // waited are parked per tag (LoomEventManager), so its removal releases them too.
+  if (node->hasEventTarget || tag >= kReplayTagOffset) {
     if (releasedEventTargets_ != nullptr) {
       releasedEventTargets_->push_back(tag);
     } else if (operations_.unregisterEventTarget) {
@@ -161,6 +166,7 @@ void LoomRenderer::dropSubtree(Tag tag) {
   if (!deferredByHider_.empty()) {
     deferredByHider_.erase(tag);
   }
+  signalTable_.unbindTag(tag);
   nodes_.erase(tag);
 }
 
@@ -169,25 +175,21 @@ void LoomRenderer::createNode(
     const std::string& componentName,
     const folly::dynamic& props,
     InstanceHandle::Shared instanceHandle) {
-  createNode(
-      tag,
-      componentName,
-      std::make_shared<const folly::dynamic>(props),
-      std::move(instanceHandle));
+  createNode(tag, componentName, hoistedProps(props), std::move(instanceHandle));
 }
 
 void LoomRenderer::createNode(
     Tag tag,
     const std::string& componentName,
-    std::shared_ptr<const folly::dynamic> sharedProps,
+    LoomProps props,
     InstanceHandle::Shared instanceHandle) {
-  const auto& props = *sharedProps;
   const auto& components = LoomPlatformTraits::current().components;
   if (components.classify(componentName).isRawText()) {
+    const auto* text = props.get(LoomKey::Text);
     createRawTextNode(
         tag,
-        isFlatProps(props) ? stringProp(props, "text")
-                           : stringProp(hoistProps(props), "text"));
+        text == nullptr ? std::string()
+                        : (text->isString() ? text->getString() : text->toDynamic().asString()));
     return;
   }
 
@@ -242,12 +244,12 @@ void LoomRenderer::createNode(
   node->hostOwned =
       tag == surfaceId_ || node->componentName == kRootComponentName;
   node->childrenDirty = true;
-  // Flat props (what React Native's JavaScript sends) are shared with the
-  // version that created the node; only a nested `style` needs a new object.
-  node->props = isFlatProps(props)
-      ? LoomSharedProps(std::move(sharedProps))
-      : LoomSharedProps(
-            std::make_shared<const folly::dynamic>(hoistProps(props)));
+  // Shared with the version that created the node (immutable once shared); the
+  // `style: null` reset marker is not a prop.
+  if (props.contains(LoomKey::Style)) {
+    props.erase(LoomKey::Style);
+  }
+  node->props = std::move(props);
   if (!propsDeltas_.empty()) {
     propsDeltas_.erase(node->tag);
   }
@@ -272,7 +274,7 @@ void LoomRenderer::createNode(
     node->cold->measured.reset();
   }
   if (operations_.initialMeasuredSize && !node->hostOwned) {
-    if (auto initial = operations_.initialMeasuredSize(tag, componentName, props);
+    if (auto initial = operations_.initialMeasuredSize(tag, componentName, node->props);
         initial.has_value() && !initial->empty()) {
       node->ensureCold().measured = std::move(initial);
     }
@@ -454,7 +456,8 @@ void LoomRenderer::collectLayoutNodes(
     Node& node,
     LayoutParent parentView,
     bool ancestorOffsetChanged,
-    bool hiddenAbove) {
+    bool hiddenAbove,
+    bool forceDescend) {
   node.layoutVisitStamp = commitStamp_;
   layoutNodes_.push_back(&node);
   layoutNodeParents_.push_back(parentView);
@@ -502,17 +505,31 @@ void LoomRenderer::collectLayoutNodes(
   if (hiddenHere && !passesThrough && !node.virtualNode) {
     return;
   }
+  // A paragraph has no Yoga children (its inline views are laid out on their own), yet they still have to be
+  // reached and emitted; so the whole text subtree is visited whenever the paragraph has attachments. Plain text
+  // paragraphs are not forced, so they take the same path as before.
+  const bool force = forceDescend ||
+      (node.textRoot && node.text && !node.text->attachmentTags.empty());
   for (const Tag childTag : node.children) {
     auto* child = find(childTag);
-    if (child == nullptr || child->yogaNode == nullptr) {
+    if (child == nullptr) {
+      continue;
+    }
+    if (child->yogaNode == nullptr && !(force && child->virtualNode)) {
       continue;
     }
     // Yoga only re-lays out dirty nodes and the children of nodes it laid out,
     // flagging exactly those with a new layout; anything else kept its frame.
-    if (fullPrepare_ || offsetChanged ||
+    if (force || fullPrepare_ || offsetChanged ||
         child->visitedStamp == commitStamp_ ||
-        YGNodeGetHasNewLayout(child->yogaNode)) {
-      collectLayoutNodes(*child, childParentView, offsetChanged, hiddenHere);
+        (child->yogaNode != nullptr &&
+         YGNodeGetHasNewLayout(child->yogaNode))) {
+      collectLayoutNodes(
+          *child,
+          childParentView,
+          offsetChanged,
+          hiddenHere,
+          force && child->virtualNode);
     }
   }
 }
@@ -520,8 +537,12 @@ void LoomRenderer::collectLayoutNodes(
 void LoomRenderer::cloneNodeWithNewProps(
     Tag tag,
     const folly::dynamic& propsPatch) {
+  cloneNodeWithNewProps(tag, hoistedProps(propsPatch));
+}
+
+void LoomRenderer::cloneNodeWithNewProps(Tag tag, const LoomProps& propsPatch) {
   if (auto* leaf = findRawText(tag); leaf != nullptr) {
-    if (const auto* text = findProp(propsPatch, "text"); text != nullptr) {
+    if (const auto* text = propsPatch.get(LoomKey::Text); text != nullptr) {
       leaf->text = text->isString() ? text->getString() : std::string{};
       markTextDirty(leaf->parent);
     }
@@ -545,7 +566,7 @@ void LoomRenderer::setOffscreenHidden(Tag tag, bool hidden) {
   }
   node->offscreenHidden = hidden;
   node->displayNone =
-      hidden || stringProp(node->props, "display") == "none";
+      hidden || node->props.stringAt(LoomKey::Display) == "none";
   node->styleDirty = true;
   // Everything below is read again when the node is shown (see `collectLayoutNodes`).
   node->hoistFlipped = true;
@@ -557,15 +578,7 @@ void LoomRenderer::setOffscreenHidden(Tag tag, bool hidden) {
 
 void LoomRenderer::patchProps(
     Node& node,
-    const folly::dynamic& propsPatch) {
-  // [LoomMemory] Flat patches (nearly all of them) are used in place; `hoistProps`
-  // returns by value, so every patch used to be deep-copied first.
-  folly::dynamic hoistedStorage;
-  const bool flat = isFlatProps(propsPatch);
-  if (!flat) {
-    hoistedStorage = hoistProps(propsPatch);
-  }
-  const folly::dynamic& hoisted = flat ? propsPatch : hoistedStorage;
+    const LoomProps& hoisted) {
   // A patch of paint-only keys (the allow-list the paint-only commit uses)
   // affects neither Yoga style nor text, so re-parsing the node's whole style
   // and invalidating text would change nothing: skip both. The node conditions
@@ -673,10 +686,15 @@ void LoomRenderer::setChildren(
 void LoomRenderer::setNativeProps(
     Tag tag,
     const folly::dynamic& propsPatch) {
+  setNativeProps(tag, hoistedProps(propsPatch));
+}
+
+void LoomRenderer::setNativeProps(Tag tag, const LoomProps& propsPatch) {
   auto* node = find(tag);
   if (node == nullptr) {
     return;
   }
+  NativeWriteScope nativeWrite(*this); // not React's write: its keys keep React's value for a snapshot
   // Native Animated drives one of these per animated node per frame, so a patch
   // the paint-only path accepts must not pay a full commit. That path merges the
   // props exactly as `patchProps` does and skips re-parsing Yoga style and text,
@@ -691,6 +709,66 @@ void LoomRenderer::setNativeProps(
     return;
   }
   patchProps(*node, propsPatch);
+  commit();
+}
+
+void LoomRenderer::bindSignal(
+    Tag tag,
+    const std::string& key,
+    uint32_t signalId) {
+  signalTable_.bind(tag, key, signalId);
+}
+
+void LoomRenderer::unbindSignals(Tag tag) {
+  signalTable_.unbindTag(tag);
+}
+
+void LoomRenderer::setSignals(uint32_t signalId, LoomValue value) {
+  std::vector<std::pair<uint32_t, LoomValue>> values;
+  values.emplace_back(signalId, std::move(value));
+  setSignalValues(std::move(values));
+}
+
+void LoomRenderer::setSignalValues(
+    std::vector<std::pair<uint32_t, LoomValue>> values) {
+  for (auto& [signalId, value] : values) {
+    signalTable_.set(signalId, std::move(value));
+  }
+  auto patches = signalTable_.takePending();
+  if (patches.empty()) {
+    return;
+  }
+  // A signal bound as a text child is bound to the raw text leaf (key "text"):
+  // the leaf's content changes in place and the paragraph is measured again by
+  // the commit below, exactly as for a JS `OP_TEXT`.
+  bool textChanged = false;
+  for (auto it = patches.begin(); it != patches.end();) {
+    if (findRawText(it->first) != nullptr) {
+      if (const auto* text = it->second.get(LoomKey::Text); text != nullptr) {
+        updateRawText(
+            it->first,
+            text->isString() ? text->getString()
+                             : (text->isNumber() ? text->toDynamic().asString() : std::string()));
+        textChanged = true;
+      }
+      it = patches.erase(it);
+    } else {
+      ++it;
+    }
+  }
+  // The common case: every bound path is a paint-only key, so the value reaches
+  // its view with no layout, no text work and no batch of its own.
+  if (!patches.empty() && !textChanged && tryCommitPaintOnlyProps(patches)) {
+    return;
+  }
+  // Not eligible right now (a node gone or layout-only, a layout or text path,
+  // a pending commit): the same path a props patch from React takes, in one
+  // native commit and with no JS commit.
+  for (const auto& [tag, patch] : patches) {
+    if (auto* node = find(tag); node != nullptr) {
+      patchProps(*node, patch);
+    }
+  }
   commit();
 }
 
@@ -723,7 +801,7 @@ void LoomRenderer::completeRoot(
     bool runCommit) {
   rootTag_ = containerTag;
   if (find(rootTag_) == nullptr) {
-    createNode(rootTag_, kRootComponentName, folly::dynamic::object());
+    createNode(rootTag_, kRootComponentName, LoomProps());
   }
   auto* root = find(rootTag_);
   if (root == nullptr) {
@@ -746,8 +824,9 @@ bool LoomRenderer::hasSameInstanceHandle(
 }
 
 void LoomRenderer::foldPaintProps(
-    const std::vector<std::pair<Tag, folly::dynamic>>& patches) {
-  for (const auto& [tag, patch] : patches) {
+    const std::vector<std::pair<Tag, LoomProps>>& patches) {
+  NativeWriteScope nativeWrite(*this);
+  for (const auto& [tag, merged] : patches) {
     auto* node = find(tag);
     if (node == nullptr || !node->hostCreated) {
       continue;
@@ -756,16 +835,9 @@ void LoomRenderer::foldPaintProps(
     // visible to Yoga and the host already applied the values to the native
     // view (design §3.2). `mergeProps` still marks the node props-dirty, so the
     // next real commit ships the merged set, exactly as a normal patch would.
-    folly::dynamic hoisted;
-    const bool flat = isFlatProps(patch);
-    if (!flat) {
-      hoisted = hoistProps(patch);
-    }
-    const folly::dynamic& merged = flat ? patch : hoisted;
-    const bool touchesElevation =
-        merged.isObject() && merged.find("elevation") != merged.items().end();
+    const bool touchesElevation = merged.contains(LoomKey::Elevation);
     const bool wasElevated = touchesElevation &&
-        numberProp(node->props, "elevation").value_or(0) != 0;
+        numberProp(node->props, LoomKey::Elevation).value_or(0) != 0;
     mergeProps(*node, merged);
     // A paint key can change whether children are hoisted: this node's
     // opacity or transform (it forms a stacking context or stops), or its
@@ -774,15 +846,16 @@ void LoomRenderer::foldPaintProps(
     if (node->orderChain ||
         (touchesElevation &&
          wasElevated !=
-             (numberProp(node->props, "elevation").value_or(0) != 0))) {
+             (numberProp(node->props, LoomKey::Elevation).value_or(0) != 0))) {
       foldNeedsCommit_ = true;
     }
   }
 }
 
 void LoomRenderer::applyAnimationFrame(
-    const std::vector<std::pair<Tag, folly::dynamic>>& paintPatches,
-    const std::vector<std::pair<Tag, folly::dynamic>>& layoutPatches) {
+    const std::vector<std::pair<Tag, LoomProps>>& paintPatches,
+    const std::vector<std::pair<Tag, LoomProps>>& layoutPatches) {
+  NativeWriteScope nativeWrite(*this);
   foldNeedsCommit_ = false;
   foldPaintProps(paintPatches);
   if (layoutPatches.empty() && !foldNeedsCommit_) {
@@ -794,14 +867,13 @@ void LoomRenderer::applyAnimationFrame(
     if (node == nullptr) {
       continue;
     }
-    if (patch.isObject() && patch.count(kMeasuredSizeKey) != 0) {
+    if (const auto* measured = patch.get(LoomKey::LoomMeasuredSize); measured != nullptr) {
       // A host-measured size lives on the node, apart from its props: React's commits cannot undo it.
-      const auto& measured = patch[kMeasuredSizeKey];
       LoomMeasuredSize size;
-      const auto read = [&measured](const char* key) -> std::optional<float> {
-        const auto it = measured.find(key);
-        return it != measured.items().end() && it->second.isNumber()
-            ? std::optional<float>(static_cast<float>(it->second.asDouble()))
+      const auto read = [measured](const char* key) -> std::optional<float> {
+        const auto* value = measured->get(key);
+        return value != nullptr && value->isNumber()
+            ? std::optional<float>(static_cast<float>(value->asDouble()))
             : std::nullopt;
       };
       size.width = read("width");
@@ -811,8 +883,8 @@ void LoomRenderer::applyAnimationFrame(
       if (patch.size() == 1) {
         continue;
       }
-      folly::dynamic rest = patch;
-      rest.erase(kMeasuredSizeKey);
+      LoomProps rest = patch;
+      rest.erase(LoomKey::LoomMeasuredSize);
       patchProps(*node, rest);
       continue;
     }
@@ -828,18 +900,20 @@ void LoomRenderer::applyAnimationFrame(
   animationFrameCommit_ = false;
 }
 
-folly::dynamic LoomRenderer::measuredSizeToPatch(const LoomMeasuredSize& size) {
-  folly::dynamic measured = folly::dynamic::object();
+LoomProps LoomRenderer::measuredSizeToPatch(const LoomMeasuredSize& size) {
+  auto* measured = new LoomObject();
   if (size.width) {
-    measured["width"] = *size.width;
+    measured->items.emplace_back("width", static_cast<double>(*size.width));
   }
   if (size.height) {
-    measured["height"] = *size.height;
+    measured->items.emplace_back("height", static_cast<double>(*size.height));
   }
   if (size.minWidth) {
-    measured["minWidth"] = *size.minWidth;
+    measured->items.emplace_back("minWidth", static_cast<double>(*size.minWidth));
   }
-  return folly::dynamic::object(kMeasuredSizeKey, std::move(measured));
+  LoomProps patch;
+  patch.set(LoomKey::LoomMeasuredSize, LoomValue::adopt(measured));
+  return patch;
 }
 
 bool LoomRenderer::setMeasuredSize(Tag tag, const LoomMeasuredSize& size) {
@@ -863,7 +937,7 @@ bool LoomRenderer::setMeasuredSize(Tag tag, const LoomMeasuredSize& size) {
 }
 
 bool LoomRenderer::tryCommitPaintOnlyProps(
-    const std::vector<std::pair<Tag, folly::dynamic>>& patches) {
+    const std::vector<std::pair<Tag, LoomProps>>& patches) {
   if (patches.empty() || insideCommit_ || !isSurfaceActive() ||
       !pendingOperations_.operations.empty() || !stateUpdates_.empty() ||
       !layoutEvents_.empty() || !removedMountedEdges_.empty()) {
@@ -894,7 +968,7 @@ bool LoomRenderer::tryCommitPaintOnlyProps(
     // contract for Java, but do not reparse Yoga style, text, or layout.
     for (const auto& [tag, patch] : patches) {
       auto* node = find(tag);
-      mergeProps(*node, hoistProps(patch));
+      mergeProps(*node, patch);
     }
     for (const auto tag : changedTags) {
       if (auto* node = find(tag); node != nullptr) {

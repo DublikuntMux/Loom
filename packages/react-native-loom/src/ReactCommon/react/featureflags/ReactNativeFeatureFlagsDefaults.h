@@ -36,7 +36,9 @@ class ReactNativeFeatureFlagsDefaults : public ReactNativeFeatureFlagsProvider {
   }
 
   bool cxxNativeAnimatedEnabled() override {
-    return false;
+    // Loom: Animated runs on React Native's C++ Native Animated, through the
+    // shared animation backend (useSharedAnimatedBackend), on every Loom build.
+    return true;
   }
 
   bool defaultTextToOverflowHidden() override {

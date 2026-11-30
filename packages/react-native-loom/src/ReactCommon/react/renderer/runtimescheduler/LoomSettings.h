@@ -95,6 +95,35 @@ enum class LoomSettingId : uint8_t {
    * Only where the host provides `presentNow` (iOS). Off by default.
    */
   PresentFirst,
+  /**
+   * Which JS renderer React runs on: 0 the Fabric one (`ReactFabric`), 1 Loom's own. A startup
+   * setting: the renderer is chosen before React loads, so JavaScript sees it as read-only
+   * (`'fabric' | 'loom'`). Set by the manifest / `Loom` dictionary, `debug.loom.js_renderer` or
+   * the `LoomJsRenderer` user default.
+   */
+  JsRenderer,
+  /**
+   * With the Loom JS renderer: fold host-only `View` / `Text` subtrees into one block fiber (compiled by react-native-loom/babel, see LoomBlockRuntime.js).
+   * Ignored when the Fabric JS renderer runs. A startup setting, read-only for JavaScript: `debug.loom.js_fold`, the manifest
+   * `loom.jsFold` or the `LoomJsFold` user default.
+   */
+  JsFold,
+  /**
+   * First-screen snapshots (see the snapshot blueprint): capture the native tree after a screen is
+   * ready and replay it before JS on the next launch of the same route. Off by default; with it off
+   * nothing in the snapshot path runs and a launch behaves exactly as before.
+   */
+  Snapshot,
+  /**
+   * Snapshot diagnostics: one trace line per step of capture/replay/hydration, through the platform
+   * logger. Off by default; it only narrows what `snapshot` already enables.
+   */
+  SnapshotTrace,
+  /**
+   * Snapshots ignore the system light/dark scheme: one file serves both, for an app that draws its own
+   * theme. Off by default (each scheme keeps its own snapshot). A startup setting.
+   */
+  SnapshotIgnoreSystemScheme,
   /** Read-only build info. */
   JsOnMainThread,
   Worker,
@@ -163,6 +192,11 @@ class LoomSettings {
       {"computeAhead", LoomSettingType::Bool, kAll, false, 1, 1, 1, 1, 0, "LoomComputeAhead", "debug.loom.computeahead"},
       {"inlineCommits", LoomSettingType::Bool, kAll, false, 0, 1, 1, 1, 0, "LoomInlineCommits", "debug.loom.inlinecommits"},
       {"presentFirst", LoomSettingType::Bool, kAll, false, 1, 1, 1, 1, 0, "LoomPresentFirst", "debug.loom.presentfirst"},
+      {"jsRenderer", LoomSettingType::Bool, kAll, false, 0, 0, 0, 0, 0, "LoomJsRenderer", "debug.loom.js_renderer"},
+      {"jsFold", LoomSettingType::Bool, kAll, true, 0, 0, 0, 0, 0, "LoomJsFold", "debug.loom.js_fold"},
+      {"snapshot", LoomSettingType::Bool, kAll, false, 0, 0, 0, 0, 0, "LoomSnapshot", "debug.loom.snapshot"},
+      {"snapshotTrace", LoomSettingType::Bool, kAll, false, 0, 0, 0, 0, 0, "LoomSnapshotTrace", "debug.loom.snapshot_trace"},
+      {"snapshotIgnoreSystemScheme", LoomSettingType::Bool, kAll, false, 0, 0, 0, 0, 0, "LoomSnapshotIgnoreSystemScheme", "debug.loom.snapshot_ignore_system_scheme"},
       {"jsOnMainThread", LoomSettingType::Bool, kAll, true, 1, 1, 1, 1, 0, nullptr, nullptr},
       {"worker", LoomSettingType::Bool, kAll, true, 0, 0, 0, 0, 0, nullptr, nullptr},
   };
@@ -323,7 +357,7 @@ class LoomSettings {
   static std::atomic<int>* values() {
     return values_;
   }
-  static inline std::atomic<int> values_[kCount]{1, 1, 1, 0, 0, 1, 50, 0, 0, 0, 1, 0, 1, 1, 0};
+  static inline std::atomic<int> values_[kCount]{1, 1, 1, 0, 0, 1, 50, 0, 0, 0, 1, 0, 1, 0, 1, 0};
 
   static std::atomic<uint8_t>& platform_() {
     return platformSlot_;

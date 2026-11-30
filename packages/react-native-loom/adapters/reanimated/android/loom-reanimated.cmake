@@ -4,7 +4,8 @@
 # inside Reanimated's own CMakeLists.txt, right after its project() call. It
 # defers itself to the end of that file, when the `reanimated` library exists,
 # and puts the adapter's ReanimatedModuleProxy.cpp in the original's place
-# (plus the adapter's own sources). Reanimated's CMakeLists.txt is unchanged.
+# (plus the adapter's own sources), and compiles it against React Native's
+# Android graphics headers (see below). Reanimated's CMakeLists.txt is unchanged.
 cmake_language(DEFER DIRECTORY "${CMAKE_SOURCE_DIR}" CALL loom_reanimated_adapter)
 
 function(loom_reanimated_adapter)
@@ -15,4 +16,21 @@ function(loom_reanimated_adapter)
     "${LOOM_REANIMATED_ADAPTER_DIR}/patched/${LOOM_REANIMATED_VERSION}/ReanimatedModuleProxy.cpp"
     "${LOOM_REANIMATED_ADAPTER_DIR}/cpp/LoomLayoutAnimationsProxy.cpp")
   target_include_directories(reanimated PRIVATE "${LOOM_REANIMATED_ADAPTER_DIR}/cpp")
+  # Reanimated 4.8.0 keeps an unused helper (roundTextMetrics in Fabric/updates/AnimatedPropsRegistry.cpp);
+  # this NDK's clang treats it as an error under Reanimated's -Werror. Scoped to this target.
+  target_compile_options(reanimated PRIVATE -Wno-unneeded-internal-declaration)
+  # Reanimated 4.8.0+ changed internal APIs the adapter uses (UpdateValues base/style on Android,
+  # overlay tags, const endLayoutAnimation, updateLayoutAnimationTarget's frameProps). See the sources.
+  if(LOOM_REANIMATED_VERSION VERSION_GREATER_EQUAL 4.8.0)
+    target_compile_definitions(reanimated PRIVATE LOOM_REANIMATED_GE_4_8=1)
+  endif()
+
+  # Reanimated puts React Native's cxx graphics headers on its include path,
+  # ahead of the Android ones libreactnative is built with. Their `Color` is an
+  # int32_t; Android's is {int32_t, bool}, so every props field after the first
+  # color sits at another offset in libreanimated than in libreactnative (a
+  # shared transition reads `boxShadow` from garbage there). Use Android's.
+  get_target_property(includes reanimated INCLUDE_DIRECTORIES)
+  list(TRANSFORM includes REPLACE "/react/renderer/graphics/platform/cxx$" "/react/renderer/graphics/platform/android")
+  set_property(TARGET reanimated PROPERTY INCLUDE_DIRECTORIES ${includes})
 endfunction()

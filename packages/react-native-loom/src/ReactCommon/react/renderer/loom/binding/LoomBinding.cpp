@@ -16,6 +16,9 @@
 
 #include "LoomBindingInternals.h"
 
+#include "../core/LoomMarks.h"
+#include "LoomCommitProfile.h"
+
 #include <cmath>
 
 #if LOOM_RENDERER
@@ -52,6 +55,8 @@ LoomBinding::LoomBinding(
   }
   text_ = host_->textServices();
   installLoomFabricBridge();
+  // A surface that started before this binding existed (iOS bridgeless) is replayed lazily, from
+  // `snapshotReplayed`: the worker_/renderer this call needs do not exist yet in the constructor.
   // Power-of-two bucket counts keep these on mask indexing (see LoomTagHash).
   mounted_.reserve(1024);
   const std::weak_ptr<Lifetime> weakLifetime = lifetime_;
@@ -170,6 +175,45 @@ LoomBinding::HostCallScope::~HostCallScope() {
 }
 #endif
 
+std::mutex LoomBinding::earlyBindingsMutex_;
+std::unordered_map<UIManager*, std::shared_ptr<LoomBinding>> LoomBinding::earlyBindings_;
+
+std::shared_ptr<LoomBinding> LoomBinding::createEarly(std::shared_ptr<UIManager> uiManager) {
+  if (uiManager == nullptr) {
+    return nullptr;
+  }
+  const auto container = uiManager->getContextContainer();
+  if (container == nullptr || LoomHost::findIn(*container) == nullptr) {
+    return nullptr; // no host yet: the runtime installs the binding as before
+  }
+  std::lock_guard lock(earlyBindingsMutex_);
+  const auto existing = earlyBindings_.find(uiManager.get());
+  if (existing != earlyBindings_.end()) {
+    return existing->second;
+  }
+  if (earlyBindings_.size() >= 4) {
+    earlyBindings_.erase(earlyBindings_.begin()); // a manager that never reached JS
+  }
+  auto binding = std::make_shared<LoomBinding>(std::move(uiManager));
+  earlyBindings_[&binding->getUIManager()] = binding;
+  return binding;
+}
+
+std::shared_ptr<LoomBinding> LoomBinding::takeEarly(
+    const std::shared_ptr<UIManager>& uiManager) {
+  if (uiManager == nullptr) {
+    return nullptr;
+  }
+  std::lock_guard lock(earlyBindingsMutex_);
+  const auto entry = earlyBindings_.find(uiManager.get());
+  if (entry == earlyBindings_.end()) {
+    return nullptr;
+  }
+  auto binding = std::move(entry->second);
+  earlyBindings_.erase(entry);
+  return binding;
+}
+
 LoomBinding::~LoomBinding() {
   // Unreachable first: no static callback (registry) or library handle (API instance) can enter
   // once these return, and the gate waits for the ones already inside. Only then stop the worker,
@@ -178,6 +222,16 @@ LoomBinding::~LoomBinding() {
   {
     std::lock_guard lock(registryMutex());
     liveBindings().erase(this);
+  }
+  {
+    std::lock_guard lock(earlyBindingsMutex_);
+    for (auto it = earlyBindings_.begin(); it != earlyBindings_.end();) {
+      if (it->second.get() == this) {
+        it = earlyBindings_.erase(it);
+      } else {
+        ++it;
+      }
+    }
   }
   {
     std::unique_lock lock(lifetime_->gate);
@@ -198,9 +252,9 @@ std::mutex modalSeedMutex;
 LoomBinding::ModalSeedSizeProvider modalSeedProvider;
 LoomBinding::ModalSizeObserver modalSizeObserver;
 
-bool boolProp(const folly::dynamic& props, const char* name) {
-  const auto* value = props.isObject() ? props.get_ptr(name) : nullptr;
-  return value != nullptr && value->isBool() && value->getBool();
+bool boolProp(const LoomProps& props, const char* name) {
+  const auto* value = props.get(std::string_view(name));
+  return value != nullptr && value->isBool() && value->asBool();
 }
 } // namespace
 
@@ -347,6 +401,17 @@ void LoomBinding::shutdownWorkerForUIManager(UIManager& manager) {
   }
 }
 
+bool LoomBinding::withAnyBinding(
+    const std::function<bool(LoomBinding&)>& body) {
+  for (const auto& lifetime : bindingSnapshot()) {
+    std::shared_lock lock(lifetime->gate);
+    if (lifetime->binding != nullptr && body(*lifetime->binding)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 bool LoomBinding::withSurfaceRenderer(
     SurfaceId surfaceId,
     const std::function<
@@ -470,6 +535,9 @@ void LoomBinding::applyConstraints(
 }
 
 void LoomBinding::releaseSurfaceInternal(SurfaceId surfaceId) {
+  // A stopped surface forgets its replay; a later start (reload, fast refresh) replays again.
+  clearSnapshotReplay(surfaceId);
+  forgetPendingSnapshotReplay(surfaceId);
   {
     std::lock_guard families(fabricFamiliesMutex_);
     fabricFamilies_.erase(surfaceId);
@@ -554,12 +622,12 @@ LoomBinding::constraintsFor(SurfaceId surfaceId) const {
 
 #pragma mark - Renderer
 
-LoomRenderer& LoomBinding::renderer(SurfaceId surfaceId) {
+std::shared_ptr<LoomRenderer> LoomBinding::renderer(SurfaceId surfaceId) {
   {
     std::lock_guard state(stateMutex_);
     auto iterator = renderers_.find(surfaceId);
     if (iterator != renderers_.end()) {
-      return *iterator->second;
+      return iterator->second;
     }
   }
 
@@ -570,7 +638,7 @@ LoomRenderer& LoomBinding::renderer(SurfaceId surfaceId) {
   operations.prepareTextForMountProvidesLayout =
       LoomPlatformTraits::current().hasPreparedTextLayout;
   operations.initialMeasuredSize =
-      [this, surfaceId](Tag tag, const std::string& componentName, const folly::dynamic& props)
+      [this, surfaceId](Tag tag, const std::string& componentName, const LoomProps& props)
       -> std::optional<LoomMeasuredSize> {
     if (auto provided =
             loom::internal::initialMeasuredSize(*apiInstance_, componentName, props);
@@ -617,6 +685,7 @@ LoomRenderer& LoomBinding::renderer(SurfaceId surfaceId) {
   operations.applyBatch = [this](
                               SurfaceId surface,
                               LoomMountBatch batch) {
+    LOOM_TRACE("loom.ui.applyBatch");
     // Layout animations (Reanimated adapter): the driver sees the batch the
     // platform is about to mount. Without a driver this is one atomic load.
     if (auto driver = loomLayoutAnimationDriver(surface)) {
@@ -638,6 +707,11 @@ LoomRenderer& LoomBinding::renderer(SurfaceId surfaceId) {
       auto surfaceOverlays = nativePropsOverlays_.find(surface);
       hasOverlays = surfaceOverlays != nativePropsOverlays_.end() &&
           !surfaceOverlays->second.empty();
+      // Animated paint written after the commit of this batch was computed (`paintLedger_`).
+      if (auto ledger = paintLedger_.find(surface);
+          ledger != paintLedger_.end() && !ledger->second.empty()) {
+        hasOverlays = true;
+      }
     }
     if (hasOverlays) {
       for (const auto& operation : batch.operations) {
@@ -658,23 +732,31 @@ LoomRenderer& LoomBinding::renderer(SurfaceId surfaceId) {
     for (const auto tag : touched) {
       // Looked up per tag rather than collected up front: applying native props
       // can emit events and reenter this map, which may stage a nested delta.
-      folly::dynamic props;
+      LoomProps props;
       {
         std::lock_guard state(stateMutex_);
-        auto surfaceOverlays = nativePropsOverlays_.find(surface);
-        if (surfaceOverlays == nativePropsOverlays_.end())
-          break;
-        auto it = surfaceOverlays->second.find(tag);
-        if (it == surfaceOverlays->second.end()) {
-          continue;
-        }
         // `find`, not `operator[]`: a lookup must never insert an entry.
         auto mounted = mounted_.find(tag);
-        if (mounted == mounted_.end() ||
-            mounted->second.identity != it->second.identity) {
+        if (mounted == mounted_.end()) {
           continue;
         }
-        props = it->second.props;
+        if (auto surfaceOverlays = nativePropsOverlays_.find(surface);
+            surfaceOverlays != nativePropsOverlays_.end()) {
+          if (auto it = surfaceOverlays->second.find(tag);
+              it != surfaceOverlays->second.end() &&
+              mounted->second.identity == it->second.identity) {
+            props = it->second.props;
+          }
+        }
+        if (auto ledger = paintLedger_.find(surface); ledger != paintLedger_.end()) {
+          if (auto it = ledger->second.find(tag);
+              it != ledger->second.end() && mounted->second.identity == it->second.identity) {
+            props.merge(it->second.props);
+          }
+        }
+        if (props.empty()) {
+          continue;
+        }
       }
       const auto previousTag = replayingNativePropsTag_;
       const auto* previousProps = replayingNativeProps_;
@@ -717,7 +799,7 @@ LoomRenderer& LoomBinding::renderer(SurfaceId surfaceId) {
       .parseTextAttributes = [this](
                                  SurfaceId surface,
                                  const std::string& componentName,
-                                 const folly::dynamic& props,
+                                 const LoomProps& props,
                                  const TextAttributes& inherited,
                                  ParagraphAttributes* outParagraphAttributes) {
     auto paragraphAttributes = ParagraphAttributes{};
@@ -747,12 +829,14 @@ LoomRenderer& LoomBinding::renderer(SurfaceId surfaceId) {
     // manager the shadow-tree path uses, so text is laid out for real
     // instead of estimated.
     LoomWorkerProfile::TextScope textProfile;
-    auto size = t->measureText(
+    LoomTextAttachments attachments;
+    auto size = t->measureTextWithAttachments(
         surface,
         attributedString,
         paragraphAttributes,
         minimumSize,
-        maximumSize);
+        maximumSize,
+        attachments);
     if (!size.has_value()) {
       return measurement;
     }
@@ -760,6 +844,7 @@ LoomRenderer& LoomBinding::renderer(SurfaceId surfaceId) {
     measurement.valid = true;
     measurement.width = size->width;
     measurement.height = size->height;
+    measurement.attachments = std::move(attachments);
     return measurement;
   };
   operations.prepareText = [this](
@@ -867,11 +952,6 @@ LoomRenderer& LoomBinding::renderer(SurfaceId surfaceId) {
         },
         std::nullopt);
   };
-  operations.reportUnsupportedInlineAttachment = [this](
-                                                     SurfaceId surface,
-                                                     Tag tag) {
-    host_->reportUnsupportedInlineAttachment(surface, tag);
-  };
   operations.reportUnsupportedTransform = [](SurfaceId surface, Tag tag) {
     std::fprintf(
         stderr,
@@ -902,7 +982,7 @@ LoomRenderer& LoomBinding::renderer(SurfaceId surfaceId) {
   operations.updateScrollContentBounds = [this](
                                              SurfaceId surface,
                                              Tag tag,
-                                             const folly::dynamic& props,
+                                             const LoomProps& props,
                                              const Rect& bounds) {
     host_->updateScrollContentBounds(
         surface, tag, props, bounds);
@@ -949,8 +1029,6 @@ LoomRenderer& LoomBinding::renderer(SurfaceId surfaceId) {
       worker_->defer(std::move(operations.unregisterEventTargets));
   operations.dispatchEvent =
       worker_->defer(std::move(operations.dispatchEvent));
-  operations.reportUnsupportedInlineAttachment =
-      worker_->defer(std::move(operations.reportUnsupportedInlineAttachment));
   operations.reportUnsupportedTransform =
       worker_->defer(std::move(operations.reportUnsupportedTransform));
   operations.reportUnsupportedIntrinsicMeasurement = worker_->defer(
@@ -985,7 +1063,7 @@ LoomRenderer& LoomBinding::renderer(SurfaceId surfaceId) {
 
   std::lock_guard state(stateMutex_);
   auto inserted = renderers_.emplace(surfaceId, std::move(created));
-  return *inserted.first->second;
+  return inserted.first->second;
 }
 
 std::shared_ptr<LoomRenderer> LoomBinding::findRenderer(

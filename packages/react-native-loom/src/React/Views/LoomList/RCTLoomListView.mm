@@ -1,0 +1,1042 @@
+/*
+ * Copyright (c) Meta Platforms, Inc. and affiliates.
+ *
+ * This source code is licensed under the MIT license found in the
+ * LICENSE file in the root directory of this source tree.
+ */
+
+#import "RCTLoomListView.h"
+
+#import <QuartzCore/QuartzCore.h>
+#import <React/RCTUtils.h>
+#import <React/UIView+React.h>
+#import <react/renderer/loom/list/LoomListC.h>
+
+@interface RCTLoomListView () <UIScrollViewDelegate, UIGestureRecognizerDelegate>
+@end
+
+@implementation RCTLoomListView {
+  UIScrollView *_scrollView;
+  CGFloat _contentSize;
+  double _mapX0;
+  double _mapBias;
+  NSInteger _offsetSeq;
+  NSInteger _shiftSeq;
+  NSInteger _animateSeq;
+  NSArray<NSNumber *> *_pendingOffset;
+  CGFloat _pendingShift;
+  BOOL _hasPendingShift;
+  // A shift that arrives while the scroll view is decelerating cannot move `contentOffset` without stopping the
+  // deceleration, so the momentum is carried on by hand (plan 6.2, step 0).
+  CADisplayLink *_momentum;
+  CGFloat _momentumVelocity;
+  CFTimeInterval _momentumLast;
+  CFTimeInterval _lastTime;
+  CGFloat _lastOffset;
+  CGFloat _velocity;
+  /** The core has set this scroll view's offset at least once; before that its own offset is not published. */
+  BOOL _coreOffsetApplied;
+  NSInteger _stickyTag;
+  CGFloat _stickyFlow;
+  CGFloat _stickySize;
+  CGFloat _stickyNext;
+  NSTimeInterval _lastDispatch;
+  CFTimeInterval _lastScrollDispatch;
+  // A tap or long press is published to the core by point: native rows have no JS responder (plan 7.2, 18.5).
+  UITapGestureRecognizer *_tap;
+  UILongPressGestureRecognizer *_longPress;
+  // Drag to reorder: the finger's main-axis content coordinate and the row's centre move together.
+  BOOL _reorderActive;
+  UIView *_dragView;
+  CGFloat _dragStartContent;
+  CGFloat _dragCenter;
+  CGFloat _dragTranslation;
+  CGFloat _autoScroll;
+  CADisplayLink *_reorderLink;
+  // ScrollView surface (plan 6.4).
+  BOOL _automaticallyAdjustContentInsetsValue;
+  NSString *_contentInsetAdjustmentBehaviorValue;
+  // Bench-only stale-frame check (LoomList `loomTestHooks`), the same check the Android host runs in dispatchDraw.
+  NSDictionary<NSNumber *, NSArray<NSNumber *> *> *_rowChecks;
+  NSMutableDictionary<NSNumber *, NSNumber *> *_lastVersions;
+  NSUInteger _checkFrames;
+  NSUInteger _posMismatch;
+  NSUInteger _staleContent;
+  double _blankPxFrames;
+  // Pull-to-refresh (plan 6.4): a plain UIRefreshControl driven by the JS component's refreshControl props.
+  UIRefreshControl *_refreshControl;
+}
+
+- (instancetype)initWithFrame:(CGRect)frame
+{
+  if ((self = [super initWithFrame:frame])) {
+    _scrollEnabled = YES;
+    _showsIndicator = YES;
+    _bounces = YES;
+    _offsetSeq = _shiftSeq = _animateSeq = -1;
+    _scrollView = [[UIScrollView alloc] initWithFrame:self.bounds];
+    _scrollView.delegate = self;
+    _scrollView.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentNever;
+    _scrollView.scrollsToTop = NO;  // the status-bar tap goes through scrollViewShouldScrollToTop: below
+    if (@available(iOS 13.0, *)) {
+      // VoiceOver treats the rows as a list; row text and roles are the rows' own, unchanged from React rows.
+      _scrollView.accessibilityContainerType = UIAccessibilityContainerTypeList;
+    }
+    [super insertSubview:_scrollView atIndex:0];
+    [self setClipsToBounds:YES];
+    _tap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(handleTap:)];
+    _tap.cancelsTouchesInView = NO;
+    [_scrollView addGestureRecognizer:_tap];
+    _longPress = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(handleLongPress:)];
+    _longPress.minimumPressDuration = 0.5;
+    _longPress.cancelsTouchesInView = NO;
+    [_scrollView addGestureRecognizer:_longPress];
+    // A held touch is a long press, a quick one a tap: never both (the Android host's longPressSent/touch-slop rule).
+    [_tap requireGestureRecognizerToFail:_longPress];
+  }
+  return self;
+}
+
+#pragma mark - Children are the rows: they live in the scroll view, at their content positions
+
+- (void)insertReactSubview:(UIView *)subview atIndex:(NSInteger)atIndex
+{
+  [_scrollView insertSubview:subview atIndex:atIndex];
+}
+
+- (void)removeReactSubview:(UIView *)subview
+{
+  [subview removeFromSuperview];
+}
+
+- (NSArray<UIView *> *)reactSubviews
+{
+  return _scrollView.subviews;
+}
+
+- (void)didUpdateReactSubviews
+{
+}
+
+#pragma mark - Geometry
+
+- (BOOL)isHorizontal
+{
+  return _horizontal;
+}
+
+/** The scroll view's offset includes the content inset; the core works in content coordinates. */
+- (CGFloat)mainInset
+{
+  return _horizontal ? _scrollView.contentInset.left : _scrollView.contentInset.top;
+}
+
+- (CGFloat)mainVisibleViewport
+{
+  UIEdgeInsets insets = _scrollView.contentInset;
+  CGFloat mainInsets = _horizontal ? insets.left + insets.right : insets.top + insets.bottom;
+  return MAX(0, [self mainViewport] - mainInsets);
+}
+
+- (CGFloat)mainOffset
+{
+  return (_horizontal ? _scrollView.contentOffset.x : _scrollView.contentOffset.y) + [self mainInset];
+}
+
+- (CGFloat)mainViewport
+{
+  return _horizontal ? _scrollView.bounds.size.width : _scrollView.bounds.size.height;
+}
+
+- (void)setMainOffset:(CGFloat)offset
+{
+  CGFloat native = offset - [self mainInset];
+  _scrollView.contentOffset = _horizontal ? CGPointMake(native, 0) : CGPointMake(0, native);
+}
+
+- (void)layoutSubviews
+{
+  [super layoutSubviews];
+  _scrollView.frame = self.bounds;
+  [self applyContentSize];
+  if (_pendingOffset != nil) {
+    NSArray<NSNumber *> *pending = _pendingOffset;
+    _pendingOffset = nil;
+    [self setMainOffset:pending[0].doubleValue];
+  }
+  if (_hasPendingShift) {
+    _hasPendingShift = NO;
+    [self applyShift:_pendingShift];
+  }
+  [self applySticky];
+  [self checkRows];
+  // The viewport changed: the core plans again around the same anchor (once it owns the position).
+  [self publishScroll:0];
+}
+
+- (void)applyContentSize
+{
+  CGSize size = _horizontal ? CGSizeMake(_contentSize, 1) : CGSizeMake(1, _contentSize);
+  if (!CGSizeEqualToSize(_scrollView.contentSize, size)) {
+    _scrollView.contentSize = size;
+  }
+}
+
+#pragma mark - Properties
+
+- (void)setHorizontal:(BOOL)horizontal
+{
+  _horizontal = horizontal;
+  _scrollView.alwaysBounceHorizontal = horizontal && _bounces;
+  _scrollView.alwaysBounceVertical = !horizontal && _bounces;
+}
+
+- (void)setScrollEnabled:(BOOL)value
+{
+  _scrollEnabled = value;
+  _scrollView.scrollEnabled = value;
+}
+
+- (void)setShowsIndicator:(BOOL)value
+{
+  _showsIndicator = value;
+  _scrollView.showsVerticalScrollIndicator = value;
+  _scrollView.showsHorizontalScrollIndicator = value;
+}
+
+- (void)setBounces:(BOOL)value
+{
+  _bounces = value;
+  _scrollView.bounces = value;
+}
+
+#pragma mark - ScrollView surface (plan 6.4)
+
+- (void)setSnapToInterval:(CGFloat)value
+{
+  _snapToInterval = value;
+  [self applyPaging];
+}
+
+- (void)setSnapToItems:(BOOL)value
+{
+  _snapToItems = value;
+  [self applyPaging];
+}
+
+- (void)setSnapToOffsets:(NSArray<NSNumber *> *)value
+{
+  _snapToOffsets = [value copy];
+  [self applyPaging];
+}
+
+- (void)setPagingEnabled:(BOOL)value
+{
+  _pagingEnabled = value;
+  [self applyPaging];
+}
+
+/** Native paging only when no other snapping is configured: two snappers would fight over the target. */
+- (void)applyPaging
+{
+  const BOOL other = _snapToItems || _snapToOffsets.count > 0 || _snapToInterval > 0;
+  _scrollView.pagingEnabled = _pagingEnabled && !other;
+}
+
+- (void)setDecelerationRate:(CGFloat)value
+{
+  _decelerationRate = value;
+  _scrollView.decelerationRate = value;
+}
+
+- (void)setKeyboardDismissMode:(NSString *)value
+{
+  _keyboardDismissMode = [value copy];
+  if ([value isEqualToString:@"on-drag"]) {
+    _scrollView.keyboardDismissMode = UIScrollViewKeyboardDismissModeOnDrag;
+  } else if ([value isEqualToString:@"interactive"]) {
+    _scrollView.keyboardDismissMode = UIScrollViewKeyboardDismissModeInteractive;
+  } else {
+    _scrollView.keyboardDismissMode = UIScrollViewKeyboardDismissModeNone;
+  }
+}
+
+- (void)setContentInset:(UIEdgeInsets)insets
+{
+  _contentInset = insets;
+  _scrollView.contentInset = insets;
+}
+
+- (void)setScrollIndicatorInsets:(UIEdgeInsets)insets
+{
+  _scrollIndicatorInsets = insets;
+  _scrollView.scrollIndicatorInsets = insets;
+}
+
+- (void)setContentInsetAdjustmentBehavior:(NSString *)value
+{
+  _contentInsetAdjustmentBehaviorValue = [value copy];
+  [self applyInsetBehavior];
+}
+
+- (void)setAutomaticallyAdjustContentInsets:(BOOL)value
+{
+  _automaticallyAdjustContentInsetsValue = value;
+  [self applyInsetBehavior];
+}
+
+- (void)applyInsetBehavior
+{
+  if (!_automaticallyAdjustContentInsetsValue) {
+    _scrollView.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentNever;
+    return;
+  }
+  NSString *value = _contentInsetAdjustmentBehaviorValue;
+  if ([value isEqualToString:@"automatic"]) {
+    _scrollView.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentAutomatic;
+  } else if ([value isEqualToString:@"scrollableAxes"]) {
+    _scrollView.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentScrollableAxes;
+  } else if ([value isEqualToString:@"always"]) {
+    _scrollView.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentAlways;
+  } else {
+    _scrollView.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentNever;
+  }
+}
+
+/** RN's fling target snap, over the core's placed rows: one deceleration, no JS, no worker round trip. */
+- (void)scrollViewWillEndDragging:(UIScrollView *)scrollView
+                     withVelocity:(CGPoint)velocity
+              targetContentOffset:(inout CGPoint *)targetContentOffset
+{
+  const BOOL itemsMode =
+      _snapToItems ||
+      (_snapToAlignment >= 0 && _snapToOffsets.count == 0 && _snapToInterval <= 0 && !_pagingEnabled);
+  const BOOL intervalMode = !itemsMode && _snapToInterval > 0;
+  const BOOL offsetsMode = !itemsMode && !intervalMode && _snapToOffsets.count > 0;
+  if (!itemsMode && !intervalMode && !offsetsMode) {
+    return;
+  }
+  const CGFloat inset = [self mainInset];
+  const CGFloat targetCore = (_horizontal ? targetContentOffset->x : targetContentOffset->y) + inset;
+  const double projected = [self reportedForCore:targetCore];
+  const CGFloat vp = [self mainViewport];
+  const CGFloat visibleVp = [self mainVisibleViewport];
+  const CGFloat velocityMain = _horizontal ? velocity.x : velocity.y;
+  const double maxCore = MAX(0, _contentSize - vp);
+
+  if (itemsMode) {
+    double smaller = 0;
+    double larger = maxCore;
+    double smallerChild = maxCore;
+    double largerChild = 0;
+    BOOL sawRow = NO;
+    for (UIView *row in _scrollView.subviews) {
+      if (row.hidden || row.alpha == 0) {
+        continue;
+      }
+      const CGFloat start = _horizontal ? row.frame.origin.x : row.frame.origin.y;
+      const CGFloat size = _horizontal ? row.frame.size.width : row.frame.size.height;
+      CGFloat aligned = start;
+      if (_snapToAlignment == 1) {
+        aligned = start - (visibleVp - size) * 0.5;
+      } else if (_snapToAlignment == 2) {
+        aligned = start - (visibleVp - size);
+      }
+      const double item = MIN(MAX(aligned, 0), maxCore);
+      sawRow = YES;
+      if (item <= targetCore && targetCore - item < targetCore - smaller) {
+        smaller = item;
+      }
+      if (item >= targetCore && item - targetCore < larger - targetCore) {
+        larger = item;
+      }
+      smallerChild = MIN(smallerChild, item);
+      largerChild = MAX(largerChild, item);
+    }
+    if (!sawRow) {
+      return;
+    }
+    smaller = MAX(smaller, smallerChild);
+    larger = MIN(larger, largerChild);
+    const double nearest = targetCore - smaller < larger - targetCore ? smaller : larger;
+    double chosen = nearest;
+    if (velocityMain > 0) {
+      chosen = larger;
+    } else if (velocityMain < 0) {
+      chosen = smaller;
+    }
+    const CGFloat native = chosen - inset;
+    if (_horizontal) {
+      targetContentOffset->x = native;
+    } else {
+      targetContentOffset->y = native;
+    }
+    return;
+  }
+
+  double smaller = _mapX0 <= 0 ? 0 : [self reportedForCore:0];
+  double larger = [self reportedForCore:maxCore];
+  if (offsetsMode) {
+    for (NSNumber *offset in _snapToOffsets) {
+      const double value = MIN(MAX(offset.doubleValue, smaller), larger);
+      if (value <= projected && projected - value < projected - smaller) {
+        smaller = value;
+      }
+      if (value >= projected && value - projected < larger - projected) {
+        larger = value;
+      }
+    }
+  } else {
+    // RN's interval formula: the interval's cell is aligned to the viewport's start, centre or end.
+    const double interval = _snapToInterval;
+    double alignmentOffset = 0;
+    if (_snapToAlignment == 1) {
+      alignmentOffset = visibleVp * 0.5 + interval * 0.5;
+    } else if (_snapToAlignment == 2) {
+      alignmentOffset = visibleVp;
+    }
+    const double fractional = (projected + alignmentOffset) / interval;
+    const double index =
+        velocityMain > 0 ? ceil(fractional) : velocityMain < 0 ? floor(fractional) : round(fractional);
+    const double target = index * interval - alignmentOffset;
+    smaller = target;
+    larger = target;
+  }
+  const double nearest = projected - smaller < larger - projected ? smaller : larger;
+  double chosen = nearest;
+  if (velocityMain > 0) {
+    chosen = larger;
+  } else if (velocityMain < 0) {
+    chosen = smaller;
+  }
+  const CGFloat native = [self coreForReported:chosen] - inset;
+  if (_horizontal) {
+    targetContentOffset->x = native;
+  } else {
+    targetContentOffset->y = native;
+  }
+}
+
+- (void)dismissKeyboardForTap
+{
+  NSString *persist = _keyboardShouldPersistTaps;
+  if ([persist isEqualToString:@"always"] || [persist isEqualToString:@"handled"]) {
+    return;
+  }
+  [self.window endEditing:YES];
+}
+
+- (void)setLoomContentSize:(CGFloat)size
+{
+  _contentSize = size;
+  [self applyContentSize];
+}
+
+- (void)setLoomMap:(NSArray<NSNumber *> *)map
+{
+  if (map.count >= 2) {
+    _mapX0 = map[0].doubleValue;
+    _mapBias = map[1].doubleValue;
+  }
+}
+
+- (void)setLoomOffset:(NSArray<NSNumber *> *)value
+{
+  if (value.count < 2 || value[1].integerValue == _offsetSeq) {
+    return;
+  }
+  _offsetSeq = value[1].integerValue;
+  _coreOffsetApplied = YES;
+  [self stopMomentum];
+  // Applied in layoutSubviews, after the rows of the same batch are placed, so both reach the screen together.
+  _pendingOffset = value;
+  [self setNeedsLayout];
+}
+
+- (void)setLoomShift:(NSArray<NSNumber *> *)value
+{
+  if (value.count < 2 || value[1].integerValue == _shiftSeq) {
+    return;
+  }
+  _shiftSeq = value[1].integerValue;
+  _coreOffsetApplied = YES;
+  _pendingShift = value[0].doubleValue;
+  _hasPendingShift = YES;
+  [self setNeedsLayout];
+}
+
+- (void)setLoomAnimateTo:(NSArray<NSNumber *> *)value
+{
+  if (value.count < 2 || value[1].integerValue == _animateSeq) {
+    return;
+  }
+  _animateSeq = value[1].integerValue;
+  CGPoint target = _horizontal ? CGPointMake(value[0].doubleValue, 0) : CGPointMake(0, value[0].doubleValue);
+  [_scrollView setContentOffset:target animated:YES];
+}
+
+- (void)setLoomHold:(BOOL)hold
+{
+  _loomHold = hold;
+  _scrollView.alpha = hold ? 0 : 1;
+}
+
+- (void)setLoomRefresh:(BOOL)value
+{
+  _loomRefresh = value;
+  if (value && _refreshControl == nil) {
+    _refreshControl = [[UIRefreshControl alloc] init];
+    [_refreshControl addTarget:self action:@selector(refreshPulled) forControlEvents:UIControlEventValueChanged];
+    _scrollView.refreshControl = _refreshControl;
+    [self applyRefreshStyle];
+  } else if (!value && _refreshControl != nil) {
+    _scrollView.refreshControl = nil;
+    [_refreshControl removeFromSuperview];
+    _refreshControl = nil;
+  }
+}
+
+- (void)setLoomRefreshing:(BOOL)value
+{
+  _loomRefreshing = value;
+  if (_refreshControl == nil) {
+    return;
+  }
+  if (value) {
+    [_refreshControl beginRefreshing];
+    // Show the spinner, as a programmatic refresh does in RN's RefreshControl.
+    [_scrollView setContentOffset:CGPointMake(0, -_scrollView.adjustedContentInset.top) animated:YES];
+  } else {
+    [_refreshControl endRefreshing];
+  }
+}
+
+- (void)setLoomRefreshTint:(NSString *)value
+{
+  _loomRefreshTint = [value copy];
+  [self applyRefreshStyle];
+}
+
+- (void)setLoomRefreshTitle:(NSString *)value
+{
+  _loomRefreshTitle = [value copy];
+  [self applyRefreshStyle];
+}
+
+- (void)setLoomRefreshTitleColor:(NSString *)value
+{
+  _loomRefreshTitleColor = [value copy];
+  [self applyRefreshStyle];
+}
+
+- (void)applyRefreshStyle
+{
+  if (_refreshControl == nil) {
+    return;
+  }
+  UIColor *tint = [self colorFromString:_loomRefreshTint];
+  if (tint != nil) {
+    _refreshControl.tintColor = tint;
+  }
+  if (_loomRefreshTitle.length > 0) {
+    UIColor *titleColor = [self colorFromString:_loomRefreshTitleColor] ?: [UIColor grayColor];
+    _refreshControl.attributedTitle = [[NSAttributedString alloc]
+        initWithString:_loomRefreshTitle
+            attributes:@{NSForegroundColorAttributeName : titleColor}];
+  } else {
+    _refreshControl.attributedTitle = nil;
+  }
+}
+
+/** `#RRGGBB`, `#RRGGBBAA` or `#AARRGGBB`; nil when it is not a color the host understands. */
+- (UIColor *)colorFromString:(NSString *)value
+{
+  if (value.length == 0) {
+    return nil;
+  }
+  NSString *hex = [value hasPrefix:@"#"] ? [value substringFromIndex:1] : value;
+  unsigned long long raw = 0;
+  NSScanner *scanner = [NSScanner scannerWithString:hex];
+  if (![scanner scanHexLongLong:&raw] || !scanner.isAtEnd) {
+    return nil;
+  }
+  if (hex.length == 6) {
+    return [UIColor colorWithRed:((raw >> 16) & 0xFF) / 255.0
+                           green:((raw >> 8) & 0xFF) / 255.0
+                            blue:(raw & 0xFF) / 255.0
+                           alpha:1];
+  }
+  if (hex.length == 8) {
+    return [UIColor colorWithRed:((raw >> 16) & 0xFF) / 255.0
+                           green:((raw >> 8) & 0xFF) / 255.0
+                            blue:(raw & 0xFF) / 255.0
+                           alpha:((raw >> 24) & 0xFF) / 255.0];
+  }
+  return nil;
+}
+
+- (void)refreshPulled
+{
+  LoomListPublishRefresh((int)self.reactTag.integerValue);
+}
+
+- (void)setLoomRows:(NSArray<NSArray<NSNumber *> *> *)rows
+{
+  _loomRows = [rows copy];
+  if (rows.count == 0) {
+    _rowChecks = nil;
+    _lastVersions = nil;
+    return;
+  }
+  NSMutableDictionary<NSNumber *, NSArray<NSNumber *> *> *checks = [NSMutableDictionary dictionary];
+  for (NSArray<NSNumber *> *row in rows) {
+    if (row.count < 5) {
+      continue;
+    }
+    // [start, version]: the placement the core says this row has, and its content version.
+    checks[row[0]] = @[ row[2], row[4] ];
+  }
+  _rowChecks = checks;
+  if (_lastVersions == nil) {
+    _lastVersions = [NSMutableDictionary dictionary];
+  }
+}
+
+- (void)setLoomBlank:(CGFloat)value
+{
+  _loomBlank = value;
+}
+
+/** Bench-only: a drawn (or laid-out) frame whose visible row sits at a stale start, or whose content changed on screen.
+ */
+- (void)checkRows
+{
+  if (_rowChecks == nil) {
+    return;
+  }
+  _checkFrames++;
+  _blankPxFrames += _loomBlank;
+  const CGFloat scroll = [self mainOffset];
+  const CGFloat viewport = [self mainViewport];
+  NSMutableDictionary<NSNumber *, NSNumber *> *visibleNow = [NSMutableDictionary dictionary];
+  for (UIView *row in _scrollView.subviews) {
+    NSArray<NSNumber *> *check = _rowChecks[@(row.tag)];
+    if (check == nil) {
+      continue;
+    }
+    // Layer position and bounds, not `frame`: a sticky row's transform must not look like a stale placement.
+    const CGSize bounds = row.layer.bounds.size;
+    const CGPoint center = row.layer.position;
+    const CGFloat start = (_horizontal ? center.x : center.y) - (_horizontal ? bounds.width : bounds.height) * 0.5;
+    const CGFloat size = _horizontal ? bounds.width : bounds.height;
+    if (fabs(start - check[0].doubleValue) > 2) {
+      _posMismatch++;
+    }
+    if (start + size > scroll && start < scroll + viewport) {
+      const NSInteger version = check[1].integerValue;
+      NSNumber *before = _lastVersions[@(row.tag)];
+      if (before != nil && before.integerValue != version) {
+        _staleContent++;
+      }
+      visibleNow[@(row.tag)] = @(version);
+    }
+  }
+  _lastVersions = visibleNow;
+  if (_checkFrames % 30 == 0) {
+    NSLog(@"LoomListCheck frames=%lu posMismatch=%lu staleContent=%lu blankPxFrames=%.0f",
+          (unsigned long)_checkFrames,
+          (unsigned long)_posMismatch,
+          (unsigned long)_staleContent,
+          _blankPxFrames);
+  }
+}
+
+- (void)setLoomSticky:(NSArray<NSNumber *> *)values
+{
+  if (_stickyTag != 0) {
+    UIView *previous = [_scrollView viewWithTag:_stickyTag];
+    previous.transform = CGAffineTransformIdentity;
+    previous.layer.zPosition = 0;
+  }
+  if (values.count < 5 || values[0].doubleValue == 0) {
+    _stickyTag = 0;
+    return;
+  }
+  _stickyTag = values[1].integerValue;
+  _stickyFlow = values[2].doubleValue;
+  _stickySize = values[3].doubleValue;
+  _stickyNext = values[4].doubleValue;
+  [self applySticky];
+}
+
+- (void)applySticky
+{
+  if (_stickyTag == 0) {
+    return;
+  }
+  UIView *view = [self rowWithReactTag:_stickyTag];
+  if (view == nil) {
+    return;
+  }
+  CGFloat y = MAX([self mainOffset], _stickyFlow);
+  if (_stickyNext >= 0) {
+    y = MIN(y, _stickyNext - _stickySize);
+  }
+  CGFloat shift = y - _stickyFlow;
+  // A pinned row sits at the viewport edge, over rows created after it: subview order would draw them over it.
+  view.layer.zPosition = 1;
+  view.transform = _horizontal ? CGAffineTransformMakeTranslation(shift, 0) : CGAffineTransformMakeTranslation(0, shift);
+}
+
+- (UIView *)rowWithReactTag:(NSInteger)tag
+{
+  // Fabric component views carry their tag in `tag` (RCTComponentViewRegistry); `reactTag` is only set on paper views.
+  for (UIView *view in _scrollView.subviews) {
+    if (view.tag == tag) {
+      return view;
+    }
+  }
+  return nil;
+}
+
+#pragma mark - Shift (an edge correction): the rows moved by the same delta in this batch
+
+- (void)applyShift:(CGFloat)delta
+{
+  CGFloat target = [self mainOffset] + delta;
+  if (_scrollView.isDecelerating) {
+    CGFloat velocity = _velocity;
+    [self setMainOffset:target];
+    [self startMomentum:velocity];
+  } else {
+    [self setMainOffset:target];
+  }
+}
+
+- (void)startMomentum:(CGFloat)velocity
+{
+  if (fabs(velocity) < 10) {
+    return;
+  }
+  _momentumVelocity = velocity;
+  _momentumLast = CACurrentMediaTime();
+  if (_momentum == nil) {
+    _momentum = [CADisplayLink displayLinkWithTarget:self selector:@selector(momentumStep:)];
+    [_momentum addToRunLoop:[NSRunLoop mainRunLoop] forMode:NSRunLoopCommonModes];
+  }
+}
+
+- (void)momentumStep:(CADisplayLink *)link
+{
+  CFTimeInterval now = CACurrentMediaTime();
+  CFTimeInterval dt = now - _momentumLast;
+  _momentumLast = now;
+  CGFloat max = MAX(0, _contentSize - [self mainViewport]);
+  CGFloat next = [self mainOffset] + _momentumVelocity * dt;
+  _momentumVelocity *= pow(UIScrollViewDecelerationRateNormal, dt * 1000.0);
+  if (next < 0 || next > max || fabs(_momentumVelocity) < 20) {
+    [self setMainOffset:MIN(MAX(next, 0), max)];
+    [self stopMomentum];
+    return;
+  }
+  [self setMainOffset:next];
+}
+
+- (void)stopMomentum
+{
+  [_momentum invalidate];
+  _momentum = nil;
+}
+
+#pragma mark - UIScrollViewDelegate
+
+- (double)reportedOffset
+{
+  return [self reportedForCore:[self mainOffset]];
+}
+
+- (double)reportedForCore:(double)core
+{
+  return (core >= _mapX0 || _mapX0 <= 0) ? core + _mapBias : core * (_mapX0 + _mapBias) / _mapX0;
+}
+
+- (double)coreForReported:(double)reported
+{
+  if (_mapX0 <= 0 || reported >= _mapX0 + _mapBias) {
+    return reported - _mapBias;
+  }
+  const double scale = (_mapX0 + _mapBias) / _mapX0;
+  return scale > 0 ? reported / scale : reported;
+}
+
+- (void)emitScroll:(RCTDirectEventBlock)block
+{
+  if (block == nil) {
+    return;
+  }
+  // The app sees the native content offset, which includes the content inset (RN ScrollView semantics).
+  double offset = [self reportedOffset] - [self mainInset];
+  CGSize viewport = _scrollView.bounds.size;
+  block(@{
+    @"contentOffset" : @{@"x" : @(_horizontal ? offset : 0), @"y" : @(_horizontal ? 0 : offset)},
+    @"contentSize" : @{@"width" : @(_horizontal ? _contentSize : viewport.width), @"height" : @(_horizontal ? viewport.height : _contentSize)},
+    @"layoutMeasurement" : @{@"width" : @(viewport.width), @"height" : @(viewport.height)},
+    @"velocity" : @{@"x" : @(_horizontal ? _velocity : 0), @"y" : @(_horizontal ? 0 : _velocity)},
+    @"target" : self.reactTag,
+  });
+}
+
+- (void)scrollViewDidScroll:(UIScrollView *)scrollView
+{
+  CFTimeInterval now = CACurrentMediaTime();
+  CGFloat offset = [self mainOffset];
+  if (_lastTime > 0 && now > _lastTime) {
+    _velocity = (offset - _lastOffset) / (now - _lastTime);
+  }
+  _lastTime = now;
+  _lastOffset = offset;
+  [self publishScroll:_velocity];
+  [self applySticky];
+  // `scrollEventThrottle`: the same 16 ms floor the Android host uses; begin/end and momentum events always go out.
+  if (_scrollEventThrottle > 0 && _onScroll != nil &&
+      now - _lastScrollDispatch < MAX(0.017, _scrollEventThrottle / 1000.0)) {
+    return;
+  }
+  _lastScrollDispatch = now;
+  [self emitScroll:_onScroll];
+  [self checkRows];
+}
+
+- (void)scrollViewWillBeginDragging:(UIScrollView *)scrollView
+{
+  [self stopMomentum];
+  [self emitScroll:_onScrollBeginDrag];
+}
+
+- (void)scrollViewDidEndDragging:(UIScrollView *)scrollView willDecelerate:(BOOL)decelerate
+{
+  [self emitScroll:_onScrollEndDrag];
+  if (!decelerate) {
+    _velocity = 0;
+    [self publishScroll:0];
+  }
+}
+
+- (void)scrollViewWillBeginDecelerating:(UIScrollView *)scrollView
+{
+  [self emitScroll:_onMomentumScrollBegin];
+}
+
+- (void)scrollViewDidEndDecelerating:(UIScrollView *)scrollView
+{
+  _velocity = 0;
+  [self publishScroll:0];
+  [self emitScroll:_onMomentumScrollEnd];
+}
+
+/**
+ * Publishes the offset to the list core. Before the core has placed the first frame the scroll view's own offset is
+ * not where the list is (the first offset arrives in the batch that completes it); publishing it would make the core
+ * abandon its staged initial jump.
+ */
+- (void)publishScroll:(CGFloat)velocity
+{
+  if (!_coreOffsetApplied) {
+    return;
+  }
+  LoomListPublish((int)self.reactTag.integerValue, [self mainOffset], velocity);
+}
+
+// The status-bar tap is a jump like any other: the core prepares the start before the offset moves (plan 9.1).
+- (BOOL)scrollViewShouldScrollToTop:(UIScrollView *)scrollView
+{
+  [_scrollView setContentOffset:CGPointZero animated:YES];
+  return NO;
+}
+
+#pragma mark - Taps and long presses (native rows have no JS responder)
+
+- (void)handleTap:(UITapGestureRecognizer *)gesture
+{
+  if (gesture.state != UIGestureRecognizerStateEnded || _reorderActive) {
+    return;
+  }
+  [self dismissKeyboardForTap];
+  // Points in content coordinates: the core compares them with the row placements (LoomListController handlePress).
+  CGPoint point = [gesture locationInView:_scrollView];
+  LoomListPublishPress((int)self.reactTag.integerValue, point.x, point.y, 0);
+}
+
+- (void)handleLongPress:(UILongPressGestureRecognizer *)gesture
+{
+  CGPoint point = [gesture locationInView:_scrollView];
+  switch (gesture.state) {
+    case UIGestureRecognizerStateBegan:
+      if (_reorderable) {
+        [self beginReorderAtPoint:point];
+      } else {
+        LoomListPublishPress((int)self.reactTag.integerValue, point.x, point.y, 1);
+      }
+      break;
+    case UIGestureRecognizerStateChanged:
+      if (_reorderActive) {
+        [self moveReorderToPoint:point];
+      }
+      break;
+    case UIGestureRecognizerStateEnded:
+      if (_reorderActive) {
+        [self endReorder:NO];
+      }
+      break;
+    case UIGestureRecognizerStateCancelled:
+    case UIGestureRecognizerStateFailed:
+      if (_reorderActive) {
+        [self endReorder:YES];
+      }
+      break;
+    default:
+      break;
+  }
+}
+
+#pragma mark - Drag to reorder (plan 18.5)
+
+- (UIView *)rowAtPoint:(CGPoint)point
+{
+  for (UIView *view in _scrollView.subviews.reverseObjectEnumerator) {
+    if (!view.hidden && CGRectContainsPoint(view.frame, point)) {
+      return view;
+    }
+  }
+  return nil;
+}
+
+- (void)beginReorderAtPoint:(CGPoint)point
+{
+  UIView *view = [self rowAtPoint:point];
+  if (view == nil || view.tag == 0) {
+    return;
+  }
+  _reorderActive = YES;
+  _dragView = view;
+  _dragStartContent = _horizontal ? point.x : point.y;
+  _dragCenter = _horizontal ? CGRectGetMidX(view.frame) : CGRectGetMidY(view.frame);
+  _dragTranslation = 0;
+  view.layer.zPosition = 10;
+  // The drag owns the touch until it ends; scrolling is the core's own command while it lasts.
+  _scrollView.panGestureRecognizer.enabled = NO;
+  LoomListPublishDrag((int)self.reactTag.integerValue, 1, (uint64_t)view.tag, 0);
+}
+
+- (void)moveReorderToPoint:(CGPoint)point
+{
+  CGFloat finger = _horizontal ? point.x : point.y;
+  [self setDragTranslation:finger - _dragStartContent];
+  [self publishDragCenter];
+  [self updateAutoScroll:point];
+}
+
+- (void)setDragTranslation:(CGFloat)translation
+{
+  _dragTranslation = translation;
+  _dragView.transform =
+      _horizontal ? CGAffineTransformMakeTranslation(translation, 0) : CGAffineTransformMakeTranslation(0, translation);
+}
+
+- (void)publishDragCenter
+{
+  if (_dragView == nil) {
+    return;
+  }
+  LoomListPublishDrag((int)self.reactTag.integerValue, 2, (uint64_t)_dragView.tag, _dragCenter + _dragTranslation);
+}
+
+/** Autoscroll near the edges, faster the closer the finger is to them (the Android host's 15% band and cap). */
+- (void)updateAutoScroll:(CGPoint)point
+{
+  CGFloat viewport = [self mainViewport];
+  CGFloat position = (_horizontal ? point.x : point.y) - [self mainOffset];
+  CGFloat edge = viewport * 0.15;
+  if (position < edge) {
+    _autoScroll = -((edge - position) / edge) * 18.0;
+  } else if (position > viewport - edge) {
+    _autoScroll = ((position - (viewport - edge)) / edge) * 18.0;
+  } else {
+    _autoScroll = 0;
+  }
+  if (_autoScroll != 0 && _reorderLink == nil) {
+    _reorderLink = [CADisplayLink displayLinkWithTarget:self selector:@selector(reorderAutoScrollStep:)];
+    [_reorderLink addToRunLoop:[NSRunLoop mainRunLoop] forMode:NSRunLoopCommonModes];
+  } else if (_autoScroll == 0 && _reorderLink != nil) {
+    [_reorderLink invalidate];
+    _reorderLink = nil;
+  }
+}
+
+- (void)reorderAutoScrollStep:(CADisplayLink *)link
+{
+  if (!_reorderActive || _autoScroll == 0) {
+    return;
+  }
+  CGFloat max = MAX(0, _contentSize - [self mainViewport]);
+  CGFloat next = MIN(MAX([self mainOffset] + _autoScroll, 0), max);
+  CGFloat applied = next - [self mainOffset];
+  if (applied == 0) {
+    return;
+  }
+  [self setMainOffset:next];
+  // The dragged row stays under the finger while the content moves.
+  [self setDragTranslation:_dragTranslation + applied];
+  [self publishDragCenter];
+}
+
+- (void)endReorder:(BOOL)cancelled
+{
+  UIView *view = _dragView;
+  if (view == nil) {
+    return;
+  }
+  _dragView = nil;
+  _reorderActive = NO;
+  _autoScroll = 0;
+  [_reorderLink invalidate];
+  _reorderLink = nil;
+  _scrollView.panGestureRecognizer.enabled = YES;
+  [UIView animateWithDuration:0.16
+                   animations:^{
+                     view.transform = CGAffineTransformIdentity;
+                   }
+                   completion:^(BOOL finished) {
+                     view.layer.zPosition = 0;
+                   }];
+  LoomListPublishDrag((int)self.reactTag.integerValue, cancelled ? 4 : 3, (uint64_t)view.tag, 0);
+}
+
+#pragma mark - Accessibility
+
+- (BOOL)accessibilityScroll:(UIAccessibilityScrollDirection)direction
+{
+  CGFloat step = [self mainViewport] * 0.75;
+  CGFloat delta = (direction == UIAccessibilityScrollDirectionDown || direction == UIAccessibilityScrollDirectionRight) ? step : -step;
+  CGFloat max = MAX(0, _contentSize - [self mainViewport]);
+  CGFloat target = MIN(MAX([self mainOffset] + delta, 0), max);
+  [_scrollView setContentOffset:_horizontal ? CGPointMake(target, 0) : CGPointMake(0, target) animated:YES];
+  return YES;
+}
+
+- (void)willMoveToWindow:(UIWindow *)newWindow
+{
+  // A host that goes away mid-drag must not leave the core in an overlay: the app never receives the drop.
+  if (newWindow == nil && _reorderActive) {
+    [self endReorder:YES];
+  }
+  [super willMoveToWindow:newWindow];
+}
+
+- (void)dealloc
+{
+  [self stopMomentum];
+  [_reorderLink invalidate];
+}
+
+@end

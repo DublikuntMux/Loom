@@ -394,6 +394,180 @@ const TextImpl: component(
   return <TextAncestorContext value={true}>{nativeText}</TextAncestorContext>;
 };
 
+/**
+ * Loom W1: the native props `TextImpl` would hand to the host text component for the plain case, so the
+ * Loom JSX runtime can create the host element directly and skip this component's fiber. Returns null (the
+ * wrapper stays) for anything that needs more than a pass-through: any prop `TextImpl` handles itself other
+ * than style, numberOfLines, ellipsizeMode, allowFontScaling and children, press and responder props, element
+ * children, a style with a numeric fontWeight, userSelect or verticalAlign, and platforms other than Android.
+ * A text inside another text is made virtual by the host config (it knows the host context), which drops the
+ * three top-level defaults.
+ */
+const ELIDE_OWN_PROPS: {+[string]: true} = {
+  'ref': true,
+  'id': true,
+  'nativeID': true,
+  'role': true,
+  'children': true,
+  'style': true,
+  'numberOfLines': true,
+  'ellipsizeMode': true,
+  'allowFontScaling': true,
+};
+export function loomHostTextProps(props: {[string]: unknown}): ?{[string]: unknown} {
+  return hostTextProps(props, false);
+}
+
+/**
+ * The native props of a Text the Babel plugin folded into a block (`react-native-loom/babel`): the same mapping
+ * as `loomHostTextProps` for the props the plugin allows (style, numberOfLines, ellipsizeMode, allowFontScaling, id,
+ * nativeID, role and the props TextImpl passes through). Its children are nodes of the block and its ref is a slot
+ * of the block, so neither is read here. A value TextImpl would rewrite is rewritten the same way (numeric
+ * fontWeight, verticalAlign, a negative numberOfLines); it never returns null. Android and iOS.
+ */
+export function loomBlockTextProps(props: {[string]: unknown}): {[string]: unknown} {
+  return (hostTextProps(props, true): any);
+}
+
+/**
+ * The native style of a folded Text for its `style` prop, as `loomBlockTextProps` maps it. Nothing else it maps
+ * depends on the style, so a block maps a Text's other props once and only its style per instance.
+ */
+export function loomBlockTextStyle(style: unknown): unknown {
+  return hostTextStyle(style, true);
+}
+
+let overflowHiddenByDefault: ?boolean = null;
+
+/**
+ * True when some layer of `style` sets a numeric `fontWeight`, a `userSelect` or a `verticalAlign` (or is a shape
+ * this walk does not read): only then can the flattened style need the rewrite below.
+ */
+function styleMayNeedRewrite(style: unknown): boolean {
+  if (style == null || style === false) {
+    return false;
+  }
+  if (Array.isArray(style)) {
+    for (let i = 0; i < style.length; i++) {
+      if (styleMayNeedRewrite(style[i])) {
+        return true;
+      }
+    }
+    return false;
+  }
+  if (typeof style !== 'object') {
+    return true;
+  }
+  const layer: any = style;
+  return typeof layer.fontWeight === 'number' || 'userSelect' in layer || 'verticalAlign' in layer;
+}
+
+// `hostTextStyle`: the style needs `TextImpl` (the plain path keeps the wrapper).
+const NEEDS_TEXT_IMPL = {};
+
+/** The style the host text gets: rewritten where `TextImpl` would rewrite it, under the default overflow layer. */
+function hostTextStyle(style: unknown, forBlock: boolean): unknown {
+  // Flattening allocates; only a style that has one of the three keys somewhere can need a rewrite.
+  const flat = style != null && styleMayNeedRewrite(style) ? flattenStyle<TextStyleProp>((style: any)) : null;
+  if (flat != null && (typeof flat.fontWeight === 'number' || flat.userSelect != null || flat.verticalAlign != null)) {
+    if (!forBlock) {
+      return NEEDS_TEXT_IMPL;
+    }
+    let overrides: ?{...TextStyle} = null;
+    if (typeof flat.fontWeight === 'number') {
+      overrides = ({fontWeight: String(flat.fontWeight)}: any);
+    }
+    if (flat.userSelect != null) {
+      // A selectable text is another native component (NativeSelectableText); a folded node cannot change its type.
+      if (__DEV__ && userSelectToSelectableMap[flat.userSelect] === true) {
+        console.error('Loom: a folded <Text> cannot use style.userSelect; render it outside a folded tree.');
+      }
+      overrides = overrides || ({}: any);
+      overrides.userSelect = undefined;
+    }
+    if (flat.verticalAlign != null) {
+      overrides = overrides || ({}: any);
+      overrides.textAlignVertical = verticalAlignToTextAlignVerticalMap[flat.verticalAlign];
+      overrides.verticalAlign = undefined;
+    }
+    style = [style, overrides];
+  }
+  if (overflowHiddenByDefault === null) {
+    overflowHiddenByDefault = ReactNativeFeatureFlags.defaultTextToOverflowHidden(); // fixed once read
+  }
+  if (overflowHiddenByDefault) {
+    style = [styles.default, style];
+  }
+  return style;
+}
+
+function hostTextProps(props: {[string]: unknown}, forBlock: boolean): ?{[string]: unknown} {
+  if (Platform.OS !== 'android' && !(forBlock && Platform.OS === 'ios')) {
+    return null;
+  }
+  const rest: {[string]: unknown} = {};
+  for (const key in props) {
+    if (TEXT_IMPL_OWN_PROPS[key] === true) {
+      if (ELIDE_OWN_PROPS[key] !== true) {
+        return null;
+      }
+    } else {
+      rest[key] = props[key];
+    }
+  }
+  const children = forBlock ? undefined : props.children;
+  if (Array.isArray(children)) {
+    // `TextImpl` wraps a long children array in a TextAncestorContext provider without looking; with only
+    // strings and numbers nothing under it can read the context, so there is no provider to keep.
+    for (let i = 0; i < children.length; i++) {
+      if (children[i] != null && typeof children[i] === 'object') {
+        return null;
+      }
+    }
+  } else if (children != null && typeof children === 'object') {
+    return null;
+  }
+  let numberOfLines = props.numberOfLines;
+  if (numberOfLines != null && !(numberOfLines >= 0)) {
+    if (!forBlock) {
+      return null;
+    }
+    if (__DEV__) {
+      console.error(
+        `'numberOfLines' in <Text> must be a non-negative number, received: ${numberOfLines}. The value will be set to 0.`,
+      );
+    }
+    numberOfLines = 0;
+  }
+  const style = hostTextStyle(props.style, forBlock);
+  if (style === NEEDS_TEXT_IMPL) {
+    return null;
+  }
+  const nativeID = props.id ?? props.nativeID;
+  if (nativeID !== undefined) {
+    rest.nativeID = nativeID;
+  }
+  if (props.role !== undefined) {
+    rest.role = props.role; // not pressable: TextImpl passes it on unchanged
+  }
+  if (numberOfLines !== undefined) {
+    rest.numberOfLines = numberOfLines;
+  }
+  if (style !== undefined) {
+    rest.style = style;
+  }
+  // Android: `accessible == null ? onPress != null || onLongPress != null : ...`; iOS: `accessible !== false`.
+  rest.accessible = Platform.OS === 'ios';
+  rest.allowFontScaling = props.allowFontScaling !== false;
+  rest.disabled = undefined;
+  rest.ellipsizeMode = props.ellipsizeMode ?? 'tail';
+  if (!forBlock) {
+    rest.children = children;
+    rest.ref = props.ref;
+  }
+  return rest;
+}
+
 TextImpl.displayName = 'Text';
 
 type TextPressabilityProps = Readonly<{

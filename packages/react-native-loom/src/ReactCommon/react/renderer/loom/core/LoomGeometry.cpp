@@ -42,8 +42,8 @@ constexpr int kPointerEventsBoxNone = 1;
 constexpr int kPointerEventsBoxOnly = 2;
 constexpr int kPointerEventsNone = 3;
 
-int pointerEventsOf(const folly::dynamic& props) {
-  const auto* value = findProp(props, "pointerEvents");
+int pointerEventsOf(const LoomProps& props) {
+  const auto* value = props.get(LoomKey::PointerEvents);
   if (value == nullptr || !value->isString()) {
     return kPointerEventsAuto;
   }
@@ -65,7 +65,7 @@ struct DirectScrollOffset {
   float y{0};
 };
 
-DirectScrollOffset scrollOffsetOf(const folly::dynamic& props) {
+DirectScrollOffset scrollOffsetOf(const LoomProps& props) {
   DirectScrollOffset offset;
   if (const auto* value = findProp(props, "scrollLeft");
       value != nullptr && value->isNumber()) {
@@ -75,12 +75,12 @@ DirectScrollOffset scrollOffsetOf(const folly::dynamic& props) {
       value != nullptr && value->isNumber()) {
     offset.y = static_cast<float>(value->asDouble());
   }
-  if (const auto* value = findProp(props, "contentOffset");
+  if (const auto* value = props.get(LoomKey::ContentOffset);
       value != nullptr && value->isObject()) {
-    if (const auto* x = value->get_ptr("x"); x != nullptr && x->isNumber()) {
+    if (const auto* x = value->get("x"); x != nullptr && x->isNumber()) {
       offset.x = static_cast<float>(x->asDouble());
     }
-    if (const auto* y = value->get_ptr("y"); y != nullptr && y->isNumber()) {
+    if (const auto* y = value->get("y"); y != nullptr && y->isNumber()) {
       offset.y = static_cast<float>(y->asDouble());
     }
   }
@@ -91,7 +91,7 @@ DirectScrollOffset liveScrollOffsetOf(
     const LoomRenderer::NativeOperations& operations,
     SurfaceId surfaceId,
     Tag tag,
-    const folly::dynamic& props) {
+    const LoomProps& props) {
   if (operations.getScrollOffset) {
     const auto offset = operations.getScrollOffset(surfaceId, tag);
     return {offset.first, offset.second};
@@ -136,92 +136,148 @@ DirectTransform multiplyTransform(
       left.b * right.tx + left.d * right.ty + left.ty};
 }
 
-float angleRadians(const folly::dynamic& value) {
+float angleRadians(const LoomValue& value) {
   if (value.isNumber()) {
     return static_cast<float>(value.asDouble());
   }
   if (!value.isString()) {
     return 0;
   }
-  const auto string = value.getString();
-  try {
-    const auto angle = std::stof(string);
-    const bool degrees =
-        string.size() >= 3 && string.compare(string.size() - 3, 3, "deg") == 0;
-    return degrees ? angle * static_cast<float>(3.14159265358979323846 / 180.0)
-                   : angle;
-  } catch (const std::exception&) {
+  const auto& string = value.getString();
+  char* end = nullptr;
+  const auto angle = std::strtof(string.c_str(), &end);
+  if (end == string.c_str()) {
     return 0;
   }
+  const bool degrees =
+      string.size() >= 3 && string.compare(string.size() - 3, 3, "deg") == 0;
+  return degrees ? angle * static_cast<float>(3.14159265358979323846 / 180.0) : angle;
 }
 
-DirectTransform transformOf(const folly::dynamic& props) {
-  const auto* transformProp = findProp(props, "transform");
-  if (transformProp == nullptr || !transformProp->isArray()) {
+/** One 2D step from an op of the parsed form (a percent translate has no fixed length: skipped). */
+DirectTransform transformStep(const LoomTransform& transform, const LoomTransform::Operation& op) {
+  using Op = LoomTransform::Op;
+  DirectTransform next;
+  const auto value = static_cast<float>(op.value);
+  switch (op.op) {
+    case Op::TranslateX:
+      if (op.unit != LoomTransform::Unit::Percent) {
+        next.tx = value;
+      }
+      break;
+    case Op::TranslateY:
+      if (op.unit != LoomTransform::Unit::Percent) {
+        next.ty = value;
+      }
+      break;
+    case Op::Scale:
+      next.a = next.d = value;
+      break;
+    case Op::ScaleX:
+      next.a = value;
+      break;
+    case Op::ScaleY:
+      next.d = value;
+      break;
+    case Op::Rotate:
+    case Op::RotateZ: {
+      const auto angle = static_cast<float>(LoomTransform::radians(op));
+      next.a = next.d = std::cos(angle);
+      next.b = std::sin(angle);
+      next.c = -next.b;
+      break;
+    }
+    case Op::SkewX:
+      next.c = std::tan(static_cast<float>(LoomTransform::radians(op)));
+      break;
+    case Op::SkewY:
+      next.b = std::tan(static_cast<float>(LoomTransform::radians(op)));
+      break;
+    case Op::Matrix: {
+      // React Native supplies a 4x4 column-major matrix. The direct renderer is 2D today, so
+      // preserve its affine projection.
+      const auto& m = transform.matrices[op.matrix];
+      next.a = static_cast<float>(m[0]);
+      next.b = static_cast<float>(m[1]);
+      next.c = static_cast<float>(m[4]);
+      next.d = static_cast<float>(m[5]);
+      next.tx = static_cast<float>(m[12]);
+      next.ty = static_cast<float>(m[13]);
+      break;
+    }
+    default:
+      break;
+  }
+  return next;
+}
+
+DirectTransform transformOf(const LoomProps& props) {
+  const auto* transformProp = props.get(LoomKey::Transform);
+  if (transformProp == nullptr) {
     return {};
   }
   DirectTransform result;
-  for (const auto& operation : *transformProp) {
+  if (const auto* parsed = transformProp->transform()) {
+    for (const auto& op : parsed->operations) {
+      result = multiplyTransform(result, transformStep(*parsed, op));
+    }
+    return result;
+  }
+  // A form the parsed transform does not hold (a 6-value matrix, an unknown op).
+  const auto* array = transformProp->array();
+  if (array == nullptr) {
+    return {};
+  }
+  for (const auto& operation : array->items) {
     if (!operation.isObject()) {
       continue;
     }
     DirectTransform next;
-    if (const auto* value = operation.get_ptr("translateX");
-        value != nullptr && value->isNumber()) {
+    if (const auto* value = operation.get("translateX"); value != nullptr && value->isNumber()) {
       next.tx = static_cast<float>(value->asDouble());
     }
-    if (const auto* value = operation.get_ptr("translateY");
-        value != nullptr && value->isNumber()) {
+    if (const auto* value = operation.get("translateY"); value != nullptr && value->isNumber()) {
       next.ty = static_cast<float>(value->asDouble());
     }
-    if (const auto* value = operation.get_ptr("scale");
-        value != nullptr && value->isNumber()) {
+    if (const auto* value = operation.get("scale"); value != nullptr && value->isNumber()) {
       next.a = next.d = static_cast<float>(value->asDouble());
     }
-    if (const auto* value = operation.get_ptr("scaleX");
-        value != nullptr && value->isNumber()) {
+    if (const auto* value = operation.get("scaleX"); value != nullptr && value->isNumber()) {
       next.a = static_cast<float>(value->asDouble());
     }
-    if (const auto* value = operation.get_ptr("scaleY");
-        value != nullptr && value->isNumber()) {
+    if (const auto* value = operation.get("scaleY"); value != nullptr && value->isNumber()) {
       next.d = static_cast<float>(value->asDouble());
     }
-    if (const auto* value = operation.get_ptr("rotate"); value != nullptr) {
-      const auto angle = angleRadians(*value);
-      next.a = next.d = std::cos(angle);
-      next.b = std::sin(angle);
-      next.c = -next.b;
+    for (const auto* name : {"rotate", "rotateZ"}) {
+      if (const auto* value = operation.get(name); value != nullptr) {
+        const auto angle = angleRadians(*value);
+        next.a = next.d = std::cos(angle);
+        next.b = std::sin(angle);
+        next.c = -next.b;
+      }
     }
-    if (const auto* value = operation.get_ptr("rotateZ"); value != nullptr) {
-      const auto angle = angleRadians(*value);
-      next.a = next.d = std::cos(angle);
-      next.b = std::sin(angle);
-      next.c = -next.b;
-    }
-    if (const auto* value = operation.get_ptr("skewX"); value != nullptr) {
+    if (const auto* value = operation.get("skewX"); value != nullptr) {
       next.c = std::tan(angleRadians(*value));
     }
-    if (const auto* value = operation.get_ptr("skewY"); value != nullptr) {
+    if (const auto* value = operation.get("skewY"); value != nullptr) {
       next.b = std::tan(angleRadians(*value));
     }
-    if (const auto* value = operation.get_ptr("matrix");
-        value != nullptr && value->isArray()) {
-      if (value->size() == 6) {
-        next.a = static_cast<float>((*value)[0].asDouble());
-        next.b = static_cast<float>((*value)[1].asDouble());
-        next.c = static_cast<float>((*value)[2].asDouble());
-        next.d = static_cast<float>((*value)[3].asDouble());
-        next.tx = static_cast<float>((*value)[4].asDouble());
-        next.ty = static_cast<float>((*value)[5].asDouble());
-      } else if (value->size() >= 16) {
-        // React Native supplies a 4x4 column-major matrix. The direct
-        // renderer is 2D today, so preserve its affine projection.
-        next.a = static_cast<float>((*value)[0].asDouble());
-        next.b = static_cast<float>((*value)[1].asDouble());
-        next.c = static_cast<float>((*value)[4].asDouble());
-        next.d = static_cast<float>((*value)[5].asDouble());
-        next.tx = static_cast<float>((*value)[12].asDouble());
-        next.ty = static_cast<float>((*value)[13].asDouble());
+    if (const auto* value = operation.get("matrix"); value != nullptr && value->isArray()) {
+      const auto& m = value->array()->items;
+      if (m.size() == 6) {
+        next.a = static_cast<float>(m[0].asDouble());
+        next.b = static_cast<float>(m[1].asDouble());
+        next.c = static_cast<float>(m[2].asDouble());
+        next.d = static_cast<float>(m[3].asDouble());
+        next.tx = static_cast<float>(m[4].asDouble());
+        next.ty = static_cast<float>(m[5].asDouble());
+      } else if (m.size() >= 16) {
+        next.a = static_cast<float>(m[0].asDouble());
+        next.b = static_cast<float>(m[1].asDouble());
+        next.c = static_cast<float>(m[4].asDouble());
+        next.d = static_cast<float>(m[5].asDouble());
+        next.tx = static_cast<float>(m[12].asDouble());
+        next.ty = static_cast<float>(m[13].asDouble());
       }
     }
     result = multiplyTransform(result, next);
@@ -229,31 +285,53 @@ DirectTransform transformOf(const folly::dynamic& props) {
   return result;
 }
 
-bool hasUnsupportedTransform(const folly::dynamic& props) {
-  const auto* transformProp = findProp(props, "transform");
-  if (transformProp == nullptr || !transformProp->isArray()) {
+bool matrixIsNotAffine(const std::vector<double>& m) {
+  // The Loom renderer supports the affine 2D projection only. Any non-affine/perspective entries
+  // require the platform transform model.
+  for (const auto index : {3, 7, 11, 14, 15}) {
+    if ((index == 15 && m[index] != 1.0) || (index != 15 && m[index] != 0.0)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+bool hasUnsupportedTransform(const LoomProps& props) {
+  const auto* transformProp = props.get(LoomKey::Transform);
+  if (transformProp == nullptr) {
     return false;
   }
-  for (const auto& operation : *transformProp) {
-    if (!operation.isObject()) {
-      continue;
-    }
-    for (const auto* name :
-         {"perspective", "rotateX", "rotateY", "translateZ", "scaleZ"}) {
-      if (operation.get_ptr(name) != nullptr) {
+  if (const auto* parsed = transformProp->transform()) {
+    using Op = LoomTransform::Op;
+    for (const auto& op : parsed->operations) {
+      if (op.op == Op::Perspective || op.op == Op::RotateX || op.op == Op::RotateY ||
+          (op.op == Op::Matrix && matrixIsNotAffine(parsed->matrices[op.matrix]))) {
         return true;
       }
     }
-    const auto* matrix = operation.get_ptr("matrix");
-    if (matrix != nullptr && matrix->isArray() && matrix->size() >= 16) {
-      // The Loom renderer supports the affine 2D projection only. Any
-      // non-affine/perspective entries require the platform transform model.
-      for (const auto index : {3, 7, 11, 14, 15}) {
-        if ((*matrix)[index].isNumber() &&
-            ((index == 15 && (*matrix)[index].asDouble() != 1.0) ||
-             (index != 15 && (*matrix)[index].asDouble() != 0.0))) {
-          return true;
-        }
+    return false;
+  }
+  const auto* array = transformProp->array();
+  if (array == nullptr) {
+    return false;
+  }
+  for (const auto& operation : array->items) {
+    if (!operation.isObject()) {
+      continue;
+    }
+    for (const auto* name : {"perspective", "rotateX", "rotateY", "translateZ", "scaleZ"}) {
+      if (operation.get(name) != nullptr) {
+        return true;
+      }
+    }
+    const auto* matrix = operation.get("matrix");
+    if (matrix != nullptr && matrix->isArray() && matrix->array()->items.size() >= 16) {
+      std::vector<double> m;
+      for (const auto& element : matrix->array()->items) {
+        m.push_back(element.isNumber() ? element.asDouble() : (m.size() == 15 ? 1.0 : 0.0));
+      }
+      if (matrixIsNotAffine(m)) {
+        return true;
       }
     }
   }
@@ -261,7 +339,7 @@ bool hasUnsupportedTransform(const folly::dynamic& props) {
 }
 
 float transformOriginPart(
-    const folly::dynamic& value,
+    const LoomValue& value,
     float size,
     bool horizontal) {
   if (value.isNumber()) {
@@ -270,7 +348,7 @@ float transformOriginPart(
   if (!value.isString()) {
     return size * 0.5f;
   }
-  const auto text = value.getString();
+  const auto& text = value.getString();
   if (text == "center") {
     return size * 0.5f;
   }
@@ -290,23 +368,22 @@ float transformOriginPart(
 }
 
 DirectTransform
-transformAroundOrigin(const folly::dynamic& props, float width, float height) {
-  const auto* origin = findProp(props, "transformOrigin");
-  if (origin == nullptr || !origin->isArray() || origin->empty()) {
+transformAroundOrigin(const LoomProps& props, float width, float height) {
+  const auto* origin = props.get(LoomKey::TransformOrigin);
+  if (origin == nullptr || !origin->isArray() || origin->array()->items.empty()) {
     return transformOf(props);
   }
-  const auto x = transformOriginPart((*origin)[0], width, true);
-  const auto y = origin->size() > 1
-      ? transformOriginPart((*origin)[1], height, false)
-      : height * 0.5f;
+  const auto& parts = origin->array()->items;
+  const auto x = transformOriginPart(parts[0], width, true);
+  const auto y = parts.size() > 1 ? transformOriginPart(parts[1], height, false) : height * 0.5f;
   const auto toOrigin = DirectTransform{1, 0, 0, 1, x, y};
   const auto fromOrigin = DirectTransform{1, 0, 0, 1, -x, -y};
   return multiplyTransform(
       toOrigin, multiplyTransform(transformOf(props), fromOrigin));
 }
 
-float hitSlopValue(const folly::dynamic& props, const char* key) {
-  const auto* hitSlop = findProp(props, "hitSlop");
+float hitSlopValue(const LoomProps& props, const char* key) {
+  const auto* hitSlop = props.get(LoomKey::HitSlop);
   if (hitSlop == nullptr) {
     return 0;
   }
@@ -314,7 +391,7 @@ float hitSlopValue(const folly::dynamic& props, const char* key) {
     return static_cast<float>(hitSlop->asDouble());
   }
   if (hitSlop->isObject()) {
-    const auto* value = hitSlop->get_ptr(key);
+    const auto* value = hitSlop->get(key);
     return value != nullptr && value->isNumber()
         ? static_cast<float>(value->asDouble())
         : 0;
@@ -322,8 +399,8 @@ float hitSlopValue(const folly::dynamic& props, const char* key) {
   return 0;
 }
 
-int zIndexOf(const folly::dynamic& props) {
-  const auto* value = findProp(props, "zIndex");
+int zIndexOf(const LoomProps& props) {
+  const auto* value = props.get(LoomKey::ZIndex);
   return value != nullptr && value->isNumber() ? value->asInt() : 0;
 }
 } // namespace
@@ -372,6 +449,38 @@ std::pair<float, float> LoomRenderer::scrollContentSize(Tag tag) const {
   return {std::max(ownWidth, maxX - minX), std::max(ownHeight, maxY - minY)};
 }
 
+bool LoomRenderer::inlineAttachmentFrame(
+    const Node& node,
+    float& left,
+    float& top,
+    float& width,
+    float& height) const {
+  if (!node.inlineAttachment || node.attachmentParagraph == 0) {
+    return false;
+  }
+  const auto* paragraph = find(node.attachmentParagraph);
+  if (paragraph == nullptr || !paragraph->text ||
+      paragraph->yogaNode == nullptr) {
+    return false;
+  }
+  const auto frames = paragraph->text->latestAttachments();
+  if (frames == nullptr || node.attachmentFragmentIndex >= frames->size()) {
+    return false;
+  }
+  const auto& frame = (*frames)[node.attachmentFragmentIndex];
+  const auto edge = [&](YGEdge yogaEdge) {
+    return YGNodeLayoutGetBorder(paragraph->yogaNode, yogaEdge) +
+        YGNodeLayoutGetPadding(paragraph->yogaNode, yogaEdge);
+  };
+  // The platform reports the placeholder in the paragraph's content box; this frame is relative to its border box,
+  // matching what Yoga reports for a normal child.
+  left = edge(YGEdgeLeft) + frame.x;
+  top = edge(YGEdgeTop) + frame.y;
+  width = frame.width;
+  height = frame.height;
+  return true;
+}
+
 Tag LoomRenderer::findNodeAtPoint(Tag tag, float x, float y) const {
   const auto* node = find(tag);
   // A view-less node has no frame to be hit in; its text is part of the
@@ -407,8 +516,11 @@ Tag LoomRenderer::findNodeAtPoint(Tag tag, float x, float y) const {
   x = localPoint.first;
   y = localPoint.second;
 
-  const auto width = YGNodeLayoutGetWidth(node->yogaNode);
-  const auto height = YGNodeLayoutGetHeight(node->yogaNode);
+  auto width = YGNodeLayoutGetWidth(node->yogaNode);
+  auto height = YGNodeLayoutGetHeight(node->yogaNode);
+  float attachmentLeft = 0;
+  float attachmentTop = 0;
+  inlineAttachmentFrame(*node, attachmentLeft, attachmentTop, width, height);
   const auto leftSlop = hitSlopValue(node->props, "left");
   const auto rightSlop = hitSlopValue(node->props, "right");
   const auto topSlop = hitSlopValue(node->props, "top");
@@ -417,7 +529,7 @@ Tag LoomRenderer::findNodeAtPoint(Tag tag, float x, float y) const {
       x < width + rightSlop && y < height + bottomSlop;
   const bool insideBounds = x >= 0 && y >= 0 && x < width && y < height;
 
-  const auto& overflow = stringProp(node->props, "overflow");
+  const auto& overflow = node->props.stringAt(LoomKey::Overflow);
   if ((overflow == "hidden" || overflow == "scroll") && !insideBounds) {
     return 0;
   }
@@ -444,10 +556,16 @@ Tag LoomRenderer::findNodeAtPoint(Tag tag, float x, float y) const {
     if (child == nullptr || child->yogaNode == nullptr) {
       continue;
     }
+    // An inline view is hit where the text layout put it, not where Yoga would.
+    float childLeft = YGNodeLayoutGetLeft(child->yogaNode);
+    float childTop = YGNodeLayoutGetTop(child->yogaNode);
+    float childWidth = 0;
+    float childHeight = 0;
+    inlineAttachmentFrame(*child, childLeft, childTop, childWidth, childHeight);
     const auto hit = findNodeAtPoint(
         child->tag,
-        x - YGNodeLayoutGetLeft(child->yogaNode) + scroll.x,
-        y - YGNodeLayoutGetTop(child->yogaNode) + scroll.y);
+        x - childLeft + scroll.x,
+        y - childTop + scroll.y);
     if (hit != 0) {
       return hit;
     }
@@ -535,8 +653,13 @@ bool LoomRenderer::metricsRelativeTo(
     return false;
   }
 
-  const auto ownWidth = YGNodeLayoutGetWidth(node->yogaNode);
-  const auto ownHeight = YGNodeLayoutGetHeight(node->yogaNode);
+  auto ownWidth = YGNodeLayoutGetWidth(node->yogaNode);
+  auto ownHeight = YGNodeLayoutGetHeight(node->yogaNode);
+  {
+    float frameLeft = 0;
+    float frameTop = 0;
+    inlineAttachmentFrame(*node, frameLeft, frameTop, ownWidth, ownHeight);
+  }
   DirectTransform accumulated;
 
   // Every ancestor's live scroll offset, read together. Each separate read of
@@ -573,15 +696,18 @@ bool LoomRenderer::metricsRelativeTo(
       break;
     }
     if (current->yogaNode != nullptr) {
-      const auto width = YGNodeLayoutGetWidth(current->yogaNode);
-      const auto height = YGNodeLayoutGetHeight(current->yogaNode);
+      auto width = YGNodeLayoutGetWidth(current->yogaNode);
+      auto height = YGNodeLayoutGetHeight(current->yogaNode);
+      auto left = YGNodeLayoutGetLeft(current->yogaNode);
+      auto top = YGNodeLayoutGetTop(current->yogaNode);
+      inlineAttachmentFrame(*current, left, top, width, height);
       DirectTransform local{
           1,
           0,
           0,
           1,
-          YGNodeLayoutGetLeft(current->yogaNode),
-          YGNodeLayoutGetTop(current->yogaNode)};
+          left,
+          top};
       if (includeTransform && hasUnsupportedTransform(current->props)) {
         if (operations_.reportUnsupportedTransform) {
           operations_.reportUnsupportedTransform(surfaceId_, current->tag);
@@ -612,7 +738,7 @@ bool LoomRenderer::metricsRelativeTo(
     // iOS, by the height its view reports in state), so a measurement taken from
     // the layout alone has to add it too. A ScrollView's is its scroll position,
     // which `includeScroll` reads from the live view.
-    if (includeTransform && parent->componentName != scrollViewName_) {
+    if (includeTransform && !isScrollViewName(parent->componentName)) {
       if (const auto* compat = parent->compatNode(); compat != nullptr) {
         if (const auto* layoutable =
                 dynamic_cast<const LayoutableShadowNode*>(&compat->shadowNode())) {
@@ -665,6 +791,37 @@ bool LoomRenderer::metricsRelativeTo(
   return true;
 }
 
+namespace {
+/**
+ * Host views that put their children somewhere other than Yoga's layout says: react-native-screens'
+ * header items (positioned by the native toolbar), a Modal's content (its own window), a pager's
+ * pages and a drawer's panes. A measure inside one of them has to read where the view really is.
+ */
+bool positionsChildrenNatively(const std::string& name) {
+  return name.rfind("RNSScreenStackHeader", 0) == 0 || name.find("Modal") != std::string::npos ||
+      name.find("Pager") != std::string::npos || name.find("DrawerLayout") != std::string::npos;
+}
+} // namespace
+
+bool LoomRenderer::hasNativelyPositionedAncestor(Tag tag) const {
+  const auto* node = find(tag);
+  // The view itself counts: a header item is the subview, not only what is inside it.
+  if (node != nullptr && positionsChildrenNatively(node->componentName.str())) {
+    return true;
+  }
+  while (node != nullptr && node->parent != 0) {
+    const auto* parent = find(node->parent);
+    if (parent == nullptr) {
+      return true; // an unknown ancestor: stay on the live read
+    }
+    if (isScrollViewName(parent->componentName) || positionsChildrenNatively(parent->componentName.str())) {
+      return true;
+    }
+    node = parent;
+  }
+  return false;
+}
+
 thread_local LoomRenderer::LiveReadScope* LoomRenderer::activeLiveReads_ =
     nullptr;
 
@@ -686,7 +843,7 @@ LoomRenderer::LiveReadScope::LiveReadScope(
       if (parent == nullptr) {
         break;
       }
-      if (!scrollContainersOnly || parent->componentName == renderer.scrollViewName_) {
+      if (!scrollContainersOnly || renderer.isScrollViewName(parent->componentName)) {
         scrollTags.push_back(parent->tag);
       } else {
         unmounted_.insert(parent->tag); // no offset of its own: zero, nothing to ask

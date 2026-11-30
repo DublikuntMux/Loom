@@ -15,8 +15,10 @@ PODS:
   - hermes-engine (250829098.0.17):
     - hermes-engine/Pre-built (= 250829098.0.17)
   - hermes-engine/Pre-built (250829098.0.17)
+  - LoomRuntimeConfig (1.0.0):
+    - React-Core
   - lottie-ios (4.6.0)
-  - lottie-react-native (7.5.0):
+  - lottie-react-native (7.5.1):
     - hermes-engine
     - lottie-ios (= 4.6.0)
     - RCTRequired
@@ -1535,7 +1537,7 @@ PODS:
     - ReactCommon/turbomodule/core
     - ReactNativeDependencies
     - Yoga
-  - react-native-keyboard-controller (1.23.0):
+  - react-native-keyboard-controller (1.23.1):
     - hermes-engine
     - RCTRequired
     - RCTTypeSafety
@@ -1547,7 +1549,7 @@ PODS:
     - React-graphics
     - React-ImageManager
     - React-jsi
-    - react-native-keyboard-controller/common (= 1.23.0)
+    - react-native-keyboard-controller/common (= 1.23.1)
     - React-NativeModulesApple
     - React-RCTFabric
     - React-renderercss
@@ -1557,7 +1559,7 @@ PODS:
     - ReactCommon/turbomodule/core
     - ReactNativeDependencies
     - Yoga
-  - react-native-keyboard-controller/common (1.23.0):
+  - react-native-keyboard-controller/common (1.23.1):
     - hermes-engine
     - RCTRequired
     - RCTTypeSafety
@@ -1623,7 +1625,7 @@ PODS:
     - ReactCommon/turbomodule/core
     - ReactNativeDependencies
     - Yoga
-  - react-native-pager-view (10.0.0):
+  - react-native-pager-view (10.0.2):
     - hermes-engine
     - RCTRequired
     - RCTTypeSafety
@@ -2301,7 +2303,7 @@ PODS:
     - RNReanimated
     - RNWorklets
     - Yoga
-  - RNReanimated (4.7.1):
+  - RNReanimated (4.8.0):
     - hermes-engine
     - RCTRequired
     - RCTTypeSafety
@@ -2322,35 +2324,12 @@ PODS:
     - ReactCodegen
     - ReactCommon/turbomodule/core
     - ReactNativeDependencies
-    - RNReanimated/apple (= 4.7.1)
-    - RNReanimated/common (= 4.7.1)
-    - RNReanimated/view (= 4.7.1)
+    - RNReanimated/apple (= 4.8.0)
+    - RNReanimated/common (= 4.8.0)
+    - RNReanimated/view (= 4.8.0)
     - RNWorklets
     - Yoga
-  - RNReanimated/apple (4.7.1):
-    - hermes-engine
-    - RCTRequired
-    - RCTTypeSafety
-    - React-bridging
-    - React-Core
-    - React-debug
-    - React-Fabric
-    - React-featureflags
-    - React-graphics
-    - React-hermes
-    - React-ImageManager
-    - React-jsi
-    - React-NativeModulesApple
-    - React-RCTFabric
-    - React-renderercss
-    - React-rendererdebug
-    - React-utils
-    - ReactCodegen
-    - ReactCommon/turbomodule/core
-    - ReactNativeDependencies
-    - RNWorklets
-    - Yoga
-  - RNReanimated/common (4.7.1):
+  - RNReanimated/apple (4.8.0):
     - hermes-engine
     - RCTRequired
     - RCTTypeSafety
@@ -2373,7 +2352,30 @@ PODS:
     - ReactNativeDependencies
     - RNWorklets
     - Yoga
-  - RNReanimated/view (4.7.1):
+  - RNReanimated/common (4.8.0):
+    - hermes-engine
+    - RCTRequired
+    - RCTTypeSafety
+    - React-bridging
+    - React-Core
+    - React-debug
+    - React-Fabric
+    - React-featureflags
+    - React-graphics
+    - React-hermes
+    - React-ImageManager
+    - React-jsi
+    - React-NativeModulesApple
+    - React-RCTFabric
+    - React-renderercss
+    - React-rendererdebug
+    - React-utils
+    - ReactCodegen
+    - ReactCommon/turbomodule/core
+    - ReactNativeDependencies
+    - RNWorklets
+    - Yoga
+  - RNReanimated/view (4.8.0):
     - hermes-engine
     - RCTRequired
     - RCTTypeSafety
@@ -2484,7 +2486,7 @@ PODS:
     - ReactCommon/turbomodule/core
     - ReactNativeDependencies
     - Yoga
-  - RNWorklets (0.13.1):
+  - RNWorklets (0.14.0):
     - hermes-engine
     - RCTRequired
     - RCTTypeSafety
@@ -2505,10 +2507,10 @@ PODS:
     - ReactCodegen
     - ReactCommon/turbomodule/core
     - ReactNativeDependencies
-    - RNWorklets/apple (= 0.13.1)
-    - RNWorklets/common (= 0.13.1)
+    - RNWorklets/apple (= 0.14.0)
+    - RNWorklets/common (= 0.14.0)
     - Yoga
-  - RNWorklets/apple (0.13.1):
+  - RNWorklets/apple (0.14.0):
     - hermes-engine
     - RCTRequired
     - RCTTypeSafety
@@ -2530,7 +2532,7 @@ PODS:
     - ReactCommon/turbomodule/core
     - ReactNativeDependencies
     - Yoga
-  - RNWorklets/common (0.13.1):
+  - RNWorklets/common (0.14.0):
     - hermes-engine
     - RCTRequired
     - RCTTypeSafety
@@ -2555,7 +2557,7 @@ PODS:
   - SocketRocket (0.7.1):
     - ReactNativeDependencies
   - SwiftUIIntrospect (1.3.0)
-  - Unistyles (3.8.1):
+  - Unistyles (3.8.2):
     - hermes-engine
     - NitroModules
     - RCTRequired
@@ -2612,6 +2614,7 @@ DEPENDENCIES:
   - fmt (from `build/rndeps-facades/fmt`)
   - glog (from `build/rndeps-facades/glog`)
   - hermes-engine (from `../node_modules/.loom/react-native/sdks/hermes-engine/hermes-engine.podspec`)
+  - LoomRuntimeConfig (from `/Users/ammarahmed/Work/react-native-resha/apps/loom-compat-app/node_modules/.loom/LoomRuntimeConfig`)
   - lottie-react-native (from `../node_modules/lottie-react-native`)
   - NitroImage (from `../node_modules/react-native-nitro-image`)
   - NitroModules (from `../node_modules/react-native-nitro-modules`)
@@ -2734,6 +2737,8 @@ EXTERNAL SOURCES:
   hermes-engine:
     :podspec: "../node_modules/.loom/react-native/sdks/hermes-engine/hermes-engine.podspec"
     :tag: hermes-v250829098.0.17
+  LoomRuntimeConfig:
+    :path: "/Users/ammarahmed/Work/react-native-resha/apps/loom-compat-app/node_modules/.loom/LoomRuntimeConfig"
   lottie-react-native:
     :path: "../node_modules/lottie-react-native"
   NitroImage:
@@ -2938,8 +2943,9 @@ SPEC CHECKSUMS:
   fmt: ba0886e864ebb21d14c98b2e12e164b8002f5b93
   glog: 3cf7cb46f743c4bc758ae3e6d9c15bd1b4cfd6d4
   hermes-engine: 63c5db7d529c36335fada6582fd293ae2a105d77
+  LoomRuntimeConfig: ec8a2cf1cfe3e989b6185f25fd6cc05e8cef6799
   lottie-ios: 8f959969761e9c45d70353667d00af0e5b9cadb3
-  lottie-react-native: 5e7cfab4f06ab5c80500ec707a23ca6c818bb4f3
+  lottie-react-native: e62f6386f1c7d99cd968789b82109076e75c86b8
   NitroImage: 7e64596afff5af8d2b70d178c0c981cc21b40e3a
   NitroModules: 84d7a143a3143d175e8efef7af60b3cc88e87687
   RCT-Folly: 82921e585c0400eda46fac1068297aa9dfb035e4
@@ -2957,8 +2963,8 @@ SPEC CHECKSUMS:
   React-cxxstableapi: 1e0ad8a5ecb7f2f5440c012798cf20bec6341c1f
   React-debug: 29aa97d57c16460e2e3f1b6afcefe00ef53abb13
   React-defaultsnativemodule: 744aabb46a113c36f23a369d2fbfdf1f32ac60d5
-  React-domnativemodule: 91762c4a9b34de80d9140f87c6bb996d57aa7fe1
-  React-Fabric: 253053812c9c7699d12bb7e21467e9c07635f9a8
+  React-domnativemodule: e0101630a9bfa681f70d94ac3562d7792e7de1fb
+  React-Fabric: 267d7c65b45623c5ad64b219b9d547638b792181
   React-FabricComponents: abe9921142fb04c19bd9e18e11eb3bb653584a58
   React-FabricImage: bf74a20c1726b9d8eff47536ba4e2d035e8ab79d
   React-featureflags: 866378cc267ae180f84ed28c4ce357d125ceb23e
@@ -2981,9 +2987,9 @@ SPEC CHECKSUMS:
   React-Mapbuffer: 639763645c67722186124f61804b934c83549477
   React-microtasksnativemodule: 701227a2db4b26d438dbb08e4f9e5c9c49079fe3
   React-mutationobservernativemodule: 4614b4f0c60f09c2d88ab86d03cdb4a346a550f0
-  react-native-keyboard-controller: 17b30ea7a3a292c8156374a3bf1e50b29199a6c7
+  react-native-keyboard-controller: 2278b6105a43aa523361f5d7cd542c54c5addf30
   react-native-maps: 6c0b4fb3d0ec8679274462dd5ed889b54cd47c53
-  react-native-pager-view: 0991b4b55b44cc27aa18e1ea5ab874fdd6b986f3
+  react-native-pager-view: 257e9a16b198a5b79ccc61d3471caa9f95a6d3e1
   react-native-safe-area-context: 01aaa379441d1206582be7c13edc92181dab8bb1
   react-native-skia: 1291d41aa66cd93ac7eaecf62eb993efb9ad2d85
   react-native-slider: 39b107991a897fabbfca6caf8d9c3a8f43b30c1e
@@ -3000,7 +3006,7 @@ SPEC CHECKSUMS:
   React-RCTAnimation: 1be4b85fcc26d56729a8e1039bd13a3647885198
   React-RCTAppDelegate: 865a36db27ffc6ba23f9eb1d4b875b8d5dae031f
   React-RCTBlob: d3c04917fba73c17a4342130fe7a6888a8aa7a75
-  React-RCTFabric: 4a7b3911e6579613310015c2e45709ac3f85f0e8
+  React-RCTFabric: ceb54dc3216483f152b378fb8d791b60f3a12e4a
   React-RCTFBReactNativeSpec: e9163dfc3c99616651c0299e244fc64536fcc580
   React-RCTImage: d4c50e514ac980a8de9df421170337163eea2c06
   React-RCTLinking: 03c8a8b4b1546031467b31908906aa68913dfeb2
@@ -3012,11 +3018,11 @@ SPEC CHECKSUMS:
   React-rendererconsistency: e46cf371df99765250b34b7ccbc74294cbca201a
   React-renderercss: 423a66c42dff6c9b8f84c5d07fb4acfbd8563968
   React-rendererdebug: 4b01100e84f83e114f8c336a8fd6e532d2f89903
-  React-RuntimeApple: b853639c34f895dadaddd990e5c45ea4598c741c
+  React-RuntimeApple: 02102b4417671fee4ace5bdd79d22fbe25d45a68
   React-RuntimeCore: 7093239a4ef806e9a45714471613fa92555b9943
   React-runtimeexecutor: b14b814cf1561cc045f22d193fe153621db56896
   React-RuntimeHermes: b296f8243e99de0f4877cf8b089a93e057d621fa
-  React-runtimescheduler: 02e733916cb2c39dfebedebe82ff13c7c73a7fcf
+  React-runtimescheduler: 3efcba153e4bb96867595063855cf64a9a807fb8
   React-timing: ef742d30f9a25175ae56894350dbdd9a7c9fa2e6
   React-utils: 5c453c51d05052ccb70b8474202db180e9e33d15
   React-viewtransitionnativemodule: b7a5c714bf823baf1acbb6275fbcbaca7cf54bda
@@ -3027,17 +3033,17 @@ SPEC CHECKSUMS:
   ReactNativeDependencies: 94c922c39e0e6150ee9ad05e2ca1946e0ef55783
   RNDateTimePicker: 975d2c7aa0a5f3fce81b2c22cc2c14889e731354
   RNGestureHandler: a917c8566402df7dca16a18f747b1bb1a91f3bb5
-  RNLoomReanimated: 40314cb337081e8d620bb347ac104355601a18e1
-  RNReanimated: c75e61650fabc923dcd5d9bd456b66debabcddf3
+  RNLoomReanimated: 9266e5560ac3c46bb7b3c1da650f7bcb19033924
+  RNReanimated: 225d277d11117086e3ffea99d3405c96b0a801c2
   RNScreens: be20b7198b19bf578bbef86a57aeb9d93d110fe9
   RNSVG: 08966b47d73769f474e68ae2891ee3f0986b22e2
-  RNWorklets: 95c5615175517a37faa976e0ae67fee40a3b4818
+  RNWorklets: fe15151c10da98bfaa04c70352d202cb4f41eb9c
   SocketRocket: 37aec555668fb852ec12e3c0de59a86ca58f0871
   SwiftUIIntrospect: fee9aa07293ee280373a591e1824e8ddc869ba5d
-  Unistyles: a55de9d1f160544ea91ac11cef91268001771c67
+  Unistyles: b94094809042d723a336ab56240013fbe8e74e06
   VisionCamera: 7bd08eea2d4d45d6487ec9e52a5ec012b9978853
   Yoga: 9ddcb167a9925a24e745b8548de3b77c69828931
 
-PODFILE CHECKSUM: c40943514a16a290522989c411e8fdfed7aeef85
+PODFILE CHECKSUM: 806b401b39620fca9eca74c25cd59f7d00468b56
 
-COCOAPODS: 1.15.2
+COCOAPODS: 1.16.2

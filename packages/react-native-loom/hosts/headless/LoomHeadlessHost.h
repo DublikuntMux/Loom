@@ -85,6 +85,19 @@ class LoomHeadlessTextServices final : public LoomTextServices {
       const Size& minimumSize,
       const Size& maximumSize) override;
 
+  /**
+   * Deterministic inline-view layout for tests: each attachment takes its fragment's size and is placed left to
+   * right on the current line, wrapping at the maximum width. Runs with no attachments delegate to `measureText`,
+   * so plain text measures exactly as before.
+   */
+  std::optional<Size> measureTextWithAttachments(
+      SurfaceId,
+      const AttributedString&,
+      const ParagraphAttributes&,
+      const Size& minimumSize,
+      const Size& maximumSize,
+      LoomTextAttachments& outAttachments) override;
+
   bool canMeasureOnWorker() override {
     return true;
   }
@@ -128,7 +141,7 @@ class LoomHeadlessHost final : public LoomHost {
   std::function<void(std::function<void()>)> uiExecutor() override;
   void applyBatch(SurfaceId, LoomMountBatch) override;
   void failSurface(SurfaceId, const std::string& reason) override;
-  void updateViewProps(Tag, const folly::dynamic& props) override;
+  void updateViewProps(Tag, const LoomProps& props) override;
   void dispatchEvent(
       SurfaceId,
       Tag,

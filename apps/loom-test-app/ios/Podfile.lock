@@ -13,6 +13,8 @@ PODS:
   - hermes-engine (250829098.0.17):
     - hermes-engine/Pre-built (= 250829098.0.17)
   - hermes-engine/Pre-built (250829098.0.17)
+  - LoomRuntimeConfig (1.0.0):
+    - React-Core
   - RCT-Folly (2024.11.18.00):
     - RCT-Folly/Default (= 2024.11.18.00)
     - ReactNativeDependencies
@@ -1935,6 +1937,7 @@ DEPENDENCIES:
   - fmt (from `build/rndeps-facades/fmt`)
   - glog (from `build/rndeps-facades/glog`)
   - hermes-engine (from `../node_modules/.loom/react-native/sdks/hermes-engine/hermes-engine.podspec`)
+  - LoomRuntimeConfig (from `/Users/ammarahmed/Work/react-native-resha/apps/loom-test-app/node_modules/.loom/LoomRuntimeConfig`)
   - RCT-Folly (from `build/rndeps-facades/RCT-Folly`)
   - RCTDeprecation (from `../node_modules/.loom/react-native/ReactApple/Libraries/RCTFoundation/RCTDeprecation`)
   - RCTRequired (from `../node_modules/.loom/react-native/Libraries/Required`)
@@ -2032,6 +2035,8 @@ EXTERNAL SOURCES:
   hermes-engine:
     :podspec: "../node_modules/.loom/react-native/sdks/hermes-engine/hermes-engine.podspec"
     :tag: hermes-v250829098.0.17
+  LoomRuntimeConfig:
+    :path: "/Users/ammarahmed/Work/react-native-resha/apps/loom-test-app/node_modules/.loom/LoomRuntimeConfig"
   RCT-Folly:
     :path: build/rndeps-facades/RCT-Folly
   RCTDeprecation:
@@ -2199,6 +2204,7 @@ SPEC CHECKSUMS:
   fmt: ba0886e864ebb21d14c98b2e12e164b8002f5b93
   glog: 3cf7cb46f743c4bc758ae3e6d9c15bd1b4cfd6d4
   hermes-engine: 63c5db7d529c36335fada6582fd293ae2a105d77
+  LoomRuntimeConfig: ec8a2cf1cfe3e989b6185f25fd6cc05e8cef6799
   RCT-Folly: 82921e585c0400eda46fac1068297aa9dfb035e4
   RCTDeprecation: 057ea6e16ea6d380a2d7806715a200bdbea820db
   RCTRequired: eea08534f94489887bbc67e2fee917096bdc9820
@@ -2214,8 +2220,8 @@ SPEC CHECKSUMS:
   React-cxxstableapi: 1e0ad8a5ecb7f2f5440c012798cf20bec6341c1f
   React-debug: 29aa97d57c16460e2e3f1b6afcefe00ef53abb13
   React-defaultsnativemodule: 744aabb46a113c36f23a369d2fbfdf1f32ac60d5
-  React-domnativemodule: 91762c4a9b34de80d9140f87c6bb996d57aa7fe1
-  React-Fabric: 253053812c9c7699d12bb7e21467e9c07635f9a8
+  React-domnativemodule: e0101630a9bfa681f70d94ac3562d7792e7de1fb
+  React-Fabric: 267d7c65b45623c5ad64b219b9d547638b792181
   React-FabricComponents: abe9921142fb04c19bd9e18e11eb3bb653584a58
   React-FabricImage: bf74a20c1726b9d8eff47536ba4e2d035e8ab79d
   React-featureflags: 866378cc267ae180f84ed28c4ce357d125ceb23e
@@ -2251,7 +2257,7 @@ SPEC CHECKSUMS:
   React-RCTAnimation: 1be4b85fcc26d56729a8e1039bd13a3647885198
   React-RCTAppDelegate: 865a36db27ffc6ba23f9eb1d4b875b8d5dae031f
   React-RCTBlob: d3c04917fba73c17a4342130fe7a6888a8aa7a75
-  React-RCTFabric: 4a7b3911e6579613310015c2e45709ac3f85f0e8
+  React-RCTFabric: ceb54dc3216483f152b378fb8d791b60f3a12e4a
   React-RCTFBReactNativeSpec: e9163dfc3c99616651c0299e244fc64536fcc580
   React-RCTImage: d4c50e514ac980a8de9df421170337163eea2c06
   React-RCTLinking: 03c8a8b4b1546031467b31908906aa68913dfeb2
@@ -2263,11 +2269,11 @@ SPEC CHECKSUMS:
   React-rendererconsistency: e46cf371df99765250b34b7ccbc74294cbca201a
   React-renderercss: 423a66c42dff6c9b8f84c5d07fb4acfbd8563968
   React-rendererdebug: 4b01100e84f83e114f8c336a8fd6e532d2f89903
-  React-RuntimeApple: b853639c34f895dadaddd990e5c45ea4598c741c
+  React-RuntimeApple: 02102b4417671fee4ace5bdd79d22fbe25d45a68
   React-RuntimeCore: 7093239a4ef806e9a45714471613fa92555b9943
   React-runtimeexecutor: b14b814cf1561cc045f22d193fe153621db56896
   React-RuntimeHermes: b296f8243e99de0f4877cf8b089a93e057d621fa
-  React-runtimescheduler: 02e733916cb2c39dfebedebe82ff13c7c73a7fcf
+  React-runtimescheduler: 3efcba153e4bb96867595063855cf64a9a807fb8
   React-timing: ef742d30f9a25175ae56894350dbdd9a7c9fa2e6
   React-utils: 5c453c51d05052ccb70b8474202db180e9e33d15
   React-viewtransitionnativemodule: b7a5c714bf823baf1acbb6275fbcbaca7cf54bda
@@ -2281,4 +2287,4 @@ SPEC CHECKSUMS:
 
 PODFILE CHECKSUM: f9d92fe16860e17f270444a843424169224c7e39
 
-COCOAPODS: 1.15.2
+COCOAPODS: 1.16.2

@@ -11,6 +11,8 @@
 
 #include "LoomBindingInternals.h"
 
+#include <algorithm>
+
 #if LOOM_RENDERER
 namespace facebook::react {
 
@@ -51,23 +53,155 @@ bool LoomBinding::recordMeasuredSize(
 }
 
 void LoomBinding::recordNativeProps(Tag tag, folly::dynamic props) {
+  recordNativePropsImpl(tag, LoomProps::hoisted(props), false);
+}
+
+void LoomBinding::recordNativeProps(Tag tag, LoomProps props) {
   recordNativePropsImpl(tag, std::move(props), false);
 }
 
 void LoomBinding::recordNativePaintProps(Tag tag, folly::dynamic paint) {
+  recordNativePropsImpl(tag, LoomProps::fromDynamic(paint), true);
+}
+
+void LoomBinding::recordNativePaintProps(Tag tag, LoomProps paint) {
   recordNativePropsImpl(tag, std::move(paint), true);
 }
 
 void LoomBinding::recordAnimationProps(
     Tag tag,
-    folly::dynamic props,
+    LoomProps props,
     bool viewApplied) {
   recordNativePropsImpl(tag, std::move(props), viewApplied, viewApplied);
 }
 
+void LoomBinding::applyPaintFrame(std::vector<std::pair<Tag, LoomProps>> frame) {
+  const auto bindings = bindingSnapshot();
+  if (bindings.size() == 1) {
+    std::shared_lock lock(bindings.front()->gate);
+    if (auto* binding = bindings.front()->binding) {
+      binding->host_->updateViewPropsBatch(frame);
+    }
+    return;
+  }
+  // Several bindings (several React instances): each writes the views it has mounted.
+  for (const auto& lifetime : bindings) {
+    std::shared_lock lock(lifetime->gate);
+    auto* binding = lifetime->binding;
+    if (binding == nullptr) {
+      continue;
+    }
+    std::vector<std::pair<Tag, LoomProps>> own;
+    {
+      std::lock_guard state(binding->stateMutex_);
+      for (const auto& entry : frame) {
+        if (binding->mounted_.count(entry.first) != 0) {
+          own.push_back(entry);
+        }
+      }
+    }
+    if (!own.empty()) {
+      binding->host_->updateViewPropsBatch(own);
+    }
+  }
+}
+
+void LoomBinding::recordPaintFrame(const std::vector<std::pair<Tag, LoomProps>>& frame) {
+  for (const auto& lifetime : bindingSnapshot()) {
+    std::shared_lock lock(lifetime->gate);
+    if (auto* binding = lifetime->binding) {
+      binding->recordPaintFrameHere(frame);
+    }
+  }
+}
+
+void LoomBinding::recordPaintFrameHere(const std::vector<std::pair<Tag, LoomProps>>& frame) {
+  // Text nodes and views not mounted yet keep the general per-tag path.
+  std::vector<std::pair<Tag, LoomProps>> general;
+  std::vector<SurfaceId> surfaces;
+  {
+    std::lock_guard state(stateMutex_);
+    // A frame's views are almost always on one surface: its renderer and ledger are looked up once.
+    std::optional<SurfaceId> lastSurface;
+    LoomRenderer* renderer = nullptr;
+    TagMap<PaintLedgerEntry>* ledger = nullptr;
+    for (const auto& [tag, props] : frame) {
+      const auto mounted = mounted_.find(tag);
+      if (mounted == mounted_.end()) {
+        continue; // not this binding's view
+      }
+      if (!mounted->second.token->active) {
+        continue;
+      }
+      const auto surfaceId = mounted->second.token->surfaceId;
+      if (lastSurface != surfaceId) {
+        lastSurface = surfaceId;
+        const auto owner = renderers_.find(surfaceId);
+        renderer = owner == renderers_.end() ? nullptr : owner->second.get();
+        ledger = renderer == nullptr ? nullptr : &paintLedger_[surfaceId];
+      }
+      if (renderer == nullptr) {
+        continue;
+      }
+      if (renderer->isTextNode(tag)) {
+        general.emplace_back(tag, props);
+        continue;
+      }
+      auto& entry = (*ledger)[tag];
+      if (entry.identity != mounted->second.identity) {
+        entry.identity = mounted->second.identity;
+        entry.props = props;
+      } else if (entry.props.sameKeys(props)) {
+        entry.props.assignValues(props); // in place: a running animation allocates nothing here
+      } else {
+        entry.props.merge(props);
+      }
+      if (std::find(surfaces.begin(), surfaces.end(), surfaceId) == surfaces.end()) {
+        surfaces.push_back(surfaceId);
+      }
+    }
+  }
+  for (auto& [tag, props] : general) {
+    recordNativePropsHere(std::nullopt, tag, props, /*knownPaint=*/true, /*viewApplied=*/true);
+  }
+  // The views show this frame now: library frame listeners hear of it as of a batch.
+  for (const auto surfaceId : surfaces) {
+    loom::internal::notifyFrameApplied(*apiInstance_, surfaceId);
+  }
+}
+
+void LoomBinding::foldPaintLedger(SurfaceId surfaceId) {
+  TagMap<PaintLedgerEntry> entries;
+  std::shared_ptr<LoomRenderer> renderer;
+  {
+    std::lock_guard state(stateMutex_);
+    const auto ledger = paintLedger_.find(surfaceId);
+    if (ledger == paintLedger_.end() || ledger->second.empty()) {
+      return;
+    }
+    entries = std::move(ledger->second);
+    ledger->second.clear();
+    const auto owner = renderers_.find(surfaceId);
+    if (owner == renderers_.end()) {
+      return;
+    }
+    renderer = owner->second;
+  }
+  std::vector<std::pair<Tag, LoomProps>> patches;
+  patches.reserve(entries.size());
+  for (auto& [tag, entry] : entries) {
+    if (renderer->identityOf(tag) == entry.identity) {
+      patches.emplace_back(tag, std::move(entry.props));
+    }
+  }
+  // As a frame fold did: no style rebuild, no text work, no emission; the nodes are marked so the
+  // job's commit (or the next one) carries the values.
+  renderer->foldPaintProps(patches);
+}
+
 void LoomBinding::recordNativePropsImpl(
     Tag tag,
-    folly::dynamic props,
+    LoomProps props,
     bool knownPaint,
     bool viewApplied) {
   // The platform's tag-only entry points (`synchronouslyUpdateViewOnUIThread` and friends) carry no
@@ -86,10 +220,57 @@ void LoomBinding::recordNativePropsImpl(
 bool LoomBinding::apiRecordNativeProps(
     SurfaceId surfaceId,
     Tag tag,
-    folly::dynamic props,
+    LoomProps props,
     bool knownPaint,
     bool viewApplied) {
   return recordNativePropsHere(surfaceId, tag, props, knownPaint, viewApplied);
+}
+
+void LoomBinding::apiAnimatedFrame(
+    SurfaceId surfaceId,
+    const std::vector<std::pair<Tag, LoomProps>>& frame) {
+  std::vector<std::pair<Tag, LoomProps>> paint;
+  std::vector<size_t> general;
+  if (!worker_->onUIThread()) {
+    // Views are written on the UI thread only: the lane keeps these for the frame that writes them.
+    for (const auto& [tag, props] : frame) {
+      auto copy = props;
+      recordNativePropsHere(surfaceId, tag, copy, /*knownPaint=*/false, /*viewApplied=*/false);
+    }
+    return;
+  }
+  paint.reserve(frame.size());
+  {
+    std::lock_guard state(stateMutex_);
+    const auto owner = renderers_.find(surfaceId);
+    for (size_t index = 0; index < frame.size(); ++index) {
+      const auto& [tag, props] = frame[index];
+      const auto mounted = mounted_.find(tag);
+      bool direct = owner != renderers_.end() && mounted != mounted_.end() &&
+          mounted->second.token->active && mounted->second.token->surfaceId == surfaceId &&
+          !props.empty() && !owner->second->isTextNode(tag);
+      for (const auto& entry : props) {
+        if (!direct) {
+          break;
+        }
+        direct = LoomPropKeys::has(entry.key, kLoomKeyAnimPaint);
+      }
+      if (direct) {
+        paint.emplace_back(tag, props); // shares the caller's list: a reference count
+      } else {
+        general.push_back(index);
+      }
+    }
+  }
+  for (const auto index : general) {
+    auto copy = frame[index].second;
+    recordNativePropsHere(
+        surfaceId, frame[index].first, copy, /*knownPaint=*/false, /*viewApplied=*/false);
+  }
+  if (!paint.empty()) {
+    host_->updateViewPropsBatch(paint);
+    recordPaintFrameHere(paint);
+  }
 }
 
 bool LoomBinding::apiSetMeasuredSize(
@@ -129,11 +310,11 @@ bool LoomBinding::apiSetMeasuredSize(
 bool LoomBinding::recordNativePropsHere(
     std::optional<SurfaceId> surfaceId,
     Tag tag,
-    folly::dynamic& props,
+    LoomProps& props,
     bool knownPaint,
     bool viewApplied) {
   if (replayingNativePropsTag_ == tag && replayingNativeProps_ &&
-      props == *replayingNativeProps_) {
+      (props.sharesWith(*replayingNativeProps_) || props == *replayingNativeProps_)) {
     // The replay of an overlay re-entering through the platform's view write.
     return false;
   }
@@ -195,17 +376,15 @@ bool LoomBinding::recordNativePropsHere(
     if (!classified.paint.empty()) {
       const auto surface = token->surfaceId;
       auto& overlay = nativePropsOverlays_[surface][tag];
-      if (overlay.identity != identity || !overlay.props.isObject()) {
-        overlay.props = folly::dynamic::object();
+      if (overlay.identity != identity) {
+        overlay.props.clear();
       }
-      for (const auto& item : classified.paint.items()) {
-        overlay.props[item.first] = item.second;
-      }
+      overlay.props.merge(classified.paint);
       overlay.surfaceId = surface;
       overlay.identity = identity;
       // Not zero: the animation lane erases zero-sequence overlays when a frame it carried is applied.
       overlay.sequence = ++nativePropsSequence_;
-      classified.paint = folly::dynamic::object();
+      classified.paint.clear();
     }
     if (classified.layout.empty()) {
       return true;
@@ -225,16 +404,17 @@ bool LoomBinding::recordNativePropsHere(
   return true;
 }
 
-std::shared_ptr<const folly::dynamic> LoomBinding::stageNativeProps(
+std::optional<LoomProps> LoomBinding::stageNativeProps(
     Tag tag,
     uint64_t identity,
     std::shared_ptr<SurfaceToken> token,
-    folly::dynamic props) {
+    LoomProps props) {
   std::unique_lock state(stateMutex_);
   auto owner = renderers_.find(token->surfaceId);
   if (owner == renderers_.end() || !token->active)
-    return nullptr;
-  auto payload = std::make_shared<const folly::dynamic>(std::move(props));
+    return std::nullopt;
+  // Shared, immutable: the overlay, the worker job and the caller hold the same list.
+  const LoomProps payload = std::move(props);
   auto sequence = ++nativePropsSequence_;
   // Read the surface before the token is handed to the worker: the operation
   // takes it by value, so `token` is empty from here on while the completion
@@ -242,9 +422,8 @@ std::shared_ptr<const folly::dynamic> LoomBinding::stageNativeProps(
   const auto surfaceId = token->surfaceId;
   auto& overlay = nativePropsOverlays_[surfaceId][tag];
   if (overlay.identity != identity)
-    overlay.props = folly::dynamic::object();
-  for (const auto& item : payload->items())
-    overlay.props[item.first] = item.second;
+    overlay.props.clear();
+  overlay.props.merge(payload);
   overlay.surfaceId = surfaceId;
   overlay.identity = identity;
   overlay.sequence = sequence;
@@ -254,7 +433,7 @@ std::shared_ptr<const folly::dynamic> LoomBinding::stageNativeProps(
       std::move(token),
       [rendererOwner, tag, identity, payload] {
         if (rendererOwner->identityOf(tag) == identity)
-          rendererOwner->setNativeProps(tag, *payload);
+          rendererOwner->setNativeProps(tag, payload);
       },
       [this, surfaceId, tag, sequence] {
         std::lock_guard state(stateMutex_);
@@ -291,27 +470,23 @@ constexpr int kAnimationLaneProbeFrames = 30;
 // write per node per frame) takes the patch whole instead of copying it key by
 // key.
 void mergePatchesInto(
-    TagMap<folly::dynamic>& target,
-    std::vector<std::pair<Tag, folly::dynamic>>& patches) {
+    TagMap<LoomProps>& target,
+    std::vector<std::pair<Tag, LoomProps>>& patches) {
   for (auto& entry : patches) {
     auto [it, inserted] = target.try_emplace(entry.first);
-    auto& merged = it->second;
-    if (inserted && entry.second.isObject()) {
-      merged = std::move(entry.second);
-      continue;
+    if (inserted) {
+      it->second = std::move(entry.second);
+    } else {
+      it->second.merge(entry.second);
     }
-    if (!merged.isObject())
-      merged = folly::dynamic::object();
-    for (auto& item : entry.second.items())
-      merged[item.first] = std::move(item.second);
   }
 }
 } // namespace
 
 bool LoomBinding::AnimationFrame::merge(
-    std::vector<std::pair<Tag, folly::dynamic>>& paintPatches,
-    std::vector<std::pair<Tag, folly::dynamic>>& layoutPatches,
-    std::vector<std::pair<Tag, folly::dynamic>>& viewPatches) {
+    std::vector<std::pair<Tag, LoomProps>>& paintPatches,
+    std::vector<std::pair<Tag, LoomProps>>& layoutPatches,
+    std::vector<std::pair<Tag, LoomProps>>& viewPatches) {
   std::lock_guard lock(mutex);
   if (claimed)
     return false;
@@ -329,9 +504,9 @@ bool LoomBinding::AnimationFrame::merge(
 }
 
 bool LoomBinding::AnimationFrame::take(
-    std::vector<std::pair<Tag, folly::dynamic>>& paintPatches,
-    std::vector<std::pair<Tag, folly::dynamic>>& layoutPatches,
-    std::vector<std::pair<Tag, folly::dynamic>>& viewPatches) {
+    std::vector<std::pair<Tag, LoomProps>>& paintPatches,
+    std::vector<std::pair<Tag, LoomProps>>& layoutPatches,
+    std::vector<std::pair<Tag, LoomProps>>& viewPatches) {
   std::lock_guard lock(mutex);
   if (claimed)
     return false;
@@ -361,11 +536,11 @@ void LoomBinding::writeAnimatedProps(
   std::unique_lock state(stateMutex_);
   auto& write = animationFrameBuffer_[surfaceId][tag];
   if (write.identity != identity) {
-    write.view = folly::dynamic::object();
+    write.view.clear();
     // A different draft owns the tag now, so nothing collected for the previous
     // one may survive into this frame.
-    write.paint = folly::dynamic::object();
-    write.layout = folly::dynamic::object();
+    write.paint.clear();
+    write.layout.clear();
     write.text = false;
     write.identity = identity;
   }
@@ -374,12 +549,9 @@ void LoomBinding::writeAnimatedProps(
   // this call applies right now is not repeated: re-sending it cost a second
   // dynamic -> NativeMap -> Java round trip per node per frame.
   if (!applyPaintToView && !viewAlreadyApplied) {
-    for (const auto& item : classified.paint.items())
-      write.view[item.first] = item.second;
+    write.view.merge(classified.paint);
   }
-  for (const auto& item : classified.layout.items()) {
-    write.layout[item.first] = item.second;
-  }
+  write.layout.merge(classified.layout);
   write.text = write.text || classified.text;
   if (classified.paint.empty()) {
     // After the lock and the last use of `write`: a host may run the posted flush at once, and the
@@ -392,22 +564,11 @@ void LoomBinding::writeAnimatedProps(
   // replayable overlay until the frame that carries them is folded. `sequence`
   // stays 0: no staged operation owns this entry, the lane erases it itself.
   auto& overlay = nativePropsOverlays_[surfaceId][tag];
-  // `props` must be an object before it is indexed: a freshly inserted entry is
-  // value-initialized with a default member initializer, but this also covers a
-  // stale entry left behind by an older version of the struct.
-  if (overlay.identity != identity || !overlay.props.isObject()) {
-    overlay.props = folly::dynamic::object();
+  if (overlay.identity != identity) {
+    overlay.props.clear();
   }
-  if (overlay.props.empty()) {
-    // The common case (the previous frame's overlay was folded and erased): a
-    // whole-object copy reuses the stored key hashes instead of hashing and
-    // inserting every key again.
-    overlay.props = classified.paint;
-  } else {
-    for (const auto& item : classified.paint.items()) {
-      overlay.props[item.first] = item.second;
-    }
-  }
+  // The common case (the previous frame's overlay was folded and erased) shares the frame's list.
+  overlay.props.merge(classified.paint);
   overlay.surfaceId = surfaceId;
   overlay.identity = identity;
   overlay.sequence = 0;
@@ -416,8 +577,7 @@ void LoomBinding::writeAnimatedProps(
   if (write.paint.empty() && !applyPaintToView) {
     write.paint = std::move(classified.paint);
   } else {
-    for (const auto& item : classified.paint.items())
-      write.paint[item.first] = item.second;
+    write.paint.merge(classified.paint);
   }
   // The view write is a Java call that re-enters `recordNativeProps`.
   state.unlock();
@@ -429,7 +589,7 @@ void LoomBinding::writeAnimatedProps(
 
 void LoomBinding::applyAnimatedPaintToView(
     Tag tag,
-    const folly::dynamic& props) {
+    const LoomProps& props) {
   if (props.empty()) {
     return;
   }
@@ -583,9 +743,9 @@ void LoomBinding::flushAnimationFrame(SurfaceId surfaceId) {
   // to the next frame, not this one.
   auto writes = std::move(bufferIt->second);
   animationFrameBuffer_.erase(bufferIt);
-  std::vector<std::pair<Tag, folly::dynamic>> paintPatches;
-  std::vector<std::pair<Tag, folly::dynamic>> layoutPatches;
-  std::vector<std::pair<Tag, folly::dynamic>> viewPatches;
+  std::vector<std::pair<Tag, LoomProps>> paintPatches;
+  std::vector<std::pair<Tag, LoomProps>> layoutPatches;
+  std::vector<std::pair<Tag, LoomProps>> viewPatches;
   bool needsAsync = false;
   for (auto& entry : writes) {
     auto& write = entry.second;
@@ -625,9 +785,9 @@ void LoomBinding::flushAnimationFrame(SurfaceId surfaceId) {
 
 void LoomBinding::deferAnimationFrame(
     SurfaceId surfaceId,
-    std::vector<std::pair<Tag, folly::dynamic>>& paintPatches,
-    std::vector<std::pair<Tag, folly::dynamic>>& layoutPatches,
-    std::vector<std::pair<Tag, folly::dynamic>>& viewPatches,
+    std::vector<std::pair<Tag, LoomProps>>& paintPatches,
+    std::vector<std::pair<Tag, LoomProps>>& layoutPatches,
+    std::vector<std::pair<Tag, LoomProps>>& viewPatches,
     bool needsAsync) {
   std::unique_lock state(stateMutex_);
   if (auto pending = pendingAnimationFrames_.find(surfaceId);
@@ -666,7 +826,7 @@ void LoomBinding::deferAnimationFrame(
   // `applied` runs before compute, so it cannot do the write itself.)
   auto paintForView = LoomWorker::javaScriptOnUIThread()
       ? nullptr
-      : std::make_shared<std::vector<std::pair<Tag, folly::dynamic>>>();
+      : std::make_shared<std::vector<std::pair<Tag, LoomProps>>>();
   auto job = std::make_unique<LoomWorker::Job>();
   job->synchronous = synchronous;
   // A paint-only frame reaches the views without a mount batch, so it reports the applied frame to
@@ -674,9 +834,9 @@ void LoomBinding::deferAnimationFrame(
   // compute, read by `applied` (after compute for async jobs).
   auto paintOnlyFrame = std::make_shared<bool>(false);
   job->compute = [this, surfaceId, rendererOwner, frame, paintForView, paintOnlyFrame] {
-    std::vector<std::pair<Tag, folly::dynamic>> framePaint;
-    std::vector<std::pair<Tag, folly::dynamic>> frameLayout;
-    std::vector<std::pair<Tag, folly::dynamic>> frameView;
+    std::vector<std::pair<Tag, LoomProps>> framePaint;
+    std::vector<std::pair<Tag, LoomProps>> frameLayout;
+    std::vector<std::pair<Tag, LoomProps>> frameView;
     if (!frame->take(framePaint, frameLayout, frameView)) {
       return;
     }
@@ -744,7 +904,7 @@ void LoomBinding::deferAnimationFrame(
 
 void LoomBinding::setWorkerNativeProps(
     const NodeRef& ref,
-    folly::dynamic props) {
+    LoomProps props) {
   if (!ref.draft || !ref.surfaceToken->active)
     return;
   // View writes are Java calls that only the UI thread may make. Off the UI
@@ -790,7 +950,7 @@ void LoomBinding::setWorkerNativeProps(
   const auto previousTag = replayingNativePropsTag_;
   const auto* previousProps = replayingNativeProps_;
   replayingNativePropsTag_ = ref.tag;
-  replayingNativeProps_ = payload.get();
+  replayingNativeProps_ = &*payload;
   try {
     host_->updateViewProps(
         ref.tag, *payload);

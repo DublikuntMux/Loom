@@ -31,12 +31,9 @@ using facebook::react::DirectUpdatePropsOperation;
 namespace {
 
 /** The `nativeID` Reanimated gives an Animated component, if `props` has one. */
-const folly::dynamic *nativeIdOf(const folly::dynamic &props) {
-  if (!props.isObject()) {
-    return nullptr;
-  }
-  const auto it = props.find("nativeID");
-  return it != props.items().end() && it->second.isString() ? &it->second : nullptr;
+const LoomValue *nativeIdOf(const LoomProps &props) {
+  const auto *value = props.get(LoomKey::NativeID);
+  return value != nullptr && value->isString() ? value : nullptr;
 }
 
 Tag tagOf(const DirectMountOperation &operation) {
@@ -53,15 +50,12 @@ bool isScreenComponent(const std::string &name) {
   return name == kBoundaryComponent || isScreenComponent(name);
 }
 
-bool boundaryIsActive(const folly::dynamic &props, bool fallback) {
-  if (!props.isObject()) {
+[[maybe_unused]] bool boundaryIsActive(const LoomProps &props, bool fallback) {
+  const auto *value = props.get("isActive");
+  if (value == nullptr) {
     return fallback;
   }
-  const auto it = props.find("isActive");
-  if (it == props.items().end()) {
-    return fallback;
-  }
-  return it->second.isBool() ? it->second.getBool() : fallback;
+  return value->isBool() ? value->asBool() : fallback;
 }
 
 /** The raw props a platform that mounts from raw props needs (Android). */
@@ -191,7 +185,8 @@ void LoomLayoutAnimationsProxy::startEntering(const Tag tag, const FollowedView 
   folly::dynamic hidden = folly::dynamic::object("opacity", 0);
   auto hiddenProps = componentDescriptorRegistry_->at(shadowView.componentHandle)
                          .cloneProps(context, shadowView.props, RawProps(folly::dynamic(hidden)));
-  out.append(DirectUpdatePropsOperation{.tag = tag, .props = std::move(hidden), .parsedProps = std::move(hiddenProps)});
+  out.append(DirectUpdatePropsOperation{
+      .tag = tag, .props = LoomProps::fromDynamic(hidden), .parsedProps = std::move(hiddenProps)});
 }
 
 bool LoomLayoutAnimationsProxy::startExiting(const Tag tag, const FollowedView &view, const Tag parentTag) {
@@ -548,7 +543,7 @@ void LoomLayoutAnimationsProxy::processBatch(
         auto &view = followed_[create->tag];
         view = FollowedView{};
         view.componentName = create->componentName;
-        view.props = create->props;
+        view.props = create->props.toDynamic();
       }
       continue;
     }
@@ -569,21 +564,18 @@ void LoomLayoutAnimationsProxy::processBatch(
     }
     auto &view = followedIt->second;
     if (auto *update = std::get_if<DirectUpdatePropsOperation>(&operation)) {
-      if (update->props.isObject()) {
-        for (const auto &[key, value] : update->props.items()) {
-          if (value.isNull()) {
-            view.props.erase(key);
-          } else {
-            view.props[key] = value;
-          }
+      for (const auto &entry : update->props) {
+        const auto &key = LoomPropKeys::nameOf(entry.key);
+        if (entry.value.isNull()) {
+          view.props.erase(key);
+        } else {
+          view.props[key] = entry.value.toDynamic();
         }
       }
       // A view a shared transition hides stays hidden through React's updates.
       if (kSharedTransitions && !hidden_.empty() && hidden_.contains(tag)) {
         folly::dynamic hiddenOpacity = folly::dynamic::object("opacity", 0);
-        if (update->props.isObject()) {
-          update->props["opacity"] = 0;
-        }
+        update->props.set(LoomKey::Opacity, 0.0);
         if (update->parsedProps) {
           const PropsParserContext context{surfaceId_, *contextContainer_};
           update->parsedProps = componentDescriptorRegistry_->at(view.componentName)
@@ -753,6 +745,8 @@ void LoomLayoutAnimationsProxy::processBatch(
     }
   };
   if (!heldInLiveParent_.empty() || !heldRoots.empty()) {
+    // A retired view's removes run first, with the creates (`LoomMountBatch::append`).
+    translate(LoomMountBatch::CreateAndProps);
     translate(LoomMountBatch::Removes);
     translate(LoomMountBatch::Inserts);
   }
@@ -763,17 +757,16 @@ void LoomLayoutAnimationsProxy::processBatch(
     LoomMountBatch out;
     out.requiresTagReplacement = batch.requiresTagReplacement;
     out.animationFrame = batch.animationFrame;
-    for (auto &operation : released.operations) {
-      out.append(std::move(operation));
-    }
+    out.appendAll(std::move(released));
+    // Each operation keeps its phase: a retired view's removes and delete stay ahead of the create
+    // that reuses its tag.
+    const auto phases = batch.operationPhases();
     for (size_t index = 0; index < count; ++index) {
       if (!skip[index]) {
-        out.append(std::move(batch.operations[index]));
+        out.append(std::move(batch.operations[index]), phases[index]);
       }
     }
-    for (auto &operation : appended.operations) {
-      out.append(std::move(operation));
-    }
+    out.appendAll(std::move(appended));
     batch = std::move(out);
   }
 
@@ -812,13 +805,28 @@ void LoomLayoutAnimationsProxy::frame(
     }
     auto &animation = running != layoutAnimations_.end() ? running->second : completed->second.animation;
     auto view = animation.finalView;
-    if (values.newProps) {
-      view.props = values.newProps;
+    Props::Shared newProps;
+#if defined(LOOM_REANIMATED_GE_4_8) && defined(ANDROID)
+    // Reanimated 4.8.0 on Android keeps the frame as base props + a style object; the platform
+    // builds the props, as Reanimated's iOS path does with cloneProps.
+    if (values.base) {
+      newProps = componentDescriptorRegistry_->at(animation.finalView.componentHandle)
+                     .cloneProps(
+                         PropsParserContext{surfaceId_, *contextContainer_},
+                         values.base,
+                         RawProps(folly::dynamic(values.style)));
+    }
+#else
+    newProps = values.newProps;
+#endif
+    if (newProps) {
+      view.props = newProps;
     }
     updateLayoutMetrics(view.layoutMetrics, values.frame, animation.frameOffset);
 
     if (view.props != animation.currentView.props) {
-      batch.append(DirectUpdatePropsOperation{.tag = tag, .props = rawPropsOf(view.props), .parsedProps = view.props});
+      batch.append(DirectUpdatePropsOperation{
+          .tag = tag, .props = LoomProps::fromDynamic(rawPropsOf(view.props)), .parsedProps = view.props});
     }
     const auto followedIt = followed_.find(tag);
     if (followedIt != followed_.end() && followedIt->second.hasLayout &&
@@ -856,7 +864,7 @@ void LoomLayoutAnimationsProxy::frame(
       // A container that arrived: its target shows, the copy goes.
       if (const auto containerIt = containers_.find(tag); containerIt != containers_.end()) {
         restore(containerIt->second.target, batch);
-        removeContainer(tag, batch);
+        removeContainer(tag, batch, true);
       }
     }
     it = completedAnimations_.erase(it);
@@ -887,7 +895,11 @@ void LoomLayoutAnimationsProxy::reconcileFinalFrame(
   }
 }
 
+#if defined(LOOM_REANIMATED_GE_4_8)
+std::optional<SurfaceId> LoomLayoutAnimationsProxy::endLayoutAnimation(const int tag, const bool shouldRemove) const {
+#else
 std::optional<SurfaceId> LoomLayoutAnimationsProxy::endLayoutAnimation(const int tag, const bool shouldRemove) {
+#endif
   auto lock = std::unique_lock<std::recursive_mutex>(mutex);
   const auto it = layoutAnimations_.find(tag);
   if (it == layoutAnimations_.end()) {
@@ -1038,7 +1050,8 @@ void LoomLayoutAnimationsProxy::setOpacity(const Tag tag, const std::optional<do
   folly::dynamic raw = folly::dynamic::object("opacity", value);
   auto parsed = componentDescriptorRegistry_->at(shadowView.componentHandle)
                     .cloneProps(context, shadowView.props, RawProps(folly::dynamic(raw)));
-  out.append(DirectUpdatePropsOperation{.tag = tag, .props = std::move(raw), .parsedProps = std::move(parsed)});
+  out.append(DirectUpdatePropsOperation{
+      .tag = tag, .props = LoomProps::fromDynamic(raw), .parsedProps = std::move(parsed)});
 }
 
 void LoomLayoutAnimationsProxy::hide(const Tag tag, LoomMountBatch &out) {
@@ -1094,8 +1107,13 @@ Tag LoomLayoutAnimationsProxy::createContainer(
   {
     const auto manager = layoutAnimationsManager_->getSharedTransitionManager();
     const auto lock = std::unique_lock<std::mutex>(manager->mutex_);
+#if defined(LOOM_REANIMATED_GE_4_8)
+    tag = manager->nextOverlayTag_;
+    manager->nextOverlayTag_ -= 10;
+#else
     tag = manager->nextContainerTag_;
     manager->nextContainerTag_ += 2;
+#endif
   }
   auto view = followed_.at(source);
   if (view.props.isObject()) {
@@ -1114,7 +1132,7 @@ Tag LoomLayoutAnimationsProxy::createContainer(
       .tag = tag,
       .layoutable = true,
       .componentName = view.componentName,
-      .props = view.props,
+      .props = LoomProps::fromDynamic(view.props),
       .parsedProps = shadowView.props});
   containerOrder_.push_back(tag);
   flyingContainers_.store(containerOrder_.size(), std::memory_order_relaxed);
@@ -1125,10 +1143,39 @@ Tag LoomLayoutAnimationsProxy::createContainer(
   return tag;
 }
 
-void LoomLayoutAnimationsProxy::removeContainer(const Tag tag, LoomMountBatch &out) {
+LoomLayoutAnimationsProxy::SharedConfig LoomLayoutAnimationsProxy::sharedTransitionConfigOf(const Tag tag) const {
+#if defined(LOOM_REANIMATED_GE_4_8)
+  // 4.8.0 keeps a shared transition's config apart from the layout animation configs.
+  if (const auto config = layoutAnimationsManager_->getSharedTransitionConfig(tag)) {
+    return {config->animation, config->callback};
+  }
+  return {};
+#else
+  return {layoutAnimationsManager_->getLayoutAnimationConfig(tag, LayoutAnimationType::SHARED_ELEMENT_TRANSITION), nullptr};
+#endif
+}
+
+void LoomLayoutAnimationsProxy::runSharedTransitionCallback(
+    const std::shared_ptr<Serializable> &callback,
+    const bool finished) {
+#if defined(LOOM_REANIMATED_GE_4_8)
+  if (!callback) {
+    return;
+  }
+  LayoutAnimationsManager::runGuardedOnUIRuntime(uiRuntime_, "sharedTransitionCallback", [&](jsi::Runtime &rt) {
+    callback->toJSValue(rt).asObject(rt).asFunction(rt).call(rt, finished);
+  });
+#else
+  (void)callback;
+  (void)finished;
+#endif
+}
+
+void LoomLayoutAnimationsProxy::removeContainer(const Tag tag, LoomMountBatch &out, const bool finished) {
   if (!containers_.contains(tag)) {
     return;
   }
+  runSharedTransitionCallback(containers_.at(tag).callback, finished);
   out.append(DirectRemoveOperation{.parentTag = surfaceId_, .tag = tag, .index = containerIndex(tag)});
   out.append(DirectDeleteOperation{.tag = tag});
   containerOrder_.erase(std::find(containerOrder_.begin(), containerOrder_.end(), tag));
@@ -1154,8 +1201,8 @@ void LoomLayoutAnimationsProxy::startSharedTransitions(
       continue;
     }
     const auto targetTag = targetIt->second;
-    const auto config =
-        layoutAnimationsManager_->getLayoutAnimationConfig(sourceTag, LayoutAnimationType::SHARED_ELEMENT_TRANSITION);
+    const auto sharedConfig = sharedTransitionConfigOf(sourceTag);
+    const auto config = sharedConfig.animation;
     const auto &source = followed_.at(sourceTag);
     const auto &target = followed_.at(targetTag);
     if (!config || !source.hasLayout || !target.hasLayout) {
@@ -1204,6 +1251,7 @@ void LoomLayoutAnimationsProxy::startSharedTransitions(
     hide(targetTag, out);
     const auto containerTag = createContainer(sourceTag, targetTag, sourceFrame, false, out);
     containers_.at(containerTag).targetFrame = *targetFrame;
+    containers_.at(containerTag).callback = sharedConfig.callback;
     auto targetView = target;
     targetView.layout.x = targetFrame->origin.x;
     targetView.layout.y = targetFrame->origin.y;
@@ -1238,7 +1286,7 @@ void LoomLayoutAnimationsProxy::retargetSharedTransitions(const LoomLayoutAnimat
       continue;
     }
     const auto config =
-        layoutAnimationsManager_->getLayoutAnimationConfig(container.source, LayoutAnimationType::SHARED_ELEMENT_TRANSITION);
+        sharedTransitionConfigOf(container.source).animation;
     if (!config) {
       continue;
     }
@@ -1250,7 +1298,11 @@ void LoomLayoutAnimationsProxy::retargetSharedTransitions(const LoomLayoutAnimat
     targetView.layout.height = frame->size.height;
     const auto after = shadowViewOf(tag, targetView);
     if (hasPendingLayoutAnimation(tag)) {
+#if defined(LOOM_REANIMATED_GE_4_8)
+      updateLayoutAnimationTarget(tag, after, nullptr, config);
+#else
       updateLayoutAnimationTarget(tag, after, config);
+#endif
     } else if (const auto animationIt = layoutAnimations_.find(tag); animationIt != layoutAnimations_.end()) {
       enqueueLayoutAnimation(ManagedLayoutAnimationStart{
           .tag = tag,
@@ -1334,15 +1386,17 @@ void LoomLayoutAnimationsProxy::handleProgressTransition(
       const auto &from = animationIt->second.startView.layoutMetrics.frame;
       const auto &to = animationIt->second.finalView.layoutMetrics.frame;
       const auto mix = [&](double a, double b) { return a + transition.progress * (b - a); };
-      updateMap_.insert_or_assign(
-          tag,
-          UpdateValues{
-              nullptr,
-              Frame(
-                  mix(from.origin.x, to.origin.x),
-                  mix(from.origin.y, to.origin.y),
-                  mix(from.size.width, to.size.width),
-                  mix(from.size.height, to.size.height))});
+      const Frame frame(
+          mix(from.origin.x, to.origin.x),
+          mix(from.origin.y, to.origin.y),
+          mix(from.size.width, to.size.width),
+          mix(from.size.height, to.size.height));
+#if defined(LOOM_REANIMATED_GE_4_8) && defined(ANDROID)
+      // Reanimated 4.8.0 Android layout: base props, style, frame.
+      updateMap_.insert_or_assign(tag, UpdateValues{nullptr, folly::dynamic::object(), frame});
+#else
+      updateMap_.insert_or_assign(tag, UpdateValues{nullptr, frame});
+#endif
     }
     return;
   }
@@ -1361,7 +1415,7 @@ void LoomLayoutAnimationsProxy::handleProgressTransition(
     restore(container.target, out);
     sources.push_back(container.source);
     cancelLayoutAnimation(tag);
-    removeContainer(tag, out);
+    removeContainer(tag, out, transition.state == State::End);
   }
   if (transition.state == State::End) {
     pendingPop_ = PendingPop{.sourceScreen = transition.sourceScreen, .sourceViews = std::move(sources)};

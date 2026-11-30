@@ -1,31 +1,107 @@
 # CLI
 
+The `loom` command ships with `react-native-loom`. Apps use it to check the install and to collect
+bundled snapshots; Loom's maintainers use it to manage the overrides. Run it with `npx loom`.
+
 ## App commands
 
-Run from your app's root.
+Run these from your app's root.
 
-| Command | What it does |
+### `loom validate`
+
+Checks Loom's overrides against the installed `react-native`: the version matches, and every file
+Loom patches is the one its patch was made from.
+
+```sh
+$ npx loom validate
+loom: 271 overrides valid
+```
+
+Run it after installing or upgrading, or when a build fails in React Native's own files.
+`--listing` checks only that every file in Loom's `src/` is listed in `overrides.json`, and needs
+no `react-native`.
+
+### `loom materialize`
+
+Builds `node_modules/.loom/react-native`: the installed `react-native` with Loom's overrides
+applied. The Gradle, CocoaPods and Metro integrations run it for you, so you rarely need it.
+
+```sh
+$ npx loom materialize
+loom: node_modules/.loom/react-native is up to date
+```
+
+| Option | Effect |
 |---|---|
-| `loom materialize [--force] [--out <dir>]` | Builds `node_modules/.loom/react-native`: the installed `react-native` with Loom's overrides applied. Runs automatically from the Gradle, CocoaPods and Metro integrations |
-| `loom validate` | Checks Loom's overrides against the installed `react-native` |
-| `loom validate --listing` | Checks only that every file in Loom's `src/` is listed in `overrides.json`; needs no `react-native` |
+| `--force` | Rebuild even when the tree is up to date |
+| `--out <dir>` | Write the tree somewhere else |
+
+### `loom snapshot pull`
+
+Copies the snapshots a debug build captured and writes the `manifest.json` that bundled snapshots
+need ([Bundled snapshots](/guide/snapshots/bundled)).
+
+```sh
+npx loom snapshot pull --platform android --out loom-snapshots
+npx loom snapshot pull --platform ios --out loom-snapshots --app-id com.example.app
+npx loom snapshot pull --platform android --out loom-snapshots --sizes 360x800,411x915
+```
+
+| Option | Effect |
+|---|---|
+| `--platform android\|ios` | Required. Android reads the files with `adb run-as`, so the build must be debuggable; iOS reads the booted simulator's app container |
+| `--out <dir>` | Required. Where the files and `manifest.json` go |
+| `--device <id>` | The device or simulator, when more than one is connected |
+| `--app-id <id>` | The application ID or bundle ID, when it can't be read from the project |
+| `--sizes WxH,...` | Android only: capture at each window size first, and warn about props that depend on the window |
+
+It warns about every plain snapshot it finds, because a plain snapshot shows the content of the
+account it was captured on.
+
+### `loom snapshot diff`
+
+Lists the props that differ between two captures of one screen at different window sizes. These are
+values your code computed from the window, which a bundled snapshot will show wrongly on other sizes
+until JavaScript replaces them.
+
+```sh
+npx loom snapshot diff loom-snapshots/360x800 loom-snapshots/411x915
+```
+
+## Other entry points
+
+| Entry | Use |
+|---|---|
+| `react-native-loom/integration/metro` | `withLoom(config, __dirname)` in `metro.config.js`: materializes, maps `react-native` to the materialized tree, resolves the JS renderer's own `react-reconciler`, and indexes your app for the compiler |
+| `react-native-loom/babel` | The Babel plugin: Loom state reads, folding, signal names, LoomList rows ([The compiler](/guide/signals/compiler)) |
+| `react-native-loom` (Expo config plugin) | `plugins: [["react-native-loom", {...}]]` ([Expo plugin options](/reference/expo-plugin)) |
+
+```js
+// metro.config.js
+const {getDefaultConfig} = require('@react-native/metro-config');
+const {withLoom} = require('react-native-loom/integration/metro');
+
+module.exports = withLoom(getDefaultConfig(__dirname), __dirname);
+```
 
 ## Maintainer commands
 
-Run in the Loom repository.
+Run these inside the Loom repository ([Maintaining Loom](/architecture/maintaining)).
 
-| Command | What it does |
-|---|---|
-| `loom status` | Overrides by area, and lines carried |
-| `loom diff [path...]` | Unified diff of overrides against upstream |
-| `loom add <path> [--area a]` | Start overriding an upstream file |
-| `loom add --platform <path>` | Register a new Loom-only file |
-| `loom upgrade --to <version>` | 3-way merge the overrides onto a new React Native release |
-| `loom overlay --monorepo <dir>` | Write the overrides into a react-native checkout |
-| `loom import-fork --fork <dir> --base <sha>` | Capture a checkout's changes back into overrides (the inverse of `overlay`) |
+```sh
+loom status                                  # overrides by area, lines carried
+loom status --files                          # per-file divergence from upstream
+loom diff View.js LoomList                   # unified diff of matching patches vs upstream
+loom add Libraries/Text/Text.js --area text  # start overriding an upstream file
+loom add --platform Libraries/Loom/New.js    # register a new Loom-only file
+loom upgrade --to 0.89.1 --dry-run           # report what a 3-way merge onto a new release would do
+loom upgrade --to 0.89.1                     # do it
+loom overlay --monorepo ~/react-native       # write the overrides into a react-native checkout
+loom import-fork --fork ~/react-native --base v0.89.0-rc.0   # and capture its changes back
+```
 
-`overlay` also writes the Android unit tests and the rn-tester benchmarks into the checkout.
-`--upstream <dir>` makes a command use that `react-native` package instead of fetching one from
-npm. `loom status` is the headline metric for shrinking the patch surface.
-
-See [Maintaining Loom](/architecture/maintaining) for the workflow.
+- **`overlay` writes the tests and benchmarks too:** the Android unit tests and the rn-tester
+  benchmark screens. `--no-rn-tester` leaves the benchmarks out.
+- **`overlay` and `import-fork` are a lossless round trip** on a clean checkout at the upstream tag.
+- **`--upstream <dir>`** makes a command use that `react-native` package instead of fetching one from
+  npm.

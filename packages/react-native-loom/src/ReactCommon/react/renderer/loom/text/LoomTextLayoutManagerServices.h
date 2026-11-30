@@ -10,7 +10,10 @@
 #include <atomic>
 #include <memory>
 
+#include <limits>
+#include <react/renderer/attributedstring/conversions.h>
 #include <react/renderer/componentregistry/componentNameByReactViewName.h>
+#include <react/renderer/components/text/BaseTextProps.h>
 #include <react/renderer/components/text/ParagraphProps.h>
 #include <react/renderer/components/text/TextProps.h>
 #include <react/renderer/core/LayoutConstraints.h>
@@ -82,6 +85,52 @@ class LoomTextLayoutManagerServices : public LoomTextServices {
         .size;
   }
 
+  std::optional<Size> measureTextWithAttachments(
+      SurfaceId surfaceId,
+      const AttributedString& attributedString,
+      const ParagraphAttributes& paragraphAttributes,
+      const Size& minimumSize,
+      const Size& maximumSize,
+      LoomTextAttachments& outAttachments) override {
+    TextLayoutContext layoutContext;
+    layoutContext.surfaceId = surfaceId;
+    layoutContext.pointScaleFactor =
+        pointScaleFactor_.load(std::memory_order_relaxed);
+    LayoutConstraints constraints;
+    constraints.minimumSize = minimumSize;
+    constraints.maximumSize = maximumSize;
+    auto measurement = layoutManager_->measure(
+        AttributedStringBox{attributedString},
+        paragraphAttributes,
+        layoutContext,
+        constraints);
+    outAttachments = loomAttachmentsFrom(measurement.attachments);
+    return measurement.size;
+  }
+
+  /**
+   * The platform layout's attachment frames in the core's form. Shared by the hosts' measurement paths; here
+   * rather than in the core because it needs RN's text layout types.
+   */
+  static LoomTextAttachments loomAttachmentsFrom(
+      const TextMeasurement::Attachments& attachments) {
+    if (attachments.empty()) {
+      return nullptr;
+    }
+    auto result = std::make_shared<std::vector<LoomTextAttachment>>();
+    result->reserve(attachments.size());
+    for (const auto& attachment : attachments) {
+      // RN's `Float` is double on iOS; the core's frame is float.
+      result->push_back(LoomTextAttachment{
+          .x = static_cast<float>(attachment.frame.origin.x),
+          .y = static_cast<float>(attachment.frame.origin.y),
+          .width = static_cast<float>(attachment.frame.size.width),
+          .height = static_cast<float>(attachment.frame.size.height),
+          .clipped = attachment.isClipped});
+    }
+    return result;
+  }
+
   bool canMeasureOnWorker() override {
     return measurableOnWorker_;
   }
@@ -89,7 +138,7 @@ class LoomTextLayoutManagerServices : public LoomTextServices {
   TextAttributes parseTextAttributes(
       SurfaceId surfaceId,
       const std::string& componentName,
-      const folly::dynamic& props,
+      const LoomProps& props,
       const TextAttributes& inherited,
       ParagraphAttributes& outParagraphAttributes) override {
     auto attributes = inherited;
@@ -98,21 +147,60 @@ class LoomTextLayoutManagerServices : public LoomTextServices {
       return attributes;
     }
     PropsParserContext context{surfaceId, *contextContainer_};
-    RawProps rawProps{props};
+    // React Native's text props parser reads `RawProps`: the text boundary converts once per
+    // changed text node (the result is cached by props generation, see `ParsedTextAttributes`).
+    RawProps rawProps{props.toDynamic()};
     if (unifiedName == "Paragraph") {
-      rawProps.parse(parser<ParagraphProps>());
-      ParagraphProps parsed{context, ParagraphProps{}, rawProps};
+      rawProps.parse(parser<ParagraphTextProps>());
+      ParagraphTextProps parsed{context, ParagraphTextProps{}, rawProps};
       attributes.apply(parsed.textAttributes);
       outParagraphAttributes = parsed.paragraphAttributes;
     } else {
-      rawProps.parse(parser<TextProps>());
-      TextProps parsed{context, TextProps{}, rawProps};
+      rawProps.parse(parser<SpanTextProps>());
+      SpanTextProps parsed{context, SpanTextProps{}, rawProps};
       attributes.apply(parsed.textAttributes);
     }
     return attributes;
   }
 
  private:
+  /*
+   * Only the text part of `TextProps`: the same `BaseTextProps` conversion,
+   * without `Props` (nothing here reads it).
+   */
+  struct SpanTextProps : Props, BaseTextProps {
+    SpanTextProps() = default;
+    SpanTextProps(
+        const PropsParserContext& context,
+        const SpanTextProps& sourceProps,
+        const RawProps& rawProps)
+        : BaseTextProps(context, sourceProps, rawProps) {}
+  };
+
+  /*
+   * Only the text part of `ParagraphProps`: the same `BaseTextProps` and
+   * `ParagraphAttributes` conversions, without the view props, which the text
+   * never reads and which were most of the parse.
+   */
+  struct ParagraphTextProps : Props, BaseTextProps {
+    ParagraphAttributes paragraphAttributes;
+    ParagraphTextProps() = default;
+    ParagraphTextProps(
+        const PropsParserContext& context,
+        const ParagraphTextProps& sourceProps,
+        const RawProps& rawProps)
+        : BaseTextProps(context, sourceProps, rawProps),
+          paragraphAttributes(convertRawProp(
+              context,
+              rawProps,
+              sourceProps.paragraphAttributes,
+              {})) {
+      // As `BaseParagraphProps`: these apply to the view, not the text.
+      textAttributes.opacity = std::numeric_limits<Float>::quiet_NaN();
+      textAttributes.backgroundColor = {};
+    }
+  };
+
   template <typename PropsT>
   static const RawPropsParser& parser() {
     struct Prepared {

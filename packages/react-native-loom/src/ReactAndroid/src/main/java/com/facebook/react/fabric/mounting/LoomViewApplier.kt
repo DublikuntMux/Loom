@@ -104,6 +104,7 @@ internal class LoomViewApplier(
 
     override fun updateState(map: WritableMap) = Unit
 
+
     override fun destroyState() = Unit
   }
 
@@ -149,6 +150,36 @@ internal class LoomViewApplier(
     val result = directTags[surfaceId]?.contains(reactTag) == true
     result
   }
+
+  /**
+   * Typed props for mounted views, applied now (an animation frame's paint, a native props write):
+   * slot `i` of [table] belongs to `tags[i]`. A tag whose view is gone is skipped.
+   */
+  fun updateViewProps(tags: IntArray, table: LoomPropsTable) {
+    com.facebook.react.views.view.LoomInvalidationBatch.begin()
+    try {
+      // One surface lookup and one registry read per surface, not per view.
+      // Reused across frames; a nested frame (a setter driving another) gets its own.
+      val handled =
+          if (frameDepth++ > 0) BooleanArray(tags.size)
+          else {
+            if (frameHandled.size < tags.size) frameHandled = BooleanArray(tags.size)
+            java.util.Arrays.fill(frameHandled, 0, tags.size, false)
+            frameHandled
+          }
+      for (index in tags.indices) {
+        if (handled[index] || !table.has(index)) continue
+        mountingManager.getSurfaceManagerForView(tags[index])?.updatePropsTypedFrame(tags, table, handled)
+        handled[index] = true // not found, or its surface is stopped
+      }
+    } finally {
+      frameDepth--
+      com.facebook.react.views.view.LoomInvalidationBatch.end()
+    }
+  }
+
+  private var frameHandled = BooleanArray(0)
+  private var frameDepth = 0
 
   fun isDirectSurface(surfaceId: Int): Boolean = synchronized(ownershipLock) {
     directSurfaces.contains(surfaceId)
@@ -223,7 +254,7 @@ internal class LoomViewApplier(
     var scheduleGeneration = 0L
     synchronized(ownershipLock) {
       directSurfaces.add(surfaceId)
-      if (!manager.isRootViewAttached || dispatchingSurfaces.contains(surfaceId)) {
+      if (!manager.isRootViewAttached || dispatchingSurfaces.contains(surfaceId) || LoomDrawGuard.drawing) {
         pendingBatches.getOrPut(surfaceId) { ArrayDeque() }
             .addLast(
                 PendingBatch(
@@ -253,6 +284,7 @@ internal class LoomViewApplier(
       }
     }
     if (deferred) {
+      // A batch deferred because a frame is drawing is drained right after the frame (drainPendingBatches).
       if (shouldScheduleDrain) {
         manager.scheduleDirectBatchOnViewAttach {
           synchronized(ownershipLock) {
@@ -369,6 +401,10 @@ internal class LoomViewApplier(
   }
 
   private fun drainPendingBatches(surfaceId: Int) {
+    if (LoomDrawGuard.drawing) {
+      LoomDrawGuard.afterDraw(surfaceId) { drainPendingBatches(surfaceId) }
+      return
+    }
     val manager = surface(surfaceId)
     while (true) {
       val batches = synchronized(ownershipLock) {
@@ -406,6 +442,37 @@ internal class LoomViewApplier(
     }
     drainPendingImperative(surfaceId, manager)
   }
+
+  // Profiling builds only: how often the typed RCTView create path applies, and which keys stop it.
+  // `any` charges a missed view to every key that stops it; `only` counts the views with one such key.
+  private var typedHits = 0
+  private var typedMisses = 0
+  private val typedAnyKeys = HashMap<String, Int>()
+  private val typedOnlyKeys = HashMap<String, Int>()
+  private var typedLogged = 0
+  private var equivDumpScheduled = false
+
+  private fun recordTypedAttempt(hit: Boolean, noTable: String?) {
+    if (hit) {
+      typedHits++
+      return
+    }
+    typedMisses++
+    val keys = if (noTable != null) listOf(noTable) else typedViewProps.missKeys.distinct()
+    for (key in keys) typedAnyKeys[key] = (typedAnyKeys[key] ?: 0) + 1
+    if (keys.size == 1) typedOnlyKeys[keys[0]] = (typedOnlyKeys[keys[0]] ?: 0) + 1
+  }
+
+  /** Logged once per batch that created RCTViews; the last line of a run is the total. */
+  private fun logTypedStats() {
+    if (typedHits + typedMisses == typedLogged) return
+    typedLogged = typedHits + typedMisses
+    val top = { m: HashMap<String, Int> -> m.entries.sortedByDescending { it.value }.take(10).joinToString(",") { "${it.key}:${it.value}" } }
+    Log.i("LoomTypedStats", "hits=$typedHits misses=$typedMisses any=${top(typedAnyKeys)} only=${top(typedOnlyKeys)}")
+  }
+
+  /** Scratch for the typed RCTView create path; the applier runs on the UI thread only. */
+  private val typedViewProps = LoomTypedViewProps()
 
   private fun drainPendingImperative(
       surfaceId: Int,
@@ -483,6 +550,9 @@ internal class LoomViewApplier(
   private fun requiresMountedTarget(operation: PendingImperative): Boolean =
       operation !is PendingImperative.Responder || operation.isJSResponder
 
+  /** Set while applying a batch that creates replay-range tags (the snapshot replay's own mount). */
+  private var replayBatchApplied = false
+
   private fun applyBatchNow(
       surfaceId: Int,
       manager: SurfaceMountingManager,
@@ -499,23 +569,38 @@ internal class LoomViewApplier(
   ) {
     // Loom (debug builds only): time the apply so a slow one is reported with its size.
     val jankStart = if (BuildConfig.DEBUG) System.nanoTime() else 0L
-    applyBatchNowInternal(
-        surfaceId,
-        manager,
-        instructions,
-        objects,
-        stateMapBuffer,
-        stateTags,
-        stateWrappers,
-        preparedTextTags,
-        preparedTextLayouts,
-        phaseOffsets,
-        requiresTagReplacement,
-        propsTable,
-    )
+    // One invalidation walk per container for the whole batch (ReactViewGroup.onDescendantInvalidated).
+    com.facebook.react.views.view.LoomInvalidationBatch.begin()
+    try {
+      applyBatchNowInternal(
+          surfaceId,
+          manager,
+          instructions,
+          objects,
+          stateMapBuffer,
+          stateTags,
+          stateWrappers,
+          preparedTextTags,
+          preparedTextLayouts,
+          phaseOffsets,
+          requiresTagReplacement,
+          propsTable,
+      )
+    } finally {
+      com.facebook.react.views.view.LoomInvalidationBatch.end()
+    }
     if (BuildConfig.DEBUG) {
       com.facebook.react.common.JankReporterSupport.noteApply(
           System.nanoTime() - jankStart, instructions.size)
+    }
+    if (replayBatchApplied) {
+      // The replayed tree has been placed: its first frame is drawn at the next vsync, so a native
+      // splash may hide there instead of waiting for JavaScript (LoomSnapshotEvents).
+      replayBatchApplied = false
+      android.view.Choreographer.getInstance().postFrameCallback {
+        com.facebook.react.fabric.FabricUIManager.loomMarkFirstFrame()
+        com.facebook.react.fabric.LoomSnapshotEvents.fireFirstReplayedFrame()
+      }
     }
   }
 
@@ -534,6 +619,40 @@ internal class LoomViewApplier(
       @Suppress("UNUSED_PARAMETER") requiresTagReplacement: Boolean,
       propsTable: LoomPropsTable?,
   ) {
+    // A big batch creates many plain and text views: build them off the UI thread meanwhile.
+    if (viewPoolEnabled) {
+      var plainViews = 0
+      var textViews = 0
+      if (phaseOffsets != null) {
+        // Creates and props updates come first (a create is 3 ints and 2 objects, an update 2 ints and 1),
+        // with the removes (4 ints) and delete (2 ints) that retire a view replaced under the same tag.
+        var at = 0
+        var slot = 0
+        while (at < phaseOffsets[1]) {
+          when (instructions[at]) {
+            OP_CREATE -> {
+              if (instructions[at + 2] != 0) {
+                when (objects[slot]) {
+                  "RCTView" -> plainViews++
+                  "RCTText" -> textViews++
+                }
+              }
+              at += 3
+              slot += 2
+            }
+            OP_UPDATE_PROPS -> {
+              at += 2
+              slot += 1
+            }
+            OP_REMOVE -> at += 4
+            else -> at += 2 // OP_DELETE
+          }
+        }
+      }
+      if (plainViews + textViews >= VIEW_POOL_MINIMUM) {
+        manager.context?.let { LoomViewPool.prewarm(surfaceId, it, plainViews, textViews) }
+      }
+    }
     val profile = if (BuildConfig.LOOM_PROFILE) BatchProfile() else null
     val batchStartNanos = profile?.let { SystemClock.elapsedRealtimeNanos() } ?: 0L
     val surfaceManager = profile?.let { mountingManager.getSurfaceManager(surfaceId) }
@@ -608,8 +727,15 @@ internal class LoomViewApplier(
           val isLayoutable = instructions[index++] != 0
           val componentName = objects[objectIndex++] as String
           val propsSlot = objectIndex++
-          val props = objects[propsSlot] as ReadableMap? ?: propsTable?.mapAt(propsSlot)
-              ?: error("Direct create $tag has no props")
+          // A plain RCTView with only the typed keys skips the props map (see createViewTyped).
+          val typedCandidate = isLayoutable && componentName == "RCTView"
+          typedViewProps.missKey = null
+          val typed = typedCandidate && objects[propsSlot] == null &&
+              propsTable != null && manager.rctViewNativeKeys?.let { propsTable.typedViewProps(propsSlot, it, typedViewProps) } == true
+          if (BuildConfig.LOOM_PROFILE && typedCandidate) {
+            recordTypedAttempt(typed, if (objects[propsSlot] != null) "javaObjectSlot" else if (typedViewProps.missKey == null) "replacedManager" else null)
+          }
+          val javaProps = objects[propsSlot] as ReadableMap?
           // State travels in the same JNI batch as its create/update operations.
           // Pass it through the normal ViewManager creation contract for newly
           // created nodes, then apply any remaining states after the batch.
@@ -630,29 +756,63 @@ internal class LoomViewApplier(
           // `isLayoutable == false` still registers a view state: the tag keeps
           // its props, event routing, commands and accessibility, it just does
           // not get a view. Such tags are never inserted into a parent.
-          profileTimed(profile, "other") {
-            manager.createView(componentName, tag, props, initialState, null, isLayoutable)
+          val createStart = System.nanoTime()
+          traced({ "loom.create:$componentName" }) {
+            profileTimed(profile, "createView") {
+              // A plain RCTView with only the typed keys: one composite background, no setters by
+              // name. Any other view whose manager allows it: typed props, no map. Else the map.
+              val created =
+                  (typed && manager.createViewTyped(tag, typedViewProps, initialState)) ||
+                      (javaProps == null && propsTable != null && isLayoutable &&
+                          propsTable.has(propsSlot) &&
+                          manager.createViewFromTable(componentName, tag, propsTable, propsSlot, initialState))
+              if (!created) {
+                manager.createView(
+                    componentName,
+                    tag,
+                    javaProps ?: propsTable?.mapAt(propsSlot) ?: error("Direct create $tag has no props"),
+                    initialState,
+                    null,
+                    isLayoutable)
+              }
+            }
           }
+          costCreateUs = noteCost(costCreateUs, createStart)
+          costSamples++
         }
         OP_UPDATE_PROPS -> {
           val tag = instructions[index++]
           val propsSlot = objectIndex++
-          manager.updateProps(
-              tag,
-              objects[propsSlot] as ReadableMap? ?: propsTable?.mapAt(propsSlot)
-                  ?: error("Direct props update $tag has no props"))
+          val patchStart = System.nanoTime()
+          traced({ "loom.updateProps" }) {
+            val javaProps = objects[propsSlot] as ReadableMap?
+            if (javaProps == null && propsTable != null && propsTable.has(propsSlot)) {
+              manager.updatePropsTyped(tag, propsTable, propsSlot)
+            } else {
+              manager.updateProps(
+                  tag, javaProps ?: error("Direct props update $tag has no props"))
+            }
+          }
+          costPatchUs = noteCost(costPatchUs, patchStart)
+          costSamples++
         }
         OP_INSERT -> {
           val parentTag = instructions[index++]
           val tag = instructions[index++]
           val position = instructions[index++]
-          profileTimed(profile, "other") { manager.addViewAt(parentTag, tag, position) }
+          // A replayed view placed in the tree: this batch shows the replay. Creating one is not enough, a big
+          // commit sends its creates ahead in a batch of their own (emitEarlyCreates) while it lays out.
+          if (tag >= 1_000_000_000) replayBatchApplied = true
+          val attachStart = System.nanoTime()
+          profileTimed(profile, "insert") { manager.addViewAt(parentTag, tag, position) }
+          costAttachUs = noteCost(costAttachUs, attachStart)
+          costSamples++
         }
         OP_REMOVE -> {
           val parentTag = instructions[index++]
           val tag = instructions[index++]
           val position = instructions[index++]
-          profileTimed(profile, "other") { manager.removeViewAt(tag, parentTag, position) }
+          profileTimed(profile, "remove") { manager.removeViewAt(tag, parentTag, position) }
         }
         OP_LAYOUT -> {
           index += 8
@@ -664,9 +824,9 @@ internal class LoomViewApplier(
           val right = dipToPixel(Float.fromBits(instructions[index++]))
           val bottom = dipToPixel(Float.fromBits(instructions[index++]))
           if (op == OP_PADDING) {
-            profileTimed(profile, "other") { manager.updatePadding(tag, left, top, right, bottom) }
+            profileTimed(profile, "padding") { manager.updatePadding(tag, left, top, right, bottom) }
           } else {
-            profileTimed(profile, "other") { manager.updateOverflowInset(tag, left, top, right, bottom) }
+            profileTimed(profile, "padding") { manager.updateOverflowInset(tag, left, top, right, bottom) }
           }
         }
         OP_DELETE -> {
@@ -676,7 +836,7 @@ internal class LoomViewApplier(
             // the same tag before the create that reuses the tag. It is applied here, in order.
             synchronized(ownershipLock) { directTags[surfaceId]?.remove(tag) }
             if (manager.getViewExists(tag)) {
-              profileTimed(profile, "other") { manager.deleteView(tag) }
+              profileTimed(profile, "delete") { manager.deleteView(tag) }
               check(!manager.getViewExists(tag)) {
                 "Cannot reuse Loom renderer tag $tag while its previous view is retained " +
                     "for an active touch"
@@ -734,7 +894,7 @@ internal class LoomViewApplier(
         index++
         synchronized(ownershipLock) { directTags[surfaceId]?.remove(tag) }
         if (manager.getViewExists(tag)) {
-          profileTimed(profile, "other") { manager.deleteView(tag) }
+          profileTimed(profile, "delete") { manager.deleteView(tag) }
         }
       }
     } else {
@@ -813,8 +973,15 @@ internal class LoomViewApplier(
       // failure is consumed here. Rethrowing would escape the native batch application (a Java
       // exception crossing JNI into the renderer's effect loop) and take the process down.
     } finally {
+      publishApplyCosts()
       if (profile != null) {
         profile.totalNanos = SystemClock.elapsedRealtimeNanos() - batchStartNanos
+        logTypedStats()
+        if (!equivDumpScheduled && typedHits + typedMisses > 0) {
+          // One dump per process, after the screen has settled; compare runs with the typed path on/off.
+          equivDumpScheduled = true
+          android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ surfaceManager?.dumpViewsForEquivalence() }, 7000)
+        }
         surfaceManager?.endDirectBatchProfile(profile)
         val toMs: (Long) -> String = { nanos -> "%.3f".format(nanos / 1_000_000.0) }
         Log.i(
@@ -831,7 +998,28 @@ internal class LoomViewApplier(
     }
   }
 
+  /**
+   * Trace section (android.os.Trace, shown in Perfetto) around `block`, only in builds with
+   * loom.trace. `name` is built only when tracing is on, so a normal build pays one flag read.
+   */
+  private inline fun traced(name: () -> String, block: () -> Unit) {
+    if (!BuildConfig.LOOM_TRACE_SECTIONS) {
+      block()
+      return
+    }
+    android.os.Trace.beginSection(name())
+    try {
+      block()
+    } finally {
+      android.os.Trace.endSection()
+    }
+  }
+
   private inline fun profileTimed(profile: BatchProfile?, category: String, block: () -> Unit) {
+    traced({ "loom.$category" }) { profileTimedCounted(profile, category, block) }
+  }
+
+  private inline fun profileTimedCounted(profile: BatchProfile?, category: String, block: () -> Unit) {
     if (profile == null) {
       block()
       return
@@ -865,7 +1053,41 @@ internal class LoomViewApplier(
         else -> "UNKNOWN($opcode)"
       }
 
+  // Profiling builds: `setprop debug.loom.view_pool 0` turns the background view builder off, for A/B runs.
+  private val viewPoolEnabled =
+      !BuildConfig.LOOM_PROFILE ||
+          try {
+            Class.forName("android.os.SystemProperties").getMethod("get", String::class.java, String::class.java)
+                .invoke(null, "debug.loom.view_pool", "1") != "0"
+          } catch (e: Exception) {
+            true
+          }
+
   companion object {
+    /** Below this many plain views a batch is too small for the hand-over to pay. */
+    private const val VIEW_POOL_MINIMUM = 32
+
+    // Running (EWMA) UI-thread apply costs, microseconds: the core sizes each batch to the budget with these
+    // (plan 8.1). Measured around the three ops that dominate a batch; published to every live list after a batch.
+    private var costCreateUs = 80f
+    private var costPatchUs = 20f
+    private var costAttachUs = 20f
+    private var costSamples = 0
+
+    private fun noteCost(current: Float, startNanos: Long): Float {
+      val us = (System.nanoTime() - startNanos) / 1000f
+      return current * 0.9f + us * 0.1f
+    }
+
+    internal fun publishApplyCosts() {
+      if (costSamples == 0) {
+        return
+      }
+      for (tag in com.facebook.react.views.loomlist.LoomListView.liveTags) {
+        com.facebook.react.views.loomlist.LoomListNative.publishCosts(tag, costCreateUs, costPatchUs, costAttachUs)
+      }
+    }
+
     const val OP_CREATE = 0
     const val OP_UPDATE_PROPS = 1
     const val OP_INSERT = 2
@@ -876,5 +1098,59 @@ internal class LoomViewApplier(
     const val OP_OVERFLOW_INSET = 7
     val ACCESSIBILITY_EVENT_TYPES =
         setOf("focus", "windowStateChange", "click", "viewHoverEnter")
+  }
+}
+
+/**
+ * Whether a window holding a Loom surface is drawing its frame. A batch must not change the view tree then: the
+ * framework walks each view group's children with the count it read at the start, and a child removed meanwhile is
+ * read as null (`ViewGroup.dispatchGetDisplayList`, a crash). Code that runs inside the draw can still hand a batch
+ * over: react-native-screens animates a screen with a legacy `Animation`, whose `applyTransformation` (called while
+ * the screen is drawn) dispatches the transition progress event, and Reanimated handles it at once and flushes the
+ * pending Loom commit to the UI thread. Such a batch waits in the surface's queue and is applied right after this
+ * frame's traversal, before the next frame (Fabric's mount items are likewise dispatched outside the draw).
+ *
+ * The flag is set by the window's draw listener, which runs just before the window draws, and cleared by a message
+ * at the front of the main queue, which runs as soon as the frame's traversal returns. Each window that holds a
+ * surface's views is watched: the root view's, and each Modal's dialog window. UI thread only.
+ */
+internal object LoomDrawGuard {
+  @JvmField var drawing = false
+  private val main = android.os.Handler(android.os.Looper.getMainLooper())
+  private val waiting = LinkedHashMap<Int, Runnable>()
+  private val endOfDraw = Runnable {
+    drawing = false
+    if (waiting.isNotEmpty()) {
+      val drains = ArrayList(waiting.values)
+      waiting.clear()
+      for (drain in drains) drain.run()
+    }
+  }
+  private val listener = android.view.ViewTreeObserver.OnDrawListener {
+    if (!drawing) {
+      drawing = true
+      main.postAtFrontOfQueue(endOfDraw)
+    }
+  }
+
+  private val watched = java.util.WeakHashMap<android.view.ViewTreeObserver, Boolean>()
+
+  /**
+   * Watches the window `view` is drawn in: a surface's root view, or a Modal's dialog (its own window).
+   * Registers on the UI thread: a surface starts on React's background executor, and a listener added from
+   * there while the UI thread draws throws ("Cannot call addOnDrawListener inside of onDraw").
+   */
+  fun watch(view: android.view.View) {
+    if (android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) {
+      main.post { watch(view) }
+      return
+    }
+    val observer = view.viewTreeObserver
+    if (watched.put(observer, true) == null) observer.addOnDrawListener(listener)
+  }
+
+  /** Runs `drain` once the current frame has been drawn (one pending drain per surface). */
+  fun afterDraw(surfaceId: Int, drain: Runnable) {
+    if (!waiting.containsKey(surfaceId)) waiting[surfaceId] = drain
   }
 }

@@ -54,7 +54,10 @@ import com.facebook.react.uimanager.StateWrapper
 import com.facebook.react.uimanager.ReactStylesDiffMap
 import com.facebook.react.uimanager.ThemedReactContext
 import com.facebook.react.uimanager.ViewManager
+import com.facebook.react.uimanager.ViewManagerPropertyUpdater
 import com.facebook.react.uimanager.ViewManagerRegistry
+import com.facebook.react.views.modal.ReactModalHostView
+import com.facebook.react.views.view.ReactViewManager
 import com.facebook.react.uimanager.events.EventCategoryDef
 import com.facebook.systrace.Systrace
 import java.util.ArrayDeque
@@ -134,6 +137,7 @@ internal constructor(
   @AnyThread
   public fun attachRootView(rootView: View, themedReactContext: ThemedReactContext): Unit {
     this.context = themedReactContext
+    LoomDrawGuard.watch(rootView)
 
     if (isStopped) {
       ReactSoftExceptionLogger.logSoftException(
@@ -270,6 +274,7 @@ internal constructor(
     // Prevent more views from being created, or the hierarchy from being manipulated at all. This
     // causes further operations to noop.
     isStopped = true
+    LoomViewPool.release(surfaceId)
 
     // Reset all StateWrapper objects
     // Since this can happen on any thread, is it possible to race between StateWrapper destruction
@@ -594,6 +599,105 @@ internal constructor(
   }
 
   /**
+   * Loom: creates a plain `RCTView` from typed props, with no props map (see
+   * `ReactViewManager.applyLoomCreateProps`). Returns false when `RCTView` is served by another
+   * manager (a plugin replaced it); the caller then takes the map path. `currentProps` stays null:
+   * the next `updateProps` replaces it, and `ReactViewManager` never reads it in between.
+   */
+  /** The prop names `RCTView`'s plain manager has setters for, or null when a plugin replaced it. */
+  internal val rctViewNativeKeys: LoomNameFilter? by lazy { rctViewNativeProps?.let { LoomNameFilter(it) } }
+
+  internal val rctViewNativeProps: Set<String>? by lazy {
+    val manager = viewManagerRegistry?.get("RCTView")
+    if (typedViewPropsDisabled()) null
+    else if (manager != null && manager.javaClass == ReactViewManager::class.java) @Suppress("UNCHECKED_CAST")
+      ViewManagerPropertyUpdater.getNativeProps(
+              ReactViewManager::class.java as Class<out ViewManager<Nothing, *>>, null)
+          .keys
+    else null
+  }
+
+  /**
+   * Profiling builds only: `debug.loom.typed_view_props=0` forces the map path, to compare the two
+   * paths view by view with [dumpViewsForEquivalence].
+   */
+  private fun typedViewPropsDisabled(): Boolean {
+    if (!BuildConfig.LOOM_PROFILE) return false
+    return try {
+      val get = Class.forName("android.os.SystemProperties").getMethod("get", String::class.java, String::class.java)
+      get.invoke(null, "debug.loom.typed_view_props", "1") == "0"
+    } catch (e: Exception) {
+      false
+    }
+  }
+
+  /** Profiling builds only: the background drawable's layers, radii, border insets and the outline the view reports. */
+  private fun describeBackground(view: View): String {
+    val composite = view.background as? com.facebook.react.uimanager.drawable.CompositeBackgroundDrawable
+        ?: return "${view.background?.javaClass?.simpleName}"
+    val layers = (0 until composite.numberOfLayers).joinToString(",") { composite.getDrawable(it).javaClass.simpleName }
+    val outline = android.graphics.Outline().also { view.outlineProvider?.getOutline(view, it) }
+    val bg = composite.background
+    val border = composite.border
+    return "[$layers] r=${composite.borderRadius} bgR=${bg?.borderRadius === composite.borderRadius} " +
+        "bgI=${bg?.borderInsets === composite.borderInsets} cI=${composite.borderInsets != null} brR=${border?.borderRadius === composite.borderRadius} " +
+        "brI=${border?.borderInsets === composite.borderInsets} out=${outline.radius}/${outline.alpha}/${view.clipToOutline}"
+  }
+
+  /** Profiling builds only: one log line per view with what the typed path sets, sorted by tag. */
+  internal fun dumpViewsForEquivalence() {
+    if (!BuildConfig.LOOM_PROFILE) return
+    val states = registryLock.read { ArrayList<ViewState>().also { list -> tagToViewState.forEachValue { list.add(it) } } }
+    for (state in states.sortedBy { it.reactTag }) {
+      val view = state.view ?: continue
+      if (state.isRoot || view.javaClass != com.facebook.react.views.view.ReactViewGroup::class.java) continue
+      val group = view as com.facebook.react.views.view.ReactViewGroup
+      val b = com.facebook.react.uimanager.BackgroundStyleApplicator
+      val widths = com.facebook.react.uimanager.style.LogicalEdge.values().joinToString(",") { "${b.getBorderWidth(view, it)}" }
+      val colors = com.facebook.react.uimanager.style.LogicalEdge.values().joinToString(",") { "${b.getBorderColor(view, it)}" }
+      val radii = com.facebook.react.uimanager.style.BorderRadiusProp.values().joinToString(",") { "${b.getBorderRadius(view, it)}" }
+      android.util.Log.i(
+          "LoomEquiv",
+          "tag=${state.reactTag} bg=${b.getBackgroundColor(view)} alpha=${view.alpha} radii=$radii widths=$widths colors=$colors " +
+              "testID=${view.getTag(com.facebook.react.R.id.react_test_id)} tagObj=${view.getTag()} nativeID=${view.getTag(com.facebook.react.R.id.view_tag_native_id)} " +
+              "pe=${group.pointerEvents} overflow=${group.overflow} clipChildren=${view.clipChildren} " +
+              "ifa=${view.importantForAccessibility} focusable=${view.isFocusable} clickable=${view.isClickable} " +
+              "ptrTag=${view.getTag(com.facebook.react.R.id.pointer_events)} selected=${view.isSelected} enabled=${view.isEnabled} " +
+              "axState=${view.getTag(com.facebook.react.R.id.accessibility_state)} axValue=${view.getTag(com.facebook.react.R.id.accessibility_value)} " +
+              "delegate=${androidx.core.view.ViewCompat.hasAccessibilityDelegate(view)} " +
+              "desc=${view.contentDescription} drawable=${describeBackground(view)}")
+    }
+  }
+
+  internal fun createViewTyped(
+      reactTag: Int,
+      props: LoomTypedViewProps,
+      stateWrapper: StateWrapper?,
+  ): Boolean {
+    if (isStopped) {
+      return true
+    }
+    val viewManager = viewManagerRegistry?.get("RCTView") as? ViewManager<*, *>
+    if (viewManager == null || viewManager.javaClass != ReactViewManager::class.java) {
+      return false
+    }
+    if (getNullableViewState(reactTag)?.view != null) {
+      return true
+    }
+    val viewState =
+        ViewState(reactTag).apply { this.stateWrapper = stateWrapper }
+    registryLock.write { tagToViewState[reactTag] = viewState }
+    val reactViewManager = viewManager as ReactViewManager
+    val view =
+        reactViewManager.createView(reactTag, checkNotNull(context), null, stateWrapper, jsResponderHandler)
+    reactViewManager.applyLoomCreateProps(view, props)
+    viewState.view = view
+    @Suppress("UNCHECKED_CAST")
+    viewState.viewManager = viewManager as ViewManager<View, *>
+    return true
+  }
+
+  /**
    * Perform view creation without any safety checks. You must ensure safety before calling this
    * method (see existing callsites).
    *
@@ -640,10 +744,19 @@ internal constructor(
                 jsResponderHandler,
             )
         viewState.viewManager = viewManager
+        watchModalWindow(viewState.view)
       }
     } finally {
       Systrace.endSection(Systrace.TRACE_TAG_REACT)
     }
+  }
+
+  /**
+   * Loom: a Modal draws its children in its dialog's own window, which it shows from a props update. The draw guard
+   * watches that window too, so a batch never changes the modal's views while the dialog draws.
+   */
+  private fun watchModalWindow(view: View?) {
+    if (view is ReactModalHostView) view.dialog?.window?.peekDecorView()?.let(LoomDrawGuard::watch)
   }
 
   public fun storeSynchronousMountPropsOverride(reactTag: Int, props: ReadableMap) {
@@ -768,6 +881,138 @@ internal constructor(
     return true
   }
 
+  /**
+   * Loom: applies typed props slot [slot] of [table] to [reactTag] (an update from a batch or an
+   * animation frame), as [updateProps] applies a map. A manager that needs the map gets it.
+   */
+  @UiThread
+  internal fun updatePropsTyped(reactTag: Int, table: LoomPropsTable, slot: Int) {
+    if (isStopped) {
+      return
+    }
+    val viewState = getNullableViewState(reactTag)
+    if (viewState == null) {
+      ReactSoftExceptionLogger.logSoftException(
+          ReactSoftExceptionLogger.Categories.SURFACE_MOUNTING_MANAGER_MISSING_VIEWSTATE,
+          ReactNoCrashSoftException("Unable to find viewState for tag $reactTag for updateProps"),
+      )
+      return
+    }
+    updatePropsTyped(viewState, reactTag, table, slot)
+  }
+
+  private var frameStates: Array<ViewState?> = arrayOfNulls(0)
+
+  /**
+   * Loom: a frame's typed props ([LoomViewApplier.updateViewProps]) for the views of this surface,
+   * with one registry read for the frame instead of one per view. Marks each entry it applied in
+   * [handled]; entries for other surfaces' views stay unmarked.
+   */
+  @UiThread
+  internal fun updatePropsTypedFrame(tags: IntArray, table: LoomPropsTable, handled: BooleanArray) {
+    if (isStopped) {
+      return
+    }
+    // Reused across frames; a nested frame (a setter driving another) gets its own.
+    val nested = frameStatesInUse
+    if (!nested && frameStates.size < tags.size) {
+      frameStates = arrayOfNulls(tags.size)
+    }
+    val states = if (nested) arrayOfNulls<ViewState>(tags.size) else frameStates
+    frameStatesInUse = true
+    try {
+      updatePropsTypedFrame(tags, table, handled, states)
+    } finally {
+      frameStatesInUse = nested
+    }
+  }
+
+  private var frameStatesInUse = false
+
+  private fun updatePropsTypedFrame(
+      tags: IntArray,
+      table: LoomPropsTable,
+      handled: BooleanArray,
+      states: Array<ViewState?>,
+  ) {
+    registryLock.read {
+      for (index in tags.indices) {
+        states[index] = if (handled[index] || !table.has(index)) null else tagToViewState[tags[index]]
+      }
+    }
+    for (index in tags.indices) {
+      val viewState = states[index] ?: continue
+      states[index] = null
+      handled[index] = true
+      updatePropsTyped(viewState, tags[index], table, index)
+    }
+  }
+
+  private fun updatePropsTyped(viewState: ViewState, reactTag: Int, table: LoomPropsTable, slot: Int) {
+    val manager = viewState.viewManager
+    val view = viewState.view
+    val applier = manager?.let { LoomPropApplier.of(it) }
+    if (manager == null || view == null || applier == null || applier.needsMap ||
+        (ReactNativeFeatureFlags.overrideBySynchronousMountPropsAtMountingAndroid() &&
+            tagToSynchronousMountProps.containsKey(reactTag))) {
+      updateProps(reactTag, checkNotNull(table.mapAt(slot)))
+      return
+    }
+    val profile = directBatchProfile
+    val profileStart = if (profile != null) android.os.SystemClock.elapsedRealtimeNanos() else 0L
+    if (profile != null) profile.propsCalls++
+    applier.apply(manager, view, table, slot)
+    watchModalWindow(view)
+    if (profile != null) {
+      val elapsed = android.os.SystemClock.elapsedRealtimeNanos() - profileStart
+      profile.propsTotalNanos += elapsed
+      profile.propsManagerNanos += elapsed
+    }
+  }
+
+  /**
+   * Loom: creates a view from typed props, without a props map, when its manager allows it
+   * ([LoomPropApplier.typedCreate]). False when it does not; the caller then creates it from the map.
+   */
+  @UiThread
+  internal fun createViewFromTable(
+      componentName: String,
+      reactTag: Int,
+      table: LoomPropsTable,
+      slot: Int,
+      stateWrapper: StateWrapper?,
+  ): Boolean {
+    if (isStopped) {
+      return true
+    }
+    @Suppress("UNCHECKED_CAST")
+    val viewManager = viewManagerRegistry?.get(componentName) as ViewManager<View, *>? ?: return false
+    val applier = LoomPropApplier.of(viewManager)
+    if (!applier.typedCreate) {
+      return false
+    }
+    if (getNullableViewState(reactTag)?.view != null) {
+      return true
+    }
+    Systrace.beginSection(
+        Systrace.TRACE_TAG_REACT, "SurfaceMountingManager::createViewFromTable($componentName)")
+    try {
+      val viewState = ViewState(reactTag).apply { this.stateWrapper = stateWrapper }
+      registryLock.write { tagToViewState[reactTag] = viewState }
+      // No map: `createViewInstance` skips `updateProperties`, and this manager has no `updateState`
+      // that the order of props and state could matter to.
+      val view =
+          viewManager.createView(reactTag, checkNotNull(context), null, stateWrapper, jsResponderHandler)
+      applier.apply(viewManager, view, table, slot)
+      viewState.view = view
+      viewState.viewManager = viewManager
+      watchModalWindow(view)
+    } finally {
+      Systrace.endSection(Systrace.TRACE_TAG_REACT)
+    }
+    return true
+  }
+
   public fun updatePropsSynchronously(reactTag: Int, props: ReadableMap) {
     updateProps(reactTag, props, true)
   }
@@ -826,6 +1071,7 @@ internal constructor(
       profile.propsPreprocessNanos += managerStart - profileStart
     }
     checkNotNull(viewState.viewManager).updateProperties(view, viewState.currentProps)
+    watchModalWindow(view)
     if (profile != null) profile.propsManagerNanos += android.os.SystemClock.elapsedRealtimeNanos() - managerStart
     } finally {
       if (profile != null) {
@@ -1497,7 +1743,7 @@ internal constructor(
     private val LOOM_CAMERA_DISTANCE_NORMALIZATION: Float = Math.sqrt(5.0).toFloat()
 
     /**
-     * BaseViewManager.sanitizeFloatPropertyValue (private there in React Native 0.87): View
+     * BaseViewManager.sanitizeFloatPropertyValue (private there in React Native 0.88): View
      * setters throw on NaN and infinities, so NaN becomes 0 and the rest is clamped.
      */
     private fun loomSanitizeFloat(value: Float): Float =

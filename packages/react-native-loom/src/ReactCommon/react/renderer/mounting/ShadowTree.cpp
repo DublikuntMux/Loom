@@ -431,6 +431,7 @@ CommitStatus ShadowTree::tryCommit(
         .telemetry = TransactionTelemetry{}};
   }
 
+  // React Native 0.87's ShadowTreeDelegate has no shadowTreeDidCommit.
   return CommitStatus::Succeeded;
 }
 #else
