@@ -63,7 +63,9 @@ The tab also lists the components that track reads, the
 Everything the plugin rewrote, file by file: the line, the code, and what it became. A line is one of:
 - **bound**: a read became the signal itself;
 - **bound as a computed**: an expression became a binding;
-- **re-renders on what its body reads**: a component or hook that tracks reads;
+- **tracked**: a component or hook whose render reads Loom state, with the read that decided it (or
+  "may read", for a component whose callers the plugin can't see);
+- **not tracked**: a component in a compiled file whose render reads no Loom state;
 - **passed as an immutable snapshot**: store data passed to a library component;
 - **left to a re-render**, with the reason: a read the plugin couldn't bind. These are worth a look on
   a hot screen.
@@ -73,8 +75,10 @@ their reason ([Rows and state](/guide/loomlist/rows)).
 
 ## Warnings
 
-Development builds warn, once per place:
-- when a component reads Loom state during its render in code the plugin didn't compile;
+Development builds report, once per place:
+- as a LogBox error, a component that reads Loom state during its render with nothing tracking it,
+  with the reason ([When a read is missed](/guide/signals/compiler#when-a-read-is-missed)), and a
+  store passed to a native view's prop;
 - when a signal is used as a primitive (`count + 1` instead of `count.value + 1`), which throws in
   development;
 - when a binding marked `native` has to run in JavaScript, with the reason;

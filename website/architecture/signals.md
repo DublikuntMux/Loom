@@ -46,11 +46,38 @@ renderer share one graph because both load the renderer's own `LoomSignals`.
 and the JSX runtime skips its child scan, so apps that never use signals pay one boolean check
 per element.
 
+## Following Loom state across the app
+
+`babel/flow.js` summarises one file into JSON: its imports and exports (re-exports, `export *`,
+namespaces, defaults, tsconfig `paths` aliases resolved), its module bindings, and per function what its
+render reads, which app functions it calls with what arguments, and what it returns; plus every JSX
+element that passes values to an app component or a context provider. Values are refs: `loom`,
+`local`/`ext` (a binding, an export), `prop` (a prop of a component), `hparam` (a hook parameter),
+`param` (a helper parameter, bound per call), `ctx` (`useContext`), `call`, `pkg` (a function the index
+can't see: doubt if given Loom state) and `join`.
+
+The solver joins each prop, hook parameter and context over every site that feeds it, to a fixed point
+over a three-value lattice: no, maybe (`doubt`), Loom. A component referenced as a value in app code
+(in an object, as an app component's prop) escapes: its props are at least maybe. A component whose
+render reads a maybe-or-Loom value is tracked.
+
+`babel/flowIndex.js` keeps the project index in `node_modules/.cache/react-native-loom/flow/index.json`.
+`withLoom` (integration/metro.js) brings it up to date in Metro's main process before any transform:
+summaries are kept by mtime and size, and each transform worker writes its fresh summary of a changed
+file to `updates/`, so a start parses only files changed while Metro was down. The index's hash (the
+joined values, what each file's exports hold, what exported functions read and return) is part of
+Metro's `cacheVersion`, so a changed flow recompiles every module in a fresh Metro. A worker solves its
+own file on top of the index (its fresh sites added, the rest held) and warns when its summary raised a
+value another file was compiled against.
+
+Without Metro (a test, another bundler), there is no index: the file's own flows are solved, and
+imported modules are summarised on first use.
+
 ## Reads the compiler rewrites
 
-`babel/reactive.js` runs first of the plugin's features, so `listBind` and `fold` see its output. It
-compiles a file only when the file imports `react-native-loom` (or its alias path), or imports a signal
-or a store from a relative module (found by parsing that module, cached by mtime).
+`babel/reactive.js` runs first of the plugin's features, so `listBind` and `fold` see its output. What
+holds Loom state comes from a project-wide flow analysis (next section); `reactive` asks it for each
+expression it looks at. A file in `node_modules` that doesn't mention Loom is skipped untouched.
 
 - **Host reads.** In a prop, a style leaf or a text child of `View`, `Text` (react-native) or
   `LoomShell`, an expression that reads `.value` or a member of a known store is rewritten. `x.value`
@@ -60,8 +87,9 @@ or a store from a relative module (found by parsing that module, cached by mtime
   the plain value and allocates nothing. Otherwise it returns a computed node marked `derived`,
   unlinked from its sources until a binding registers it (`register` computes and links it). When its
   last subscriber leaves, `removeSub` unlinks it again, so a discarded render leaves nothing linked.
-- **Render tracking.** A component or `use*` hook whose body still reads `.value`, a known store, or a
-  member of a param or a `useContext` value gets `const t = __loom.track(name, place)` and a
+- **Render tracking.** A component (under any wrapper call) or `use*` hook whose render still reads Loom
+  state (a member of it, destructuring, a spread, a `for...of`, Loom state handed to a function the
+  index can't see, or a call to a helper that reads it) gets `const t = __loom.track(name, place)` and a
   `try/finally` calling `t.end()`. `useLoomTrack` keeps a tracker record (an effect-kind node with
   `isTracker`) and subscribes React through `useSyncExternalStore`. `beginTrack` unlinks the previous
   render's deps and makes the tracker the active observer, and `endTrack` restores the previous one.

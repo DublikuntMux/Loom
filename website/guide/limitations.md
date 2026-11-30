@@ -51,11 +51,11 @@ See [Differences from Fabric](/guide/js-renderer/differences).
 
 - Reads become bindings only in `View`, `Text` and `LoomShell`. A read passed to any other component
   renders the component that read it instead ([Reading values](/guide/signals/reading)).
-- Reads are tracked only in files the Babel plugin compiles: files that import `react-native-loom`
-  (a type-only import counts) or a signal or store from your own modules
-  ([The compiler](/guide/signals/compiler)).
-- A field of a store passed in props renders the component that reads it; it is a binding with no
-  render only when the plugin can see the store ([Stores](/guide/signals/stores)).
+- Loom state is followed through your app's own source (imports, props, context, hooks). Code in
+  `node_modules` gets snapshots; a read the plugin can't follow is a LogBox error in development
+  ([The compiler](/guide/signals/compiler#when-a-read-is-missed)).
+- The index is built when Metro starts: after an edit that makes Loom state reach a new component in
+  another file, restart Metro (it tells you when).
 - A store notices a new key only through `setKey`, a removed one only through `deleteKey`, and a list
   element written by index only through `setKey` or `splice` (development builds warn). A list is tracked
   as a whole, not per element, and a store's root must be an object.

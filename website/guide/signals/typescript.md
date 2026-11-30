@@ -49,7 +49,3 @@ count.toFixed();                       // error: a Signal has no toFixed
 
 Writing to a computed value or a read-only signal is an error too, and so is a value of the wrong type
 (`opacity: name.value` where `name` holds a string).
-
-An import of a type from `react-native-loom` (`import type {Signal} from 'react-native-loom'`) is enough
-for the plugin to compile the file, which matters for a component whose only Loom state arrives through
-its props.

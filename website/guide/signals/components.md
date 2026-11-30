@@ -28,8 +28,9 @@ The parent renders once. Each change updates the bar's width and nothing renders
 `progress.value` instead, the parent would read it in its body and render on every change, which
 works but costs more.
 
-The same goes for stores: pass `app.user`, and let the child read `user.name`. The child renders when
-the name changes; the parent doesn't. A signal read as `.value` in a view is a binding wherever it
+The same goes for stores: pass `app.user`, and let the child read `user.name`. Shown in a `Text`, the
+name updates with no render at all; read in the child's body, it renders the child; the parent never
+renders for it. A signal read as `.value` in a view is a binding wherever it
 came from, so passing a signal is the cheapest way to hand a frequently changing value down.
 
 ## Components whose body runs once

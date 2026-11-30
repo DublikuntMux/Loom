@@ -107,14 +107,12 @@ its field, so `Object.keys(app.tags)` in a component's body stays current.
 
 ## Passing store data to other components
 
-Your own components receive the store itself. A child that reads `item.qty` renders again when the
+Your own components receive the store itself. A child that reads `item.qty` updates when the
 quantity changes, and nothing else does: not the parent, not the other rows. It can also write back
-(`item.qty += 1`). The child's file has to be compiled by the plugin, which it is if it imports
-anything from `react-native-loom`, a type included ([The compiler](/guide/signals/compiler#which-files-it-compiles)).
-
-A field read in a `View` or `Text` becomes a binding with no render when the plugin can see that the
-object is a store: it was created in that file or imported from your own module. Through a prop, the
-plugin can't know, so the child renders instead. Both are correct; the binding is cheaper.
+(`item.qty += 1`). The child's file needs nothing special: the plugin follows the store into it
+through the prop ([How it finds Loom state](/guide/signals/compiler#how-it-finds-loom-state)), so a
+field read in its `View` or `Text` is a binding with no render, and a read in its body renders only
+the child.
 
 Components from libraries are different. A `FlatList`, a FlashList or a memoized row compares its
 props by identity, and a store object keeps its identity when its contents change. So when you pass a
@@ -130,8 +128,8 @@ didn't change keep their identity, so the list updates only the rows that change
 ```
 
 The plugin rewrites `data={app.cart.items}` to `data={snapshot(app.cart.items)}`, and `Cart`
-renders again when anything in the list changes. You can call `snapshot` yourself where the plugin
-can't see the store (a store passed in props, for example). A snapshot is read-only, and development
+renders again when anything in the list changes. You can call `snapshot` yourself where the store
+goes to code outside your app another way, such as a function from a library. A snapshot is read-only, and development
 builds freeze it so a write through it fails loudly. Write through the store instead, as `onAdd`
 does above.
 

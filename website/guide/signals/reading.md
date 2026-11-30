@@ -76,6 +76,6 @@ Read where the value is needed, and let the cost follow:
 
 ## Reading without the plugin
 
-Without the plugin (or in a file it doesn't compile), a read in a component's body returns the value
-once and never updates. Development builds catch this and warn once per place, naming the component
-and the value. [The compiler](/guide/signals/compiler) explains which files it compiles.
+Without the plugin, a read in a component's body returns the value once and never updates.
+Development builds catch this and show a LogBox error once per place, naming the component and the
+value ([When a read is missed](/guide/signals/compiler#when-a-read-is-missed)).
