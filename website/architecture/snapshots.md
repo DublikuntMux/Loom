@@ -4,262 +4,256 @@ aside: false
 
 # Snapshots and hydration
 
-How the [first-screen snapshot](/guide/snapshots/) works inside Loom: capture, the store, replay
-before JavaScript, and hydration. For the user-facing behaviour see the guide; for regions see
-[LoomShell](/guide/snapshots/loomshell).
+This page follows a [first-screen snapshot](/guide/snapshots/) through its life: what is recorded
+while the app runs, what the file holds, how native draws it on the next launch before JavaScript
+has loaded, and how React then takes the views over instead of creating them again. It is for
+contributors. For regions with placeholders, see [LoomShell](/guide/snapshots/loomshell).
 
-The pieces:
+```text
+launch 1   React renders ─▶ LoomSnapshot.capture('home') ─▶ native exports the tree ─▶ file
+launch 2   surface starts ─▶ native replays the file (no JS yet) ─▶ first frame
+           JS loads ─▶ React renders the same screen ─▶ hydrates: adopts each replayed view
+```
 
-| Piece           | Where                                                                         | Role                                                                    |
-| --------------- | ----------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
-| Capture records | `LoomSnapshot.js`                                                             | JS-side records of each placed node: tag, host type, props digest, text |
-| Export          | `core/LoomRendererSnapshot.cpp`                                               | Walks the native tree, prunes it, builds placeholders                   |
-| Store           | `core/LoomSnapshot.{h,cpp}`                                                   | Files, index, environment, preload, counters                            |
-| Replay          | `LoomBindingJSI.cpp`, `LoomRenderer::replaySnapshot`                          | Builds the saved tree natively before React runs                        |
-| Platform mount  | iOS `RCTSurfacePresenter.mm`, Android `FabricUIManager` and `LoomViewApplier` | Starts the replay, shows it, signals the first frame                    |
-| Hydration       | `LoomRenderer.js`, `LoomHostConfig.js`                                        | React adopts the replayed nodes                                         |
-| Events          | `LoomEventManager.cpp`                                                        | Drops, defers and replays events for nodes not yet adopted              |
+| Piece | File |
+|---|---|
+| Capture records (JavaScript) | `LoomSnapshot.js` |
+| Export: walk, prune, placeholders | `LoomRendererSnapshot.cpp` |
+| The store: files, index, environment, preload | `LoomSnapshot.cpp` |
+| Replay | `LoomBindingJSI.cpp`, `LoomRenderer::replaySnapshot` |
+| Mounting the replay | iOS `RCTSurfacePresenter.mm`; Android `FabricUIManager` and `LoomViewApplier.kt` |
+| Hydration | `LoomRenderer.js`, `LoomHostConfig.js` |
+| Events before adoption | `LoomEventManager.cpp` |
 
-## Capture
+## 1. Capture
 
 <LoomDiagram name="snapshotcapture" />
 
-**JavaScript.** `LoomSnapshot.arm(rootTag)` runs on the first render of a root that has nothing to
-hydrate, and only when the `snapshot` setting is on. From then on `LoomHostConfig` calls
-`record(node)` when it places a node and `refresh(node)` when an update or a text change touches
-one. A record is `{tag, type, nativeType, hash, text, shell, sb, se}`:
+### What JavaScript records
 
-- `type` is what React passed as the host type, and `nativeType` is the renderer's type (an elided
-  `Text` is `LoomText` to React and `RCTText` or `RCTVirtualText` natively).
-- `hash` is a 32-bit FNV-1a over the JS-form props: keys in order, `style` flattened and registered
-  style ids resolved, functions as a marker, signals read with `peek`, `children` and `ref`
-  ignored, and the top-level `nativeID` ignored because Reanimated numbers animated views with a
-  counter that depends on render order.
-- `shell` is `{id, color}` for a [LoomShell](/guide/snapshots/loomshell) root.
-- `sb` and `se` mark Suspense boundaries. A boundary is not a host node, so `capture` reads them
-  from the root fiber: the first host node inside a settled boundary opens it and the last closes
-  it. (react-native-screens wraps each screen in one.)
+When the `snapshot` setting is on, `LoomSnapshot.arm(rootTag)` runs on the first render of a root that
+has nothing to hydrate. From then on, the host config calls `record(node)` when it places a node and
+`refresh(node)` when an update or a text change touches one:
 
-A prop JSON cannot carry (a host object, an object holding functions, or one nested deeper than
-six levels) does not refuse the capture. The export leaves that prop out of the node, and hydration
+```js
+// one record per placed host node
+{tag: 412, type: 'LoomText', nativeType: 'RCTText', hash: 2918834410, text: '', shell: null, sb: 0, se: 0}
+```
+
+| Field | Meaning |
+|---|---|
+| `type`, `nativeType` | What React passed as the host type, and what native created (an elided `Text` is `LoomText` to React and `RCTText` natively) |
+| `hash` | A digest of the props as JavaScript holds them, compared again at hydration |
+| `shell` | `{id, color}` for a [LoomShell](/guide/snapshots/loomshell) root |
+| `sb`, `se` | Suspense boundaries opened and closed here, read from the root fiber |
+
+The digest is a 32-bit FNV-1a over the props:
+- keys in order, with `style` flattened and registered styles resolved;
+- functions as a marker, and signals read with `peek()`;
+- `children` and `ref` skipped, and so is the top-level `nativeID`, because Reanimated numbers
+  animated views by render order.
+
+Only JavaScript computes it, both at capture and at hydration. Native never hashes props.
+
+Recording stops after 20,000 records, or 20 seconds without a `capture`.
+
+### What native exports
+
+`LoomSnapshot.capture(route)` calls `loomSnapshotCapture(rootTag, route, rows, maxAgeMs)`. A worker
+job then runs `LoomRenderer::exportSnapshot` in four steps:
+
+1. **Prune below the fold, from the computed layout.**
+   - Each container keeps its children up to the last one that starts within the window plus a
+     margin (one window by default), and at least 2 past the fold.
+   - Only a tail is cut. A paragraph is kept or dropped whole, because its text runs have no layout
+     of their own.
+   - A container whose `justifyContent` isn't `flex-start` or `space-between` isn't cut at all.
+   - Frames are only used to decide; the file holds no layout.
+2. **Walk what is kept in preorder,** copying each node's component name and merged props.
+3. **Replace each LoomShell root's subtree** with a flat layer of placeholders.
+4. **Merge in each JavaScript record by tag, add the environment, and save.**
+
+A prop JSON can't carry doesn't refuse the capture. That covers a host object, an object holding
+functions, or one nested deeper than six levels. The prop is left out of the node, and hydration
 writes it when the view is adopted.
 
-Recording is bounded: it stops after 20,000 records or 20 seconds without a `capture`.
+## 2. The file and the store
 
-**Native export.** `capture` calls `loomSnapshotCapture(rootTag, route, rows, maxAgeMs)`, and a
-worker job runs `LoomRenderer::exportSnapshot(rootTag, shells)`:
+One snapshot file, trimmed:
 
-1. Pruning, from the computed layout. For each container, children are kept up to the last one that
-   starts within the window plus the margin (`1.0` windows by default), and at least `2` past the
-   fold. Only a tail is cut, and never between a paragraph's text runs: raw and virtual text have no layout of their own, so a paragraph is kept whole or dropped whole. A container with a `justifyContent` other than flex-start or
-   space-between is not cut. The frames are used only for these decisions; the file holds no layout.
-2. A preorder walk of what is kept, parents before children, copying each node's component name
-   and merged props. Raw text keeps its text.
-3. For a shell root, the subtree is replaced by a flat layer of placeholders (see
-   [LoomShell](/guide/snapshots/loomshell)). Their tags start above every real tag, in the same parity.
-4. The worker adds the environment (app version, scheme, locale, window size, font scale), the
-   capture time and `maxAgeMs`, merges each record's `type`, `nativeType`, `hash` and boundary marks
-   onto the node with the same tag, and calls `save`.
+```json
+{
+  "version": 6, "routeKey": "notes", "appKey": "LoomBenchApp", "appVersion": "1.0", "buildNumber": "1",
+  "scheme": "dark", "locale": "en-US", "fontScale": 1, "width": 360, "height": 950, "variant": "",
+  "capturedAtMs": 1795955234092, "maxAgeMs": 86400000,
+  "rootChildren": [672],
+  "nodes": [
+    {"tag": 672, "component": "RCTView", "jsType": "RCTView", "nativeType": "RCTView",
+     "props": {"pointerEvents": "box-none", "flex": 1}, "propsHash": 535776146, "children": [670],
+     "isText": false, "text": "", "placeholder": false, "boundaryOpen": 0, "boundaryClose": 0}
+  ]
+}
+```
 
-Tags in the JS renderer are even and start at 2; a text view takes two (its own and its raw text
-child). Replay shifts every tag by `kReplayTagOffset = 1,000,000,000`, which keeps the parity and the
-text-child convention, and keeps replayed tags clear of tags JS allocates.
+`LoomSnapshotStore` is one process-wide object, in a directory the platform host sets:
 
-## The store
+```text
+<snapshot dir>/
+  index.json        launch key → route; per route its files, mismatch counts, disabled flags
+  9c1d2e7a.json     one file per (route, environment), named by a hash of both
+```
 
-`LoomSnapshotStore` is one process-wide object with a directory set by the platform host.
+**What makes a file a hit:**
 
-- Files: one JSON file per route and environment, named by a stable hash of both. Written to a
-  temporary file and renamed.
-- `index.json`: launch key to route, and per route its files, mismatch counts, disabled flags and
-  the app version they were disabled under.
-- Limits: at most 16 files (`kMaxSnapshots`) and 4 environments per route (`kMaxVariantsPerRoute`).
-  The least recently used enabled file is removed first. A disabled entry is kept in the index so
-  it stays disabled.
-- Environment: app version, build number, OS version, color scheme, variant, locale and font scale equal; window
-  size equal within 1 dp. Anything else is a miss and deletes the file at load.
-- Age: `capturedAtMs + maxAgeMs` in the past deletes the file at load. Default 24 hours; `0` also
-  means 24 hours. A bundled file has no age limit.
-- Bundled files: read from the app's assets (`loom-snapshots`). The runtime store is searched first.
-  A bundled lookup is tolerant: color scheme and variant exact, locale by language, font scale within
-  0.15, any width, the same OS major version (an entry without `osVersion` matches any), and the captured height times two at least the launch height. The closest size
-  wins. One mismatch disables a bundled file for the current build.
-- Version: the file format is versioned (currently 3); another version is a miss and is deleted.
-- A corrupt file, or one that fails the shape check, is a miss.
-- The hit path writes nothing: the LRU stamp is refreshed by `recordHydrated` and the next capture.
+| Check | Runtime snapshot | Bundled snapshot (from the app's `loom-snapshots` assets) |
+|---|---|---|
+| App version, build, OS version | Equal | Any app version and build; the same OS major version |
+| Color scheme, variant | Equal | Equal |
+| Locale | Equal | Same language |
+| Font scale | Equal | Within 0.15 |
+| Window size | Equal within 1 dp | Any width; captured height × (1 + prune margin) ≥ launch height; closest size wins |
+| Age | Under `maxAgeMs` (default, and `0`, mean 24 h) | No limit |
+| Format version | Equal to `Snapshot::kVersion` | Equal |
 
-`preload(launchKey)` reads and parses on a background thread; `takePreloaded` waits up to 1.5 s for
-it and returns nothing if the environment changed since. One launch consumes it. Without a
-preload, `load` runs synchronously at replay time.
+The runtime store is searched before the bundled files. A miss on a runtime file deletes it at load,
+and so does a corrupt file or one that fails the shape check.
 
-## Replay
+**Limits.**
+- **At most 16 files, and at most 4 environments per route.** The least recently used enabled file
+  goes first.
+- **A disabled entry stays in the index,** so it stays disabled.
+- **Files are written to a temporary name and renamed.**
+- **A hit writes nothing.** The LRU stamp is refreshed later, by hydration and the next capture.
+
+## 3. Replay before JavaScript
 
 <LoomDiagram name="snapshotlaunch" />
 
-`LoomBinding::startSnapshotReplay(uiManager, surfaceId)` is called from the platform when a surface
-registers, before the surface starts and before JavaScript renders. If the binding does not exist
-yet it queues the request and drains it when JS first asks. `startSnapshotReplayInternal`:
+**Preload.** The file is read and parsed early, on a background thread. On Android this starts in
+`ReactSurfaceImpl.start()`, before the React instance or the runtime exist. The launch key is
+`LoomSnapshotEvents.setLaunchKey`, else the launching intent's data URI, else `default`. At replay,
+`takePreloaded` waits for it for up to 1.5 s. Without a preload, the replay loads the file itself.
 
-1. Returns if the `snapshot` setting is off, or a replay for the surface already started.
-2. Takes the preloaded snapshot, or loads it, for the store's launch key and environment.
-   No hit marks the surface `Failed` (a normal launch).
-3. Submits a worker job. The job marks `snapshot_replay_begin`, runs
-   `LoomRenderer::replaySnapshot(snapshot, kReplayTagOffset, surfaceId)`, builds the hydration
-   mirror and marks `snapshot_replay_end`.
+**Replay.** When a surface registers, the platform calls
+`LoomBinding::startSnapshotReplay(uiManager, surfaceId)`, before the surface starts and before
+JavaScript renders:
 
-`replaySnapshot` checks the snapshot (unique non-zero tags, every child exists, no children on raw
-text) before creating anything, so a corrupt file cannot leave half a tree. It creates the nodes
-with a null instance handle, sets the children, and runs the surface's first commit
-(`completeRoot`), which lays out and produces the mount batch. On an exception it empties the
-root and commits, and the launch is normal.
+1. **Check it's wanted.** If `snapshot` is off, or this surface already replayed, return.
+2. **Find the snapshot.** Take the preloaded file, or load one. No hit marks the surface `Failed`,
+   which means a normal launch.
+3. **Run the replay as a worker job.** The job calls
+   `LoomRenderer::replaySnapshot(snapshot, kReplayTagOffset, surfaceId)`:
+   - **check the tree first** (unique non-zero tags, every child exists, raw text has no children),
+     so a corrupt file can't leave half a tree;
+   - **create the nodes, shifting every tag** by `kReplayTagOffset` (1,000,000,000). That keeps
+     JavaScript's even-tag and `tag + 2` text conventions, and keeps replayed tags clear of new ones.
+     The nodes have no instance handle;
+   - **run the surface's first commit:** layout and the mount batch;
+   - **build the hydration mirror,** the same tree without props, for JavaScript.
 
-The mirror is the same tree with the new tags and without props: `jsType`, `nativeType`,
-`propsHash`, text, children and boundary marks. Placeholders are left out; a shell root lists them
-separately. If a node has no JS record (no type), the mirror is dropped and logged, because it
-cannot be hydrated.
+**Mounting.**
+- **iOS:**
+  - The batches wait for the surface's root view.
+  - They mount in slices of at most 4 ms (48 operations), one main-queue task each. JavaScript's
+    short synchronous hops to the main queue aren't stuck behind a long replay.
+  - A `CATransaction` completion posts `LoomSnapshotFirstFrame` once.
+- **Android:** after the replay's batch is applied, `LoomViewApplier` posts a `Choreographer` callback
+  that fires `LoomSnapshotEvents.fireFirstReplayedFrame()` once.
 
-### Mounting
+**Ordering.** JavaScript's first `render` asks `loomSnapshotReplayed(rootTag)`. The answer comes as
+soon as the mirror is built, not when the replay is drawn, and the call waits at most 4 s for a
+replay in flight. React then renders against the mirror while the replay's layout and mounting
+finish. JavaScript's commits queue behind the replay on the worker (and, on iOS, behind its mount
+slices), so they never reach views that don't exist yet.
 
-The batch reaches views differently on each platform.
-
-**iOS.** Registering a surface calls `startSnapshotReplay` in `RCTSurfacePresenter.mm`. The batches
-arrive before the surface's root view exists and wait for it. They are then mounted in slices of at
-most 4 ms (48 operations), one main-queue task each, so JavaScript's short synchronous hops to the
-main queue are not stuck behind a replay of a few hundred views; batches JS sends meanwhile queue
-behind the replay. `-LoomReplaySliceMs` changes the budget. After the last slice a
-`CATransaction` completion block posts the `LoomSnapshotFirstFrame` notification, once per process.
-
-**Android.** `ReactSurfaceImpl.start()` calls `FabricUIManager.loomPrefetchSnapshot(context)`
-first, before the ReactInstance, runtime or Fabric binding exist. It builds the environment and
-launch key (`LoomSnapshotEvents.setLaunchKey`, else the launching intent's data URI, else `default`) and starts `preload`, if snapshots are enabled. The replay starts when the surface is
-registered with Fabric, before `surfaceHandler.start()`, and takes the preload. After the replay's
-batch is applied, `LoomViewApplier` posts a `Choreographer` frame callback that fires
-`LoomSnapshotEvents.fireFirstReplayedFrame()` once.
-
-### Threading and ordering
-
-- The load is off the critical path (preload) or on the calling thread (miss).
-- Replay compute runs on the worker, in parallel with the bundle loading.
-- JS's first `render` calls `loomSnapshotReplayed(rootTag)`, which returns the outcome, waiting for
-  a replay in flight for up to 4 seconds. If it times out, the launch proceeds without hydrating.
-- The replay job releases JavaScript as soon as the hydration mirror is built (it hands the mirror
-  over and marks the outcome), not when the replay finishes. The replay's first commit (layout and
-  the mount batch) then runs on the worker while JS renders against the mirror. JS commits queue
-  behind it on the worker, so they never reach views that do not exist yet. On iOS they also queue
-  behind the replay's mount slices.
-
-Measured launches are on [Benchmarks](/benchmarks).
-
-## Hydration
+## 4. Hydration
 
 <LoomDiagram name="snapshothydrate" />
 
-When `LoomRenderer.render` creates a root it asks `loomSnapshotReplayed(rootTag)`. If the answer is
-yes it sets `LoomSnapshot.setReplayed(true)`, reads the mirror with `loomHydrationTree(rootTag)` (it
-is handed over once, then freed natively) and, if `createHydratable` can build it, creates the root
-with `createHydrationContainer`. Otherwise it arms capture and uses `createContainer`.
+```js
+// LoomRenderer.render, simplified
+if (loomSnapshotReplayed(rootTag)) {
+  const mirror = loomHydrationTree(rootTag);        // handed over once, then freed natively
+  const first = createHydratable(mirror);           // real Instances, placed, with the replay tags
+  if (first !== null) {
+    root = createHydrationContainer(element, first, …);
+  }
+}
+// otherwise: arm capture and createContainer as usual
+```
 
-`createHydratable` builds real `Instance` and `TextInstance` objects from the mirror, linked
-as `firstHydratable` and `nextHydratable`, marked `placed` and with the replay tag as `nativeTag`.
-If any root entry has neither a type nor text, it returns null and the launch is a normal one.
+React walks the replayed instances as it renders, through the host config's hydration methods:
 
-The host config implements React's hydration contract:
+| Method | What it does |
+|---|---|
+| `canHydrateInstance(node, type, props)` | Matches when the host type is the same, and notes whether the props digest differs |
+| `canHydrateTextInstance(node, text)` | Matches only the same string |
+| `hydrateInstance` | Sets `currentProps`, writes `ADOPT` (tag, instance handle), and an `UPDATE` of the props that differ |
+| Suspense hydration methods | Rebuild boundaries from the `sb`/`se` marks |
+| `clearContainer` | React's fallback to a client render: removes the root-level replayed nodes |
+| `commitHydratedContainer` | Reports `loomSnapshotHydrated` and ends `isHydrating` |
 
-| Method                                                | Behaviour                                                                                                                                                                              |
-| ----------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `canHydrateInstance(node, type, props)`               | Matches when the node is not text and its host type equals `type`. Records whether the props digest differs                                                                            |
-| `canHydrateTextInstance(node, text)`                  | Matches only if the node is text and the string is equal                                                                                                                               |
-| `hydrateInstance`                                     | Resolves the native type, sets `currentProps`, writes `OP_ADOPT` (tag and the instance's side-table handle), and writes an update of the differing props, or only a changed `nativeID` |
-| `canHydrateSuspenseInstance` and the Suspense walkers | Rebuild a boundary from the `sb`/`se` marks                                                                                                                                            |
-| `clearContainer`                                      | React's client-render fallback: removes the root-level replay nodes                                                                                                                    |
-| `commitHydratedContainer`                             | Reports `loomSnapshotHydrated`, leaves unadopted roots on a stale list, ends `isHydrating`                                                                                             |
+So the first commit of a successful hydration is mostly `ADOPT` ops:
 
-A props difference is patched, not a mismatch. A type or text difference makes React discard that
-part of the replay and render it itself.
+```text
+ADOPT   tag=1000000672  side[0]=fiber      # the node gets its instance handle and event target
+ADOPT   tag=1000000670  side[1]=fiber
+UPDATE  tag=1000000412  {accessibilityLabel: "3 unread"}   # a prop that changed since the capture
+```
 
-The props digest is a 32-bit FNV-1a computed only in JavaScript (`digestProps` in
-`LoomSnapshot.js`), for both the capture record and the hydration compare; native never hashes
-props.
+A props difference is patched. A type or text difference is a mismatch: React discards that part of
+the replay and renders it itself.
 
-### Adopt
+**Adopting a node** gives it its instance handle and identity, and registers its event target. The
+node also reports its layout to React once, for views that only report the first time, such as the
+safe-area provider.
 
-`Adopt` is a commit opcode. When native applies it, the replayed node gets the instance handle and an
-identity, registers its event target and reports its layout to React once (for views that report
-only the first time, such as the safe-area provider). The first commit of a successful hydration
-therefore consists of `Adopt` ops, plus updates for props that differ.
+**Nodes React never claims** would otherwise stay next to the real ones. That happens with a provider
+that renders its children only after its first event. The first time a normal append or insert
+touches a hydrated parent, `dropStaleMirror(parent)` writes a `REMOVE` for each child of that parent
+that was never adopted, in the same commit. In a folded block, a hole that now renders fewer nodes
+than were captured (`{ready && <X />}` that is false now) has its extra nodes removed the same way.
 
-### Unclaimed nodes
+**LoomList.** A cell shows whatever item native bound into it, and React's render of the cell can't
+reproduce that. So the mirror treats a `LoomListView` like a shell root: its replayed rows are
+placeholders that React claims none of. Hydration adopts the list's host view alone and starts its
+controller. The rows mount in the next commit, which removes the placeholders.
 
-A replayed node React never claims (a provider that renders its children only after its first
-event) would stay next to the real ones. The first time a non-hydrating append or insert touches a
-hydrated parent, `dropStaleMirror(parent)` writes a `Remove` for each of that parent's unadopted
-mirror children, and for a shell root its placeholders, in the same commit buffer. Unadopted roots
-go the same way at the first container append. A node React removes before adoption is removed
-through the same path.
+**Events before adoption.** A replayed node with no instance handle can't deliver an event:
+- **Touch, pointer and mouse events are dropped.**
+- **Other events are kept,** the latest of each type per node, up to eight. They're delivered when
+  the node is adopted.
 
-A compiled block's holes share one chain of replayed nodes. A hole that renders fewer nodes than the
-capture recorded (a `{ready && <X />}` that is false now) leaves its extra nodes unclaimed: a claim
-that fails inside a hole is retried at the next hole's first node (`nextHoleOf`, forward only and
-within the same block), and `hydrateBlock` removes the hole's unclaimed nodes. A hole that renders
-other nodes is still a mismatch.
+**Suspense and `isHydrating`.** React normally hydrates a Suspense boundary's content in a later,
+idle pass. `hydrateClaimedBoundaries` (`LoomRenderer.js`) hydrates each boundary right after the
+commit that claimed it instead, with `attemptSynchronousHydration`. `isHydrating()` stays true until
+the container and every claimed boundary are hydrated; `LoomShell` reads it once at first render.
 
-### LoomList
+## When hydration fails
 
-A LoomList cell shows whatever item native bound into it, which React's render of the cell does not
-reproduce. The mirror therefore treats a `LoomListView` host like a shell root: its replayed rows
-are placeholders React claims none of. Hydration adopts the host alone and starts its controller
-(`placed`, which sends the list's settings and data). `LoomList` renders no cells while hydrating,
-and mounts them from a layout effect in the next commit, which removes the placeholders. A
-Suspense boundary that ended on the list's last row ends on the host.
+React reports a hydration failure as a recoverable error, and it has already switched that root to
+a client render. The root's error handler recognizes React's messages and calls
+`loomSnapshotMismatch` once per root:
+- **A runtime snapshot is disabled after two mismatches in a row** (a successful hydration resets
+  the count). Its file is deleted and that environment stops being captured. Other environments of
+  the route aren't affected, and a new app version or build enables it again.
+- **A bundled snapshot is disabled for the current build after one mismatch.** The next normal
+  launch's `capture` saves a runtime snapshot, which is preferred from then on.
+- **`LoomSnapshot.disable(route)`** does the same, at once.
 
-### Events
+## Tracing
 
-An event on a replayed node before adoption has no handle. Touch, pointer and mouse events
-are dropped. Other events are kept in `LoomEventManager`, the latest of each type per node, up to
-eight, and delivered when `registerTarget` runs for that node at adoption. iOS also re-delivers a
-once-only report that a view sent before it had an event emitter.
+The core records `snapshot_replay_begin`, `snapshot_replay_end`, `snapshot_first_frame` and
+`snapshot_hydrate_end`, plus the load, read and parse durations. The platform events
+(`LoomSnapshotFirstFrame` on iOS, `FirstFrameListener` on Android) are the real first-frame signals.
+With `snapshotTrace` on, each step also logs a line.
 
-### Mismatches and routes
+| Setting | Android | iOS |
+|---|---|---|
+| `snapshot` | `debug.loom.snapshot`, manifest `loom.snapshot` | `LoomSnapshot` default or launch argument, `Loom` dictionary |
+| `snapshotTrace` | `debug.loom.snapshot_trace` | `LoomSnapshotTrace` |
+| `snapshotIgnoreSystemScheme` | `debug.loom.snapshot_ignore_system_scheme` | `LoomSnapshotIgnoreSystemScheme` |
+| Prune margin | `debug.loom.prune_margin` | `LOOM_PRUNE_MARGIN` |
+| Rows past the fold | `debug.loom.prune_min_rows` | `LOOM_PRUNE_MIN_ROWS` |
 
-React reports a hydration failure as a recoverable error, and React has already switched that root
-to client rendering. The root's error handler recognizes it by React's own messages and calls
-`loomSnapshotMismatch` once per root. The store counts it against the route captured at replay.
-At two in a row (a successful hydration resets the streak) it disables that environment, deletes the
-file and stops capturing it; another environment of the route is unaffected. A new app version or
-build enables it again. A bundled file is disabled for the current build after one mismatch, and the
-next normal launch's `capture` saves a runtime snapshot that is preferred afterwards. `LoomSnapshot.disable(route)`
-does the same at once.
-
-### Suspense and `isHydrating`
-
-Each Suspense boundary the hydrating commit claims is hydrated right after that commit:
-`hydrateClaimedBoundaries` (`LoomRenderer.js`) collects the dehydrated boundaries in a microtask and
-calls `attemptSynchronousHydration` on each, instead of waiting for React's idle `OffscreenLane`
-pass. Boundaries nested inside one come back to it from the commit that claims them.
-
-`isHydrating()` is true from the moment the tree is taken until React has hydrated the container
-and every Suspense boundary it claimed, because React hydrates a boundary's content in a later pass.
-`LoomShell` reads it once at first render.
-
-## Marks
-
-`snapshot_replay_begin`, `snapshot_replay_end`, `snapshot_first_frame`, `snapshot_hydrate_end`, and
-the load, read and parse durations. `snapshot_first_frame` is recorded at replay end by the core;
-the platform events (`LoomSnapshotFirstFrame`, `FirstFrameListener`) are the true first-frame
-signals. With `snapshotTrace` the same steps also log a line each.
-
-## Settings
-
-| Setting                      | Android                                         | iOS                                                          |
-| ---------------------------- | ----------------------------------------------- | ------------------------------------------------------------ |
-| `snapshot`                   | `debug.loom.snapshot`, manifest `loom.snapshot` | `LoomSnapshot` default or launch argument, `Loom` dictionary |
-| `snapshotTrace`              | `debug.loom.snapshot_trace`                     | `LoomSnapshotTrace`                                          |
-| `snapshotIgnoreSystemScheme` | `debug.loom.snapshot_ignore_system_scheme`      | `LoomSnapshotIgnoreSystemScheme`                             |
-| Prune margin                 | `debug.loom.prune_margin`                       | `LOOM_PRUNE_MARGIN`                                          |
-| Rows past the fold           | `debug.loom.prune_min_rows`                     | `LOOM_PRUNE_MIN_ROWS`                                        |
-
-## Related
-
-- [JS renderer architecture](/architecture/js-renderer)
-- [Configuration](/reference/configuration)
-- [Benchmarks](/benchmarks)
+Measured launches are on [Benchmarks](/benchmarks).
