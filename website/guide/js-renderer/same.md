@@ -49,7 +49,25 @@ thread. Loom's compatibility layer builds one for exactly the components that ne
 
 With this renderer, a `View` or `Text` element becomes the native element directly, instead of a
 component that renders the native element. React reconciles one fiber instead of two, and React
-DevTools shows the element without its wrapper. A ref still gives you the same public instance.
+DevTools shows the element without its wrapper:
+
+```text
+ReactFabric                    Loom JS renderer
+<Card>                         <Card>
+  <View>                         <RCTView>
+    <RCTView>                      <LoomText>
+      <Text>
+        <RCTText>
+```
+
+A ref still gives you the same public instance:
+
+```tsx
+const ref = useRef<React.ComponentRef<typeof View>>(null);
+// ...
+<View ref={ref} />;
+ref.current?.measure((x, y, width, height) => console.log(width, height));   // as before
+```
 
 A `View` with props that the wrapper translates (accessibility props written in their ARIA form,
 `id`, `tabIndex`) keeps the wrapper when the translation can't be applied directly, so those props

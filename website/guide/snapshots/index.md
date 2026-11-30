@@ -29,6 +29,28 @@ whatever differs. To show placeholders instead of last session's data, use
 Snapshots move the moment the screen is visible, not the moment it can be used. See
 [Benchmarks](/benchmarks) for measured launches.
 
+## In code
+
+Turn the `snapshot` setting on ([Setup](/guide/snapshots/setup)), then save the launch screen once
+it shows its content:
+
+```tsx
+import {LoomSnapshot} from 'react-native-loom';
+
+function Home() {
+  const {data, loading} = useFeed();
+  useEffect(() => {
+    if (!loading) {
+      LoomSnapshot.capture('home');   // a no-op on a launch that was replayed
+    }
+  }, [loading]);
+  return loading ? <Spinner /> : <Feed posts={data} />;
+}
+```
+
+That's all most screens need. The next cold launch draws `Home` from the snapshot before your
+bundle runs, and React adopts it when it renders.
+
 ## How a launch works
 
 <LoomDiagram name="snapshotflow" />
