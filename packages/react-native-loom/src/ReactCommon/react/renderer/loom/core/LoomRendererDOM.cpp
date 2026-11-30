@@ -584,7 +584,7 @@ jsi::Value LoomBinding::getDirectDOM(
   if (method == "setNativeProps") {
     requireArguments(rt, method, 2, count);
     if (auto ref = refAt(0)) {
-      setWorkerNativeProps(*ref, propsFromValue(rt, arguments[1]));
+      setWorkerNativeProps(*ref, LoomProps::hoisted(rt, arguments[1]));
     }
     return jsi::Value::undefined();
   }

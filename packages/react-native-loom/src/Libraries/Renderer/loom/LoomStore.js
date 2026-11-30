@@ -4,23 +4,21 @@
  *   export const app = createStore({user: {name: 'Ann'}, todos: []});
  *   <Text>{app.user.name}</Text>            // bound to that one field (react-native-loom/babel)
  *   app.user.name = 'Bo';                   // updates only what read `user.name`
+ *   app.user.avatar = url;                  // a new key: whatever read `avatar` or listed the keys updates
+ *   delete app.user.avatar;
  *   app.todos.push({title: 'x', done: false});
- *   setKey(app.user, 'avatar', url);        // a new key: added explicitly
- *   deleteKey(app.user, 'avatar');
  *
- * A store is the object it was given, turned reactive in place: each field becomes a getter and a setter (own and
- * enumerable, so `Object.keys`, spread and `JSON.stringify` see plain fields). A field read while something tracks (a
- * computed value, an effect, a binding, a compiled render) subscribes to that field alone; its signal is made on the
- * first tracked read, so an untracked read is one getter call. Nested plain objects and arrays become reactive too.
+ * A store is a proxy over the object it was given. The object stays plain: its keys, values and prototype are
+ * untouched, apart from one non-enumerable symbol on each part the store has handed out. A field read while something
+ * tracks (a computed value, an effect, a binding, a compiled render) subscribes to that field alone; its signal is
+ * made on the first tracked read, so an untracked read is one trap. A nested plain object or array is handed out as a
+ * proxy too, made the first time it is read, so creating a store costs nothing per object. Every change goes through
+ * the proxy, whatever its syntax: a new key, `delete`, an array element written by index, a `length` write.
  *
- * What a getter cannot see is a change of shape: a key added by assignment, a `delete`, an array element written by
- * index or a `length` write. Those go through `setKey` and `deleteKey` (and an array's own methods, which are wrapped).
- * In development builds the store is wrapped in a proxy that forwards everything to the same object and warns about
- * those writes, so development and release behave the same and only development checks the use.
- *
- * An array is tracked as a whole: reading it through its field subscribes to any change of its contents (its methods,
- * `setKey`, `deleteKey`), and the objects in it are fine-grained like any other. Adding or deleting a key of an object
- * notifies whatever read that object through its field.
+ * Listing an object's keys (`Object.keys`, spread, `for...in`, `in`) subscribes to its keys, and reading a key it does
+ * not have subscribes to them too: adding or deleting one notifies. An array is tracked as a whole: any read of it
+ * subscribes to any change of its contents, and its methods (`push`, `splice`, ...) run in one batch. The objects in it
+ * are fine-grained like any other.
  *
  * `snapshot(part)` is a store part as an immutable copy for code that compares by identity (a FlatList's `data`, a
  * memo'd row). A part's copy changes identity whenever anything inside it changes, and unchanged parts keep theirs.
@@ -33,7 +31,7 @@ const {signal, startBatch, endBatch, isTracking, checkUntrackedRead, notify} = r
 
 const META = Symbol.for('react-native-loom.store.meta');
 const RAW = Symbol.for('react-native-loom.store.raw');
-const MUTATORS = ['push', 'pop', 'shift', 'unshift', 'splice', 'sort', 'reverse', 'fill', 'copyWithin'];
+const MUTATORS = new Set(['push', 'pop', 'shift', 'unshift', 'splice', 'sort', 'reverse', 'fill', 'copyWithin']);
 const hasOwn = Object.prototype.hasOwnProperty;
 const Devtools = __DEV__ ? require('./LoomDevtools') : null;
 
@@ -51,9 +49,9 @@ function wrappable(value) {
   return Array.isArray(value) || plainObject(value);
 }
 
-/** The store object behind a development proxy (anything else as it is). */
+/** The object behind a store proxy (anything else as it is). */
 function rawOf(value) {
-  if (__DEV__ && value !== null && typeof value === 'object') {
+  if (value !== null && typeof value === 'object') {
     const raw = value[RAW];
     if (raw !== undefined) {
       return raw;
@@ -66,24 +64,14 @@ function metaOf(value) {
   return value !== null && typeof value === 'object' && hasOwn.call(value, META) ? value[META] : undefined;
 }
 
-/** What code receives for a store value: the development proxy of a store object, else the value itself. */
-function exposed(value) {
-  if (__DEV__) {
-    const meta = metaOf(value);
-    if (meta !== undefined) {
-      return devProxyOf(meta);
-    }
-  }
-  return value;
-}
-
 /** Everything reactive about one store object or array. */
 function Meta(target, path) {
   this.target = target;
   this.array = Array.isArray(target);
   this.proxy = null;
-  this.holders = null; // the field states and arrays that hold it: a change of its shape notifies them
-  this.fields = this.array ? null : Object.create(null); // key -> {value, signal}: what each getter reads
+  this.fields = null; // key -> signal of that field's value, made on its first tracked read (objects)
+  this.keys = null; // a signal notified when its keys (an object) or contents (an array) change
+  this.mutators = null; // name -> batched array method
   this.version = 0;
   this.versionSignal = null;
   this.parents = null; // the Metas that hold it (versioned parts only)
@@ -92,38 +80,52 @@ function Meta(target, path) {
   this.snapshotVersion = -1;
   this.changedEpoch = 0;
   this.path = path;
+  this.passedTo = undefined;
 }
 
-/**
- * Its keys (an object) or contents (an array) changed: whatever read it through a field hears of it through that
- * field's signal (one link per level), and an array that holds it passes the change on.
- */
-function touchShape(meta) {
-  const holders = meta.holders;
-  if (holders === null) {
-    return;
+function metaFor(raw, path) {
+  let meta = metaOf(raw);
+  if (meta === undefined) {
+    meta = new Meta(raw, path);
+    Object.defineProperty(raw, META, {value: meta, enumerable: false, configurable: false, writable: false});
+    meta.proxy = new Proxy(raw, meta.array ? arrayHandler : objectHandler);
   }
-  for (const holder of holders) {
-    if (holder instanceof Meta) {
-      touchShape(holder);
-    } else if (holder.signal !== null) {
-      notify(holder.signal);
-    }
-  }
+  return meta;
 }
 
-function addHolder(meta, holder) {
-  if (meta.holders === null) {
-    meta.holders = new Set();
-  }
-  meta.holders.add(holder);
+function childPath(parent, key) {
+  return __DEV__ ? parent.path + (parent.array ? '[' + String(key) + ']' : '.' + String(key)) : 'store';
 }
 
-function addParent(child, parent) {
-  if (child.parents === null) {
-    child.parents = new Set();
+/** A value read out of `parent` at `key`: a plain object or array as its store proxy, anything else as it is. */
+function exposed(value, parent, key) {
+  if (value === null || typeof value !== 'object') {
+    return value;
   }
-  child.parents.add(parent);
+  const meta = metaOf(value);
+  if (meta !== undefined) {
+    return meta.proxy;
+  }
+  return wrappable(value) ? metaFor(value, childPath(parent, key)).proxy : value;
+}
+
+function trackKeys(meta) {
+  if (meta.keys === null) {
+    meta.keys = signal(0, __DEV__ ? {name: meta.path + (meta.array ? ' (contents)' : ' (keys)'), kind: 'store'} : undefined);
+  }
+  meta.keys.value; // eslint-disable-line no-unused-expressions
+}
+
+function trackField(meta, key, value) {
+  let fields = meta.fields;
+  if (fields === null) {
+    fields = meta.fields = Object.create(null);
+  }
+  let field = fields[key];
+  if (field === undefined) {
+    field = fields[key] = signal(value, __DEV__ ? {name: meta.path + '.' + key, kind: 'store'} : undefined);
+  }
+  field.value; // eslint-disable-line no-unused-expressions
 }
 
 /** A write reached `meta`: it and every part that holds it have a new version (and a new snapshot). */
@@ -153,230 +155,192 @@ function changed(meta) {
   }
 }
 
-/**
- * `value` as the store keeps it: a plain object or array becomes reactive (in place), held by `parent` (through the
- * field `holder`, or as an array element when there is none).
- */
-function adopt(value, parent, key, holder) {
-  const raw = rawOf(value);
-  if (!wrappable(raw)) {
-    return raw;
-  }
-  let meta = metaOf(raw);
-  if (meta === undefined) {
-    meta = makeReactive(raw, __DEV__ ? parent.path + (parent.array ? '[' + key + ']' : '.' + key) : 'store');
-  }
-  addHolder(meta, holder !== undefined ? holder : parent);
-  if (parent.versioned) {
-    meta.versioned = true; // a part put inside a snapshotted one: its writes must reach the snapshot
-    addParent(meta, parent);
-  }
-  return raw;
-}
-
-function defineField(meta, key, initial) {
-  const state = {value: undefined, signal: null};
-  state.value = adopt(initial, meta, key, state);
-  meta.fields[key] = state;
-  Object.defineProperty(meta.target, key, {
-    enumerable: true,
-    configurable: true,
-    get() {
-      const value = state.value;
-      if (isTracking()) {
-        if (state.signal === null) {
-          state.signal = signal(value, __DEV__ ? {name: meta.path + '.' + key, kind: 'store'} : undefined);
-        }
-        state.signal.value; // eslint-disable-line no-unused-expressions
-      } else if (__DEV__) {
-        checkUntrackedRead(meta.path + '.' + key, meta.passedTo);
-      }
-      return __DEV__ ? exposed(value) : value;
-    },
-    set(next) {
-      const value = adopt(next, meta, key, state);
-      if (Object.is(value, state.value)) {
-        return;
-      }
-      const previous = metaOf(state.value);
-      if (previous !== undefined && previous.holders !== null) {
-        previous.holders.delete(state); // no longer held here
-      }
-      state.value = value;
-      if (!meta.versioned) {
-        if (state.signal !== null) {
-          state.signal.value = value; // the common write: one field, one notification
-        }
-        return;
-      }
-      startBatch();
-      try {
-        if (state.signal !== null) {
-          state.signal.value = value;
-        }
-        changed(meta);
-      } finally {
-        endBatch();
-      }
-    },
-  });
-}
-
-function defineMutators(meta) {
-  for (let i = 0; i < MUTATORS.length; i++) {
-    const name = MUTATORS[i];
-    const method = Array.prototype[name];
-    Object.defineProperty(meta.target, name, {
-      enumerable: false,
-      configurable: true,
-      writable: true,
-      value: function storeArrayMethod(...args) {
-        startBatch();
-        try {
-          const result = method.apply(meta.target, args);
-          adoptItems(meta);
-          touchShape(meta);
-          if (meta.versioned) {
-            changed(meta);
-          }
-          return exposed(result);
-        } finally {
-          endBatch();
-        }
-      },
-    });
-  }
-}
-
-function adoptItems(meta) {
-  const target = meta.target;
-  for (let i = 0; i < target.length; i++) {
-    const value = target[i];
-    if (value !== null && typeof value === 'object') {
-      target[i] = adopt(value, meta, i);
+/** Its keys or contents changed (and, for a snapshotted part, its version): one notification. */
+function shapeChanged(meta) {
+  if (!meta.versioned) {
+    if (meta.keys !== null) {
+      notify(meta.keys);
     }
-  }
-}
-
-function makeReactive(target, path) {
-  const meta = new Meta(target, path);
-  Object.defineProperty(target, META, {value: meta, enumerable: false, configurable: false, writable: false});
-  if (meta.array) {
-    adoptItems(meta);
-    defineMutators(meta);
-  } else {
-    const keys = Object.keys(target);
-    for (let i = 0; i < keys.length; i++) {
-      defineField(meta, keys[i], target[keys[i]]);
-    }
-  }
-  return meta;
-}
-
-// ---- development: the proxy that checks the use ---------------------------------------------------
-
-function warn(meta, message) {
-  if (Devtools !== null) {
-    Devtools.warnOnce('store:' + meta.path + ':' + message, 'Loom: ' + message);
-  }
-}
-
-const devHandler = {
-  get(target, key, receiver) {
-    if (key === RAW) {
-      return target;
-    }
-    const value = Reflect.get(target, key, receiver);
-    return typeof value === 'function' ? value : exposed(value);
-  },
-  set(target, key, value) {
-    const meta = target[META];
-    if (typeof key !== 'symbol') {
-      if (meta.array) {
-        warn(
-          meta,
-          key === 'length'
-            ? '`' + meta.path + '.length = ...` is not tracked: use splice.'
-            : '`' + meta.path + '[' + key + '] = ...` is not tracked: use setKey(list, ' + key + ', value) or splice.',
-        );
-      } else if (!hasOwn.call(target, key)) {
-        warn(meta, '`' + meta.path + '.' + key + ' = ...` adds a key the store does not track: use setKey(store, ' + JSON.stringify(key) + ', value).');
-      }
-    }
-    return Reflect.set(target, key, value);
-  },
-  deleteProperty(target, key) {
-    if (typeof key !== 'symbol') {
-      const meta = target[META];
-      warn(meta, '`delete ' + meta.path + '.' + key + '` is not tracked: use deleteKey(store, ' + JSON.stringify(key) + ').');
-    }
-    return Reflect.deleteProperty(target, key);
-  },
-};
-
-function devProxyOf(meta) {
-  if (meta.proxy === null) {
-    meta.proxy = new Proxy(meta.target, devHandler);
-  }
-  return meta.proxy;
-}
-
-// ---- the API ------------------------------------------------------------------------------------
-
-/**
- * Adds or replaces `key` of a store object (tracked, unlike a plain assignment of a new key), or writes an element of a
- * store array.
- */
-function setKey(store, key, value) {
-  const target = rawOf(store);
-  const meta = metaOf(target);
-  if (meta === undefined) {
-    throw new TypeError('Loom: setKey takes a store object or array');
-  }
-  if (!meta.array && hasOwn.call(target, key)) {
-    target[key] = value; // an existing field: its setter
     return;
   }
   startBatch();
   try {
-    if (meta.array) {
-      target[key] = adopt(value, meta, key);
-    } else {
-      defineField(meta, key, value);
+    if (meta.keys !== null) {
+      notify(meta.keys);
     }
-    touchShape(meta);
-    if (meta.versioned) {
-      changed(meta);
-    }
+    changed(meta);
   } finally {
     endBatch();
   }
 }
 
-/** Removes `key` of a store object, or the element at `key` of a store array. */
+function has(target, key) {
+  if (typeof key !== 'symbol' && isTracking()) {
+    trackKeys(target[META]);
+  }
+  return key in target;
+}
+
+function ownKeys(target) {
+  if (isTracking()) {
+    trackKeys(target[META]);
+  }
+  return Reflect.ownKeys(target);
+}
+
+const objectHandler = {
+  get(target, key) {
+    if (typeof key === 'symbol') {
+      return key === RAW ? target : target[key];
+    }
+    const value = target[key];
+    if (isTracking()) {
+      if (hasOwn.call(target, key)) {
+        trackField(target[META], key, value);
+      } else if (!(key in target)) {
+        trackKeys(target[META]); // a key it does not have yet: adding it notifies
+      }
+    } else if (__DEV__ && hasOwn.call(target, key)) {
+      checkUntrackedRead(target[META].path + '.' + key, target[META].passedTo);
+    }
+    return value === null || typeof value !== 'object' ? value : exposed(value, target[META], key);
+  },
+  set(target, key, value) {
+    if (typeof key === 'symbol') {
+      target[key] = value;
+      return true;
+    }
+    const raw = rawOf(value);
+    const had = hasOwn.call(target, key);
+    if (had && Object.is(target[key], raw)) {
+      return true;
+    }
+    target[key] = raw;
+    const meta = target[META];
+    const field = meta.fields !== null ? meta.fields[key] : undefined;
+    if (had && !meta.versioned) {
+      if (field !== undefined) {
+        field.value = raw; // the common write: one field, one notification
+      }
+      return true;
+    }
+    startBatch();
+    try {
+      if (field !== undefined) {
+        field.value = raw;
+      }
+      if (had) {
+        changed(meta);
+      } else {
+        shapeChanged(meta);
+      }
+    } finally {
+      endBatch();
+    }
+    return true;
+  },
+  deleteProperty(target, key) {
+    if (typeof key === 'symbol' || !hasOwn.call(target, key)) {
+      return delete target[key];
+    }
+    delete target[key];
+    const meta = target[META];
+    startBatch();
+    try {
+      const field = meta.fields !== null ? meta.fields[key] : undefined;
+      if (field !== undefined) {
+        field.value = undefined;
+      }
+      shapeChanged(meta);
+    } finally {
+      endBatch();
+    }
+    return true;
+  },
+  has,
+  ownKeys,
+};
+
+function mutatorOf(meta, name) {
+  if (meta.mutators === null) {
+    meta.mutators = Object.create(null);
+  }
+  let method = meta.mutators[name];
+  if (method === undefined) {
+    const native = Array.prototype[name];
+    // On the proxy, so every element it writes goes through `set`; in one batch, so its readers update once.
+    method = meta.mutators[name] = function storeArrayMethod(...args) {
+      startBatch();
+      try {
+        return native.apply(meta.proxy, args);
+      } finally {
+        endBatch();
+      }
+    };
+  }
+  return method;
+}
+
+const arrayHandler = {
+  get(target, key) {
+    if (typeof key === 'symbol') {
+      return key === RAW ? target : target[key];
+    }
+    const meta = target[META];
+    if (MUTATORS.has(key)) {
+      return mutatorOf(meta, key);
+    }
+    if (isTracking()) {
+      trackKeys(meta);
+    }
+    return exposed(target[key], meta, key);
+  },
+  set(target, key, value) {
+    if (typeof key === 'symbol') {
+      target[key] = value;
+      return true;
+    }
+    const raw = rawOf(value);
+    if (hasOwn.call(target, key) && Object.is(target[key], raw)) {
+      return true; // `length` after an element write past the end: already that length
+    }
+    target[key] = raw;
+    shapeChanged(target[META]);
+    return true;
+  },
+  deleteProperty(target, key) {
+    if (typeof key === 'symbol' || !hasOwn.call(target, key)) {
+      return delete target[key];
+    }
+    delete target[key];
+    shapeChanged(target[META]);
+    return true;
+  },
+  has,
+  ownKeys,
+};
+
+// ---- the API ------------------------------------------------------------------------------------
+
+/** `store[key] = value` as a function (code written before stores were proxies). */
+function setKey(store, key, value) {
+  const meta = metaOf(rawOf(store));
+  if (meta === undefined) {
+    throw new TypeError('Loom: setKey takes a store object or array');
+  }
+  meta.proxy[key] = value;
+}
+
+/** `delete store[key]` on an object, `splice(key, 1)` on an array, as a function (code written before proxies). */
 function deleteKey(store, key) {
-  const target = rawOf(store);
-  const meta = metaOf(target);
+  const meta = metaOf(rawOf(store));
   if (meta === undefined) {
     throw new TypeError('Loom: deleteKey takes a store object or array');
   }
   if (meta.array) {
-    target.splice(Number(key), 1);
-    return;
-  }
-  if (!hasOwn.call(target, key)) {
-    return;
-  }
-  startBatch();
-  try {
-    delete target[key];
-    delete meta.fields[key];
-    touchShape(meta);
-    if (meta.versioned) {
-      changed(meta);
-    }
-  } finally {
-    endBatch();
+    meta.proxy.splice(Number(key), 1);
+  } else {
+    delete meta.proxy[key];
   }
 }
 
@@ -390,12 +354,13 @@ function copyOf(meta) {
   if (meta.array) {
     copy = new Array(target.length);
     for (let i = 0; i < target.length; i++) {
-      copy[i] = copyValue(meta, target[i]);
+      copy[i] = copyValue(meta, target[i], i);
     }
   } else {
     copy = Object.getPrototypeOf(target) === null ? Object.create(null) : {};
-    for (const key in meta.fields) {
-      copy[key] = copyValue(meta, meta.fields[key].value); // the stored value: no getter, no subscription
+    const keys = Object.keys(target);
+    for (let i = 0; i < keys.length; i++) {
+      copy[keys[i]] = copyValue(meta, target[keys[i]], keys[i]); // the stored value: no trap, no subscription
     }
   }
   if (__DEV__) {
@@ -406,12 +371,15 @@ function copyOf(meta) {
   return copy;
 }
 
-function copyValue(parent, value) {
-  const child = metaOf(value);
-  if (child === undefined) {
+function copyValue(parent, value, key) {
+  if (!wrappable(value)) {
     return value;
   }
-  addParent(child, parent);
+  const child = metaFor(value, childPath(parent, key));
+  if (child.parents === null) {
+    child.parents = new Set();
+  }
+  child.parents.add(parent);
   return copyOf(child);
 }
 
@@ -430,7 +398,7 @@ function snapshot(value) {
   return copyOf(meta);
 }
 
-/** A store over `initial`, a plain object (turned reactive in place). `options.name` names it in devtools. */
+/** A store over `initial`, a plain object: its proxy (the object stays plain). `options.name` names it in devtools. */
 function createStore(initial, options) {
   const raw = rawOf(initial);
   if (Array.isArray(raw)) {
@@ -440,18 +408,16 @@ function createStore(initial, options) {
     throw new TypeError('Loom: createStore takes a plain object, got ' + (raw === null ? 'null' : typeof raw));
   }
   const name = options != null && options.name != null ? options.name : 'store';
-  if (metaOf(raw) === undefined) {
-    makeReactive(raw, name);
-  }
+  const meta = metaFor(raw, name);
   if (__DEV__) {
     Devtools.storeCreated(name, options != null ? options.source : undefined, raw);
   }
-  return exposed(raw);
+  return meta.proxy;
 }
 
 /** True for a store (or a nested object or array of one). */
 function isStore(value) {
-  return metaOf(rawOf(value)) !== undefined;
+  return value !== null && typeof value === 'object' && value[RAW] !== undefined;
 }
 
 /** Development only: the component a store part was last passed to as a prop, named in the untracked-read error. */

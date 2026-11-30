@@ -18,6 +18,7 @@
 #include <future>
 #include <memory>
 #include <mutex>
+#include <folly/MicroSpinLock.h>
 #include <optional>
 #include <shared_mutex>
 #include <unordered_map>
@@ -180,12 +181,14 @@ class LoomBinding final : public UIManagerBinding {
   static bool recordMeasuredSize(SurfaceId surfaceId, Tag tag, LoomMeasuredSize size);
 
   static void recordNativeProps(Tag tag, folly::dynamic props);
+  static void recordNativeProps(Tag tag, LoomProps props);
   /**
    * Same, for a payload the platform already knows holds only paint keys
    * (opacity, transform, colours) in their final flat form: no `style`
    * hoisting and no key classification.
    */
   static void recordNativePaintProps(Tag tag, folly::dynamic paint);
+  static void recordNativePaintProps(Tag tag, LoomProps paint);
 
   /**
    * One animated view's props from the shared animation backend (Reanimated).
@@ -193,7 +196,18 @@ class LoomBinding final : public UIManagerBinding {
    * (one batched call for every paint-only view); otherwise the lane writes
    * their paint keys to the view itself, and lays out their layout keys.
    */
-  static void recordAnimationProps(Tag tag, folly::dynamic props, bool viewApplied);
+  static void recordAnimationProps(Tag tag, LoomProps props, bool viewApplied);
+  /**
+   * Writes an animation frame's paint to the views now, in one host call per binding (UI thread).
+   * The lane records the same props with `viewApplied`.
+   */
+  static void applyPaintFrame(std::vector<std::pair<Tag, LoomProps>> frame);
+  /**
+   * Records an animation frame's paint, already written to the views (`applyPaintFrame`): kept in
+   * the surface's paint ledger and folded into the nodes by the next job that runs for the surface
+   * (`foldPaintLedger`), not per frame. Until then a batch that touches such a view re-asserts it.
+   */
+  static void recordPaintFrame(const std::vector<std::pair<Tag, LoomProps>>& frame);
 
   /**
    * Animation fast lane (design §5.2): folds every surface's collected
@@ -288,9 +302,16 @@ class LoomBinding final : public UIManagerBinding {
       bool synced,
       const std::function<void(const LoomRenderer&, const SurfaceConstraints&)>& read);
   /** A JS-lane props write of a node of the surface (any thread). */
-  void apiUpdateProps(SurfaceId surfaceId, Tag tag, folly::dynamic props);
+  void apiUpdateProps(SurfaceId surfaceId, Tag tag, LoomProps props);
   /** A native-lane (`viewApplied` false) or animation-lane write of a node of the surface. */
-  bool apiRecordNativeProps(SurfaceId surfaceId, Tag tag, folly::dynamic props, bool knownPaint, bool viewApplied);
+  bool apiRecordNativeProps(SurfaceId surfaceId, Tag tag, LoomProps props, bool knownPaint, bool viewApplied);
+  /**
+   * The library API's animation frame (`loom::Runtime::updateAnimatedFrame`). On the UI thread, paint-only
+   * writes to mounted views take the animation backend's path: one host call for the frame, then the
+   * paint ledger. Anything else (layout or text keys, a view not mounted yet, a write off the UI thread)
+   * takes `apiRecordNativeProps`' lane.
+   */
+  void apiAnimatedFrame(SurfaceId surfaceId, const std::vector<std::pair<Tag, LoomProps>>& frame);
   /**
    * Sets (empty size: clears) the host-measured size of a node that is mounted or that a submitted
    * commit created. It rides the animation frame, so writes of one UI frame are laid out together.
@@ -333,7 +354,7 @@ class LoomBinding final : public UIManagerBinding {
 
   struct PropsPatch {
     std::shared_ptr<const PropsPatch> previous;
-    folly::dynamic props;
+    LoomProps props;
     std::optional<std::string> rawText;
     // Set once when the patch is created so that publication and the
     // text-safety decision never re-scan a props payload.
@@ -359,7 +380,7 @@ class LoomBinding final : public UIManagerBinding {
     /** Resolved from `componentName` once, when the draft is created. */
     LoomComponentTable::Roles roles;
     InstanceHandle::Shared instanceHandle;
-    std::shared_ptr<const folly::dynamic> initialProps;
+    LoomProps initialProps;
     std::shared_ptr<const std::string> initialRawText;
     bool hasInitialProps{false};
     std::shared_ptr<const PropsPatch> propsTail;
@@ -444,6 +465,16 @@ class LoomBinding final : public UIManagerBinding {
     Tag tag;
     std::shared_ptr<SurfaceToken> surfaceToken;
     std::shared_ptr<DraftNode> draft;
+    /**
+     * The Fabric node last handed out for this handle (`shadowNodeFromJs`), reused while its family and
+     * props are the ones the handle resolves to: as in Fabric, a library holding the handle gets the
+     * same node every time (Reanimated asks for it on every frame of every animated view).
+     */
+    mutable std::shared_ptr<const ShadowNode> fabricNode;
+    /** What `fabricNode` was made from: the draft's identity and compat props then. */
+    mutable uint64_t fabricNodeIdentity{0};
+    mutable const Props* fabricNodeCompatProps{nullptr};
+    mutable folly::MicroSpinLock fabricNodeLock{0};
   };
 
   /** The child list React accumulates over a commit, handed to `completeRoot`.
@@ -601,7 +632,7 @@ class LoomBinding final : public UIManagerBinding {
   struct PendingPatch {
     Tag tag{0};
     uint64_t identity{0};
-    folly::dynamic props;
+    LoomProps props;
     std::optional<std::string> rawText;
   };
   std::unordered_map<SurfaceId, std::vector<PendingPatch>> pendingPatches_;
@@ -625,13 +656,14 @@ class LoomBinding final : public UIManagerBinding {
       std::optional<T> fallback);
   bool forceNextCommitSync_{false};
   Tag replayingNativePropsTag_{0};
-  const folly::dynamic* replayingNativeProps_{nullptr};
-  std::shared_ptr<const folly::dynamic> stageNativeProps(
+  const LoomProps* replayingNativeProps_{nullptr};
+  /** Stages the write as an overlay and queues it; empty when the surface is gone. */
+  std::optional<LoomProps> stageNativeProps(
       Tag,
       uint64_t,
       std::shared_ptr<SurfaceToken>,
-      folly::dynamic);
-  void setWorkerNativeProps(const NodeRef&, folly::dynamic);
+      LoomProps);
+  void setWorkerNativeProps(const NodeRef&, LoomProps);
   /**
    * Queues a native-signal operation on the renderer's thread, ordered with the commits: the
    * signal table is renderer state like the node tree.
@@ -757,7 +789,7 @@ class LoomBinding final : public UIManagerBinding {
     SurfaceId surfaceId{0};
     uint64_t identity{0};
     uint64_t sequence{0};
-    folly::dynamic props{folly::dynamic::object()};
+    LoomProps props;
   };
   uint64_t nativePropsSequence_{0};
   /**
@@ -809,10 +841,10 @@ class LoomBinding final : public UIManagerBinding {
    */
   struct AnimatedWrite {
     uint64_t identity{0};
-    folly::dynamic paint{folly::dynamic::object()};
-    folly::dynamic layout{folly::dynamic::object()};
+    LoomProps paint;
+    LoomProps layout;
     /** Paint keys no native view has received yet (see writeAnimatedProps). */
-    folly::dynamic view{folly::dynamic::object()};
+    LoomProps view;
     bool text{false};
   };
 
@@ -830,23 +862,23 @@ class LoomBinding final : public UIManagerBinding {
   struct AnimationFrame {
     std::mutex mutex;
     bool claimed{false};
-    TagMap<folly::dynamic> paint;
-    TagMap<folly::dynamic> layout;
-    TagMap<folly::dynamic> view;
+    TagMap<LoomProps> paint;
+    TagMap<LoomProps> layout;
+    TagMap<LoomProps> view;
     std::vector<Tag> tags;
 
     /** Merges newer patches; false once this frame has been claimed. */
     bool merge(
-        std::vector<std::pair<Tag, folly::dynamic>>& paintPatches,
-        std::vector<std::pair<Tag, folly::dynamic>>& layoutPatches,
-        std::vector<std::pair<Tag, folly::dynamic>>& viewPatches);
+        std::vector<std::pair<Tag, LoomProps>>& paintPatches,
+        std::vector<std::pair<Tag, LoomProps>>& layoutPatches,
+        std::vector<std::pair<Tag, LoomProps>>& viewPatches);
     /**
      * Takes the merged frame exactly once, on the thread that will apply it.
      */
     bool take(
-        std::vector<std::pair<Tag, folly::dynamic>>& paintPatches,
-        std::vector<std::pair<Tag, folly::dynamic>>& layoutPatches,
-        std::vector<std::pair<Tag, folly::dynamic>>& viewPatches);
+        std::vector<std::pair<Tag, LoomProps>>& paintPatches,
+        std::vector<std::pair<Tag, LoomProps>>& layoutPatches,
+        std::vector<std::pair<Tag, LoomProps>>& viewPatches);
   };
 
   std::unordered_map<SurfaceId, std::shared_ptr<AnimationFrame>>
@@ -883,7 +915,7 @@ class LoomBinding final : public UIManagerBinding {
 
   static void recordNativePropsImpl(
       Tag tag,
-      folly::dynamic props,
+      LoomProps props,
       bool knownPaint,
       bool viewApplied = true);
   /**
@@ -893,7 +925,7 @@ class LoomBinding final : public UIManagerBinding {
   bool recordNativePropsHere(
       std::optional<SurfaceId> surfaceId,
       Tag tag,
-      folly::dynamic& props,
+      LoomProps& props,
       bool knownPaint,
       bool viewApplied);
 
@@ -909,16 +941,27 @@ class LoomBinding final : public UIManagerBinding {
   void scheduleAnimationFlush();
   std::atomic<bool> animationFlushPosted_{false};
 
+  struct PaintLedgerEntry {
+    uint64_t identity{0};
+    LoomProps props;
+  };
+  /** Animated paint not yet folded into the nodes, per surface (state lock). */
+  std::unordered_map<SurfaceId, TagMap<PaintLedgerEntry>> paintLedger_;
+  /** This binding's part of `recordPaintFrame`. */
+  void recordPaintFrameHere(const std::vector<std::pair<Tag, LoomProps>>& frame);
+  /** Folds the surface's paint ledger into its nodes. Only inside a job of the surface. */
+  void foldPaintLedger(SurfaceId surfaceId);
+
   /** Queues or runs the frame as the surface's single animation job. */
   void deferAnimationFrame(
       SurfaceId surfaceId,
-      std::vector<std::pair<Tag, folly::dynamic>>& paintPatches,
-      std::vector<std::pair<Tag, folly::dynamic>>& layoutPatches,
-      std::vector<std::pair<Tag, folly::dynamic>>& viewPatches,
+      std::vector<std::pair<Tag, LoomProps>>& paintPatches,
+      std::vector<std::pair<Tag, LoomProps>>& layoutPatches,
+      std::vector<std::pair<Tag, LoomProps>>& viewPatches,
       bool needsAsync);
 
   /** Applies paint keys to the native view through the synchronous delegate. */
-  void applyAnimatedPaintToView(Tag tag, const folly::dynamic& props);
+  void applyAnimatedPaintToView(Tag tag, const LoomProps& props);
 
   /** Drops the paint overlays of tags whose frame is folded. */
   void erasePaintOverlays(SurfaceId surfaceId, const std::vector<Tag>& tags);
@@ -1022,6 +1065,8 @@ class LoomBinding final : public UIManagerBinding {
       const std::shared_ptr<NodeRef>& source,
       bool replaceChildren = false);
   /** True when a props payload carries text effects anywhere inside it. */
+  static bool propsContainTextEffects(const LoomProps& props);
+  static bool propsContainTextEffects(const LoomValue& value);
   static bool propsContainTextEffects(const folly::dynamic& value);
   /**
    * Links a newly created patch to the oldest patch that is still pending and

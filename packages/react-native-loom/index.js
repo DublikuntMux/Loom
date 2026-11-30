@@ -107,14 +107,9 @@ READ_ONLY.forEach(name => {
  * The rest of the public API: signals, stores, hooks, `loomComponent`, `LoomShell`, `LoomSnapshot`. Under the
  * Loom renderer these are the renderer's own modules (`react-native/Libraries/Loom`), so an app and the
  * renderer share one signal graph. Without it (stock React Native) the inert versions in `inert.js`
- * stand in. Metro treats a require inside `try` as optional.
+ * stand in (runtime/api.js).
  */
-let api;
-try {
-  api = require('react-native/Libraries/Loom');
-} catch {
-  api = require('./inert');
-}
+const api = require('./runtime/api');
 
 module.exports = {
   Loom,
@@ -144,15 +139,27 @@ module.exports = {
   LoomDevOverlay: api.LoomDevOverlay,
   LoomDevtools: api.LoomDevtools,
   LoomSnapshot: api.LoomSnapshot,
-  // LoomList: the list primitive (needs the Loom renderer; stock React Native has no native component for it).
+  // LoomList: the list primitive (needs the Loom renderer; stock React Native has no native component for it, and this
+  // is null there).
   get LoomList() {
-    return require('react-native/Libraries/Lists/LoomList');
+    return listModule();
   },
   // Makes a library component (an image view) bindable in LoomList rows: see LoomListBind.js `registerListAdapter`.
   get registerListAdapter() {
-    return require('react-native/Libraries/Lists/LoomListBind').registerListAdapter;
+    const bind = listBindModule();
+    return bind !== null ? bind.registerListAdapter : null;
   },
   get registerListProcessor() {
-    return require('react-native/Libraries/Lists/LoomListBind').registerProcessor;
+    const bind = listBindModule();
+    return bind !== null ? bind.registerProcessor : null;
   },
 };
+
+// Each is null on stock React Native (runtime/*.js).
+function listModule() {
+  return require('./runtime/list');
+}
+
+function listBindModule() {
+  return require('./runtime/listBindOptional');
+}

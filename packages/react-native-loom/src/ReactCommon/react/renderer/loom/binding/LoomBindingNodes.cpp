@@ -122,6 +122,40 @@ LoomBinding::cloneDraft(
   return draft;
 }
 
+bool LoomBinding::propsContainTextEffects(const LoomProps& props) {
+  static const LoomPropKey kTextEffects = LoomPropKeys::idOf("textEffects");
+  for (const auto& entry : props) {
+    if (entry.key == kTextEffects && !entry.value.isNull()) {
+      return true;
+    }
+    if ((entry.value.isObject() || entry.value.isArray()) &&
+        propsContainTextEffects(entry.value)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+bool LoomBinding::propsContainTextEffects(const LoomValue& value) {
+  if (const auto* object = value.object()) {
+    for (const auto& [key, member] : object->items) {
+      if (key == "textEffects" && !member.isNull()) {
+        return true;
+      }
+      if (propsContainTextEffects(member)) {
+        return true;
+      }
+    }
+  } else if (const auto* array = value.array()) {
+    for (const auto& member : array->items) {
+      if (propsContainTextEffects(member)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 bool LoomBinding::propsContainTextEffects(const folly::dynamic& value) {
   if (value.isObject()) {
     for (const auto& item : value.items()) {

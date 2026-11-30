@@ -35,6 +35,17 @@ function warnIfPluginMissing(projectRoot) {
  *   module.exports = withLoom(mergeConfig(getDefaultConfig(__dirname), {...}), __dirname);
  */
 /** A hash of the Babel plugin's sources (babel/*.js). */
+/** runtime/<name>.js -> the materialized module it stands for (relative to the materialized react-native). */
+const RUNTIME_FILES = {
+  api: 'Libraries/Loom/index.js',
+  list: 'Libraries/Lists/LoomList.js',
+  listBind: 'Libraries/Lists/LoomListBind.js',
+  listBindOptional: 'Libraries/Lists/LoomListBind.js',
+  blocks: 'Libraries/Renderer/loom/LoomBlockRuntime.js',
+  signals: 'Libraries/Renderer/loom/LoomSignals.js',
+  buffer: 'Libraries/Renderer/loom/LoomBuffer.js',
+};
+
 function babelPluginHash() {
   const fs = require('fs');
   const dir = path.join(__dirname, '..', 'babel');
@@ -75,8 +86,13 @@ function withLoom(config, projectRoot) {
   const rnDir = path.resolve(materializedDir(projectRoot));
   const rendererDir = path.join(rnDir, 'Libraries', 'Renderer', 'loom') + path.sep;
   // The renderer's own react-reconciler (a package outside the app's root, so Metro must watch it).
-  const reconcilerRoot = require('fs').realpathSync(require('../lib/jsRenderer').resolveReconcilerDir());
+  // Loom's patched copy (lib/reconcilerPatch.js), under the app's node_modules/.loom.
+  const reconcilerRoot = require('fs').realpathSync(
+    require('../lib/reconcilerPatch').patchedReconcilerDir(projectRoot, require('../lib/jsRenderer').resolveReconcilerDir()),
+  );
   const reconcilerDir = () => reconcilerRoot;
+  // Loom's own package (real path, with a trailing separator).
+  const loomRoot = require('fs').realpathSync(path.join(__dirname, '..')) + path.sep;
   const appReactDir = path.dirname(require.resolve('react/package.json', {paths: [projectRoot]}));
   // The JS renderer ships in every Loom build (`jsRenderer` only picks which one runs), so its React
   // requirement is checked whenever Loom is wired in.
@@ -131,6 +147,17 @@ function withLoom(config, projectRoot) {
           }
           return resolved;
         }
+        // Loom's runtime/*.js stand for modules of the materialized tree: the compiler's output requires them by package
+        // name, Loom's entry files by relative path. They resolve to the modules themselves, so app code and Loom's
+        // entry never carry a deep `react-native/...` import, and the stock fallbacks in runtime/ are not bundled.
+        const runtimeName = moduleName.startsWith('react-native-loom/runtime/')
+          ? moduleName.slice('react-native-loom/runtime/'.length)
+          : moduleName.startsWith('./runtime/') && context.originModulePath.startsWith(loomRoot)
+            ? moduleName.slice('./runtime/'.length)
+            : null;
+        if (runtimeName !== null && RUNTIME_FILES[runtimeName] !== undefined) {
+          return {type: 'sourceFile', filePath: path.join(rnDir, RUNTIME_FILES[runtimeName])};
+        }
         // W1: every element goes through the Loom JSX runtime (which forwards to the real one).
         if (
           (moduleName === 'react/jsx-runtime' || moduleName === 'react/jsx-dev-runtime') &&
@@ -147,6 +174,11 @@ function withLoom(config, projectRoot) {
             platform,
           );
         }
+        // Loom's own files take their dependencies (react, ...) from the app, as an installed package does: a linked
+        // Loom (a workspace, `file:`) has none next to it, or a second copy.
+        if (context.originModulePath.startsWith(loomRoot) && !moduleName.startsWith('.') && !path.isAbsolute(moduleName)) {
+          return resolve({...context, originModulePath: path.join(projectRoot, 'index.js')}, moduleName, platform);
+        }
         return resolve(context, moduleName, platform);
       },
     },
@@ -158,7 +190,8 @@ function withLoom(config, projectRoot) {
           : []
         ).map(modulePath => retargetReactNativePath(modulePath, rnDir)),
     },
-    watchFolders: [...(config.watchFolders || []), rnDir, reconcilerRoot],
+    // Loom's own package too: linked into an app (a workspace, `file:`), it lives outside the app's folders.
+    watchFolders: [...(config.watchFolders || []), rnDir, reconcilerRoot, loomRoot.slice(0, -1)],
   }, projectRoot);
 }
 

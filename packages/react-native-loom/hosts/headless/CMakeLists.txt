@@ -136,8 +136,10 @@ endforeach()
 
 add_library(loom-core STATIC
     LoomHeadlessHost.cpp
-    # The library API's animation lane packs AnimatedProps (react/loom/Loom.h, LoomApi.cpp). Only the
-    # serializer: the rest of animationbackend needs the platform's codegen'd components.
+    # The library API's animation lane converts AnimatedProps (react/loom/Loom.h, LoomApi.cpp). Only the
+    # conversion and the serializer: the rest of animationbackend needs the platform's codegen'd
+    # components.
+    "${REACT_COMMON_DIR}/react/renderer/animationbackend/LoomAnimatedProps.cpp"
     "${REACT_COMMON_DIR}/react/renderer/animationbackend/AnimatedPropSerializer.cpp"
     ${LOOM_CORE_OBJECTS})
 target_include_directories(loom-core PUBLIC
@@ -163,7 +165,8 @@ add_executable(loom-core-tests
     "${REACT_COMMON_DIR}/react/renderer/loom/tests/LoomRendererTest.cpp"
     "${REACT_COMMON_DIR}/react/renderer/loom/tests/LoomListControllerTest.cpp"
     "${REACT_COMMON_DIR}/react/renderer/loom/tests/LoomWorkerTest.cpp"
-    "${REACT_COMMON_DIR}/react/renderer/loom/tests/LoomSnapshotTest.cpp")
+    "${REACT_COMMON_DIR}/react/renderer/loom/tests/LoomSnapshotTest.cpp"
+    "${REACT_COMMON_DIR}/react/renderer/loom/tests/LoomPropsTest.cpp")
 target_compile_reactnative_options(loom-core-tests PRIVATE)
 target_link_libraries(loom-core-tests PRIVATE loom-core GTest::gtest_main)
 # Every suite runs once per mode: JavaScript on the UI thread (main) and on its own thread

@@ -16,6 +16,8 @@
 #include <yoga/enums/YogaEnums.h>
 
 #include <cmath>
+#include <cstring>
+#include <optional>
 #include <cstdlib>
 
 #if LOOM_RENDERER
@@ -27,11 +29,6 @@ using loom_detail::isLayoutOnlyView;
 using loom_detail::parseViewProps;
 
 namespace {
-
-#pragma mark - Prop readers
-
-
-
 
 #pragma mark - Style values
 
@@ -46,7 +43,7 @@ struct LengthValue {
   bool ok{false};
 };
 
-LengthValue parseLength(const folly::dynamic& value) {
+LengthValue parseLength(const LoomValue& value) {
   LengthValue result;
   if (value.isNumber()) {
     result.value = static_cast<float>(value.asDouble());
@@ -54,19 +51,19 @@ LengthValue parseLength(const folly::dynamic& value) {
     return result;
   }
   if (value.isString()) {
-    const auto string = value.getString();
+    const auto& string = value.getString();
     if (string == "auto") {
       result.isAuto = true;
       result.ok = true;
       return result;
     }
     if (!string.empty() && string.back() == '%') {
-      try {
-        result.value = std::stof(string.substr(0, string.size() - 1));
+      char* end = nullptr;
+      const auto parsed = std::strtof(string.c_str(), &end);
+      if (end != string.c_str()) {
+        result.value = parsed;
         result.percent = true;
         result.ok = true;
-      } catch (const std::exception&) {
-        result.ok = false;
       }
     }
   }
@@ -80,9 +77,10 @@ struct StylePropEntry {
 };
 
 /**
- * Every style prop this renderer understands. Base props come first and
- * logical-property aliases after them, so an alias wins when both are present -
- * the same precedence React Native's own props parser uses.
+ * Every style prop this renderer understands, in the order of their fixed key ids
+ * (`LoomKey::Width` ..< `LoomKey::InsetBlockEnd`, see LoomPropKeys.def): entry `i` is key
+ * `LoomKey::Width + i`. Base props come first and logical-property aliases after them, so an alias
+ * wins when both are present - the same precedence React Native's own props parser uses.
  */
 constexpr std::array<StylePropEntry, 67> kStyleProps = {{
     {"width", LoomStyleKey::Width},
@@ -154,90 +152,29 @@ constexpr std::array<StylePropEntry, 67> kStyleProps = {{
     {"insetBlockStart", LoomStyleKey::PositionTop},
     {"insetBlockEnd", LoomStyleKey::PositionBottom},
 }};
+static_assert(
+    LoomKey::InsetBlockEnd - LoomKey::Width + 1 == kStyleProps.size(),
+    "kStyleProps and the Yoga keys of LoomPropKeys.def are out of step");
 
-/**
- * Component names as the host view managers know them. JS already sends host
- * names, so this only has to translate the C++ names the shadow tree used,
- * mirroring `FabricNameComponentMapping` on the Java side.
- */
-/**
- * Merges a `style` object (or an array of them) into the top level of `props`.
- *
- * That flat shape is what React's own attribute payload produces before props
- * reach the host, so everything downstream - Yoga style parsing included - only
- * ever reads the top level. Keys are merged individually rather than replaced,
- * so a patch touching one field cannot drop the others, and a `null` value is
- * kept as an explicit reset.
- */
-void mergeStyleInto(folly::dynamic& props, const folly::dynamic& style) {
-  if (style.isObject()) {
-    for (const auto& entry : style.items()) {
-      if (entry.first.isString()) {
-        props[entry.first] = entry.second;
-      }
-    }
-    return;
-  }
-  if (style.isArray()) {
-    for (const auto& entry : style) {
-      mergeStyleInto(props, entry);
-    }
-    return;
-  }
-  if (style.isNull()) {
-    // React's attribute payload emits an explicit null for every style key it
-    // clears, paint keys included, so a `style: null` payload normally arrives
-    // with those nulls already alongside it. This branch is the safety net for
-    // the keys this renderer parses itself (Yoga style), which must be reset
-    // even if a caller sends the bare marker; keys this layer does not
-    // understand are left to the host payload, exactly like every other paint
-    // prop.
-    for (const auto& entry : kStyleProps) {
-      if (props.find(entry.name) != props.items().end()) {
-        props[entry.name] = nullptr;
-      }
-    }
-  }
+bool isYogaStyleKey(LoomPropKey key) {
+  return LoomProps::isYogaStyleKey(key);
 }
 
 } // namespace
 
 namespace loom::internal {
 
-folly::dynamic hoistProps(const folly::dynamic& props) {
-  if (!props.isObject() || props.count("style") == 0) {
-    return props.isObject() ? props : folly::dynamic::object();
-  }
-  folly::dynamic flattened = folly::dynamic::object();
-  for (const auto& item : props.items()) {
-    if (!item.first.isString()) {
-      continue;
-    }
-    if (item.first.getString() == "style") {
-      if (item.second.isNull()) {
-        // Preserve the reset marker until it can be merged against the
-        // existing live props; there are no style keys to erase yet here.
-        flattened["style"] = nullptr;
-      } else {
-        mergeStyleInto(flattened, item.second);
-      }
-    } else {
-      flattened[item.first] = item.second;
-    }
-  }
-  return flattened;
+LoomProps hoistedProps(const folly::dynamic& props) {
+  return LoomProps::hoisted(props);
 }
 
-bool isConservativePaintOnlyPatch(const folly::dynamic& patch) {
-  const auto flattened = hoistProps(patch);
-  if (!flattened.isObject()) {
-    return false;
-  }
-  for (const auto& item : flattened.items()) {
-    if (!item.first.isString()) {
-      return false;
-    }
-    if (LoomSignalTable::paintKeys().count(item.first.getString()) == 0) {
+LoomProps hoistedProps(jsi::Runtime& runtime, const jsi::Value& value) {
+  return LoomProps::hoisted(runtime, value);
+}
+
+bool isConservativePaintOnlyPatch(const LoomProps& patch) {
+  for (const auto& entry : patch) {
+    if (!LoomPropKeys::has(entry.key, kLoomKeyPaintLane)) {
       return false;
     }
     // Whether the patch may flatten the view (a null or `opacity: 1`) depends on
@@ -251,16 +188,12 @@ bool isConservativePaintOnlyPatch(const folly::dynamic& patch) {
 namespace {
 
 /** The identity value of one transform operation key (`scale`, `translateX`, `rotate`...), or false. */
-bool isIdentityTransformOperation(const folly::dynamic& operation) {
-  if (!operation.isObject() || operation.size() != 1) {
+bool isIdentityTransformOperation(const LoomValue& operation) {
+  const auto* object = operation.object();
+  if (object == nullptr || object->items.size() != 1) {
     return false;
   }
-  const auto& item = *operation.items().begin();
-  if (!item.first.isString()) {
-    return false;
-  }
-  const auto& name = item.first.getString();
-  const auto& value = item.second;
+  const auto& [name, value] = object->items.front();
   const bool isScale = name.rfind("scale", 0) == 0;
   if (value.isNumber()) {
     const double expected = isScale ? 1.0 : 0.0;
@@ -268,8 +201,7 @@ bool isIdentityTransformOperation(const folly::dynamic& operation) {
   }
   if (value.isString() && !isScale) {
     // "0deg", "0rad", "0px": a zero angle or length.
-    return std::atof(value.getString().c_str()) == 0.0 &&
-        name != "perspective";
+    return std::atof(value.getString().c_str()) == 0.0 && name != "perspective";
   }
   return false;
 }
@@ -278,20 +210,25 @@ bool isIdentityTransformOperation(const folly::dynamic& operation) {
  * True when `value` is a transform that leaves the view untransformed: empty, the identity matrix, or
  * only identity operations. A view that existed only for its transform may then flatten.
  */
-bool isIdentityTransformValue(const folly::dynamic& value) {
-  if (!value.isArray()) {
+bool isIdentityTransformValue(const LoomValue& value) {
+  if (const auto* transform = value.transform()) {
+    return transform->isIdentity();
+  }
+  const auto* array = value.array();
+  if (array == nullptr) {
     return false;
   }
-  if (value.size() == 16 && value[0].isNumber()) {
+  const auto& items = array->items;
+  if (items.size() == 16 && items[0].isNumber()) {
     for (size_t index = 0; index < 16; ++index) {
       const double expected = index % 5 == 0 ? 1.0 : 0.0;
-      if (!value[index].isNumber() || value[index].asDouble() != expected) {
+      if (!items[index].isNumber() || items[index].asDouble() != expected) {
         return false;
       }
     }
     return true;
   }
-  for (const auto& operation : value) {
+  for (const auto& operation : items) {
     if (!isIdentityTransformOperation(operation)) {
       return false;
     }
@@ -300,7 +237,7 @@ bool isIdentityTransformValue(const folly::dynamic& value) {
 }
 
 /** A processed colour with alpha 0: invisible, so it keeps no view alive. */
-bool isTransparentColorValue(const folly::dynamic& value) {
+bool isTransparentColorValue(const LoomValue& value) {
   return value.isNumber() &&
       ((static_cast<uint64_t>(value.asInt()) >> 24) & 0xFFu) == 0;
 }
@@ -310,50 +247,21 @@ bool isTransparentColorValue(const folly::dynamic& value) {
  * reset), `opacity: 1`, an identity transform, a transparent background or shadow colour. The
  * paint-only lane leaves such a patch to the full commit, where flattening is decided.
  */
-bool patchValueMayDropView(const folly::dynamic& key, const folly::dynamic& value) {
+bool patchValueMayDropView(LoomPropKey key, const LoomValue& value) {
   if (value.isNull()) {
     return true;
   }
-  if (!key.isString()) {
-    return false;
+  switch (key) {
+    case LoomKey::Opacity:
+      return value.isNumber() && value.asDouble() == 1.0;
+    case LoomKey::Transform:
+      return isIdentityTransformValue(value);
+    case LoomKey::BackgroundColor:
+    case LoomKey::ShadowColor:
+      return isTransparentColorValue(value);
+    default:
+      return false;
   }
-  const auto& name = key.getString();
-  if (name == "opacity") {
-    return value.isNumber() && value.asDouble() == 1.0;
-  }
-  if (name == "transform") {
-    return isIdentityTransformValue(value);
-  }
-  if (name == "backgroundColor" || name == "shadowColor") {
-    return isTransparentColorValue(value);
-  }
-  return false;
-}
-
-/** O(1) membership test for `kStyleProps` names. */
-bool isStylePropName(const std::string& key) {
-  static const std::unordered_set<std::string> names = [] {
-    std::unordered_set<std::string> set;
-    for (const auto& entry : kStyleProps) {
-      set.insert(entry.name);
-    }
-    return set;
-  }();
-  return names.count(key) != 0;
-}
-
-/** Paint props that never form a view on their own (a border color without a width, a shadow offset). */
-bool isPaintKeyWithoutView(const std::string& key) {
-  if (key == "borderStyle" || key == "borderCurve" || key == "shadowOffset" ||
-      key == "shadowOpacity" || key == "shadowRadius") {
-    return true;
-  }
-  const auto endsWith = [&](const char* suffix) {
-    const size_t length = std::char_traits<char>::length(suffix);
-    return key.size() > length &&
-        key.compare(key.size() - length, length, suffix) == 0;
-  };
-  return key.rfind("border", 0) == 0 && (endsWith("Color") || endsWith("Radius"));
 }
 
 /** What one prop does to `FormsView`, read straight from its value (no `ViewProps` parse). */
@@ -365,53 +273,61 @@ enum class ViewTerm { None, Forms, Unknown };
  * so a key never has to be right about a value it does not understand. Mirrors `formsView` below;
  * `LoomFlatteningParityTest` checks the two against Fabric.
  */
-ViewTerm directViewTerm(const std::string& key, const folly::dynamic& value) {
-  if (key == "testID" || key == "nativeID") {
-    return value.isString()
-        ? (value.getString().empty() ? ViewTerm::None : ViewTerm::Forms)
-        : ViewTerm::Unknown;
-  }
-  if (key == "opacity") {
-    return value.isNumber()
-        ? (value.asDouble() == 1.0 ? ViewTerm::None : ViewTerm::Forms)
-        : ViewTerm::Unknown;
-  }
-  if (key == "accessible") {
-    return value.isBool() ? (value.asBool() ? ViewTerm::Forms : ViewTerm::None)
-                          : ViewTerm::Unknown;
-  }
-  if (key == "pointerEvents" && value.isString()) {
-    const auto& mode = value.getString();
-    if (mode == "auto" || mode == "box-none") {
-      return ViewTerm::None;
+ViewTerm directViewTerm(LoomPropKey key, const LoomValue& value) {
+  switch (key) {
+    case LoomKey::TestID:
+    case LoomKey::NativeID:
+      return value.isString()
+          ? (value.getString().empty() ? ViewTerm::None : ViewTerm::Forms)
+          : ViewTerm::Unknown;
+    case LoomKey::Opacity:
+      return value.isNumber()
+          ? (value.asDouble() == 1.0 ? ViewTerm::None : ViewTerm::Forms)
+          : ViewTerm::Unknown;
+    case LoomKey::Accessible:
+      return value.isBool() ? (value.asBool() ? ViewTerm::Forms : ViewTerm::None)
+                            : ViewTerm::Unknown;
+    case LoomKey::PointerEvents: {
+      if (!value.isString()) {
+        return ViewTerm::Unknown;
+      }
+      const auto& mode = value.getString();
+      if (mode == "auto" || mode == "box-none") {
+        return ViewTerm::None;
+      }
+      return mode == "box-only" || mode == "none" ? ViewTerm::Forms : ViewTerm::Unknown;
     }
-    return mode == "box-only" || mode == "none" ? ViewTerm::Forms
-                                                : ViewTerm::Unknown;
-  }
-  if (key == "backgroundColor") {
-    // A processed colour: meaningful unless its alpha is 0 (Fabric's isColorMeaningful).
-    // An int or a double: the commit buffer carries every number as a Float64.
-    return value.isNumber()
-        ? (isTransparentColorValue(value) ? ViewTerm::None : ViewTerm::Forms)
-        : ViewTerm::Unknown;
-  }
-  if (key == "overflow") {
-    return value.isString() && value.getString() == "visible" ? ViewTerm::None
-                                                              : ViewTerm::Unknown;
-  }
-  if (key == "display" && value.isString()) {
-    const auto& mode = value.getString();
-    return mode == "flex" ? ViewTerm::None
-                          : (mode == "none" ? ViewTerm::Forms : ViewTerm::Unknown);
-  }
-  if (key == "flexDirection" || key == "flexWrap" || key == "alignItems" ||
-      key == "alignSelf" || key == "alignContent" || key == "justifyContent" ||
-      key == "position") {
-    return ViewTerm::None; // Yoga inputs that no view term reads (zIndex is its own key).
+    case LoomKey::BackgroundColor:
+      // A processed colour: meaningful unless its alpha is 0 (Fabric's isColorMeaningful).
+      // An int or a double: the commit buffer carries every number as a Float64.
+      return value.isNumber()
+          ? (isTransparentColorValue(value) ? ViewTerm::None : ViewTerm::Forms)
+          : ViewTerm::Unknown;
+    case LoomKey::Overflow:
+      return value.isString() && value.getString() == "visible" ? ViewTerm::None
+                                                                : ViewTerm::Unknown;
+    case LoomKey::Display: {
+      if (!value.isString()) {
+        return ViewTerm::Unknown;
+      }
+      const auto& mode = value.getString();
+      return mode == "flex" ? ViewTerm::None
+                            : (mode == "none" ? ViewTerm::Forms : ViewTerm::Unknown);
+    }
+    case LoomKey::FlexDirection:
+    case LoomKey::FlexWrap:
+    case LoomKey::AlignItems:
+    case LoomKey::AlignSelf:
+    case LoomKey::AlignContent:
+    case LoomKey::JustifyContent:
+    case LoomKey::Position:
+      return ViewTerm::None; // Yoga inputs that no view term reads (zIndex is its own key).
+    default:
+      break;
   }
   // Any defined border width keeps a view (`hasBorder`).
-  if (key != "border" && key.rfind("border", 0) == 0 && isStylePropName(key) &&
-      value.isNumber() && std::isfinite(value.asDouble())) {
+  if (LoomPropKeys::has(key, kLoomKeyBorderWidth) && value.isNumber() &&
+      std::isfinite(value.asDouble())) {
     return ViewTerm::Forms;
   }
   return ViewTerm::Unknown;
@@ -421,15 +337,15 @@ ViewTerm directViewTerm(const std::string& key, const folly::dynamic& value) {
 
 namespace loom_detail {
 
-/** The props as ViewShadowNode sees them, parsed from the merged map. */
-ViewProps parseViewProps(const folly::dynamic& props) {
+/** The props as ViewShadowNode sees them, parsed from the merged map (React Native's own parser). */
+ViewProps parseViewProps(const LoomProps& props) {
   static const RawPropsParser parser = [] {
     RawPropsParser prepared;
     prepared.prepare<ViewProps>();
     return prepared;
   }();
   static const ContextContainer contextContainer;
-  RawProps rawProps(props);
+  RawProps rawProps(props.toDynamic());
   rawProps.parse(parser);
   return ViewProps(
       PropsParserContext{-1, contextContainer}, ViewProps{}, rawProps);
@@ -437,37 +353,35 @@ ViewProps parseViewProps(const folly::dynamic& props) {
 
 bool formsView(const ViewProps& viewProps);
 
-bool isLayoutOnlyView(bool isBox, const folly::dynamic& props) {
+bool isLayoutOnlyView(bool isBox, const LoomProps& props) {
   if (!isBox) {
     return false;
   }
-  const auto* collapsable = findProp(props, "collapsable");
-  if (collapsable != nullptr && collapsable->isBool() &&
-      !collapsable->asBool()) {
+  const auto* collapsable = props.get(LoomKey::Collapsable);
+  if (collapsable != nullptr && collapsable->isBool() && !collapsable->asBool()) {
     return false;
   }
   // Fast path: a props map with only layout and paint keys that can never form a view needs no parse.
   bool needsParse = false;
-  for (const auto& item : props.items()) {
-    if (!item.first.isString()) {
-      return false;
-    }
-    if (item.second.isNull()) {
+  for (const auto& entry : props) {
+    if (entry.value.isNull()) {
       continue;
     }
-    const auto& key = item.first.getString();
-    if (key == "onLayout" || key == "collapsable" ||
-        key == "collapsableChildren" || key == "direction" ||
-        key == "boxSizing" ||
-        (isStylePropName(key) && key.rfind("border", 0) != 0) ||
-        isPaintKeyWithoutView(key)) {
+    const auto key = entry.key;
+    const auto flags = LoomPropKeys::flagsOf(key);
+    if (key == LoomKey::OnLayout || key == LoomKey::Collapsable ||
+        key == LoomKey::CollapsableChildren || key == LoomKey::Direction ||
+        key == LoomKey::BoxSizing ||
+        ((flags & kLoomKeyYogaStyle) != 0 && (flags & kLoomKeyBorderWidth) == 0 &&
+         key != LoomKey::Border) ||
+        (flags & kLoomKeyPaintWithoutView) != 0) {
       continue;
     }
     // A key that can form a view or a stacking context: Fabric's rule, value by value
     // (`pointerEvents: "auto"`, `accessible: false`, `importantForAccessibility: "auto"` and the
     // other defaults keep no view). The common keys are read directly; the terms are an OR, so
     // one that forms a view decides at once, and only an unknown key needs the full parse.
-    switch (directViewTerm(key, item.second)) {
+    switch (directViewTerm(key, entry.value)) {
       case ViewTerm::Forms:
         return false;
       case ViewTerm::None:
@@ -540,108 +454,95 @@ bool formsView(const ViewProps& viewProps) {
  * merged props without a style rebuild is exact — in Fabric, too, a transform
  * never triggers layout. The one derived value that depends on it, the mount
  * diff's overflow inset, is recomputed on the next real commit.
+ *
+ * The rules are evaluated once per key, into its flags (`LoomPropKeys`).
  */
-AnimatedPropClass classifyAnimatedPropKey(const std::string& key) {
-  if (key == "opacity" || key == "transform" || key == "transformOrigin" ||
-      key == "backgroundColor" || key == "tintColor" ||
-      key == "overlayColor" || key == "elevation") {
+AnimatedPropClass classifyAnimatedPropKey(LoomPropKey key) {
+  const auto flags = LoomPropKeys::flagsOf(key);
+  if ((flags & kLoomKeyAnimPaint) != 0) {
     return AnimatedPropClass::Paint;
   }
-  // `borderColor*` and every `border*Radius` are paint on both platforms, while
-  // `borderWidth*` is layout because it changes the box. `zIndex` also takes
-  // the layout path because child reordering requires a mounting diff.
-  if (key.rfind("border", 0) == 0 &&
-      (key.find("Color") != std::string::npos ||
-       key.find("Radius") != std::string::npos)) {
-    return AnimatedPropClass::Paint;
-  }
-  if (key.rfind("shadow", 0) == 0) {
-    return AnimatedPropClass::Paint;
-  }
-  // Text keys change font shaping or text measurement, so they cannot be
-  // folded: they take the ordinary commit path (design §3.2 "Text").
-  if (key.rfind("font", 0) == 0 || key == "lineHeight" ||
-      key == "letterSpacing" || key == "textAlign" ||
-      key == "textAlignVertical" || key == "textTransform" ||
-      key == "textDecorationLine" || key == "textShadowColor" ||
-      key == "textShadowOffset" || key == "textShadowRadius" ||
-      key == "allowFontScaling" || key == "numberOfLines") {
+  if ((flags & kLoomKeyAnimText) != 0) {
     return AnimatedPropClass::Text;
   }
+  // `borderWidth*` is layout because it changes the box. `zIndex` also takes the layout path because
+  // child reordering requires a mounting diff. Anything not recognised is layout.
   return AnimatedPropClass::Layout;
 }
 
-ClassifiedAnimatedProps classifyAnimatedProps(const folly::dynamic& props) {
+AnimatedPropClass classifyAnimatedPropKey(const std::string& key) {
+  return classifyAnimatedPropKey(LoomPropKeys::idOf(key));
+}
+
+ClassifiedAnimatedProps classifyAnimatedProps(const LoomProps& props) {
   ClassifiedAnimatedProps classified;
-  // The host sees hoisted props, so the classes are decided on the same keys.
-  // A flat payload (the Native Animated case) is read in place, not copied.
-  folly::dynamic hoisted;
-  const bool flat = isFlatProps(props);
-  if (!flat) {
-    hoisted = hoistProps(props);
+  // Props are hoisted, so the classes are decided on the same keys the host sees. A payload of one
+  // class (the common case) is shared whole, not copied.
+  bool allPaint = true;
+  bool anyPaint = false;
+  for (const auto& entry : props) {
+    const auto cls = classifyAnimatedPropKey(entry.key);
+    if (cls == AnimatedPropClass::Text) {
+      classified.text = true;
+    }
+    if (cls == AnimatedPropClass::Paint) {
+      anyPaint = true;
+    } else {
+      allPaint = false;
+    }
   }
-  const folly::dynamic& flattened = flat ? props : hoisted;
-  if (!flattened.isObject()) {
+  if (allPaint) {
+    classified.paint = props;
     return classified;
   }
-  for (const auto& item : flattened.items()) {
-    if (!item.first.isString()) {
-      classified.layout[item.first] = item.second;
-      continue;
-    }
-    const auto& key = item.first.getString();
-    switch (classifyAnimatedPropKey(key)) {
-      case AnimatedPropClass::Paint:
-        classified.paint[key] = item.second;
-        break;
-      case AnimatedPropClass::Text:
-        // The caller routes the whole payload through the normal commit path,
-        // so the split itself does not have to be exact here.
-        classified.text = true;
-        classified.layout[key] = item.second;
-        break;
-      case AnimatedPropClass::Layout:
-        classified.layout[key] = item.second;
-        break;
+  if (!anyPaint) {
+    classified.layout = props;
+    return classified;
+  }
+  for (const auto& entry : props) {
+    // A text payload is routed through the normal commit path whole by the caller, so the split
+    // itself does not have to be exact there.
+    if (classifyAnimatedPropKey(entry.key) == AnimatedPropClass::Paint) {
+      classified.paint.append(entry.key, entry.value);
+    } else {
+      classified.layout.append(entry.key, entry.value);
     }
   }
   return classified;
 }
 
-void LoomRenderer::mergeProps(Node& node, const folly::dynamic& patch) {
-  if (!patch.isObject() || !node.props->isObject()) {
+void LoomRenderer::mergeProps(Node& node, const LoomProps& patch) {
+  if (patch.empty()) {
     return;
   }
-  // Copies props still shared with the version that created the node.
-  auto& props = node.props.mutate();
   // [LoomMemory] The delta is a second copy of every changed key; only
   // components that ship diffs ever read it.
-  folly::dynamic* delta = nullptr;
-  if (node.collectPropsDelta) {
-    delta = &propsDeltas_[node.tag];
-    if (!delta->isObject()) {
-      *delta = folly::dynamic::object();
-    }
-  }
+  LoomProps* delta = node.collectPropsDelta ? &propsDeltas_[node.tag] : nullptr;
   bool keepRoleFlags = node.roleFlagsValid && !node.roleIsLayoutOnlyView;
-  for (const auto& item : patch.items()) {
-    const auto& key = item.first;
-    if (!key.isString()) {
-      continue;
-    }
+  for (const auto& entry : patch) {
+    const auto key = entry.key;
+    const auto& value = entry.value;
     // A colour that arrives unprocessed (a string) has not been read for transparency here.
     if (keepRoleFlags &&
-        (LoomSignalTable::paintKeys().count(key.getString()) == 0 ||
-         patchValueMayDropView(key, item.second) ||
-         (item.second.isString() &&
-          (key.getString() == "backgroundColor" ||
-           key.getString() == "shadowColor")))) {
+        (!LoomPropKeys::has(key, kLoomKeyPaintLane) || patchValueMayDropView(key, value) ||
+         (value.isString() &&
+          (key == LoomKey::BackgroundColor || key == LoomKey::ShadowColor)))) {
       keepRoleFlags = false;
     }
-    if (key.getString() == "style") {
-      mergeStyleInto(props, item.second);
-      if (delta != nullptr) {
-        mergeStyleInto(*delta, item.second);
+    if (key == LoomKey::Style) {
+      // Only the `style: null` reset marker survives hoisting.
+      if (value.isNull()) {
+        // Copies props still shared with the version that created the node.
+        LoomProps cleared = node.props;
+        cleared.resetYogaStyleKeys();
+        node.props = std::move(cleared);
+        if (delta != nullptr) {
+          for (const auto& existing : node.props) {
+            if (isYogaStyleKey(existing.key)) {
+              delta->set(existing.key, nullptr);
+            }
+          }
+        }
       }
       ++node.propsGeneration;
       continue;
@@ -655,22 +556,28 @@ void LoomRenderer::mergeProps(Node& node, const folly::dynamic& patch) {
     // applied null keys is safe only once updates carry a diff instead.
     if (nativeWrite_) {
       // First non-React write of this key: remember what React had (null: it never set it).
-      if (!node.reactBaseline.isObject()) {
-        node.reactBaseline = folly::dynamic::object();
+      if (node.reactBaseline.get(key) == nullptr) {
+        const auto* existing = node.props.get(key);
+        node.reactBaseline.set(key, existing == nullptr ? LoomValue() : *existing);
       }
-      if (node.reactBaseline.find(key) == node.reactBaseline.items().end()) {
-        const auto existing = props.find(key);
-        node.reactBaseline[key] =
-            existing == props.items().end() ? folly::dynamic(nullptr) : existing->second;
-      }
-    } else if (node.reactBaseline.isObject()) {
+    } else if (!node.reactBaseline.empty()) {
       node.reactBaseline.erase(key); // React owns the key again
     }
-    props[key] = item.second;
     if (delta != nullptr) {
-      (*delta)[key] = item.second;
+      delta->set(key, value);
     }
     ++node.propsGeneration;
+  }
+  // One merged walk for the whole patch (copies props still shared with the version that created
+  // the node). The style marker is not a prop.
+  if (patch.get(LoomKey::Style) == nullptr) {
+    node.props.merge(patch);
+  } else {
+    for (const auto& entry : patch) {
+      if (entry.key != LoomKey::Style) {
+        node.props.set(entry.key, entry.value);
+      }
+    }
   }
   node.propsDirty = true;
   // The role flags stay valid when every merged key is a paint key that cannot change the answer:
@@ -684,6 +591,7 @@ void LoomRenderer::mergeProps(Node& node, const folly::dynamic& patch) {
   node.roleStackingValid = false;
   markNeedsPrepare(node);
 }
+
 
 /**
  * Rebuilds the Yoga style from the node's merged props.
@@ -700,12 +608,17 @@ void LoomRenderer::refreshStyle(Node& node) {
       "Style prop table and LoomStyleKey are out of sync");
 
   LayoutStyle next;
-  for (const auto& entry : kStyleProps) {
-    const auto* value = findProp(node.props, entry.name);
-    if (value == nullptr) {
+  // Props are sorted by key, and the Yoga keys are one contiguous id range in `kStyleProps` order,
+  // so an alias still comes after its base prop and wins.
+  for (const auto& prop : node.props) {
+    if (!isYogaStyleKey(prop.key)) {
+      if (prop.key > LoomKey::InsetBlockEnd) {
+        break;
+      }
       continue;
     }
-    const auto parsed = parseLength(*value);
+    const auto& entry = kStyleProps[prop.key - LoomKey::Width];
+    const auto parsed = parseLength(prop.value);
     if (!parsed.ok) {
       continue;
     }
@@ -739,7 +652,7 @@ void LoomRenderer::refreshStyle(Node& node) {
     node.styleDirty = true;
   }
   auto nextDirection = YGDirectionInherit;
-  const auto& direction = stringProp(node.props, "direction");
+  const auto& direction = node.props.stringAt(LoomKey::Direction);
   if (direction == "ltr") {
     nextDirection = YGDirectionLTR;
   } else if (direction == "rtl") {
@@ -750,7 +663,7 @@ void LoomRenderer::refreshStyle(Node& node) {
     node.styleDirty = true;
   }
   auto nextBoxSizing = YGBoxSizingBorderBox;
-  if (stringProp(node.props, "boxSizing") == "content-box") {
+  if (node.props.stringAt(LoomKey::BoxSizing) == "content-box") {
     nextBoxSizing = YGBoxSizingContentBox;
   }
   if (node.boxSizing != nextBoxSizing) {
@@ -761,7 +674,7 @@ void LoomRenderer::refreshStyle(Node& node) {
   // a toggle (a tab view showing one scene and hiding the others) has to mark it, as every
   // other style change above does, or the layout never changes.
   const bool nextDisplayNone =
-      node.offscreenHidden || stringProp(node.props, "display") == "none";
+      node.offscreenHidden || node.props.stringAt(LoomKey::Display) == "none";
   if (node.displayNone != nextDisplayNone) {
     node.displayNone = nextDisplayNone;
     node.styleDirty = true;
@@ -776,23 +689,21 @@ void LoomRenderer::refreshStyle(Node& node) {
 
 namespace {
 
-/** Keys whose values feed layout parsing or the layout-related role flags. */
-bool isLayoutShapeKey(const std::string& key) {
-  static const std::unordered_set<std::string> names = [] {
-    std::unordered_set<std::string> set;
-    for (const auto& entry : kStyleProps) {
-      set.insert(entry.name);
+/** A scalar's hash for the layout shape cache (only scalars take part in a shape). */
+uint64_t scalarHash(const LoomValue& value) {
+  switch (value.type()) {
+    case LoomValue::Type::String:
+      return std::hash<std::string>{}(value.getString());
+    case LoomValue::Type::Null:
+      return 0x51ed270b27;
+    default: {
+      // Ints and doubles that are equal must hash alike (they compare equal).
+      const double number = value.asDouble();
+      uint64_t bits = 0;
+      std::memcpy(&bits, &number, sizeof(bits));
+      return bits + (value.isBool() ? 0x9e37 : 0);
     }
-    for (const char* extra :
-         {"direction", "boxSizing", "display", "flexDirection", "flexWrap",
-          "justifyContent", "alignItems", "alignContent", "alignSelf",
-          "position", "positionType", "overflow", "zIndex", "collapsable",
-          "collapsableChildren", "onLayout"}) {
-      set.insert(extra);
-    }
-    return set;
-  }();
-  return names.count(key) != 0;
+  }
 }
 
 constexpr size_t kLayoutShapeCacheLimit = 256;
@@ -806,58 +717,45 @@ constexpr size_t kLayoutShapeCacheLimit = 256;
  * props cannot be summarised cheaply falls back to the plain path.
  */
 void LoomRenderer::refreshStyleCached(Node& node) {
-  if (node.hostOwned || !node.props->isObject() ||
-      (node.cold != nullptr && node.cold->measured.has_value())) {
+  if (node.hostOwned || (node.cold != nullptr && node.cold->measured.has_value())) {
     // A measured size makes the style node-specific, so it cannot share a layout shape.
     node.shape.reset();
     refreshStyle(node);
     return;
   }
-  std::vector<std::pair<const std::string*, const folly::dynamic*>> picked;
+  std::vector<const LoomPropEntry*> picked;
   picked.reserve(16);
   bool hasOtherKeys = false;
   uint64_t entriesHash = 0;
-  for (const auto& item : node.props->items()) {
-    if (!item.first.isString()) {
-      refreshStyle(node);
-      return;
-    }
-    const auto& key = item.first.getString();
-    if (!isLayoutShapeKey(key)) {
+  for (const auto& item : node.props) {
+    if (!LoomPropKeys::has(item.key, kLoomKeyLayoutShape)) {
       hasOtherKeys = true;
       continue;
     }
-    const auto& value = item.second;
-    if (value.isObject() || value.isArray()) {
+    const auto& value = item.value;
+    if (value.isObject() || value.isArray() || value.isTransform()) {
       refreshStyle(node);
       return;
     }
-    picked.emplace_back(&key, &value);
-    // Order independent, so map iteration order cannot split a shape.
-    entriesHash += (std::hash<std::string>{}(key) * 0x9E3779B97F4A7C15ull) ^
-        (static_cast<uint64_t>(value.hash()) * 0xC2B2AE3D27D4EB4Full +
-         static_cast<uint64_t>(value.type()));
+    picked.push_back(&item);
+    entriesHash = entriesHash * 0x9E3779B97F4A7C15ull +
+        (static_cast<uint64_t>(item.key) * 0xC2B2AE3D27D4EB4Full ^ scalarHash(value));
   }
   const uint64_t hash = entriesHash * 31 +
       std::hash<std::string>{}(node.componentName) + (hasOtherKeys ? 7 : 0) +
       picked.size();
 
+  // Both lists are in key order, so a match is a pairwise compare.
   const auto matches = [&](const LayoutShape& shape) {
     if (shape.hasOtherKeys != hasOtherKeys ||
         shape.entries.size() != picked.size() ||
         shape.componentName != node.componentName) {
       return false;
     }
-    for (const auto& entry : picked) {
-      bool found = false;
-      for (const auto& cached : shape.entries) {
-        if (cached.first == *entry.first) {
-          found = cached.second.type() == entry.second->type() &&
-              cached.second == *entry.second;
-          break;
-        }
-      }
-      if (!found) {
+    for (size_t i = 0; i < picked.size(); ++i) {
+      const auto& cached = shape.entries[i];
+      if (cached.key != picked[i]->key || cached.value.type() != picked[i]->value.type() ||
+          !(cached.value == picked[i]->value)) {
         return false;
       }
     }
@@ -880,19 +778,19 @@ void LoomRenderer::refreshStyleCached(Node& node) {
   refreshStyle(node);
   auto shape = std::make_shared<LayoutShape>();
   shape->entries.reserve(picked.size());
-  for (const auto& entry : picked) {
-    shape->entries.emplace_back(*entry.first, *entry.second);
+  for (const auto* entry : picked) {
+    shape->entries.push_back(*entry);
   }
   shape->componentName = node.componentName;
   shape->hasOtherKeys = hasOtherKeys;
   shape->style = node.style;
   shape->direction = node.direction;
   shape->boxSizing = node.boxSizing;
-  shape->displayNone = stringProp(node.props, "display") == "none";
+  shape->displayNone = node.props.stringAt(LoomKey::Display) == "none";
   shape->layoutOnly = isLayoutOnlyView(
       node.componentRoles.has(LoomComponentTable::Box), node.props);
-  shape->zIndex = numberProp(node.props, "zIndex").value_or(0);
-  if (const auto* overflow = findProp(node.props, "overflow");
+  shape->zIndex = numberProp(node.props, LoomKey::ZIndex).value_or(0);
+  if (const auto* overflow = node.props.get(LoomKey::Overflow);
       overflow != nullptr && overflow->isString()) {
     const auto& value = overflow->getString();
     shape->clipsOverflow = value == "hidden" || value == "scroll";
@@ -1050,13 +948,13 @@ void LoomRenderer::applyYogaProps(Node& node) {
   // Keep `flex` as Yoga's shorthand. With the Fabric-compatible config Yoga
   // resolves positive flex to grow/zero-basis and negative flex to shrink.
   // Explicit longhands retain Yoga's normal precedence over the shorthand.
-  if (auto flex = numberProp(node.props, "flex"); flex.has_value()) {
+  if (auto flex = numberProp(node.props, LoomKey::Flex); flex.has_value()) {
     YGNodeStyleSetFlex(yogaNode, *flex);
   } else {
     YGNodeStyleSetFlex(yogaNode, YGUndefined);
   }
 
-  if (findProp(node.props, "flexBasis") != nullptr) {
+  if (node.props.get(LoomKey::FlexBasis) != nullptr) {
     const auto [value, isAuto] = at(LoomStyleKey::FlexBasis);
     setLength(
         yogaNode,
@@ -1069,7 +967,7 @@ void LoomRenderer::applyYogaProps(Node& node) {
     YGNodeStyleSetFlexBasis(yogaNode, YGUndefined);
   }
 
-  const auto setNumber = [&](const char* name,
+  const auto setNumber = [&](LoomPropKey name,
                              void (*setter)(YGNodeRef, float)) {
     if (auto value = numberProp(node.props, name)) {
       setter(yogaNode, *value);
@@ -1077,20 +975,20 @@ void LoomRenderer::applyYogaProps(Node& node) {
       setter(yogaNode, YGUndefined);
     }
   };
-  if (findProp(node.props, "flexGrow") != nullptr) {
-    setNumber("flexGrow", YGNodeStyleSetFlexGrow);
+  if (node.props.get(LoomKey::FlexGrow) != nullptr) {
+    setNumber(LoomKey::FlexGrow, YGNodeStyleSetFlexGrow);
   } else {
     YGNodeStyleSetFlexGrow(yogaNode, YGUndefined);
   }
-  if (findProp(node.props, "flexShrink") != nullptr) {
-    setNumber("flexShrink", YGNodeStyleSetFlexShrink);
+  if (node.props.get(LoomKey::FlexShrink) != nullptr) {
+    setNumber(LoomKey::FlexShrink, YGNodeStyleSetFlexShrink);
   } else {
     YGNodeStyleSetFlexShrink(yogaNode, YGUndefined);
   }
   // `aspectRatio` also accepts a CSS ratio string ("16/9") under the same
   // feature flag Fabric's `convertAspectRatio` uses, and a degenerate ratio
   // (a zero denominator) is ignored there too, so it is ignored here.
-  if (const auto* aspectRatio = findProp(node.props, "aspectRatio");
+  if (const auto* aspectRatio = node.props.get(LoomKey::AspectRatio);
       aspectRatio != nullptr && aspectRatio->isString() &&
       ReactNativeFeatureFlags::enableNativeCSSParsing()) {
     const auto& text = aspectRatio->getString();
@@ -1106,10 +1004,10 @@ void LoomRenderer::applyYogaProps(Node& node) {
       }
     } else {
       // A bare number written as a string still behaves as a number.
-      setNumber("aspectRatio", YGNodeStyleSetAspectRatio);
+      setNumber(LoomKey::AspectRatio, YGNodeStyleSetAspectRatio);
     }
   } else {
-    setNumber("aspectRatio", YGNodeStyleSetAspectRatio);
+    setNumber(LoomKey::AspectRatio, YGNodeStyleSetAspectRatio);
   }
 
   // Edges.
@@ -1170,7 +1068,7 @@ void LoomRenderer::applyYogaProps(Node& node) {
 
   // Enumerated styles. Yoga's C API has no "unset" for these, so an absent prop
   // is written back as React Native's default.
-  const auto& flexDirection = stringProp(node.props, "flexDirection");
+  const auto& flexDirection = node.props.stringAt(LoomKey::FlexDirection);
   if (flexDirection == "row") {
     YGNodeStyleSetFlexDirection(yogaNode, YGFlexDirectionRow);
   } else if (flexDirection == "row-reverse") {
@@ -1185,7 +1083,7 @@ void LoomRenderer::applyYogaProps(Node& node) {
     YGNodeStyleSetFlexDirection(yogaNode, YGFlexDirectionColumn);
   }
 
-  const auto& flexWrap = stringProp(node.props, "flexWrap");
+  const auto& flexWrap = node.props.stringAt(LoomKey::FlexWrap);
   if (flexWrap == "wrap") {
     YGNodeStyleSetFlexWrap(yogaNode, YGWrapWrap);
   } else if (flexWrap == "wrap-reverse") {
@@ -1196,7 +1094,7 @@ void LoomRenderer::applyYogaProps(Node& node) {
     YGNodeStyleSetFlexWrap(yogaNode, YGWrapNoWrap);
   }
 
-  const auto& justifyContent = stringProp(node.props, "justifyContent");
+  const auto& justifyContent = node.props.stringAt(LoomKey::JustifyContent);
   if (justifyContent == "center") {
     YGNodeStyleSetJustifyContent(yogaNode, YGJustifyCenter);
   } else if (justifyContent == "flex-end") {
@@ -1240,24 +1138,24 @@ void LoomRenderer::applyYogaProps(Node& node) {
     }
     return YGAlignStretch;
   };
-  const auto& alignItems = stringProp(node.props, "alignItems");
+  const auto& alignItems = node.props.stringAt(LoomKey::AlignItems);
   YGNodeStyleSetAlignItems(
       yogaNode,
       alignItems.empty() ? YGAlignStretch : alignFromString(alignItems));
-  const auto& alignContent = stringProp(node.props, "alignContent");
+  const auto& alignContent = node.props.stringAt(LoomKey::AlignContent);
   YGNodeStyleSetAlignContent(
       yogaNode,
       alignContent.empty() ? YGAlignFlexStart : alignFromString(alignContent));
-  const auto& alignSelf = stringProp(node.props, "alignSelf");
+  const auto& alignSelf = node.props.stringAt(LoomKey::AlignSelf);
   const bool hasExplicitAlignSelf = !alignSelf.empty() && alignSelf != "auto";
   YGNodeStyleSetAlignSelf(
       yogaNode,
       hasExplicitAlignSelf ? alignFromString(alignSelf) : YGAlignAuto);
   YGNodeStyleSetBoxSizing(yogaNode, node.boxSizing);
 
-  auto position = stringProp(node.props, "position");
+  auto position = node.props.stringAt(LoomKey::Position);
   if (position.empty()) {
-    position = stringProp(node.props, "positionType");
+    position = node.props.stringAt(LoomKey::PositionType);
   }
   if (position == "absolute") {
     YGNodeStyleSetPositionType(yogaNode, YGPositionTypeAbsolute);
@@ -1270,7 +1168,7 @@ void LoomRenderer::applyYogaProps(Node& node) {
   YGNodeStyleSetDisplay(
       yogaNode, node.displayNone ? YGDisplayNone : YGDisplayFlex);
 
-  const auto& overflow = stringProp(node.props, "overflow");
+  const auto& overflow = node.props.stringAt(LoomKey::Overflow);
   if (overflow == "hidden") {
     YGNodeStyleSetOverflow(yogaNode, YGOverflowHidden);
   } else if (overflow == "scroll") {
@@ -1307,7 +1205,7 @@ void LoomRenderer::refreshRoleFlags(Node& node) {
   // `collapsableChildren={false}` keeps the children's views (Fabric's ChildrenFormStackingContext).
   // Read with one prop lookup, no ViewProps parse: this runs for every node on every props change.
   const auto* collapsableChildren =
-      findProp(node.props, "collapsableChildren");
+      node.props.get(LoomKey::CollapsableChildren);
   const bool collapsableChildrenFalse = collapsableChildren != nullptr &&
       collapsableChildren->isBool() && !collapsableChildren->asBool();
   if (collapsableChildrenFalse != node.roleCollapsableChildrenFalse) {
@@ -1325,7 +1223,7 @@ void LoomRenderer::refreshRoleFlags(Node& node) {
   node.roleContentsBox = false;
   if (!node.roleIsLayoutOnlyView && !node.roleIsText && !node.roleIsParagraph &&
       !node.roleIsTextInput) {
-    if (const auto* display = findProp(node.props, "display");
+    if (const auto* display = node.props.get(LoomKey::Display);
         display != nullptr && display->isString() &&
         display->getString() == "contents") {
       if (compat_ != nullptr && !node.hostOwned &&
@@ -1338,7 +1236,7 @@ void LoomRenderer::refreshRoleFlags(Node& node) {
   }
   const auto previousZIndex = node.roleZIndex;
   node.roleZIndex = useShape ? node.shape->zIndex
-                             : numberProp(node.props, "zIndex").value_or(0);
+                             : numberProp(node.props, LoomKey::ZIndex).value_or(0);
   if (node.roleZIndex != previousZIndex) {
     // The host list this node is mounted in is ordered by it. The parent is
     // that host, or a flattened or hoisting node that dirties its host.
@@ -1346,12 +1244,12 @@ void LoomRenderer::refreshRoleFlags(Node& node) {
       parent->childrenDirty = true;
     }
   }
-  node.roleElevated = numberProp(node.props, "elevation").value_or(0) != 0;
+  node.roleElevated = numberProp(node.props, LoomKey::Elevation).value_or(0) != 0;
   node.roleStackingValid = false;
   node.roleSendsPropDiffs = node.collectPropsDelta;
   if (useShape) {
     node.roleClipsOverflow = node.shape->clipsOverflow;
-  } else if (const auto* overflow = findProp(node.props, "overflow");
+  } else if (const auto* overflow = node.props.get(LoomKey::Overflow);
              overflow != nullptr && overflow->isString()) {
     const auto& value = overflow->getString();
     node.roleClipsOverflow = value == "hidden" || value == "scroll";
@@ -1363,24 +1261,21 @@ void LoomRenderer::refreshRoleFlags(Node& node) {
 
 bool LoomRenderer::paintPatchMayFlatten(
     const Node& node,
-    const folly::dynamic& patch) const {
-  const auto flattened = hoistProps(patch);
+    const LoomProps& patch) const {
   bool resets = false;
-  for (const auto& item : flattened.items()) {
-    if (patchValueMayDropView(item.first, item.second)) {
+  for (const auto& entry : patch) {
+    if (patchValueMayDropView(entry.key, entry.value)) {
       resets = true;
       break;
     }
   }
   // Only a reset can take away what keeps the view; then the merged props
   // decide, so a view kept by anything else stays on the paint-only lane.
-  if (!resets || !node.props->isObject()) {
+  if (!resets) {
     return false;
   }
-  folly::dynamic merged = *node.props;
-  for (const auto& item : flattened.items()) {
-    merged[item.first] = item.second;
-  }
+  LoomProps merged = node.props;
+  merged.merge(patch);
   return isLayoutOnlyView(node.componentRoles.has(LoomComponentTable::Box), merged);
 }
 
@@ -1391,7 +1286,7 @@ void LoomRenderer::refreshStackingRoles(Node& node) {
   if (node.roleStackingValid) {
     return;
   }
-  if (node.hostOwned || !node.props->isObject()) {
+  if (node.hostOwned) {
     node.roleFormsStackingContext = true;
   } else {
     node.roleFormsStackingContext = formsStackingContext(parseViewProps(node.props));

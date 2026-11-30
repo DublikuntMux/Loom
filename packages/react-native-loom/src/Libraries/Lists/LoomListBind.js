@@ -146,7 +146,7 @@ function getOf(object: any, key: any): any {
 
 // ---- Resolution: a compiled program against the provenance of its component.
 
-type Context = {lp: any, vals: Array<any>, sigs: Array<any>, cell: any};
+type Context = {lp: any, vals: Array<any>, sigs: Array<any>, cell: any, deps: Array<any>, pure: boolean};
 
 /**
  * The program with every prop, runtime value and signal replaced: an item path (`['p', src, segments]`), an
@@ -160,12 +160,22 @@ function resolve(node: any, context: Context): Array<any> {
     case 'a': {
       const args = context.lp != null ? context.lp.args : null;
       const provenance = args != null ? args[node[1]] : undefined;
-      return provenance !== undefined ? provenance : lit(context.vals[node[2]]);
+      if (provenance !== undefined) {
+        return provenance;
+      }
+      context.deps.push(0, node[2], context.vals[node[2]]);
+      return lit(context.vals[node[2]]);
     }
     case 'v':
+      context.deps.push(0, node[1], context.vals[node[1]]);
       return lit(context.vals[node[1]]);
-    case 'g':
-      return resolveSignal(context.sigs[node[1]]);
+    case 'g': {
+      const sig = context.sigs[node[1]];
+      if (!isSignal(sig) || sig.loomItem === undefined) {
+        context.deps.push(1, node[1], sig); // a plain value (an item signal's program is the same for every item)
+      }
+      return resolveSignal(sig);
+    }
     case 'p':
     case 's':
     case 'gt':
@@ -174,6 +184,7 @@ function resolve(node: any, context: Context): Array<any> {
     case 'fn':
     case 'fnm': {
       // A function JS calls per item: constant arguments fold now; otherwise a call native gets as a field.
+      context.pure = false; // an app function: its result is never reused (it may not be pure)
       const member = op === 'fnm';
       const target = context.vals[node[1]];
       const fn = member ? (target != null ? target[node[2]] : undefined) : target;
@@ -357,7 +368,11 @@ function hb(parent: any, entries: Array<any>, vals: Array<any>, sigs: ?Array<any
   if (cell == null || cell.values) {
     return undefined;
   }
-  const context = {lp: parent, vals, sigs: sigs || EMPTY, cell};
+  return reuse(parent, cell, entries, root, undefined, vals, sigs, hbResolve);
+}
+
+function hbResolve(context: Context, entries: Array<any>, root: any): any {
+  const {lp: parent, cell} = context;
   const out = [];
   try {
     for (let i = 0; i < entries.length; i++) {
@@ -374,7 +389,7 @@ function hb(parent: any, entries: Array<any>, vals: Array<any>, sigs: ?Array<any
   } catch (error) {
     if (error instanceof Unbindable) {
       cell.fail(error.message);
-      return undefined;
+      return FAILED;
     }
     throw error;
   }
@@ -384,13 +399,56 @@ function hb(parent: any, entries: Array<any>, vals: Array<any>, sigs: ?Array<any
   return out.length === 0 ? undefined : {cell, entries: out};
 }
 
+/**
+ * A call site's resolution, reused while what it read is the same: the parent's provenance (the object it is kept on),
+ * the `vals` and plain `sigs` slots it read (each compared with `===`). Every cell renders the same call sites again
+ * for each item (a catch-up), and resolving them is most of what a cell's render costs in JS. A resolution that called
+ * an app function is never reused.
+ */
+const FAILED = {};
+
+function reuse(parent: any, cell: any, site: any, extra: any, arg: any, vals: Array<any>, sigs: ?Array<any>, compute: (Context, any, any, any) => any): any {
+  const holder = parent != null ? parent : cell;
+  let sites = holder.loomResolved;
+  if (sites === undefined) {
+    sites = holder.loomResolved = new Map();
+  }
+  const record = sites.get(site);
+  if (record !== undefined && record.extra === extra && depsHold(record.deps, vals, sigs || EMPTY)) {
+    return record.result;
+  }
+  const context = {lp: parent, vals, sigs: sigs || EMPTY, cell, deps: [], pure: true};
+  const result = compute(context, site, extra, arg);
+  if (result === FAILED) {
+    return undefined;
+  }
+  if (context.pure) {
+    sites.set(site, {extra, deps: context.deps, result});
+  }
+  return result;
+}
+
+/** `deps` is flat `[source, index, value]` triples: source 0 is `vals`, 1 is `sigs`. */
+function depsHold(deps: Array<any>, vals: Array<any>, sigs: Array<any>): boolean {
+  for (let i = 0; i < deps.length; i += 3) {
+    if ((deps[i] === 0 ? vals : sigs)[deps[i + 1]] !== deps[i + 2]) {
+      return false;
+    }
+  }
+  return true;
+}
+
 /** The provenance a child component receives. */
 function lp(parent: any, entries: Array<any>, vals: Array<any>, sigs: ?Array<any>, Comp: any, root: ?number): any {
   const cell = cellOf(parent, sigs);
   if (cell == null || cell.values) {
     return undefined;
   }
-  const context = {lp: parent, vals, sigs: sigs || EMPTY, cell};
+  return reuse(parent, cell, entries, Comp, root, vals, sigs, lpResolve);
+}
+
+function lpResolve(context: Context, entries: Array<any>, Comp: any, root: any): any {
+  const {lp: parent, cell} = context;
   const args: {[string]: any} = {};
   let any = false;
   let show = root === 1 && parent != null ? parent.show : undefined;
@@ -420,7 +478,7 @@ function lp(parent: any, entries: Array<any>, vals: Array<any>, sigs: ?Array<any
   } catch (error) {
     if (error instanceof Unbindable) {
       cell.fail(error.message);
-      return undefined;
+      return FAILED;
     }
     throw error;
   }
@@ -433,7 +491,7 @@ function lp(parent: any, entries: Array<any>, vals: Array<any>, sigs: ?Array<any
   }
   if (bindable == null) {
     cell.fail('`' + nameOf(Comp) + '` gets item data but is not compiled for LoomList (a library or class component)');
-    return undefined;
+    return FAILED;
   }
   for (const name in args) {
     const verdict = bindable[name];
@@ -442,16 +500,16 @@ function lp(parent: any, entries: Array<any>, vals: Array<any>, sigs: ?Array<any
     }
     if (typeof verdict === 'string') {
       cell.fail('`' + nameOf(Comp) + '`: ' + verdict);
-      return undefined;
+      return FAILED;
     }
     if (bindable['*'] !== undefined) {
       cell.fail('`' + nameOf(Comp) + '`: ' + bindable['*']);
-      return undefined;
+      return FAILED;
     }
   }
   if (show !== undefined && bindable.__root !== true) {
     cell.fail('`' + nameOf(Comp) + '` is shown for some items only and has no root view to hide');
-    return undefined;
+    return FAILED;
   }
   if (bindable.__adapter !== undefined) {
     // A library component: its native view turns the provenance into bindings, seeing its final props (LoomListHost).
@@ -466,12 +524,16 @@ function prog(parent: any, program: any, vals: Array<any>, sigs: ?Array<any>): a
   if (cell == null || cell.values) {
     return undefined;
   }
+  return reuse(parent, cell, program, undefined, undefined, vals, sigs, progResolve);
+}
+
+function progResolve(context: Context, program: any): any {
   try {
-    return resolve(program, {lp: parent, vals, sigs: sigs || EMPTY, cell});
+    return resolve(program, context);
   } catch (error) {
     if (error instanceof Unbindable) {
-      cell.fail(error.message);
-      return undefined;
+      context.cell.fail(error.message);
+      return FAILED;
     }
     throw error;
   }
@@ -504,7 +566,7 @@ function choice(parent: any, program: any, vals: Array<any>, sigs: ?Array<any>, 
   }
   let resolved;
   try {
-    resolved = resolve(program, {lp: parent, vals, sigs: sigs || EMPTY, cell});
+    resolved = resolve(program, {lp: parent, vals, sigs: sigs || EMPTY, cell, deps: [], pure: true});
   } catch (error) {
     if (error instanceof Unbindable) {
       cell.fail('the row function chooses its root by ' + label + ', which cannot be checked per item: ' + error.message);

@@ -187,9 +187,9 @@ void LoomHeadlessHost::failSurface(SurfaceId surfaceId, const std::string& reaso
   failures_.emplace_back(surfaceId, reason);
 }
 
-void LoomHeadlessHost::updateViewProps(Tag tag, const folly::dynamic& props) {
+void LoomHeadlessHost::updateViewProps(Tag tag, const LoomProps& props) {
   std::lock_guard lock(mutex_);
-  viewProps_.push_back({tag, props});
+  viewProps_.push_back({tag, props.toDynamic()});
 }
 
 void LoomHeadlessHost::dispatchEvent(

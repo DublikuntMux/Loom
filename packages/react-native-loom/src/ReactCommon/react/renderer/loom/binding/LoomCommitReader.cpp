@@ -74,9 +74,9 @@ struct Reader {
       case Kind::String:
         return jsi::String::createFromUtf8(runtime, *entry.text);
       case Kind::Side:
-        return inDefinition || entry.side == nullptr
-            ? (entry.side != nullptr ? jsi::valueFromDynamic(runtime, *entry.side) : jsi::Value::null())
-            : sideValue(entry.number);
+        // A registered style's or template's entry has no live `side` index.
+        return inDefinition ? jsi::valueFromDynamic(runtime, entry.value.toDynamic())
+                            : sideValue(entry.number);
       default:
         return jsi::Value::null();
     }
@@ -126,10 +126,14 @@ struct Reader {
     }
     if (entry.key < tables.keys.size()) {
       entry.name = &tables.keys[entry.key];
+      entry.propKey = tables.propKeys[entry.key];
     }
     if (entry.kind == Kind::String) {
       const auto id = static_cast<size_t>(entry.number);
       entry.text = id < tables.strings.size() ? &tables.strings[id] : nullptr;
+      if (entry.text != nullptr) {
+        entry.value = tables.stringValues[id];
+      }
     }
   }
 
@@ -145,9 +149,8 @@ struct Reader {
       entry.number = value;
       resolve(entry);
       if (entry.kind == Kind::Side) {
-        folly::dynamic converted;
-        loom::dynamicFromJsi(runtime, sideValue(value), converted, false);
-        entry.side = std::make_shared<const folly::dynamic>(std::move(converted));
+        entry.value = LoomValue::fromJsi(
+            runtime, sideValue(value), entry.propKey == LoomKey::Transform);
       }
       into.push_back(std::move(entry));
     }
@@ -183,6 +186,7 @@ void defineKey(Reader& r) {
   const auto id = static_cast<size_t>(r.next());
   auto name = r.sideString(r.next());
   if (id == r.tables.keys.size()) {
+    r.tables.propKeys.push_back(LoomPropKeys::idOf(name));
     r.tables.keys.push_back(std::move(name));
   } else if (id > r.tables.keys.size()) {
     r.fail("a key is defined out of order");
@@ -211,6 +215,7 @@ void defineString(Reader& r) {
     if (id > kMaxStrings) {
       r.fail("the string table is full");
     }
+    r.tables.stringValues.emplace_back(text);
     r.tables.strings.push_back(std::move(text));
   } else if (id > r.tables.strings.size()) {
     r.fail("a string is defined out of order");

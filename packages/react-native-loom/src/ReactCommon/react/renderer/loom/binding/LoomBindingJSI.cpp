@@ -28,18 +28,18 @@ namespace {
  * string, a boolean, null (a reset), or an array or plain object of those (a transform, a shadow
  * offset). JS only sends what it processed and checked; anything else converts to null.
  */
-folly::dynamic signalValueFromJs(jsi::Runtime& rt, const jsi::Value& value) {
+LoomValue signalValueFromJs(jsi::Runtime& rt, const jsi::Value& value) {
   if (value.isNumber()) {
-    return folly::dynamic(value.asNumber());
+    return value.asNumber();
   }
   if (value.isString()) {
-    return folly::dynamic(value.asString(rt).utf8(rt));
+    return LoomValue(value.asString(rt).utf8(rt));
   }
   if (value.isBool()) {
-    return folly::dynamic(value.getBool());
+    return value.getBool();
   }
   if (value.isObject()) {
-    return jsi::dynamicFromValue(rt, value);
+    return LoomValue::fromJsi(rt, value);
   }
   return nullptr;
 }
@@ -960,7 +960,7 @@ jsi::Value LoomBinding::get(
           requireArguments(rt, "loomSignalSetMany", 2, count);
           auto surface = surfaceIdFromValue(rt, arguments[0]);
           auto pairs = arguments[1].asObject(rt).asArray(rt);
-          std::vector<std::pair<uint32_t, folly::dynamic>> values;
+          std::vector<std::pair<uint32_t, LoomValue>> values;
           const auto length = pairs.length(rt);
           for (size_t index = 0; index + 1 < length; index += 2) {
             values.emplace_back(
@@ -1106,8 +1106,7 @@ jsi::Value LoomBinding::get(
           } else {
             // Unknown raw-text props retain the general conversion path so
             // future host props are not silently discarded.
-            draft->initialProps = std::make_shared<const folly::dynamic>(
-                propsFromValue(rt, arguments[3]));
+            draft->initialProps = LoomProps::hoisted(rt, arguments[3]);
           }
           draft->hasInitialProps = true;
           if (draft->compatDescriptor != nullptr) {
@@ -1200,7 +1199,7 @@ jsi::Value LoomBinding::get(
             patch->rawText = rawTextFromValue(rt, arguments[1]);
           }
           if (!patch->rawText.has_value()) {
-            patch->props = propsFromValue(rt, arguments[1]);
+            patch->props = LoomProps::hoisted(rt, arguments[1]);
             patch->unsafeText = propsContainTextEffects(patch->props);
             if (draft->compatDescriptor != nullptr) {
               parseCompatProps(rt, *draft, arguments[1]);
@@ -1294,7 +1293,7 @@ jsi::Value LoomBinding::get(
             patch->rawText = rawTextFromValue(rt, propsValue);
           }
           if (!patch->rawText.has_value()) {
-            patch->props = propsFromValue(rt, propsValue);
+            patch->props = LoomProps::hoisted(rt, propsValue);
             patch->unsafeText = propsContainTextEffects(patch->props);
             if (draft->compatDescriptor != nullptr) {
               parseCompatProps(rt, *draft, propsValue);
@@ -1419,7 +1418,7 @@ jsi::Value LoomBinding::get(
           }
           if (count > 2 && arguments[2].isObject()) {
             auto patch = std::make_shared<PropsPatch>();
-            patch->props = propsFromValue(rt, arguments[2]);
+            patch->props = LoomProps::hoisted(rt, arguments[2]);
             patch->unsafeText = propsContainTextEffects(patch->props);
             if (draft->compatDescriptor != nullptr) {
               parseCompatProps(rt, *draft, arguments[2]);
@@ -1456,7 +1455,7 @@ jsi::Value LoomBinding::get(
           if (arguments[1].isString()) {
             patch.rawText = arguments[1].asString(rt).utf8(rt);
           } else if (arguments[1].isObject()) {
-            patch.props = propsFromValue(rt, arguments[1]);
+            patch.props = LoomProps::hoisted(rt, arguments[1]);
           } else {
             return jsi::Value(false);
           }
@@ -1838,7 +1837,7 @@ jsi::Value LoomBinding::get(
           requireArguments(rt, "setNativeProps", 2, count);
           auto ref = nodeRef(rt, arguments[0]);
           if (ref != nullptr) {
-            setWorkerNativeProps(*ref, propsFromValue(rt, arguments[1]));
+            setWorkerNativeProps(*ref, LoomProps::hoisted(rt, arguments[1]));
           }
           return jsi::Value::undefined();
         });

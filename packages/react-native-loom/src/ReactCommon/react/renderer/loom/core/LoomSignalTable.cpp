@@ -8,7 +8,7 @@
 
 namespace facebook::react {
 
-uint32_t LoomSignalTable::signalOf(Tag tag, const std::string& key) const {
+uint32_t LoomSignalTable::signalOf(Tag tag, LoomPropKey key) const {
   const auto tags = byTag_.find(tag);
   if (tags == byTag_.end()) {
     return 0;
@@ -27,7 +27,8 @@ uint32_t LoomSignalTable::signalOf(Tag tag, const std::string& key) const {
   return 0;
 }
 
-void LoomSignalTable::bind(Tag tag, std::string key, uint32_t signalId) {
+void LoomSignalTable::bind(Tag tag, std::string name, uint32_t signalId) {
+  const auto key = LoomPropKeys::idOf(name);
   if (const auto existing = signalOf(tag, key); existing != 0) {
     if (existing == signalId) {
       return; // idempotent
@@ -39,7 +40,7 @@ void LoomSignalTable::bind(Tag tag, std::string key, uint32_t signalId) {
           std::remove_if(
               bindings.begin(),
               bindings.end(),
-              [tag, &key](const Binding& binding) {
+              [tag, key](const Binding& binding) {
                 return binding.tag == tag && binding.key == key;
               }),
           bindings.end());
@@ -52,7 +53,7 @@ void LoomSignalTable::bind(Tag tag, std::string key, uint32_t signalId) {
     tags.erase(
         std::remove(tags.begin(), tags.end(), existing), tags.end());
   }
-  bySignal_[signalId].push_back(Binding{tag, std::move(key)});
+  bySignal_[signalId].push_back(Binding{tag, key});
   auto& tags = byTag_[tag];
   if (std::find(tags.begin(), tags.end(), signalId) == tags.end()) {
     tags.push_back(signalId);
@@ -84,7 +85,7 @@ void LoomSignalTable::unbindTag(Tag tag) {
   byTag_.erase(tags);
 }
 
-void LoomSignalTable::set(uint32_t signalId, folly::dynamic value) {
+void LoomSignalTable::set(uint32_t signalId, LoomValue value) {
   values_[signalId] = std::move(value);
   if (pendingSet_.insert(signalId).second) {
     pending_.push_back(signalId);
@@ -96,7 +97,7 @@ std::vector<LoomSignalTable::Patch> LoomSignalTable::takePending() {
   if (pending_.empty()) {
     return patches;
   }
-  std::unordered_map<Tag, folly::dynamic> byTag;
+  std::unordered_map<Tag, LoomProps> byTag;
   std::vector<Tag> order;
   for (const auto signalId : pending_) {
     const auto signal = bySignal_.find(signalId);
@@ -108,9 +109,14 @@ std::vector<LoomSignalTable::Patch> LoomSignalTable::takePending() {
       auto entry = byTag.find(binding.tag);
       if (entry == byTag.end()) {
         order.push_back(binding.tag);
-        entry = byTag.emplace(binding.tag, folly::dynamic::object()).first;
+        entry = byTag.emplace(binding.tag, LoomProps()).first;
       }
-      entry->second[binding.key] = value->second;
+      if (binding.key == LoomKey::Transform && value->second.isArray()) {
+        // A transform is kept parsed, as a commit stores it.
+        entry->second.set(binding.key, LoomValue::fromDynamic(value->second.toDynamic(), true));
+      } else {
+        entry->second.set(binding.key, value->second);
+      }
     }
   }
   pending_.clear();

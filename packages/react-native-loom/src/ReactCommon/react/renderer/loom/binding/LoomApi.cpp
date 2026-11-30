@@ -15,7 +15,7 @@
 
 #include <cmath>
 
-#include <react/renderer/animationbackend/AnimatedPropsSerializer.h>
+#include <react/renderer/animationbackend/LoomAnimatedProps.h>
 #include <react/renderer/loom/binding/LoomBinding.h>
 #include <react/renderer/loom/host/LoomHost.h>
 #include <react/renderer/uimanager/UIManagerBinding.h>
@@ -58,11 +58,11 @@ void Instance::detach(const LoomBinding::Lifetime* lifetime) {
 std::optional<LoomMeasuredSize> initialMeasuredSize(
     Instance& instance,
     const std::string& componentName,
-    const folly::dynamic& props) {
+    const LoomProps& props) {
   if (instance.measuredSizeProviderCount.load(std::memory_order_relaxed) == 0) {
     return std::nullopt;
   }
-  Runtime::MeasuredSizeProvider provider;
+  Runtime::TypedMeasuredSizeProvider provider;
   {
     std::lock_guard lock(instance.mutex);
     const auto it = instance.measuredSizeProviders.find(componentName);
@@ -284,6 +284,16 @@ std::optional<folly::dynamic> Reads::props(SurfaceId surfaceId, Tag tag) const {
   std::optional<folly::dynamic> result;
   readSurface(*instance_, synced_, surfaceId, [&](const LoomRenderer& renderer, const LoomBinding::SurfaceConstraints&) {
     if (auto info = renderer.fabricNodeInfo(tag); info.has_value() && info->props != nullptr) {
+      result = info->props->toDynamic();
+    }
+  });
+  return result;
+}
+
+std::optional<Props> Reads::typedProps(SurfaceId surfaceId, Tag tag) const {
+  std::optional<Props> result;
+  readSurface(*instance_, synced_, surfaceId, [&](const LoomRenderer& renderer, const LoomBinding::SurfaceConstraints&) {
+    if (auto info = renderer.fabricNodeInfo(tag); info.has_value() && info->props != nullptr) {
       result = *info->props;
     }
   });
@@ -366,19 +376,40 @@ std::optional<SurfaceId> Runtime::surfaceOf(Tag tag) const {
 }
 
 void Runtime::updateProps(SurfaceId surfaceId, Tag tag, folly::dynamic props) const {
+  instance_->withBinding([&](LoomBinding& binding) { binding.apiUpdateProps(surfaceId, tag, LoomProps::hoisted(props)); });
+}
+
+void Runtime::updateProps(SurfaceId surfaceId, Tag tag, Props props) const {
   instance_->withBinding([&](LoomBinding& binding) { binding.apiUpdateProps(surfaceId, tag, std::move(props)); });
 }
 
 void Runtime::updateAnimatedProps(SurfaceId surfaceId, Tag tag, AnimatedPropBag props) const {
-  // Nothing but Loom writes a library's bag to the view (unlike the platform animation backend, which
-  // applies paint itself): the lane writes paint to the view and lays out layout props.
-  auto packed = animationbackend::packAnimatedProps(props);
-  instance_->withBinding([&](LoomBinding& binding) {
-    binding.apiRecordNativeProps(surfaceId, tag, std::move(packed), /*knownPaint=*/false, /*viewApplied=*/false);
-  });
+  updateAnimatedProps(surfaceId, tag, loomPropsFromAnimatedProps(props));
+}
+
+void Runtime::updateAnimatedProps(SurfaceId surfaceId, Tag tag, Props props) const {
+  // Nothing but Loom writes a library's props to the view (unlike the platform animation backend, which
+  // applies paint itself): a one-view frame.
+  const std::vector<std::pair<Tag, Props>> frame{{tag, std::move(props)}};
+  updateAnimatedFrame(surfaceId, frame);
+}
+
+void Runtime::updateAnimatedFrame(SurfaceId surfaceId, const std::vector<std::pair<Tag, Props>>& frame) const {
+  if (frame.empty()) {
+    return;
+  }
+  instance_->withBinding([&](LoomBinding& binding) { binding.apiAnimatedFrame(surfaceId, frame); });
 }
 
 bool Runtime::updateNativeProps(SurfaceId surfaceId, Tag tag, folly::dynamic props) const {
+  bool accepted = false;
+  instance_->withBinding([&](LoomBinding& binding) {
+    accepted = binding.apiRecordNativeProps(surfaceId, tag, LoomProps::hoisted(props), /*knownPaint=*/false, /*viewApplied=*/false);
+  });
+  return accepted;
+}
+
+bool Runtime::updateNativeProps(SurfaceId surfaceId, Tag tag, Props props) const {
   bool accepted = false;
   instance_->withBinding([&](LoomBinding& binding) {
     accepted = binding.apiRecordNativeProps(surfaceId, tag, std::move(props), /*knownPaint=*/false, /*viewApplied=*/false);
@@ -397,6 +428,15 @@ bool Runtime::setMeasuredSize(SurfaceId surfaceId, Tag tag, const MeasuredSize& 
 }
 
 Subscription Runtime::setInitialMeasuredSize(std::string componentName, MeasuredSizeProvider provider) const {
+  // React Native's form: the node's props are converted for this provider only.
+  return setInitialMeasuredSizeTyped(
+      std::move(componentName),
+      [provider = std::move(provider)](const Props& props) { return provider(props.toDynamic()); });
+}
+
+Subscription Runtime::setInitialMeasuredSizeTyped(
+    std::string componentName,
+    TypedMeasuredSizeProvider provider) const {
   auto& instance = *instance_;
   {
     std::lock_guard lock(instance.mutex);

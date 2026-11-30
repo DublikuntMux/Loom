@@ -138,6 +138,19 @@ public abstract class ViewManager<T extends View, C extends ReactShadowNode<?>>
   }
 
   /**
+   * Loom: the delegate {@link #updateProperties} sets each prop through, for the typed apply path
+   * (LoomPropApplier), which then calls {@link #loomAfterUpdateTransaction} as updateProperties does.
+   */
+  public final ViewManagerDelegate<T> loomDelegate() {
+    return getOrCreateViewManagerDelegate();
+  }
+
+  /** Loom: {@link #onAfterUpdateTransaction} for the typed apply path. */
+  public final void loomAfterUpdateTransaction(@NonNull T view) {
+    onAfterUpdateTransaction(view);
+  }
+
+  /**
    * Override this method and return an instance of {@link ViewManagerDelegate} if the props of the
    * view managed by this view manager should be set via this delegate. The provided instance will
    * then get calls to {@link ViewManagerDelegate#setProperty(View, String, Object)} for every prop

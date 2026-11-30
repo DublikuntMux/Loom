@@ -31,6 +31,7 @@
 const {OP_TEXT, sideIndex, writeUpdate, writeOp, hasOps, commit, styleTable, processValue} = require('./LoomBuffer');
 const {allocateTags, getType, Instance, TextInstance} = require('./LoomTypes');
 const {processColor} = require('./LoomRNContract');
+const {inBoundUpdates} = require('./LoomListHost');
 const {isSignal, isSignalsUsed, observeWith, unobserve} = require('./LoomSignals');
 
 // Development only (LoomDevtools.js); production bundles drop the require.
@@ -925,6 +926,9 @@ function writeBoundText(instance, binding, value) {
 }
 
 function writeTextOp(instance, text) {
+  if (inBoundUpdates()) {
+    return; // a LoomList catch-up: the cell's binding already shows this item's value (LoomListHost.js)
+  }
   writeOp(OP_TEXT, instance.nativeTag, sideIndex(text));
   scheduleBoundCommit(instance.container);
 }

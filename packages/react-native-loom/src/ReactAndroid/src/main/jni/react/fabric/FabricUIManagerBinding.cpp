@@ -951,6 +951,16 @@ void FabricUIManagerBinding::loomApplyBatch(
   }
 }
 
+void FabricUIManagerBinding::loomUpdateViewProps(
+    const std::vector<std::pair<Tag, LoomProps>>& updates) {
+  if (updates.empty()) {
+    return;
+  }
+  if (auto manager = getMountingManager("loomUpdateViewProps")) {
+    manager->directUpdateViewProps(updates);
+  }
+}
+
 void FabricUIManagerBinding::loomFailSurface(
     SurfaceId surfaceId, const std::string& reason) {
   if (auto manager = getMountingManager("loomFailSurface")) {
@@ -1565,17 +1575,23 @@ void FabricUIManagerBinding::recordDirectNativeProps(jint tag, NativeMap* props)
 #if LOOM_RENDERER
 namespace {
 // Must match FabricUIManager.encodeAnimatedPaint. Only the Loom renderer decodes these.
-constexpr const char* kPaintDoubleKeys[] = {
-    "opacity", "elevation", "shadowOpacity", "shadowRadius"};
-constexpr const char* kPaintIntKeys[] = {
-    "backgroundColor", "tintColor", "overlayColor", "borderColor",
-    "borderTopColor", "borderBottomColor", "borderLeftColor",
-    "borderRightColor", "shadowColor"};
-constexpr const char* kTransformOps[] = {
-    "translateX", "translateY", "scale", "scaleX", "scaleY", "rotateX",
-    "rotateY", "rotateZ", "skewX", "skewY", "perspective"};
+constexpr LoomPropKey kPaintDoubleKeys[] = {
+    LoomKey::Opacity, LoomKey::Elevation, LoomKey::ShadowOpacity, LoomKey::ShadowRadius};
+constexpr LoomPropKey kPaintIntKeys[] = {
+    LoomKey::BackgroundColor, LoomKey::TintColor, LoomKey::OverlayColor, LoomKey::BorderColor,
+    LoomKey::BorderTopColor, LoomKey::BorderBottomColor, LoomKey::BorderLeftColor,
+    LoomKey::BorderRightColor, LoomKey::ShadowColor};
+constexpr LoomTransform::Op kTransformOps[] = {
+    LoomTransform::Op::TranslateX, LoomTransform::Op::TranslateY, LoomTransform::Op::Scale,
+    LoomTransform::Op::ScaleX, LoomTransform::Op::ScaleY, LoomTransform::Op::RotateX,
+    LoomTransform::Op::RotateY, LoomTransform::Op::RotateZ, LoomTransform::Op::SkewX,
+    LoomTransform::Op::SkewY, LoomTransform::Op::Perspective};
 constexpr int kTransformKey = 100;
 constexpr int kIntKeyBase = 10;
+template <typename T, size_t N>
+constexpr int countOf(const T (&)[N]) {
+  return static_cast<int>(N);
+}
 } // namespace
 #endif
 
@@ -1594,30 +1610,33 @@ void FabricUIManagerBinding::recordDirectPaintBatch(
     const auto tag = static_cast<Tag>(values[i]);
     const int end = std::min<int>(length, i + 2 + static_cast<int>(values[i + 1]));
     i += 2;
-    folly::dynamic paint = folly::dynamic::object();
+    LoomProps paint;
     while (i + 1 < end) {
       const int key = static_cast<int>(values[i]);
       if (key == kTransformKey) {
         const int n = static_cast<int>(values[i + 1]);
         i += 2;
-        folly::dynamic ops = folly::dynamic::array();
+        auto* transform = new LoomTransform();
+        auto owned = LoomValue::adopt(transform);
         for (int j = 0; j < n && i + 1 < end; ++j, i += 2) {
           const int op = static_cast<int>(values[i]);
-          if (op < 0 || op >= static_cast<int>(sizeof(kTransformOps) / sizeof(kTransformOps[0]))) {
+          if (op < 0 || op >= countOf(kTransformOps)) {
             continue;
           }
-          ops.push_back(folly::dynamic::object(kTransformOps[op], values[i + 1]));
+          // Rotations and skews arrive in radians, as numbers.
+          transform->operations.push_back(LoomTransform::Operation{
+              kTransformOps[op], LoomTransform::Unit::Number, 0, values[i + 1]});
         }
-        paint["transform"] = std::move(ops);
+        paint.set(LoomKey::Transform, std::move(owned));
       } else if (key >= kIntKeyBase) {
         const int index = key - kIntKeyBase;
-        if (index < static_cast<int>(sizeof(kPaintIntKeys) / sizeof(kPaintIntKeys[0]))) {
-          paint[kPaintIntKeys[index]] = static_cast<int64_t>(values[i + 1]);
+        if (index < countOf(kPaintIntKeys)) {
+          paint.set(kPaintIntKeys[index], static_cast<int64_t>(values[i + 1]));
         }
         i += 2;
       } else {
-        if (key >= 0 && key < static_cast<int>(sizeof(kPaintDoubleKeys) / sizeof(kPaintDoubleKeys[0]))) {
-          paint[kPaintDoubleKeys[key]] = values[i + 1];
+        if (key >= 0 && key < countOf(kPaintDoubleKeys)) {
+          paint.set(kPaintDoubleKeys[key], values[i + 1]);
         }
         i += 2;
       }

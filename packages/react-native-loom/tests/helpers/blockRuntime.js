@@ -1,6 +1,6 @@
 /**
  * What compiled test code (`*-test.jsx`, tests/helpers/fold-transform.js) gets for
- * `react-native/Libraries/Renderer/loom/LoomBlockRuntime`. The descriptors are made once, when the test file loads,
+ * `react-native-loom/runtime/blocks`. The descriptors are made once, when the test file loads,
  * but each test renders through a fresh module registry (`jest.resetModules` in the harness): so `define` keeps the
  * plugin's description, and `block` turns it into a descriptor of the runtime the current registry holds.
  */

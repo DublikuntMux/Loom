@@ -54,8 +54,7 @@ struct LoomBindingTestAccess {
     node->tag = tag;
     node->componentName =
         std::make_shared<const std::string>(std::move(componentName));
-    node->initialProps =
-        std::make_shared<const folly::dynamic>(std::move(props));
+    node->initialProps = LoomProps::hoisted(props);
     node->hasInitialProps = true;
     node->roles = LoomPlatformTraits::current().components.classify(
         *node->componentName);
@@ -65,7 +64,7 @@ struct LoomBindingTestAccess {
   /** The platform's tag-only native-props entry, with the lane writing the view itself. */
   static void recordNativeProps(Tag tag, folly::dynamic props) {
     LoomBinding::recordNativePropsImpl(
-        tag, std::move(props), /*knownPaint*/ false, /*viewApplied*/ false);
+        tag, LoomProps::hoisted(props), /*knownPaint*/ false, /*viewApplied*/ false);
   }
 
   /**
@@ -93,7 +92,7 @@ struct LoomBindingTestAccess {
       folly::dynamic value) {
     binding.submitSignalJob(
         surfaceId, [signalId, value = std::move(value)](LoomRenderer& renderer) {
-          renderer.setSignals(signalId, value);
+          renderer.setSignals(signalId, LoomValue::fromDynamic(value));
         });
   }
 
@@ -353,7 +352,7 @@ TEST_F(LoomHeadlessBindingTest, ShowingAHiddenCloneWithAPaintPatchShowsIt) {
   shown->freezeFacts = {};
   auto patch = std::make_shared<Access::Patch>();
   patch->previous = visible->propsTail;
-  patch->props = folly::dynamic::object("backgroundColor", "blue");
+  patch->props = LoomProps::hoisted(folly::dynamic::object("backgroundColor", "blue"));
   shown->propsTail = patch;
   Access::publish(*binding_, 1, shown, token->generation);
   LoomBinding::synchronizeWorkerForUIManager(*uiManager_);
@@ -533,8 +532,8 @@ TEST_F(LoomHeadlessBindingTest, ASignalWriteOfAPaintKeyReachesTheViewWithoutLayo
     for (const auto& operation : recorded.batch.operations) {
       layoutOps = layoutOps || std::holds_alternative<DirectLayoutOperation>(operation);
       if (const auto* update = std::get_if<DirectUpdatePropsOperation>(&operation);
-          update != nullptr && update->tag == 2 && update->props.count("opacity") != 0) {
-        opacity = update->props["opacity"].asDouble() == 0.4;
+          update != nullptr && update->tag == 2 && update->props.contains(LoomKey::Opacity)) {
+        opacity = update->props.get(LoomKey::Opacity)->asDouble() == 0.4;
       }
     }
   }
@@ -615,6 +614,36 @@ TEST_F(LoomHeadlessBindingTest, LibraryAnimatedPaintReachesTheViewAndReportsAFra
   }
   EXPECT_TRUE(written);
   EXPECT_GE(frames, 1);
+}
+
+TEST_F(LoomHeadlessBindingTest, LibraryAnimatedFrameWritesInPlaceAndReachesTheView) {
+  mountOneBackedView();
+  auto runtime = loom::Runtime::from(*contextContainer_);
+  ASSERT_TRUE(runtime.has_value());
+  // A driver keeps one Props per view and writes the new value into it every frame.
+  std::vector<std::pair<Tag, loom::Props>> frame(1);
+  frame[0].first = 2;
+  frame[0].second.set(loom::Key::Opacity, 0.25);
+  const auto latestOpacity = [&]() {
+    double opacity = -1;
+    for (const auto& update : host_->takeViewProps()) {
+      if (update.tag == 2 && update.props.isObject() && update.props.count("opacity") != 0) {
+        opacity = update.props["opacity"].asDouble();
+      }
+    }
+    return opacity;
+  };
+  runtime->updateAnimatedFrame(1, frame);
+  host_->drainUIQueue();
+  EXPECT_NEAR(latestOpacity(), 0.25, 1e-9);
+
+  frame[0].second.mutableEntries()[0].value = 0.75;
+  runtime->updateAnimatedFrame(1, frame);
+  host_->drainUIQueue();
+  EXPECT_NEAR(latestOpacity(), 0.75, 1e-9);
+  // Loom kept its own copy of the values (the paint ledger): the driver's list is its alone again.
+  EXPECT_TRUE(frame[0].second.isUnique());
+  EXPECT_TRUE(host_->takeFailures().empty());
 }
 
 // A host that keeps live view state under its own lock (liveReadsOnAnyThread)
@@ -907,7 +936,7 @@ TEST_F(LoomHeadlessBindingTest, GridMountProbe) {
       auto next = clone(view);
       auto patch = std::make_shared<Access::Patch>();
       patch->previous = view->propsTail;
-      patch->props = folly::dynamic::object("width", 46.0);
+      patch->props = LoomProps::hoisted(folly::dynamic::object("width", 46.0));
       next->propsTail = patch;
       nextGrid->children->push_back(next);
     }
@@ -1058,9 +1087,9 @@ TEST_F(LoomHeadlessBindingTest, UpdateCostProbe) {
         } else {
           auto patch = std::make_shared<Access::Patch>();
           patch->previous = views[at]->propsTail;
-          patch->props = kind == 1
+          patch->props = LoomProps::hoisted(kind == 1
               ? folly::dynamic::object("backgroundColor", 0xff112233 + round)
-              : folly::dynamic::object("width", 40.0 + round);
+              : folly::dynamic::object("width", 40.0 + round));
           view->propsTail = patch;
         }
         (*nextGrid->children)[at] = view;
@@ -1205,7 +1234,7 @@ TEST_F(LoomHeadlessBindingTest, GridLifecycleProbe) {
       auto next = clone(view);
       auto patch = std::make_shared<Access::Patch>();
       patch->previous = view->propsTail;
-      patch->props = folly::dynamic::object("width", 46.0);
+      patch->props = LoomProps::hoisted(folly::dynamic::object("width", 46.0));
       next->propsTail = patch;
       nextGrid->children->push_back(next);
     }

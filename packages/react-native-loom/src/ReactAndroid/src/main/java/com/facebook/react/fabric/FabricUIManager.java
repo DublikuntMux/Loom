@@ -596,6 +596,19 @@ public class FabricUIManager
         (com.facebook.react.fabric.mounting.LoomPropsTable) propsTable);
   }
 
+  /**
+   * Loom: typed props for mounted views, written now: an animation frame's paint or a native props
+   * write (one JNI call for all of them). Slot {@code i} of the table belongs to {@code tags[i]}.
+   */
+  @UiThread
+  @DoNotStrip
+  public void loomDirectUpdateProps(int[] tags, Object propsTable) {
+    UiThreadUtil.assertOnUiThread();
+    com.facebook.react.fabric.mounting.LoomPropsTable table =
+        (com.facebook.react.fabric.mounting.LoomPropsTable) propsTable;
+    mLoomViewApplier.updateViewProps(tags, table);
+  }
+
   /** Fail-stops a Loom renderer surface after a commit has partially applied. */
   @SuppressWarnings("unused")
   @DoNotStrip
@@ -2227,6 +2240,13 @@ public class FabricUIManager
     }
   }
 
+  // C++ Native Animated without the shared animation backend runs from this frame callback every
+  // frame; with the backend, the backend's choreographer drives it only while it animates.
+  private static boolean cxxAnimatedNeedsFrameDrive() {
+    return ReactNativeFeatureFlags.cxxNativeAnimatedEnabled()
+        && !ReactNativeFeatureFlags.useSharedAnimatedBackend();
+  }
+
   // Called from Binding.cpp
   @AnyThread
   public void onAllAnimationsComplete() {
@@ -2444,9 +2464,9 @@ public class FabricUIManager
 
       duiEnd();
       duiBegin("dui.cxxAnimations");
-      // Drive any animations from C++.
-      if ((mDriveCxxAnimations || ReactNativeFeatureFlags.cxxNativeAnimatedEnabled())
-          && mBinding != null) {
+      // Drive any animations from C++. C++ Native Animated on the shared animation backend is
+      // ticked by the backend (driveAnimationBackend below), not here.
+      if ((mDriveCxxAnimations || cxxAnimatedNeedsFrameDrive()) && mBinding != null) {
         mBinding.driveCxxAnimations();
       }
 
@@ -2509,7 +2529,7 @@ public class FabricUIManager
         if (!ReactNativeFeatureFlags.disableIdleMountItemFrameCallbackRearmAndroid()
             || mMountItemDispatcher.hasPendingItems()
             || mDriveCxxAnimations
-            || ReactNativeFeatureFlags.cxxNativeAnimatedEnabled()
+            || cxxAnimatedNeedsFrameDrive()
             || mAnimationBackendActive) {
           schedule();
         }

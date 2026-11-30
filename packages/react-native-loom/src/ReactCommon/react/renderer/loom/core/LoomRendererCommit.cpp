@@ -214,8 +214,8 @@ void LoomRenderer::prepare(
   if (!node.hostOwned && !node.textRoot &&
       node.roleRequiresIntrinsicMeasurement &&
       !(node.compatNode() != nullptr && node.compatNode()->measurable()) &&
-      findProp(node.props, "width") == nullptr &&
-      findProp(node.props, "height") == nullptr &&
+      node.props.get(LoomKey::Width) == nullptr &&
+      node.props.get(LoomKey::Height) == nullptr &&
       !node.intrinsicMeasurementReported) {
     if (operations_.reportUnsupportedIntrinsicMeasurement) {
       operations_.reportUnsupportedIntrinsicMeasurement(

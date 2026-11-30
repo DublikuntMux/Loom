@@ -165,7 +165,7 @@ void LoomBinding::loomCommit(
   bool unsafeTextProps = false;
   if (commit->hasText) {
     for (const auto& entry : commit->entries) {
-      if (entry.side != nullptr && propsContainTextEffects(*entry.side)) {
+      if (entry.kind == loom_commit::Kind::Side && propsContainTextEffects(entry.value)) {
         unsafeTextProps = true;
         break;
       }

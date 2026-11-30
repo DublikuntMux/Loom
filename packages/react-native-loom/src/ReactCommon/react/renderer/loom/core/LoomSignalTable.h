@@ -5,7 +5,7 @@
 // Only the Loom renderer build (LOOM_RENDERER) compiles this header; without it Fabric is untouched.
 #if LOOM_RENDERER
 
-#include <folly/dynamic.h>
+#include <react/renderer/loom/props/LoomProps.h>
 #include <react/renderer/core/ReactPrimitives.h>
 
 #include <cstdint>
@@ -28,14 +28,14 @@ namespace facebook::react {
  */
 class LoomSignalTable {
  public:
-  using Patch = std::pair<Tag, folly::dynamic>;
+  using Patch = std::pair<Tag, LoomProps>;
 
   /** Binds `key` of `tag` to `signalId`; idempotent. Rebinding a key replaces its signal. */
   void bind(Tag tag, std::string key, uint32_t signalId);
   /** Drops every binding of `tag` (its node was deleted). */
   void unbindTag(Tag tag);
   /** Stores the value and marks every path bound to `signalId` pending. */
-  void set(uint32_t signalId, folly::dynamic value);
+  void set(uint32_t signalId, LoomValue value);
   /**
    * One `{key: value}` patch per bound tag, last write wins per (tag, key); empties the pending
    * set. Empty when nothing changed.
@@ -51,15 +51,15 @@ class LoomSignalTable {
  private:
   struct Binding {
     Tag tag{0};
-    std::string key;
+    LoomPropKey key{0};
   };
 
   /** The signal bound to (tag, key), or 0. */
-  uint32_t signalOf(Tag tag, const std::string& key) const;
+  uint32_t signalOf(Tag tag, LoomPropKey key) const;
 
   std::unordered_map<uint32_t, std::vector<Binding>> bySignal_;
   std::unordered_map<Tag, std::vector<uint32_t>> byTag_;
-  std::unordered_map<uint32_t, folly::dynamic> values_;
+  std::unordered_map<uint32_t, LoomValue> values_;
   /** Signals awaiting `takePending`, in first-write order and without duplicates. */
   std::vector<uint32_t> pending_;
   std::unordered_set<uint32_t> pendingSet_;

@@ -31,7 +31,7 @@ const {allocateTags, getType, Instance, TextInstance, resolveContainer} = requir
 const {matchBlock, nextHoleOf, hydrateBlock, commitHydratedBlock, isBlockType, variantFor, setPublicInstanceGetter, detachBlock, createBlockInstance, placeBlock, updateBlock, createSlotInstance, slotAppend, slotInsert, slotRemove, blockAppendHole, blockInsertHole, blockRemoveHole} = require('./LoomBlock');
 const {resolveProps, disposeBindings, createSignalText, updateSignalText, placedSignalText, hydrateSignalText, foldNativeSets} = require('./LoomBind');
 const Snapshot = require('./LoomSnapshot');
-const {registerHostBind, flushLists} = require('./LoomListHost');
+const {registerHostBind, flushLists, inBoundUpdates, setBoundUpdates} = require('./LoomListHost');
 
 // Development only (LoomDevtools.js); production bundles drop the require.
 const Devtools = __DEV__ ? require('./LoomDevtools') : null;
@@ -424,6 +424,9 @@ function commitUpdate(instance, type, oldProps, newProps) {
 
 function commitTextUpdate(text, oldText, newText) {
   text.text = newText;
+  if (inBoundUpdates()) {
+    return; // a LoomList catch-up: native already shows this text (LoomListHost.js `setBoundUpdates`)
+  }
   writeOp(OP_TEXT, text.nativeTag, sideIndex(newText));
   Snapshot.refresh(text);
 }
@@ -1068,6 +1071,8 @@ function resetAfterCommit(container) {
     foldNativeSets(container);
     commit(container.containerTag);
   }
+  // A catch-up mutes only its own commit: what its effects update afterwards is written as usual.
+  setBoundUpdates(false);
   if (container.boundariesClaimed === true) {
     container.boundariesClaimed = false;
     if (boundariesClaimedHandler !== null) {

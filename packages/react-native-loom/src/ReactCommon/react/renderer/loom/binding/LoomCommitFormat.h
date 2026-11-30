@@ -17,6 +17,7 @@
 #include <vector>
 
 #include <folly/dynamic.h>
+#include <react/renderer/loom/props/LoomProps.h>
 #include <react/renderer/core/ComponentDescriptor.h>
 #include <react/renderer/core/InstanceHandle.h>
 #include <react/renderer/core/ReactPrimitives.h>
@@ -108,8 +109,13 @@ struct Entry {
   const std::string* name{nullptr};
   const std::string* text{nullptr}; // String
   const StyleDefinition* style{nullptr}; // StyleRef
-  /** Objects, arrays and long strings, already converted from the JS value. */
-  std::shared_ptr<const folly::dynamic> side;
+  /** The process-wide id of `name` (LoomPropKeys); 0 when the name is not defined. */
+  LoomPropKey propKey{0};
+  /**
+   * The typed value, resolved on the JS thread: a String's interned value (shared), or a Side
+   * entry's object, array, parsed transform or long string. Unused for the other kinds.
+   */
+  LoomValue value;
 };
 
 struct TypeInfo {
@@ -187,8 +193,12 @@ class Tables {
     templates.emplace_back(); // index 0 is unused
   }
   std::deque<std::string> keys;
+  /** `keys[i]`'s process-wide id. */
+  std::vector<LoomPropKey> propKeys{0};
   std::deque<TypeInfo> types;
   std::deque<std::string> strings;
+  /** `strings[i]` as a shared value: a string prop costs no allocation per commit. */
+  std::deque<LoomValue> stringValues{LoomValue()};
   /** Null until defined. Indexed by style ID. */
   std::vector<std::unique_ptr<const StyleDefinition>> styles;
   /** Indexed by template ID; index 0 is unused. */

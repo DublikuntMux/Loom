@@ -9,20 +9,39 @@
 'use strict';
 
 let flusher = null;
-let cells = 0;
-
-/** Cells exist (any list): events walk up for a cell to catch up (LoomEvents.js). */
-function cellsMounted() {
-  return cells > 0;
-}
-
-function countCells(delta) {
-  cells += delta;
-}
+let syncFlush = null;
+let boundUpdates = false;
 
 /** LoomListController installs the flush once a list exists. */
 function setListFlusher(fn) {
   flusher = fn;
+}
+
+/** The renderer installs its `flushSync` (LoomRenderer.js): a list renders its stale cells in one synchronous update. */
+function setSyncFlush(fn) {
+  syncFlush = fn;
+}
+
+/** Runs `fn`'s updates as one synchronous render and commit. */
+function flushSync(fn) {
+  if (syncFlush !== null) {
+    syncFlush(fn);
+  } else {
+    fn();
+  }
+}
+
+/**
+ * A catch-up (Lists/LoomListController.js `_catchUpAtRest`): the cells render with the items native already bound into
+ * them, so every prop and text they change is a value native shows. Their updates keep React's bookkeeping and write
+ * nothing. On for one commit: `resetAfterCommit` turns it off, so what the commit's effects update is written.
+ */
+function setBoundUpdates(on) {
+  boundUpdates = on;
+}
+
+function inBoundUpdates() {
+  return boundUpdates;
 }
 
 /** Before a commit of `container` is sent: the lists of that container write what they have pending. */
@@ -100,4 +119,4 @@ function registerHostBind(tag, textTag, props, type) {
   return hasText(bind);
 }
 
-module.exports = {setListFlusher, flushLists, hostBindOf, registerHostBind, cellsMounted, countCells};
+module.exports = {setListFlusher, setSyncFlush, flushSync, setBoundUpdates, inBoundUpdates, flushLists, hostBindOf, registerHostBind};

@@ -151,8 +151,8 @@ const SECTION_ROW_ARGS = {
 const SECTION_EDGE_ARGS = {section: ['p', 0, ['section']]};
 
 /**
- * One cell. It renders the item native shows in it now (a catch-up render reads it before an event) and otherwise
- * only when the list's render version changes (`extraData`, a new `renderItem`).
+ * One cell. It renders the item native shows in it now when the list comes to rest (the catch-up render), and
+ * otherwise only when the list's render version changes (`extraData`, a new `renderItem`).
  */
 const LoomCell = React.memo(function LoomCell({cell, version}: {cell: any, version: number}): React.Node {
   const [, force] = React.useReducer(x => x + 1, 0);

@@ -116,7 +116,7 @@ void LoomRenderer::emitCreate(Node& node) {
       node.tag,
       !node.virtualNode && !node.layoutOnlyNode,
       node.componentName,
-      node.layoutOnlyNode ? LoomSharedProps() : node.props,
+      node.layoutOnlyNode ? LoomProps() : node.props,
       currentCompatProps(node)});
   node.hostCreated = true;
   node.hostLayoutable = !node.virtualNode && !node.layoutOnlyNode;
@@ -134,7 +134,7 @@ void LoomRenderer::emitUpdateProps(Node& node) {
   }
   const auto delta = propsDeltas_.find(node.tag);
   if (node.roleSendsPropDiffs && delta != propsDeltas_.end() &&
-      delta->second.isObject() && !delta->second.empty()) {
+      !delta->second.empty()) {
     pendingOperations_.append(DirectUpdatePropsOperation{
         node.tag, std::move(delta->second), currentCompatProps(node)});
     propsDeltas_.erase(delta);
@@ -353,7 +353,7 @@ void LoomRenderer::emitLayout(
       (!keepLastFrame && overflowInsets != node.mountedOverflowInsets);
   if (node.layoutOnlyNode) {
     if (frameChanged) {
-      const auto* wantsLayout = findProp(node.props, "onLayout");
+      const auto* wantsLayout = node.props.get(LoomKey::OnLayout);
       if (wantsLayout != nullptr && wantsLayout->isBool() &&
           wantsLayout->asBool()) {
         layoutEvents_.push_back(node.tag);
@@ -446,7 +446,7 @@ void LoomRenderer::emitLayout(
 
   // A node only reports a layout when it has one, which is what the `onLayout`
   // prop records on the JS side.
-  const auto* wantsLayout = findProp(node.props, "onLayout");
+  const auto* wantsLayout = node.props.get(LoomKey::OnLayout);
   // A view that is only being hidden has no new layout to report.
   if (frameChanged && !hiddenByAncestor && wantsLayout != nullptr &&
       wantsLayout->isBool() && wantsLayout->asBool()) {
@@ -495,7 +495,7 @@ void LoomRenderer::reportLayoutOfAdopted(Tag tag) {
   if (node == nullptr || !isSurfaceActive()) {
     return;
   }
-  const auto* wantsLayout = findProp(node->props, "onLayout");
+  const auto* wantsLayout = node->props.get(LoomKey::OnLayout);
   if (wantsLayout != nullptr && wantsLayout->isBool() && wantsLayout->asBool()) {
     dispatchLayoutEvent(tag);
   }

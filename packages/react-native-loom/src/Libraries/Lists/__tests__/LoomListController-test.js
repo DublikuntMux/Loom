@@ -155,7 +155,7 @@ function evaluate(code) {
       const {snapshot} = require('../../Renderer/loom/LoomStore');
       return {...hooks, __loom: {derive: core.derive, read: core.read, snapshot, track: hooks.useLoomTrack, report: () => {}}};
     }
-    if (name.endsWith('LoomListBind')) {
+    if (name === 'react-native-loom/runtime/listBind') {
       return require('../LoomListBind');
     }
     return require('../../Renderer/loom/LoomBlockRuntime');

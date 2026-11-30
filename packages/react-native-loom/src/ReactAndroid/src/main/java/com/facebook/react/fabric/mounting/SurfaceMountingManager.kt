@@ -608,6 +608,8 @@ internal constructor(
    * the next `updateProps` replaces it, and `ReactViewManager` never reads it in between.
    */
   /** The prop names `RCTView`'s plain manager has setters for, or null when a plugin replaced it. */
+  internal val rctViewNativeKeys: LoomNameFilter? by lazy { rctViewNativeProps?.let { LoomNameFilter(it) } }
+
   internal val rctViewNativeProps: Set<String>? by lazy {
     val manager = viewManagerRegistry?.get("RCTView")
     if (typedViewPropsDisabled()) null
@@ -880,6 +882,138 @@ internal constructor(
       if (opacity.isNaN()) {
         view.setBackfaceVisibilityDependantOpacity()
       }
+    }
+    return true
+  }
+
+  /**
+   * Loom: applies typed props slot [slot] of [table] to [reactTag] (an update from a batch or an
+   * animation frame), as [updateProps] applies a map. A manager that needs the map gets it.
+   */
+  @UiThread
+  internal fun updatePropsTyped(reactTag: Int, table: LoomPropsTable, slot: Int) {
+    if (isStopped) {
+      return
+    }
+    val viewState = getNullableViewState(reactTag)
+    if (viewState == null) {
+      ReactSoftExceptionLogger.logSoftException(
+          ReactSoftExceptionLogger.Categories.SURFACE_MOUNTING_MANAGER_MISSING_VIEWSTATE,
+          ReactNoCrashSoftException("Unable to find viewState for tag $reactTag for updateProps"),
+      )
+      return
+    }
+    updatePropsTyped(viewState, reactTag, table, slot)
+  }
+
+  private var frameStates: Array<ViewState?> = arrayOfNulls(0)
+
+  /**
+   * Loom: a frame's typed props ([LoomViewApplier.updateViewProps]) for the views of this surface,
+   * with one registry read for the frame instead of one per view. Marks each entry it applied in
+   * [handled]; entries for other surfaces' views stay unmarked.
+   */
+  @UiThread
+  internal fun updatePropsTypedFrame(tags: IntArray, table: LoomPropsTable, handled: BooleanArray) {
+    if (isStopped) {
+      return
+    }
+    // Reused across frames; a nested frame (a setter driving another) gets its own.
+    val nested = frameStatesInUse
+    if (!nested && frameStates.size < tags.size) {
+      frameStates = arrayOfNulls(tags.size)
+    }
+    val states = if (nested) arrayOfNulls<ViewState>(tags.size) else frameStates
+    frameStatesInUse = true
+    try {
+      updatePropsTypedFrame(tags, table, handled, states)
+    } finally {
+      frameStatesInUse = nested
+    }
+  }
+
+  private var frameStatesInUse = false
+
+  private fun updatePropsTypedFrame(
+      tags: IntArray,
+      table: LoomPropsTable,
+      handled: BooleanArray,
+      states: Array<ViewState?>,
+  ) {
+    registryLock.read {
+      for (index in tags.indices) {
+        states[index] = if (handled[index] || !table.has(index)) null else tagToViewState[tags[index]]
+      }
+    }
+    for (index in tags.indices) {
+      val viewState = states[index] ?: continue
+      states[index] = null
+      handled[index] = true
+      updatePropsTyped(viewState, tags[index], table, index)
+    }
+  }
+
+  private fun updatePropsTyped(viewState: ViewState, reactTag: Int, table: LoomPropsTable, slot: Int) {
+    val manager = viewState.viewManager
+    val view = viewState.view
+    val applier = manager?.let { LoomPropApplier.of(it) }
+    if (manager == null || view == null || applier == null || applier.needsMap ||
+        (ReactNativeFeatureFlags.overrideBySynchronousMountPropsAtMountingAndroid() &&
+            tagToSynchronousMountProps.containsKey(reactTag))) {
+      updateProps(reactTag, checkNotNull(table.mapAt(slot)))
+      return
+    }
+    val profile = directBatchProfile
+    val profileStart = if (profile != null) android.os.SystemClock.elapsedRealtimeNanos() else 0L
+    if (profile != null) profile.propsCalls++
+    applier.apply(manager, view, table, slot)
+    watchModalWindow(view)
+    if (profile != null) {
+      val elapsed = android.os.SystemClock.elapsedRealtimeNanos() - profileStart
+      profile.propsTotalNanos += elapsed
+      profile.propsManagerNanos += elapsed
+    }
+  }
+
+  /**
+   * Loom: creates a view from typed props, without a props map, when its manager allows it
+   * ([LoomPropApplier.typedCreate]). False when it does not; the caller then creates it from the map.
+   */
+  @UiThread
+  internal fun createViewFromTable(
+      componentName: String,
+      reactTag: Int,
+      table: LoomPropsTable,
+      slot: Int,
+      stateWrapper: StateWrapper?,
+  ): Boolean {
+    if (isStopped) {
+      return true
+    }
+    @Suppress("UNCHECKED_CAST")
+    val viewManager = viewManagerRegistry?.get(componentName) as ViewManager<View, *>? ?: return false
+    val applier = LoomPropApplier.of(viewManager)
+    if (!applier.typedCreate) {
+      return false
+    }
+    if (getNullableViewState(reactTag)?.view != null) {
+      return true
+    }
+    Systrace.beginSection(
+        Systrace.TRACE_TAG_REACT, "SurfaceMountingManager::createViewFromTable($componentName)")
+    try {
+      val viewState = ViewState(reactTag).apply { this.stateWrapper = stateWrapper }
+      registryLock.write { tagToViewState[reactTag] = viewState }
+      // No map: `createViewInstance` skips `updateProperties`, and this manager has no `updateState`
+      // that the order of props and state could matter to.
+      val view =
+          viewManager.createView(reactTag, checkNotNull(context), null, stateWrapper, jsResponderHandler)
+      applier.apply(viewManager, view, table, slot)
+      viewState.view = view
+      viewState.viewManager = viewManager
+      watchModalWindow(view)
+    } finally {
+      Systrace.endSection(Systrace.TRACE_TAG_REACT)
     }
     return true
   }

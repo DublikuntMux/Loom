@@ -11,6 +11,7 @@
 #include <string>
 
 #include <folly/dynamic.h>
+#include <react/renderer/loom/props/LoomProps.h>
 #include <react/renderer/attributedstring/AttributedString.h>
 #include <react/renderer/attributedstring/ParagraphAttributes.h>
 #include <react/renderer/attributedstring/TextAttributes.h>
@@ -94,7 +95,7 @@ class LoomTextServices {
   virtual TextAttributes parseTextAttributes(
       SurfaceId,
       const std::string& componentName,
-      const folly::dynamic& props,
+      const LoomProps& props,
       const TextAttributes& inherited,
       ParagraphAttributes& outParagraphAttributes) {
     return inherited;

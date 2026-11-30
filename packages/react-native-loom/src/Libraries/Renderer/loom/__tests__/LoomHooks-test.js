@@ -17,7 +17,7 @@ const {
   useLoomStore,
   useLoomTrack,
 } = require('../LoomHooks');
-const {createStore, snapshot, setKey, deleteKey} = require('../LoomStore');
+const {createStore, snapshot, setKey, deleteKey, isStore} = require('../LoomStore');
 
 /** A component body as react-native-loom/babel compiles one that reads Loom state. */
 function compiled(name, body) {
@@ -385,36 +385,70 @@ describe('Loom hooks', () => {
       expect(JSON.stringify(app)).toBe('{"user":{"name":"Ann","age":3}}');
     });
 
-    it('in development, a write a getter cannot see warns and names the call to use', () => {
-      const Devtools = require('../LoomDevtools');
-      const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
-      const app = createStore({user: {name: 'Ann'}, items: [1]}, {name: 'app'});
-      app.user.nickname = 'A';
-      app.items[0] = 5;
-      delete app.user.name;
-      const warnings = Devtools.getEvents().filter(e => e.type === 'warning').map(e => e.message).join('\n');
-      expect(warnings).toMatch(/app\.user\.nickname = \.\.\.` adds a key the store does not track: use setKey/);
-      expect(warnings).toMatch(/app\.items\[0\] = \.\.\.` is not tracked: use setKey\(list, 0, value\) or splice/);
-      expect(warnings).toMatch(/delete app\.user\.name` is not tracked: use deleteKey/);
-      warn.mockRestore();
+    it('a new key, a delete, an index write and a length write are tracked as plain syntax', () => {
+      const app = createStore({user: {name: 'Ann'}, items: [1, 2, 3]});
+      const seen = [];
+      const View1 = compiled('View1', () => {
+        seen.push([app.user.avatar, 'nick' in app.user, app.items.join(',')].join('|'));
+        return null;
+      });
+      act(() => {
+        create(React.createElement(View1));
+      });
+      act(() => {
+        app.user.avatar = 'a.png';
+      });
+      act(() => {
+        app.user.nick = 'A';
+      });
+      act(() => {
+        app.items[0] = 9;
+      });
+      act(() => {
+        app.items.length = 2;
+      });
+      act(() => {
+        delete app.user.avatar;
+      });
+      expect(seen).toEqual(['|false|1,2,3', 'a.png|false|1,2,3', 'a.png|true|1,2,3', 'a.png|true|9,2,3', 'a.png|true|9,2', '|true|9,2']);
     });
 
-    it('in production there is no proxy: the store is the object, with getters', () => {
-      const previous = global.__DEV__;
-      global.__DEV__ = false;
-      try {
-        jest.isolateModules(() => {
-          const prod = require('../LoomStore');
-          const initial = {user: {name: 'Ann'}};
-          const app = prod.createStore(initial);
-          expect(app).toBe(initial);
-          expect(typeof Object.getOwnPropertyDescriptor(app.user, 'name').get).toBe('function');
-          app.user.extra = 1; // not tracked, and not checked
-          expect(app.user.extra).toBe(1);
-        });
-      } finally {
-        global.__DEV__ = previous;
-      }
+    it('a store is a proxy: the object it was given stays plain, and a part written in is stored as its object', () => {
+      const initial = {user: {name: 'Ann'}};
+      const app = createStore(initial);
+      expect(app).not.toBe(initial);
+      expect(isStore(app)).toBe(true);
+      expect(isStore(app.user)).toBe(true);
+      expect(isStore(initial)).toBe(false);
+      expect(Object.getOwnPropertyDescriptor(initial, 'name')).toBeUndefined();
+      expect(Object.getOwnPropertyDescriptor(initial.user, 'name').value).toBe('Ann'); // a data property, no getter
+      expect(app.user).toBe(app.user); // one proxy per part
+      app.copy = app.user; // a store part written in: its object, so both keys reach one part
+      expect(initial.copy).toBe(initial.user);
+      expect(app.copy).toBe(app.user);
+      expect(createStore(app)).toBe(app);
+    });
+
+    it('an array method runs in one batch: its reader updates once, and pushed objects are store parts', () => {
+      const app = createStore({items: []});
+      let renders = 0;
+      const Count = compiled('Count', () => {
+        renders++;
+        return React.createElement(Text, null, String(app.items.length));
+      });
+      act(() => {
+        create(React.createElement(Count));
+      });
+      act(() => {
+        app.items.push({done: false}, {done: false}, {done: false});
+      });
+      expect(renders).toBe(2);
+      expect(isStore(app.items[0])).toBe(true);
+      act(() => {
+        app.items.sort(() => 0);
+        app.items.reverse();
+      });
+      expect(renders).toBe(3);
     });
 
     it('a root list is refused: a store is an object', () => {

@@ -106,7 +106,8 @@ class LoomAndroidHost final : public LoomHost {
   std::function<void(std::function<void()>)> uiExecutor() override;
   void applyBatch(SurfaceId, LoomMountBatch) override;
   void failSurface(SurfaceId, const std::string& reason) override;
-  void updateViewProps(Tag, const folly::dynamic& props) override;
+  void updateViewProps(Tag, const LoomProps& props) override;
+  void updateViewPropsBatch(const std::vector<std::pair<Tag, LoomProps>>& updates) override;
   void registerEventTarget(SurfaceId, Tag, InstanceHandle::Shared) override;
   void unregisterEventTarget(SurfaceId, Tag) override;
   void dispatchEvent(

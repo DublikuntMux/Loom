@@ -17,7 +17,8 @@
 namespace facebook::react::loom_commit {
 namespace {
 
-folly::dynamic toDynamic(const Entry& entry) {
+/** The typed value of an entry: scalars inline, strings and side values shared (no copy). */
+LoomValue toValue(const Entry& entry) {
   switch (entry.kind) {
     case Kind::Number:
       return entry.number;
@@ -26,14 +27,36 @@ folly::dynamic toDynamic(const Entry& entry) {
     case Kind::False:
       return false;
     case Kind::String:
-      return entry.text != nullptr ? folly::dynamic(*entry.text) : folly::dynamic(nullptr);
     case Kind::Side:
-      return entry.side != nullptr ? *entry.side : folly::dynamic(nullptr);
+      return entry.value;
     case Kind::Reset:
     case Kind::StyleRef:
       break;
   }
   return nullptr;
+}
+
+/** Sorts a list built in entry order by key; for a key that occurs twice the later entry wins. */
+void finishProps(LoomProps& props) {
+  auto& entries = props.mutableEntries();
+  if (entries.size() < 2) {
+    return;
+  }
+  std::stable_sort(entries.begin(), entries.end(), [](const LoomPropEntry& a, const LoomPropEntry& b) {
+    return a.key < b.key;
+  });
+  size_t write = 0;
+  for (size_t read = 0; read < entries.size(); ++read) {
+    if (write > 0 && entries[write - 1].key == entries[read].key) {
+      entries[write - 1] = std::move(entries[read]);
+    } else {
+      if (write != read) {
+        entries[write] = std::move(entries[read]);
+      }
+      ++write;
+    }
+  }
+  entries.erase(entries.begin() + write, entries.end());
 }
 
 bool sameValue(const Entry& a, const Entry& b) {
@@ -49,8 +72,7 @@ bool sameValue(const Entry& a, const Entry& b) {
     case Kind::Reset:
       return true;
     case Kind::Side:
-      return a.side == b.side ||
-          (a.side != nullptr && b.side != nullptr && *a.side == *b.side);
+      return a.value.identical(b.value) || a.value == b.value;
     case Kind::StyleRef:
       break;
   }
@@ -119,7 +141,7 @@ void diffStyle(
     SurfaceState& state,
     const std::vector<Entry>& merged,
     const std::vector<Entry>& baseline,
-    folly::dynamic& patch) {
+    LoomProps& patch) {
   LOOM_TRACE("loomCommit.apply.styleDiff");
   ++state.stamp;
   for (size_t i = 0; i < baseline.size(); i++) {
@@ -129,31 +151,33 @@ void diffStyle(
   for (const auto& entry : merged) {
     const bool known = state.baselineStamp[entry.key] == state.stamp;
     if (!known || !sameValue(entry, baseline[state.baselineSlot[entry.key]])) {
-      patch[*entry.name] = toDynamic(entry);
+      patch.mutableEntries().push_back(LoomPropEntry{entry.propKey, toValue(entry)});
     }
     state.mergedStamp[entry.key] = state.stamp; // present in the new style
   }
   for (const auto& entry : baseline) {
     if (state.mergedStamp[entry.key] != state.stamp) {
-      patch[*entry.name] = nullptr;
+      patch.mutableEntries().push_back(LoomPropEntry{entry.propKey, LoomValue()});
     }
   }
 }
 
 bool validKey(const Entry& entry) {
-  return entry.kind == Kind::StyleRef || entry.name != nullptr;
+  return entry.kind == Kind::StyleRef || entry.propKey != 0;
 }
 
 /** The props of a `CREATE`: its top-level entries, then its style over them. */
-folly::dynamic createProps(
+LoomProps createProps(
     SurfaceState& state,
     const Commit& commit,
     const Op& op) {
-  folly::dynamic props = folly::dynamic::object();
+  LoomProps props;
+  auto& out = props.mutableEntries();
+  out.reserve(op.propsCount + std::max(op.styleCount, 0));
   const auto* entries = commit.entries.data() + op.propsBegin;
   for (uint32_t i = 0; i < op.propsCount; i++) {
     if (entries[i].kind != Kind::Reset && validKey(entries[i])) {
-      props[*entries[i].name] = toDynamic(entries[i]);
+      out.push_back(LoomPropEntry{entries[i].propKey, toValue(entries[i])});
     }
   }
   if (op.styleCount > 0) {
@@ -163,25 +187,26 @@ folly::dynamic createProps(
         commit.entries.data() + op.styleBegin,
         static_cast<size_t>(op.styleCount));
     for (const auto& entry : merged) {
-      props[*entry.name] = toDynamic(entry);
+      out.push_back(LoomPropEntry{entry.propKey, toValue(entry)});
     }
     if (!merged.empty()) {
       state.styleBaseline[op.tag] = std::move(merged);
     }
   }
+  finishProps(props);
   return props;
 }
 
 /** The patch of an `UPDATE`: changed props, then the style's changes over them. */
-folly::dynamic updatePatch(
+LoomProps updatePatch(
     SurfaceState& state,
     const Commit& commit,
     const Op& op) {
-  folly::dynamic patch = folly::dynamic::object();
+  LoomProps patch;
   const auto* entries = commit.entries.data() + op.propsBegin;
   for (uint32_t i = 0; i < op.propsCount; i++) {
     if (validKey(entries[i])) {
-      patch[*entries[i].name] = toDynamic(entries[i]);
+      patch.mutableEntries().push_back(LoomPropEntry{entries[i].propKey, toValue(entries[i])});
     }
   }
   if (op.styleDelta) {
@@ -190,19 +215,19 @@ folly::dynamic updatePatch(
     const auto* styleEntries = commit.entries.data() + op.styleBegin;
     for (int32_t i = 0; i < op.styleCount; i++) {
       const auto& entry = styleEntries[i];
-      if (entry.name == nullptr) {
+      if (entry.propKey == 0) {
         continue;
       }
       const auto found = std::find_if(baseline.begin(), baseline.end(), [&](const Entry& existing) {
         return existing.key == entry.key;
       });
       if (entry.kind == Kind::Reset) {
-        patch[*entry.name] = nullptr;
+        patch.mutableEntries().push_back(LoomPropEntry{entry.propKey, LoomValue()});
         if (found != baseline.end()) {
           baseline.erase(found);
         }
       } else {
-        patch[*entry.name] = toDynamic(entry);
+        patch.mutableEntries().push_back(LoomPropEntry{entry.propKey, toValue(entry)});
         if (found != baseline.end()) {
           *found = entry;
         } else {
@@ -238,6 +263,7 @@ folly::dynamic updatePatch(
       state.styleBaseline[op.tag] = std::move(merged);
     }
   }
+  finishProps(patch);
   return patch;
 }
 
@@ -375,7 +401,7 @@ void applyCommit(
       std::all_of(commit.ops.begin(), commit.ops.end(), [](const Op& op) {
         return op.code == Opcode::Update;
       });
-  std::vector<std::pair<Tag, folly::dynamic>> updates;
+  std::vector<std::pair<Tag, LoomProps>> updates;
   // Compat props wait for the end of an updates-only commit, which may take the paint-only path.
   std::vector<std::pair<Tag, std::shared_ptr<const Props>>> pendingCompat;
 
@@ -383,10 +409,10 @@ void applyCommit(
     switch (op.code) {
       case Opcode::Create: {
         LOOM_TRACE("loomCommit.apply.create");
-        std::shared_ptr<const folly::dynamic> props;
+        LoomProps props;
         {
           StageTimer timer(stats != nullptr ? &stats->createPropsMs : nullptr);
-          props = std::make_shared<const folly::dynamic>(createProps(state, commit, op));
+          props = createProps(state, commit, op);
         }
         {
           StageTimer timer(stats != nullptr ? &stats->createNodeMs : nullptr);
@@ -430,7 +456,7 @@ void applyCommit(
           skip(result, op, "update of an unknown node");
           break;
         }
-        folly::dynamic patch;
+        LoomProps patch;
         {
           StageTimer timer(stats != nullptr ? &stats->updateMs : nullptr);
           patch = updatePatch(state, commit, op);

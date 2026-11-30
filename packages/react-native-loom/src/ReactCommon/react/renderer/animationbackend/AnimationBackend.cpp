@@ -8,6 +8,7 @@
 #include "AnimationBackend.h"
 #include "AnimatedPropsRegistry.h"
 #include "AnimationBackendCommitHook.h"
+#include "LoomAnimatedProps.h"
 
 #include <react/debug/react_native_assert.h>
 #include <react/featureflags/ReactNativeFeatureFlags.h>
@@ -21,9 +22,15 @@ namespace facebook::react {
 
 #if LOOM_RENDERER
 /** Loom's renderer (LoomFabricBridge.cpp): records one view's animated props. */
-void loomRecordAnimationProps(Tag tag, folly::dynamic props, bool viewApplied);
+void loomRecordAnimationProps(Tag tag, LoomProps props, bool viewApplied);
+/** Loom's renderer: writes a frame's paint to the views in one host call, and records it. */
+void loomApplyPaintFrame(std::vector<std::pair<Tag, LoomProps>> frame);
 /** Loom's renderer: folds the animation frame collected so far. */
 void loomFlushAnimationFrames();
+
+static LoomProps loomPropsOf(AnimatedProps& animatedProps) {
+  return loomPropsFromAnimatedProps(animatedProps);
+}
 #endif
 
 static inline Props::Shared cloneProps(
@@ -61,6 +68,13 @@ static inline Props::Shared cloneProps(
 static void mergeMutation(
     AnimationMutation& existing,
     AnimationMutation&& incoming) {
+#if LOOM_RENDERER
+  // Typed on both sides: no `folly::dynamic` round trip for the raw props.
+  auto merged = loomPropsOf(existing.props);
+  merged.merge(loomPropsOf(incoming.props));
+  existing.props.loomProps = std::move(merged);
+  existing.hasLayoutUpdates |= incoming.hasLayoutUpdates;
+#else
   auto& props = existing.props;
   for (auto& animatedProp : incoming.props.props) {
     props.props.push_back(std::move(animatedProp));
@@ -74,7 +88,9 @@ static void mergeMutation(
       props.rawProps = std::move(incoming.props.rawProps);
     }
   }
+  props.loomProps.merge(incoming.props.loomProps);
   existing.hasLayoutUpdates |= incoming.hasLayoutUpdates;
+#endif
 }
 
 AnimationBackend::AnimationBackend(
@@ -135,21 +151,24 @@ void AnimationBackend::applySurfaceUpdates(
   // batched call for the whole frame (typed values, no per-view round trip),
   // and Loom's animation lane only records it. A view with layout props goes
   // to the lane, which lays it out and writes its paint keys to the view.
-  if (auto uiManager = uiManager_.lock()) {
-    std::unordered_map<Tag, AnimatedProps> paintOnly;
+  {
+    std::vector<std::pair<Tag, LoomProps>> paintFrame;
     for (auto& [surfaceId, updates] : surfaceUpdates) {
       for (auto& [tag, mutation] : updates) {
-        auto packed = animationbackend::packAnimatedProps(mutation.props);
+        auto props = loomPropsOf(mutation.props);
+        if (props.empty()) {
+          continue;
+        }
         if (mutation.hasLayoutUpdates) {
-          loomRecordAnimationProps(tag, std::move(packed), /*viewApplied=*/false);
+          loomRecordAnimationProps(tag, std::move(props), /*viewApplied=*/false);
         } else {
-          loomRecordAnimationProps(tag, std::move(packed), /*viewApplied=*/true);
-          paintOnly.emplace(tag, std::move(mutation.props));
+          // Written to the views in one host call, then kept in the paint ledger (no per-frame fold).
+          paintFrame.emplace_back(tag, std::move(props));
         }
       }
     }
-    if (!paintOnly.empty()) {
-      uiManager->synchronouslyUpdateAnimatedProps(paintOnly);
+    if (!paintFrame.empty()) {
+      loomApplyPaintFrame(std::move(paintFrame));
     }
   }
 #if LOOM_RENDERER
@@ -192,6 +211,36 @@ void AnimationBackend::applyMutations(std::vector<AnimationMutations> batches) {
   // The registry only feeds the commit hook, which re-applies animated props to
   // React's shadow-tree commits. Loom has none: its renderer keeps the values.
   animatedPropsRegistry_->update(batches);
+#endif
+#if LOOM_RENDERER
+  // One producer this frame (the common case: C++ Animated, or Reanimated): its mutations name each
+  // view once, so they go to the lane as they are, with no per-frame maps.
+  size_t producers = 0;
+  for (const auto& mutations : batches) {
+    producers += mutations.batch.empty() ? 0 : 1;
+  }
+  if (producers <= 1) {
+    std::vector<std::pair<Tag, LoomProps>> paintFrame;
+    for (auto& mutations : batches) {
+      paintFrame.reserve(mutations.batch.size());
+      for (auto& mutation : mutations.batch) {
+        auto props = loomPropsOf(mutation.props);
+        if (props.empty()) {
+          continue;
+        }
+        if (mutation.hasLayoutUpdates) {
+          loomRecordAnimationProps(mutation.tag, std::move(props), /*viewApplied=*/false);
+        } else {
+          paintFrame.emplace_back(mutation.tag, std::move(props));
+        }
+      }
+    }
+    if (!paintFrame.empty()) {
+      loomApplyPaintFrame(std::move(paintFrame));
+    }
+    loomFlushAnimationFrames();
+    return;
+  }
 #endif
   std::unordered_map<SurfaceId, SurfaceUpdates> surfaceUpdates;
   std::set<SurfaceId> asyncFlushSurfaces;

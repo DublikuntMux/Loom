@@ -4,7 +4,15 @@
 // `react`, `react-test-renderer` and the reconciler resolve from the workspace install.
 module.exports = {
   rootDir: __dirname,
-  testMatch: ['<rootDir>/src/Libraries/Renderer/loom/__tests__/*-test.js', '<rootDir>/src/Libraries/Renderer/loom/__tests__/*-test.jsx', '<rootDir>/src/Libraries/Lists/__tests__/*-test.js'],
+  testMatch: [
+    '<rootDir>/src/Libraries/Renderer/loom/__tests__/*-test.js',
+    '<rootDir>/src/Libraries/Renderer/loom/__tests__/*-test.jsx',
+    '<rootDir>/src/Libraries/Lists/__tests__/*-test.js',
+    '<rootDir>/src/Libraries/Components/__tests__/*-test.js',
+    '<rootDir>/src/Libraries/Animated/__tests__/*-test.js',
+  ],
+  // An override's neighbours that Loom does not override come from the installed react-native (tests/helpers).
+  resolver: '<rootDir>/tests/helpers/overlayResolver.js',
   testEnvironment: 'node',
   setupFiles: ['<rootDir>/tests/helpers/jest-setup.js'],
   haste: {defaultPlatform: 'ios', platforms: ['android', 'ios']},
@@ -14,8 +22,14 @@ module.exports = {
   transform: {
     '/node_modules/react-native/(src|Libraries)/.*\\.js$': '<rootDir>/tests/helpers/rn-transform.js',
     '/src/Libraries/Lists/(__tests__/)?[^/]*\\.js$': '<rootDir>/tests/helpers/rn-transform.js',
+    '/src/Libraries/Components/.*\\.js$': '<rootDir>/tests/helpers/rn-transform.js',
+    '/src/Libraries/Animated/.*\\.js$': '<rootDir>/tests/helpers/rn-transform.js',
+    '/src/src/private/.*\\.js$': '<rootDir>/tests/helpers/rn-transform.js',
     '/__tests__/.*-test\\.jsx$': '<rootDir>/tests/helpers/fold-transform.js',
   },
-  moduleNameMapper: {'^react-native/Libraries/Renderer/loom/LoomBlockRuntime$': '<rootDir>/tests/helpers/blockRuntime.js'},
+  moduleNameMapper: {
+    '^react-native-loom/runtime/blocks$': '<rootDir>/tests/helpers/blockRuntime.js',
+    '^react-native-loom/runtime/listBind$': '<rootDir>/src/Libraries/Lists/LoomListBind.js',
+  },
   transformIgnorePatterns: ['/node_modules/(?!react-native/(src|Libraries)/)'],
 };

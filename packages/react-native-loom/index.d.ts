@@ -176,17 +176,16 @@ export interface StoreOptions {
 }
 
 /**
- * A store: `initial`, a plain object, with every field reactive (turned into getters and setters in place). Read and
- * write fields as on any object (`app.user.name = 'Bo'`, `app.todos.push(todo)`); a read subscribes to that one field,
- * exactly where a `.value` read would (a binding, a render, a computed value, an effect). Nested plain objects and
- * arrays are reactive too. Add or remove keys with `setKey` and `deleteKey`: a plain assignment of a new key is not
- * tracked (development builds warn). Create it anywhere: at module scope it is global state.
+ * A store: a proxy over `initial`, a plain object, with every field reactive. Read and write as on any object
+ * (`app.user.name = 'Bo'`, `app.user.avatar = url`, `delete app.user.avatar`, `app.todos.push(todo)`); a read
+ * subscribes to that one field, exactly where a `.value` read would (a binding, a render, a computed value, an
+ * effect). Nested plain objects and arrays are reactive too. Create it anywhere: at module scope it is global state.
  */
 export function createStore<T extends object>(initial: T, options?: StoreOptions): T;
-/** Adds or replaces `key` of a store object, or writes the element at `key` of a store array. Tracked. */
+/** @deprecated `store[key] = value` is tracked: write it as that. */
 export function setKey<T extends object, K extends keyof T>(store: T, key: K, value: T[K]): void;
 export function setKey(store: object, key: string | number, value: unknown): void;
-/** Removes `key` of a store object, or the element at `key` of a store array. Tracked. */
+/** @deprecated `delete store[key]` (an object) or `splice` (an array) is tracked: write it as that. */
 export function deleteKey(store: object, key: string | number): void;
 /** A store owned by this component, created on the first render and kept for its lifetime. */
 export function useLoomStore<T extends object>(initial: T | (() => T), options?: StoreOptions): T;

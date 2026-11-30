@@ -347,7 +347,8 @@ Snapshot LoomRenderer::exportSnapshot(Tag rootTag, const std::vector<SnapshotShe
       return;
     }
     const std::string name = live->componentName.str();
-    const folly::dynamic& liveProps = live->props.get();
+    // Capture only (not a commit path): the placeholder rules read the map form.
+    const folly::dynamic liveProps = live->props.toDynamic();
     if (liveProps.isObject()) {
       const auto display = liveProps.find("display");
       if (display != liveProps.items().end() && display->second.isString()) {
@@ -501,18 +502,17 @@ Snapshot LoomRenderer::exportSnapshot(Tag rootTag, const std::vector<SnapshotShe
       SnapshotNode exported;
       exported.tag = node->tag;
       exported.componentName = node->componentName.str();
-      exported.props = node->props;
       // A captured value is React's, not an animation's: a key a native writer overwrote exports
-      // React's value, or none when React never set it.
-      if (node->reactBaseline.isObject()) {
-        for (const auto& item : node->reactBaseline.items()) {
-          if (item.second.isNull()) {
-            exported.props.erase(item.first);
-          } else {
-            exported.props[item.first] = item.second;
-          }
+      // React's value, or none when React never set it. Snapshots store props by name.
+      LoomProps reactProps = node->props;
+      for (const auto& item : node->reactBaseline) {
+        if (item.value.isNull()) {
+          reactProps.erase(item.key);
+        } else {
+          reactProps.set(item.key, item.value);
         }
       }
+      exported.props = reactProps.toDynamic();
       if (const auto shell = shellByTag.find(tag); shell != shellByTag.end()) {
         // A LoomShell root: kept as is (it is adopted by React); everything inside it is replaced.
         exported.shellId = shell->second->id;

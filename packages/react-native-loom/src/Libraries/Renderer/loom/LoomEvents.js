@@ -10,7 +10,6 @@ const SyntheticEvent = require('./LoomSyntheticEvent');
 const {eventPath, collectTwoPhase, collectDirect, executeDispatches, rethrowCaughtError} = require('./LoomEventUtils');
 const {extractResponderEvents} = require('./LoomResponder');
 const {getPublicInstance, getCurrentUpdatePriority, setCurrentUpdatePriority} = require('./LoomHostConfig');
-const ListHost = require('./LoomListHost');
 
 // The `category` native assigns to an event, as Fabric's event pipeline does.
 const CATEGORY_PRIORITY = [DefaultEventPriority, DiscreteEventPriority, ContinuousEventPriority, IdleEventPriority];
@@ -65,43 +64,15 @@ function dispatchInBatch(handle, topLevelType, nativeEvent) {
   }
 }
 
-/**
- * LoomList's catch-up render (v2 plan 3.2): native binds items into recycled cells without React, so before an event
- * reaches a cell, the cell renders once with the item it shows now. Its handlers, its state and its item-scoped
- * signals then belong to that item. One render per interaction, none per scroll; nothing outside a cell is touched.
- */
-function catchUp(reconciler, handle) {
-  for (let node = handle; node != null; node = node.return) {
-    const props = node.memoizedProps;
-    if (props != null && props.loomCell !== undefined) {
-      const cell = props.loomCell;
-      if (cell.needsCatchUp()) {
-        const flush = reconciler.flushSyncFromReconciler ?? reconciler.flushSync;
-        flush(() => cell.render());
-      }
-      return;
-    }
-  }
-}
-
-/**
- * The events that start an interaction with a cell: a touch down, and any event that is not part of a gesture or a
- * scroll (focus, a text change). A touch move or end belongs to a gesture whose start caught up already; when the list
- * scrolled since, the gesture is a scroll, and the responder cancels the press.
- */
-function startsInteraction(topLevelType) {
-  if (topLevelType === 'topTouchStart' || topLevelType === 'topPointerDown') {
-    return true;
-  }
-  return !(
-    topLevelType.startsWith('topTouch') ||
-    topLevelType.startsWith('topPointer') ||
-    topLevelType.indexOf('Scroll') >= 0 ||
-    topLevelType === 'topLayout' ||
-    topLevelType === 'topLoomListEvent' ||
-    topLevelType.startsWith('topMomentum')
-  );
-}
+function ccStale(handle) { // CCPROBE
+  for (let node = handle; node != null; node = node.return) { // CCPROBE
+    const props = node.memoizedProps; // CCPROBE
+    if (props != null && props.loomCell !== undefined) { // CCPROBE
+      return props.loomCell.needsCatchUp() ? 1 : 0; // CCPROBE
+    } // CCPROBE
+  } // CCPROBE
+  return -1; // CCPROBE
+} // CCPROBE
 
 function createDispatch(reconciler) {
   return function dispatch(handle, topLevelType, payload, category) {
@@ -109,15 +80,17 @@ function createDispatch(reconciler) {
     // A deleted node has no state: the raw events still go out and nothing else runs.
     const target = handle != null && handle.stateNode != null ? handle : null;
     const nativeEvent = payload != null && typeof payload === 'object' ? payload : {};
-    if (target !== null && ListHost.cellsMounted() && startsInteraction(topLevelType)) {
-      catchUp(reconciler, target);
-    }
+    const ccT0 = performance.now(); // CCPROBE
+    const ccCaught = topLevelType === 'topTouchStart' ? ccStale(target) : -1; // CCPROBE
     setCurrentUpdatePriority(CATEGORY_PRIORITY[category] || DefaultEventPriority);
     try {
       reconciler.batchedUpdates(() => dispatchInBatch(target, topLevelType, nativeEvent));
     } finally {
       setCurrentUpdatePriority(previousPriority);
     }
+    if (topLevelType === 'topTouchStart') { // CCPROBE
+      console.log('[cc] touchStart ms=' + (performance.now() - ccT0).toFixed(3) + ' staleCell=' + ccCaught); // CCPROBE
+    } // CCPROBE
   };
 }
 

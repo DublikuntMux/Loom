@@ -139,6 +139,19 @@ function representable(value: mixed, depth: number): boolean {
   }
 }
 
+/** The same bindings: the same keys in order (programs are the call sites', the same for every item). */
+function sameEntries(a: Array<any>, b: Array<any>): boolean {
+  if (a.length !== b.length || a.getterSite !== b.getterSite) {
+    return false;
+  }
+  for (let i = 0; i < a.length; i++) {
+    if (a[i][0] !== b[i][0]) {
+      return false;
+    }
+  }
+  return true;
+}
+
 /** One cell of the pool: a React component instance, rendered with one item at a time. */
 class CellRecord {
   list: LoomListController;
@@ -155,8 +168,6 @@ class CellRecord {
   force: ?() => void = null;
   rootLp: any = null;
   lastElement: any = null;
-  /** The bindings last sent, to send a cell again only when something changed. */
-  sentSignature: string = '';
 
   constructor(list: LoomListController, slot: number, type: number, firstKey: number) {
     this.list = list;
@@ -178,7 +189,11 @@ class CellRecord {
   }
 
   bind(tag: number, textTag: number, entries: Array<any>, hostType: any): void {
+    const previous = this.nodes.get(tag);
     this.nodes.set(tag, {textTag, entries, hostType});
+    if (ListHost.inBoundUpdates() && previous !== undefined && previous.textTag === textTag && sameEntries(previous.entries, entries)) {
+      return; // a catch-up: the same bindings native has, for the item it shows
+    }
     this.list.pendingCells.add(this);
   }
 
@@ -193,7 +208,7 @@ class CellRecord {
     return count === 0 ? loomId : loomId + '#' + String(count);
   }
 
-  /** Native shows another item in this cell than React rendered (LoomEvents.js `catchUp`). */
+  /** Native shows another item in this cell than React rendered (caught up when the list rests: `_catchUpAtRest`). */
   needsCatchUp(): boolean {
     const key = this.list.cellKey(this);
     return key !== 0 && key !== this.renderedKey;
@@ -292,6 +307,8 @@ class LoomListController {
 
   // ---- Cells
   cells: Array<CellRecord> = [];
+  /** Key ids native reports in the viewport (`viewable` events): the cells caught up when the list rests. */
+  viewable: Set<number> = new Set();
   pendingCells: Set<CellRecord> = new Set();
   /** Item types whose rows render as values-mode cells: type -> reason. */
   valuesTypes: Map<number, string> = new Map();
@@ -334,7 +351,6 @@ class LoomListController {
   disposed(): void {
     this.disposedFlag = true;
     lists.delete(this);
-    ListHost.countCells(-this.cells.length);
     if (this.idleHandle != null) {
       clearTimeout(this.idleHandle);
       this.idleHandle = null;
@@ -1252,7 +1268,6 @@ class LoomListController {
   addCell(type: number, keyId: number): CellRecord {
     const cell = new CellRecord(this, this.cells.length, type, keyId);
     this.cells.push(cell);
-    ListHost.countCells(1);
     return cell;
   }
 
@@ -1321,7 +1336,9 @@ class LoomListController {
       return cell.lastElement; // its item is gone: native hides it until it takes another
     }
     cell.renderedKey = key;
-    this.pendingCells.add(cell);
+    if (!ListHost.inBoundUpdates()) {
+      this.pendingCells.add(cell); // a catch-up sends the cell only if its bindings changed (`bind`)
+    }
     const element = state.renderRow(cell, index);
     cell.lastElement = element;
     return element;
@@ -1428,13 +1445,63 @@ class LoomListController {
         break;
       }
       case 'viewable':
-      case 'shown': {
-        const names = (ids: Array<number>) => (ids ?? []).map(id => this.interner.nameOf(id));
-        state.onEvent({...event, entered: names(event.entered), left: names(event.left), keys: names(event.keys)});
+        for (const id of event.entered ?? []) {
+          this.viewable.add(id);
+        }
+        for (const id of event.left ?? []) {
+          this.viewable.delete(id);
+        }
+        this._forwardKeys(state, event);
         break;
-      }
+      case 'shown':
+        this._catchUpAtRest();
+        this._forwardKeys(state, event);
+        break;
       default:
         state.onEvent(event);
+    }
+  }
+
+  _forwardKeys(state: ListState, event: any): void {
+    const names = (ids: Array<number>) => (ids ?? []).map(id => this.interner.nameOf(id));
+    state.onEvent({...event, entered: names(event.entered), left: names(event.left), keys: names(event.keys)});
+  }
+
+  /**
+   * The list came to rest (`shown`, sent once a scroll settles): every visible cell React rendered with another item
+   * than the one native shows renders now, all in one synchronous update (plan 3.2, 19). Its handlers, derived values,
+   * hooks, effects and refs then belong to the item on screen, so a tap needs no render; JS runs once per stop, never
+   * while scrolling.
+   */
+  _catchUpAtRest(): void {
+    let stale = null;
+    for (let i = 0; i < this.cells.length; i++) {
+      const cell = this.cells[i];
+      if (!cell.values && cell.force != null && this.viewable.has(this.cellKey(cell)) && cell.needsCatchUp()) {
+        if (stale === null) {
+          stale = [];
+        }
+        stale.push(cell);
+      }
+    }
+    if (stale !== null) {
+      const cells = stale;
+      const ccT0 = performance.now(); // CCPROBE
+      globalThis.__ccRest = true; // CCPROBE
+      ListHost.setBoundUpdates(true);
+      try {
+        ListHost.flushSync(() => {
+          for (let i = 0; i < cells.length; i++) {
+            cells[i].render();
+          }
+        });
+      } finally {
+        ListHost.setBoundUpdates(false);
+      }
+      globalThis.__ccRest = null; // CCPROBE
+      console.log('[cc] rest ms=' + (performance.now() - ccT0).toFixed(3) + ' cells=' + cells.length + ' viewable=' + this.viewable.size); // CCPROBE
+    } else { // CCPROBE
+      console.log('[cc] rest ms=0 cells=0 viewable=' + this.viewable.size); // CCPROBE
     }
   }
 

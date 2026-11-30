@@ -252,9 +252,9 @@ std::mutex modalSeedMutex;
 LoomBinding::ModalSeedSizeProvider modalSeedProvider;
 LoomBinding::ModalSizeObserver modalSizeObserver;
 
-bool boolProp(const folly::dynamic& props, const char* name) {
-  const auto* value = props.isObject() ? props.get_ptr(name) : nullptr;
-  return value != nullptr && value->isBool() && value->getBool();
+bool boolProp(const LoomProps& props, const char* name) {
+  const auto* value = props.get(std::string_view(name));
+  return value != nullptr && value->isBool() && value->asBool();
 }
 } // namespace
 
@@ -638,7 +638,7 @@ std::shared_ptr<LoomRenderer> LoomBinding::renderer(SurfaceId surfaceId) {
   operations.prepareTextForMountProvidesLayout =
       LoomPlatformTraits::current().hasPreparedTextLayout;
   operations.initialMeasuredSize =
-      [this, surfaceId](Tag tag, const std::string& componentName, const folly::dynamic& props)
+      [this, surfaceId](Tag tag, const std::string& componentName, const LoomProps& props)
       -> std::optional<LoomMeasuredSize> {
     if (auto provided =
             loom::internal::initialMeasuredSize(*apiInstance_, componentName, props);
@@ -707,6 +707,11 @@ std::shared_ptr<LoomRenderer> LoomBinding::renderer(SurfaceId surfaceId) {
       auto surfaceOverlays = nativePropsOverlays_.find(surface);
       hasOverlays = surfaceOverlays != nativePropsOverlays_.end() &&
           !surfaceOverlays->second.empty();
+      // Animated paint written after the commit of this batch was computed (`paintLedger_`).
+      if (auto ledger = paintLedger_.find(surface);
+          ledger != paintLedger_.end() && !ledger->second.empty()) {
+        hasOverlays = true;
+      }
     }
     if (hasOverlays) {
       for (const auto& operation : batch.operations) {
@@ -727,23 +732,31 @@ std::shared_ptr<LoomRenderer> LoomBinding::renderer(SurfaceId surfaceId) {
     for (const auto tag : touched) {
       // Looked up per tag rather than collected up front: applying native props
       // can emit events and reenter this map, which may stage a nested delta.
-      folly::dynamic props;
+      LoomProps props;
       {
         std::lock_guard state(stateMutex_);
-        auto surfaceOverlays = nativePropsOverlays_.find(surface);
-        if (surfaceOverlays == nativePropsOverlays_.end())
-          break;
-        auto it = surfaceOverlays->second.find(tag);
-        if (it == surfaceOverlays->second.end()) {
-          continue;
-        }
         // `find`, not `operator[]`: a lookup must never insert an entry.
         auto mounted = mounted_.find(tag);
-        if (mounted == mounted_.end() ||
-            mounted->second.identity != it->second.identity) {
+        if (mounted == mounted_.end()) {
           continue;
         }
-        props = it->second.props;
+        if (auto surfaceOverlays = nativePropsOverlays_.find(surface);
+            surfaceOverlays != nativePropsOverlays_.end()) {
+          if (auto it = surfaceOverlays->second.find(tag);
+              it != surfaceOverlays->second.end() &&
+              mounted->second.identity == it->second.identity) {
+            props = it->second.props;
+          }
+        }
+        if (auto ledger = paintLedger_.find(surface); ledger != paintLedger_.end()) {
+          if (auto it = ledger->second.find(tag);
+              it != ledger->second.end() && mounted->second.identity == it->second.identity) {
+            props.merge(it->second.props);
+          }
+        }
+        if (props.empty()) {
+          continue;
+        }
       }
       const auto previousTag = replayingNativePropsTag_;
       const auto* previousProps = replayingNativeProps_;
@@ -786,7 +799,7 @@ std::shared_ptr<LoomRenderer> LoomBinding::renderer(SurfaceId surfaceId) {
       .parseTextAttributes = [this](
                                  SurfaceId surface,
                                  const std::string& componentName,
-                                 const folly::dynamic& props,
+                                 const LoomProps& props,
                                  const TextAttributes& inherited,
                                  ParagraphAttributes* outParagraphAttributes) {
     auto paragraphAttributes = ParagraphAttributes{};
@@ -969,7 +982,7 @@ std::shared_ptr<LoomRenderer> LoomBinding::renderer(SurfaceId surfaceId) {
   operations.updateScrollContentBounds = [this](
                                              SurfaceId surface,
                                              Tag tag,
-                                             const folly::dynamic& props,
+                                             const LoomProps& props,
                                              const Rect& bounds) {
     host_->updateScrollContentBounds(
         surface, tag, props, bounds);

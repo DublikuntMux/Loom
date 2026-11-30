@@ -156,6 +156,36 @@ internal class LoomViewApplier(
     result
   }
 
+  /**
+   * Typed props for mounted views, applied now (an animation frame's paint, a native props write):
+   * slot `i` of [table] belongs to `tags[i]`. A tag whose view is gone is skipped.
+   */
+  fun updateViewProps(tags: IntArray, table: LoomPropsTable) {
+    com.facebook.react.views.view.LoomInvalidationBatch.begin()
+    try {
+      // One surface lookup and one registry read per surface, not per view.
+      // Reused across frames; a nested frame (a setter driving another) gets its own.
+      val handled =
+          if (frameDepth++ > 0) BooleanArray(tags.size)
+          else {
+            if (frameHandled.size < tags.size) frameHandled = BooleanArray(tags.size)
+            java.util.Arrays.fill(frameHandled, 0, tags.size, false)
+            frameHandled
+          }
+      for (index in tags.indices) {
+        if (handled[index] || !table.has(index)) continue
+        mountingManager.getSurfaceManagerForView(tags[index])?.updatePropsTypedFrame(tags, table, handled)
+        handled[index] = true // not found, or its surface is stopped
+      }
+    } finally {
+      frameDepth--
+      com.facebook.react.views.view.LoomInvalidationBatch.end()
+    }
+  }
+
+  private var frameHandled = BooleanArray(0)
+  private var frameDepth = 0
+
   fun isDirectSurface(surfaceId: Int): Boolean = synchronized(ownershipLock) {
     directSurfaces.contains(surfaceId)
   }
@@ -544,20 +574,26 @@ internal class LoomViewApplier(
   ) {
     // Loom (debug builds only): time the apply so a slow one is reported with its size.
     val jankStart = if (BuildConfig.DEBUG) System.nanoTime() else 0L
-    applyBatchNowInternal(
-        surfaceId,
-        manager,
-        instructions,
-        objects,
-        stateMapBuffer,
-        stateTags,
-        stateWrappers,
-        preparedTextTags,
-        preparedTextLayouts,
-        phaseOffsets,
-        requiresTagReplacement,
-        propsTable,
-    )
+    // One invalidation walk per container for the whole batch (ReactViewGroup.onDescendantInvalidated).
+    com.facebook.react.views.view.LoomInvalidationBatch.begin()
+    try {
+      applyBatchNowInternal(
+          surfaceId,
+          manager,
+          instructions,
+          objects,
+          stateMapBuffer,
+          stateTags,
+          stateWrappers,
+          preparedTextTags,
+          preparedTextLayouts,
+          phaseOffsets,
+          requiresTagReplacement,
+          propsTable,
+      )
+    } finally {
+      com.facebook.react.views.view.LoomInvalidationBatch.end()
+    }
     if (BuildConfig.DEBUG) {
       com.facebook.react.common.JankReporterSupport.noteApply(
           System.nanoTime() - jankStart, instructions.size)
@@ -700,12 +736,11 @@ internal class LoomViewApplier(
           val typedCandidate = isLayoutable && componentName == "RCTView"
           typedViewProps.missKey = null
           val typed = typedCandidate && objects[propsSlot] == null &&
-              propsTable != null && manager.rctViewNativeProps?.let { propsTable.typedViewProps(propsSlot, it, typedViewProps) } == true
+              propsTable != null && manager.rctViewNativeKeys?.let { propsTable.typedViewProps(propsSlot, it, typedViewProps) } == true
           if (BuildConfig.LOOM_PROFILE && typedCandidate) {
             recordTypedAttempt(typed, if (objects[propsSlot] != null) "javaObjectSlot" else if (typedViewProps.missKey == null) "replacedManager" else null)
           }
-          val props = if (typed) null else objects[propsSlot] as ReadableMap? ?: propsTable?.mapAt(propsSlot)
-              ?: error("Direct create $tag has no props")
+          val javaProps = objects[propsSlot] as ReadableMap?
           // State travels in the same JNI batch as its create/update operations.
           // Pass it through the normal ViewManager creation contract for newly
           // created nodes, then apply any remaining states after the batch.
@@ -729,12 +764,21 @@ internal class LoomViewApplier(
           val createStart = System.nanoTime()
           traced({ "loom.create:$componentName" }) {
             profileTimed(profile, "createView") {
-              if (typed) {
-                if (!manager.createViewTyped(tag, typedViewProps, initialState)) {
-                  manager.createView(componentName, tag, propsTable!!.mapAt(propsSlot)!!, initialState, null, isLayoutable)
-                }
-              } else {
-                manager.createView(componentName, tag, props!!, initialState, null, isLayoutable)
+              // A plain RCTView with only the typed keys: one composite background, no setters by
+              // name. Any other view whose manager allows it: typed props, no map. Else the map.
+              val created =
+                  (typed && manager.createViewTyped(tag, typedViewProps, initialState)) ||
+                      (javaProps == null && propsTable != null && isLayoutable &&
+                          propsTable.has(propsSlot) &&
+                          manager.createViewFromTable(componentName, tag, propsTable, propsSlot, initialState))
+              if (!created) {
+                manager.createView(
+                    componentName,
+                    tag,
+                    javaProps ?: propsTable?.mapAt(propsSlot) ?: error("Direct create $tag has no props"),
+                    initialState,
+                    null,
+                    isLayoutable)
               }
             }
           }
@@ -746,10 +790,13 @@ internal class LoomViewApplier(
           val propsSlot = objectIndex++
           val patchStart = System.nanoTime()
           traced({ "loom.updateProps" }) {
-            manager.updateProps(
-                tag,
-                objects[propsSlot] as ReadableMap? ?: propsTable?.mapAt(propsSlot)
-                    ?: error("Direct props update $tag has no props"))
+            val javaProps = objects[propsSlot] as ReadableMap?
+            if (javaProps == null && propsTable != null && propsTable.has(propsSlot)) {
+              manager.updatePropsTyped(tag, propsTable, propsSlot)
+            } else {
+              manager.updateProps(
+                  tag, javaProps ?: error("Direct props update $tag has no props"))
+            }
           }
           costPatchUs = noteCost(costPatchUs, patchStart)
           costSamples++

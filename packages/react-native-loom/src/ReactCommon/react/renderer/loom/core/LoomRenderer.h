@@ -152,6 +152,7 @@ enum class AnimatedPropClass {
  * than being folded blind.
  */
 AnimatedPropClass classifyAnimatedPropKey(const std::string& key);
+AnimatedPropClass classifyAnimatedPropKey(LoomPropKey key);
 
 /**
  * One animation frame's props, split by class. Keep this type distinct from
@@ -160,8 +161,8 @@ AnimatedPropClass classifyAnimatedPropKey(const std::string& key);
  * time, leaving the lane's dynamic objects null.
  */
 struct ClassifiedAnimatedProps {
-  folly::dynamic paint{folly::dynamic::object()};
-  folly::dynamic layout{folly::dynamic::object()};
+  LoomProps paint;
+  LoomProps layout;
   /**
    * True when any key of the payload is a text key. Such a payload has to go
    * through the normal commit path whole; the split is then unused.
@@ -177,7 +178,22 @@ struct ClassifiedAnimatedProps {
  * Splits an animated props payload into the three classes, hoisting a nested
  * `style` first so the classification sees the keys the host sees.
  */
-ClassifiedAnimatedProps classifyAnimatedProps(const folly::dynamic& props);
+ClassifiedAnimatedProps classifyAnimatedProps(const LoomProps& props);
+/** The map form (tests, tools): hoisted and typed once, then classified. */
+inline ClassifiedAnimatedProps classifyAnimatedProps(const folly::dynamic& props) {
+  return classifyAnimatedProps(LoomProps::hoisted(props));
+}
+
+/** Map-form patches, typed once (tests and tools; the hot paths build `LoomProps`). */
+inline std::vector<std::pair<Tag, LoomProps>> loomTypedPatches(
+    const std::vector<std::pair<Tag, folly::dynamic>>& patches) {
+  std::vector<std::pair<Tag, LoomProps>> typed;
+  typed.reserve(patches.size());
+  for (const auto& [tag, patch] : patches) {
+    typed.emplace_back(tag, LoomProps::hoisted(patch));
+  }
+  return typed;
+}
 
 /**
  * Hash for tag-keyed maps. The identity hash libc++ uses by default pairs with
@@ -384,7 +400,7 @@ class LoomRenderer final {
      * The size a library wants a node of this component to start with, asked when the node is created
      * (before its first layout). Null, or an empty result, means the style decides.
      */
-    std::function<std::optional<LoomMeasuredSize>(Tag, const std::string&, const folly::dynamic&)>
+    std::function<std::optional<LoomMeasuredSize>(Tag, const std::string&, const LoomProps&)>
         initialMeasuredSize;
     /** Invalidates a surface whose synchronous commit failed part-way through.
      */
@@ -420,7 +436,7 @@ class LoomRenderer final {
     std::function<TextAttributes(
         SurfaceId,
         const std::string& componentName,
-        const folly::dynamic& props,
+        const LoomProps& props,
         const TextAttributes& inherited,
         ParagraphAttributes* outParagraphAttributes)>
         parseTextAttributes;
@@ -488,7 +504,7 @@ class LoomRenderer final {
      * its host view (Fabric's UpdateState mutation).
      */
     std::function<void(SurfaceId, Tag, State::Shared)> updateComponentState;
-    std::function<void(SurfaceId, Tag, const folly::dynamic&, const Rect&)>
+    std::function<void(SurfaceId, Tag, const LoomProps&, const Rect&)>
         updateScrollContentBounds;
     /** `UIManager`-level host operations that need this renderer's tags only.
      */
@@ -550,14 +566,11 @@ class LoomRenderer final {
       const std::string& componentName,
       const folly::dynamic& props,
       InstanceHandle::Shared instanceHandle = nullptr);
-  /**
-   * The same, keeping a reference to `props` instead of a copy when they are
-   * already flat. Nobody may write `props` afterwards.
-   */
+  /** Typed props, already hoisted (no nested `style`). Shared, not copied. */
   void createNode(
       Tag tag,
       const std::string& componentName,
-      std::shared_ptr<const folly::dynamic> props,
+      LoomProps props,
       InstanceHandle::Shared instanceHandle = nullptr);
   void createRawTextNode(Tag tag, std::string text);
   void updateRawText(Tag tag, std::string text);
@@ -600,6 +613,8 @@ class LoomRenderer final {
   /** `propsPatch` is an attribute-payload diff, exactly as React produced it.
    */
   void cloneNodeWithNewProps(Tag tag, const folly::dynamic& propsPatch);
+  /** The typed form: `propsPatch` is hoisted (a `style` entry may only be the null reset). */
+  void cloneNodeWithNewProps(Tag tag, const LoomProps& propsPatch);
   /** Sets whether an offscreen boundary hides the node (see `offscreenHidden`). */
   void setOffscreenHidden(Tag tag, bool hidden);
   bool offscreenHidden(Tag tag) const;
@@ -638,7 +653,10 @@ class LoomRenderer final {
   /** Applies only a prevalidated paint-only prop commit, without layout walks.
    */
   bool tryCommitPaintOnlyProps(
-      const std::vector<std::pair<Tag, folly::dynamic>>& patches);
+      const std::vector<std::pair<Tag, LoomProps>>& patches);
+  bool tryCommitPaintOnlyProps(const std::vector<std::pair<Tag, folly::dynamic>>& patches) {
+    return tryCommitPaintOnlyProps(loomTypedPatches(patches));
+  }
   bool hasSameInstanceHandle(Tag tag, const InstanceHandle::Shared& handle)
       const;
 
@@ -652,7 +670,10 @@ class LoomRenderer final {
    * guarantees by running inside a job.
    */
   void foldPaintProps(
-      const std::vector<std::pair<Tag, folly::dynamic>>& patches);
+      const std::vector<std::pair<Tag, LoomProps>>& patches);
+  void foldPaintProps(const std::vector<std::pair<Tag, folly::dynamic>>& patches) {
+    foldPaintProps(loomTypedPatches(patches));
+  }
 
   /**
    * Applies one animation frame. The paint half is folded; the layout half goes
@@ -662,12 +683,17 @@ class LoomRenderer final {
    * operation.
    */
   void applyAnimationFrame(
+      const std::vector<std::pair<Tag, LoomProps>>& paintPatches,
+      const std::vector<std::pair<Tag, LoomProps>>& layoutPatches);
+  void applyAnimationFrame(
       const std::vector<std::pair<Tag, folly::dynamic>>& paintPatches,
-      const std::vector<std::pair<Tag, folly::dynamic>>& layoutPatches);
+      const std::vector<std::pair<Tag, folly::dynamic>>& layoutPatches) {
+    applyAnimationFrame(loomTypedPatches(paintPatches), loomTypedPatches(layoutPatches));
+  }
 
   /** The reserved layout-patch key that carries a measured size through the animation frame. */
   static constexpr const char* kMeasuredSizeKey = "__loomMeasuredSize";
-  static folly::dynamic measuredSizeToPatch(const LoomMeasuredSize& size);
+  static LoomProps measuredSizeToPatch(const LoomMeasuredSize& size);
 
   /**
    * Sets (or, with an empty size, clears) the node's measured size and schedules its layout. The next
@@ -831,7 +857,7 @@ class LoomRenderer final {
    */
   struct FabricNodeInfo {
     const std::string* componentName{nullptr};
-    const folly::dynamic* props{nullptr};
+    const LoomProps* props{nullptr};
     uint64_t propsGeneration{0};
     uint64_t identity{0};
     Tag parent{0};
@@ -846,6 +872,7 @@ class LoomRenderer final {
 
   /** Applies a props patch outside a commit, for `setNativeProps`. */
   void setNativeProps(Tag tag, const folly::dynamic& propsPatch);
+  void setNativeProps(Tag tag, const LoomProps& propsPatch);
   /**
    * Native signals: a host prop path whose value arrives from JS as `loomSignalSet`. The value is
    * applied paint-only when the table's paths allow it, and through the normal props path and one
@@ -883,9 +910,9 @@ class LoomRenderer final {
 
   void bindSignal(Tag tag, const std::string& key, uint32_t signalId);
   void unbindSignals(Tag tag);
-  void setSignals(uint32_t signalId, folly::dynamic value);
+  void setSignals(uint32_t signalId, LoomValue value);
   /** Several signals written in one tick: one patch per bound node and one native commit for all of them. */
-  void setSignalValues(std::vector<std::pair<uint32_t, folly::dynamic>> values);
+  void setSignalValues(std::vector<std::pair<uint32_t, LoomValue>> values);
   /** Stops this surface after host publication or reconciliation fails. */
   void abortCommit(const std::string& reason) noexcept;
   bool hasFailed() const;
@@ -952,7 +979,7 @@ class LoomRenderer final {
    * holds the keys themselves so a hash hit is verified, never trusted.
    */
   struct LayoutShape {
-    std::vector<std::pair<std::string, folly::dynamic>> entries;
+    std::vector<LoomPropEntry> entries;
     std::string componentName;
     bool hasOtherKeys{false};
     std::shared_ptr<const LayoutStyle> style;
@@ -990,13 +1017,13 @@ class LoomRenderer final {
      * that created the node when that version's props were already flat, and
      * copied on the first write (`LoomSharedProps`).
      */
-    LoomSharedProps props;
+    LoomProps props;
     /**
      * What React last wrote for the keys a non-React writer (an animation frame, a native prop
      * write) has overwritten since: the key's value before that write, or null when React never
      * set it. Null until the first such write. A snapshot exports these, not the animated values.
      */
-    folly::dynamic reactBaseline;
+    LoomProps reactBaseline;
     /**
      * Bumped whenever `props` changes. Two funnels mutate props — `mergeProps`
      * for a patch and `createNode` for the initial set — so this is a reliable
@@ -1508,7 +1535,7 @@ class LoomRenderer final {
   /** A fragment's identity: the tag React gave it, and where it lives. */
   ShadowView shadowView(Tag tag) const;
 
-  void mergeProps(Node& node, const folly::dynamic& patch);
+  void mergeProps(Node& node, const LoomProps& patch);
   /**
    * True while a non-React writer (animation frame, native props) merges: `mergeProps` then keeps
    * React's value of each key in `Node::reactBaseline`; any other write is React's and clears it.
@@ -1526,7 +1553,7 @@ class LoomRenderer final {
     bool previous_;
   };
   /** Applies a props patch to a live node and re-derives everything from it. */
-  void patchProps(Node& node, const folly::dynamic& propsPatch);
+  void patchProps(Node& node, const LoomProps& propsPatch);
   void refreshStyle(Node& node);
   void applyYogaProps(Node& node);
 
@@ -1738,7 +1765,7 @@ class LoomRenderer final {
    * the view with nothing that keeps it: it has to be flattened, which only the
    * full commit does. Rare (a fade ending at 1 on a view with nothing else).
    */
-  bool paintPatchMayFlatten(const Node& node, const folly::dynamic& patch) const;
+  bool paintPatchMayFlatten(const Node& node, const LoomProps& patch) const;
   /** [LoomPerf item 2] `refreshStyle` through the layout shape cache. */
   void refreshStyleCached(Node& node);
   static bool shapeValid(const Node& node) {
@@ -1933,7 +1960,7 @@ class LoomRenderer final {
    * patched since their last emit have an entry, so the delta is not a field
    * every node carries.
    */
-  TagMap<folly::dynamic> propsDeltas_;
+  TagMap<LoomProps> propsDeltas_;
   std::vector<RemovedMountedEdge> removedMountedEdges_;
   /**
    * `insertsCarryInitialLayout` only: the index in `pendingOperations_` of this

@@ -25,7 +25,9 @@
  * props of a Text are mapped by Text.js `loomBlockTextProps`: once for a Text whose props are all static, otherwise
  * when a dynamic prop changes.
  */
-const RUNTIME = 'react-native/Libraries/Renderer/loom/LoomBlockRuntime';
+// react-native/Libraries/Renderer/loom/LoomBlockRuntime, under a Loom name (runtime/blocks.js): no deep react-native
+// import in app code.
+const RUNTIME = 'react-native-loom/runtime/blocks';
 
 // The props View.js rewrites (its VIEW_OWN_PROPS) and the one with a development wrapper: those Views stay unfolded,
 // where the JSX runtime applies the same mapping.

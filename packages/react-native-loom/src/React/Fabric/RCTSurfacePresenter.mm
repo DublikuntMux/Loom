@@ -35,6 +35,7 @@
 #import <React/RCTSurfaceView.h>
 #import <React/RCTComponent.h>
 #import <React/RCTUtils.h>
+#import <React/RCTViewComponentView.h>
 #import <react/utils/FollyConvert.h>
 
 #import <react/featureflags/ReactNativeFeatureFlags.h>
@@ -63,6 +64,8 @@
 #import <react/utils/ManagedObjectWrapper.h>
 #import <react/renderer/componentregistry/componentNameByReactViewName.h>
 #import <react/renderer/loom/mounting/LoomMountBatch.h>
+#import <react/renderer/components/view/conversions.h>
+#import <react/renderer/graphics/fromRawValueShared.h>
 #import <react/renderer/core/RawPropsParser.h>
 #import <react/renderer/imagemanager/ImageManager.h>
 #import <react/renderer/imagemanager/ImageRequestParams.h>
@@ -96,6 +99,11 @@ using namespace facebook::react;
 - (void)schedulerDirectRendererApplyBatch:(SurfaceId)surfaceId batch:(LoomMountBatch)batch;
 - (void)loomFlushDirectBatchesAwaitingRootForSurface:(SurfaceId)surfaceId;
 - (void)schedulerDirectRendererFailSurface:(SurfaceId)surfaceId reason:(const std::string &)reason;
+- (void)loomApplyViewProps:(const std::vector<std::pair<Tag, LoomProps>> &)updates;
+- (Props::Shared)loomCloneProps:(const Props::Shared &)oldProps
+                     descriptor:(const ComponentDescriptor &)descriptor
+                        context:(const PropsParserContext &)context
+                          patch:(const LoomProps &)patch;
 - (void)schedulerDirectRendererRegisterEventTarget:(SurfaceId)surfaceId
                                                tag:(Tag)tag
                                     instanceHandle:(InstanceHandle::Shared)instanceHandle;
@@ -422,7 +430,7 @@ class LoomIOSTextServices final : public LoomTextLayoutManagerServices {
   TextAttributes parseTextAttributes(
       SurfaceId surfaceId,
       const std::string &componentName,
-      const folly::dynamic &props,
+      const LoomProps &props,
       const TextAttributes &inherited,
       ParagraphAttributes &outParagraphAttributes) override
   {
@@ -514,13 +522,22 @@ class LoomIOSHost final : public LoomHost {
     [presenter schedulerDirectRendererFailSurface:surfaceId reason:reason];
   }
 
-  void updateViewProps(Tag tag, const folly::dynamic &props) override
+  void updateViewProps(Tag tag, const LoomProps &props) override
   {
     RCTSurfacePresenter *presenter = presenter_;
     if (!presenter) {
       return;
     }
-    [presenter schedulerDidSynchronouslyUpdateViewOnUIThread:tag props:props];
+    [presenter loomApplyViewProps:{{tag, props}}];
+  }
+
+  void updateViewPropsBatch(const std::vector<std::pair<Tag, LoomProps>> &updates) override
+  {
+    RCTSurfacePresenter *presenter = presenter_;
+    if (!presenter) {
+      return;
+    }
+    [presenter loomApplyViewProps:updates];
   }
 
   void registerEventTarget(SurfaceId surfaceId, Tag tag, InstanceHandle::Shared instanceHandle) override
@@ -582,14 +599,17 @@ class LoomIOSHost final : public LoomHost {
   void updateScrollContentBounds(
       SurfaceId surfaceId,
       Tag tag,
-      const folly::dynamic &props,
+      const LoomProps &props,
       const facebook::react::Rect &bounds) override
   {
     RCTSurfacePresenter *presenter = presenter_;
     if (!presenter) {
       return;
     }
-    [presenter schedulerDirectRendererUpdateScrollContentBounds:surfaceId tag:tag props:props bounds:bounds];
+    [presenter schedulerDirectRendererUpdateScrollContentBounds:surfaceId
+                                                            tag:tag
+                                                          props:props.toDynamic()
+                                                         bounds:bounds];
   }
 
   void dispatchCommand(SurfaceId surfaceId, Tag tag, const std::string &commandName, const folly::dynamic &args)
@@ -664,6 +684,18 @@ extern "C" void LoomSnapshotNoteBundle(const char *identity)
 {
   facebook::react::LoomSnapshotStore::shared().noteBundle(identity);
 }
+
+// Loom: a view Loom dropped lets go of its event emitter (see `directDropFinalize:`).
+@interface RCTViewComponentView (LoomDroppedView)
+- (void)loom_dropEventEmitter;
+@end
+
+@implementation RCTViewComponentView (LoomDroppedView)
+- (void)loom_dropEventEmitter
+{
+  _eventEmitter.reset();
+}
+@end
 
 @implementation RCTSurfacePresenter (Loom)
 
@@ -919,48 +951,7 @@ extern "C" void LoomSnapshotNoteBundle(const char *identity)
   const auto surfaceId = surface.surfaceHandler.getSurfaceId();
   _directBatchesAwaitingRoot.erase(surfaceId);
   dispatch_block_t releaseDirectViews = ^{
-    RCTAssertMainQueue();
-    auto registry = self->_mountingManager.componentViewRegistry;
-    std::vector<Tag> tags;
-    for (const auto &[tag, ownerSurface] : self->_directSurfaceByTag) {
-      if (ownerSurface == surfaceId) {
-        tags.push_back(tag);
-      }
-    }
-    for (const auto tag : tags) {
-      if (auto *view = [registry findComponentViewWithTag:tag]) {
-        [view removeFromSuperview];
-      }
-    }
-    for (const auto tag : tags) {
-      if (self->_directViewlessTags.erase(tag) == 0) {
-        if (auto *view = [registry findComponentViewWithTag:tag]) {
-          auto descriptor = [registry componentViewDescriptorWithTag:tag];
-          auto handle = [descriptor.view.class componentDescriptorProvider].handle;
-          [registry enqueueComponentViewWithComponentHandle:handle
-                                                        tag:tag
-                                    componentViewDescriptor:descriptor];
-        }
-      }
-      if (self->_directEventManager) {
-        self->_directEventManager->unregisterTarget(surfaceId, tag);
-      }
-      self->_directEventFamilies.erase(tag);
-      self->_directInstanceHandles.erase(tag);
-      self->_directPendingStates.erase(tag);
-      self->_directImageProps.erase(tag);
-      self->_directImageStates.erase(tag);
-      self->_directScrollStates.erase(tag);
-      self->_directTextStates.erase(tag);
-      self->_directCompatStates.erase(tag);
-      self->_directComponentNames.erase(tag);
-      self->_directLayoutMetrics.erase(tag);
-      self->_directContentInsets.erase(tag);
-      self->_directOverflowInsets.erase(tag);
-      self->_directSurfaceByTag.erase(tag);
-    }
-    self->_directTransactionObservers.erase(surfaceId);
-    LoomBinding::releaseSurface(surfaceId);
+    [self _releaseDirectViewsOfSurface:surfaceId];
   };
   if (RCTIsMainQueue()) {
     releaseDirectViews();
@@ -1029,6 +1020,110 @@ extern "C" void LoomSnapshotNoteBundle(const char *identity)
 }
 
 #if LOOM_RENDERER
+/**
+ * Loom: new props for `oldProps` with `patch` applied. A plain view (`ViewProps`) whose patch holds
+ * only keys this method sets typed (opacity, transform, background colour) is copied and the
+ * fields set in place: no RawProps and no parse of every field. Anything else goes through the
+ * descriptor's parser, with the patch converted once.
+ */
+- (Props::Shared)loomCloneProps:(const Props::Shared &)oldProps
+                     descriptor:(const ComponentDescriptor &)descriptor
+                        context:(const PropsParserContext &)context
+                          patch:(const LoomProps &)patch
+{
+  if (oldProps != nullptr && typeid(*oldProps) == typeid(ViewProps)) {
+    bool typed = true;
+    for (const auto &entry : patch) {
+      if (entry.key != LoomKey::Opacity && entry.key != LoomKey::Transform &&
+          entry.key != LoomKey::BackgroundColor) {
+        typed = false;
+        break;
+      }
+    }
+    if (typed) {
+      auto next = std::make_shared<ViewProps>(static_cast<const ViewProps &>(*oldProps));
+      for (const auto &entry : patch) {
+        switch (entry.key) {
+          case LoomKey::Opacity:
+            next->opacity = entry.value.isNumber() ? static_cast<Float>(entry.value.asDouble()) : 1.0;
+            break;
+          case LoomKey::Transform: {
+            Transform transform{};
+            if (!entry.value.isNull()) {
+              fromRawValue(context, RawValue(entry.value.toDynamic()), transform);
+            }
+            next->transform = transform;
+            break;
+          }
+          case LoomKey::BackgroundColor: {
+            SharedColor color{};
+            if (!entry.value.isNull()) {
+              fromRawValue(context, RawValue(entry.value.toDynamic()), color);
+            }
+            next->backgroundColor = color;
+            break;
+          }
+          default:
+            break;
+        }
+      }
+      return next;
+    }
+  }
+  return descriptor.cloneProps(context, oldProps, RawProps(patch.toDynamic()));
+}
+
+/**
+ * Loom: typed props written to mounted views now (an animation frame's paint, a native props
+ * write). The renderer already recorded them, so this only writes the views.
+ */
+- (void)loomApplyViewProps:(const std::vector<std::pair<Tag, LoomProps>> &)updates
+{
+  RCTAssertMainQueue();
+  RCTScheduler *scheduler = [self scheduler];
+  if (!scheduler || !_contextContainer) {
+    return;
+  }
+  auto *registry = _mountingManager.componentViewRegistry;
+  for (const auto &[tag, props] : updates) {
+    UIView<RCTComponentViewProtocol> *view = [registry findComponentViewWithTag:tag];
+    if (view == nil) {
+      continue;
+    }
+    const auto handle = [[view class] componentDescriptorProvider].handle;
+    const auto *descriptor = [scheduler findComponentDescriptorByHandle_DO_NOT_USE_THIS_IS_BROKEN:handle];
+    if (descriptor == nullptr) {
+      const auto name = _directComponentNames.find(tag);
+      auto descriptors = scheduler.directRendererComponentDescriptorRegistry;
+      if (name == _directComponentNames.end() || !descriptors) {
+        continue;
+      }
+      descriptor = &descriptors->at(ComponentName{name->second.c_str()});
+    }
+    SurfaceId surfaceId = -1;
+    if (const auto surface = _directSurfaceByTag.find(tag); surface != _directSurfaceByTag.end()) {
+      surfaceId = surface->second;
+    } else {
+      for (UIView *ancestor = view; ancestor != nil; ancestor = ancestor.superview) {
+        if (RCTIsReactRootView(@(ancestor.tag))) {
+          surfaceId = static_cast<SurfaceId>(ancestor.tag);
+          break;
+        }
+      }
+    }
+    const PropsParserContext context{surfaceId, *_contextContainer};
+    const auto oldProps = [view props];
+    auto newProps = [self loomCloneProps:oldProps descriptor:*descriptor context:context patch:props];
+    // A view skips the keys an earlier synchronous update marked as managed by Animated; like that
+    // update, this one is the animation writing them.
+    NSSet<NSString *> *managedKeys = view.propKeysManagedByAnimated_DO_NOT_USE_THIS_IS_BROKEN;
+    view.propKeysManagedByAnimated_DO_NOT_USE_THIS_IS_BROKEN = nil;
+    [view updateProps:newProps oldProps:oldProps];
+    view.propKeysManagedByAnimated_DO_NOT_USE_THIS_IS_BROKEN = managedKeys;
+    [view finalizeUpdates:RNComponentViewUpdateMaskProps];
+  }
+}
+
 - (void)schedulerDidSynchronouslyUpdateAnimatedProps:
     (const std::unordered_map<facebook::react::Tag, facebook::react::AnimatedProps> &)updates
 {
@@ -1105,6 +1200,13 @@ extern "C" void LoomSnapshotNoteBundle(const char *identity)
 {
   if (_directFinalizeMasks.erase((__bridge const void *)view) != 0) {
     [_directFinalizeViews removeObjectIdenticalTo:view];
+  }
+  // A dropped view can outlive its runtime: a view that is not recycled (react-native-screens opts
+  // out, and a full pool discards) is only invalidated, and a library can keep it (a navigation
+  // controller, a header config). Its event emitter holds an event target with a jsi::WeakObject,
+  // which must die while the runtime is alive, so it goes now, recycled or not.
+  if ([view isKindOfClass:[RCTViewComponentView class]]) {
+    [(RCTViewComponentView *)view loom_dropEventEmitter];
   }
 }
 
@@ -1212,14 +1314,15 @@ extern "C" void LoomSnapshotNoteBundle(const char *identity)
             const auto unifiedName = componentNameByReactViewName(operation.componentName);
             _directComponentNames[operation.tag] = unifiedName;
             if (unifiedName == "Image") {
-              _directImageProps[operation.tag] = operation.props;
+              _directImageProps[operation.tag] = operation.props.toDynamic();
               _directImageStates.erase(operation.tag);
             }
             // A component with its own descriptor arrives with the props that descriptor parsed
             // from the JSI value; re-parsing the folly copy would lose JS-only values.
             Props::Shared props = operation.parsedProps != nullptr
                 ? operation.parsedProps
-                : componentDescriptor.cloneProps(context, nullptr, RawProps(operation.props));
+                // The descriptor's parser reads RawProps: the props convert once, at this boundary.
+                : componentDescriptor.cloneProps(context, nullptr, RawProps(operation.props.toDynamic()));
             [viewDescriptor.view updateProps:props oldProps:nullptr];
             EventEmitter::Shared eventEmitter;
             auto instanceHandle = _directInstanceHandles.find(operation.tag);
@@ -1275,12 +1378,15 @@ extern "C" void LoomSnapshotNoteBundle(const char *identity)
             auto oldProps = [view props];
             auto newProps = operation.parsedProps != nullptr
                 ? operation.parsedProps
-                : componentDescriptor->cloneProps(context, oldProps, RawProps(operation.props));
+                : [self loomCloneProps:oldProps
+                                   descriptor:*componentDescriptor
+                                      context:context
+                                        patch:operation.props];
             [view updateProps:newProps oldProps:oldProps];
             [self directDeferFinalize:view mask:RNComponentViewUpdateMaskProps];
             if (_directComponentNames[operation.tag] == "Image") {
-              _directImageProps[operation.tag] = operation.props;
-              updateImageState(operation.tag, operation.props);
+              _directImageProps[operation.tag] = operation.props.toDynamic();
+              updateImageState(operation.tag, _directImageProps[operation.tag]);
             }
           } else if constexpr (std::is_same_v<Operation, DirectRemoveOperation>) {
             auto *parent = [registry findComponentViewWithTag:operation.parentTag];
@@ -2002,6 +2108,59 @@ extern "C" void LoomSnapshotNoteBundle(const char *identity)
   return YES;
 }
 
+// Removes and recycles the views Loom mounted for `surfaceId` and drops its per-tag state. Recycling
+// resets each view's event emitter, whose event target holds a jsi::WeakObject: this must run while
+// the surface's runtime is alive (`unregisterSurface:`, and `suspend` before a reload destroys the
+// runtime), as Fabric's surface stop recycles its views.
+- (void)_releaseDirectViewsOfSurface:(SurfaceId)surfaceId
+{
+#if LOOM_RENDERER
+  RCTAssertMainQueue();
+  auto registry = self->_mountingManager.componentViewRegistry;
+  std::vector<Tag> tags;
+  for (const auto &[tag, ownerSurface] : self->_directSurfaceByTag) {
+    if (ownerSurface == surfaceId) {
+      tags.push_back(tag);
+    }
+  }
+  for (const auto tag : tags) {
+    if (auto *view = [registry findComponentViewWithTag:tag]) {
+      [view removeFromSuperview];
+    }
+  }
+  for (const auto tag : tags) {
+    if (self->_directViewlessTags.erase(tag) == 0) {
+      if (auto *view = [registry findComponentViewWithTag:tag]) {
+        [self directDropFinalize:view];
+        auto descriptor = [registry componentViewDescriptorWithTag:tag];
+        auto handle = [descriptor.view.class componentDescriptorProvider].handle;
+        [registry enqueueComponentViewWithComponentHandle:handle
+                                                      tag:tag
+                                  componentViewDescriptor:descriptor];
+      }
+    }
+    if (self->_directEventManager) {
+      self->_directEventManager->unregisterTarget(surfaceId, tag);
+    }
+    self->_directEventFamilies.erase(tag);
+    self->_directInstanceHandles.erase(tag);
+    self->_directPendingStates.erase(tag);
+    self->_directImageProps.erase(tag);
+    self->_directImageStates.erase(tag);
+    self->_directScrollStates.erase(tag);
+    self->_directTextStates.erase(tag);
+    self->_directCompatStates.erase(tag);
+    self->_directComponentNames.erase(tag);
+    self->_directLayoutMetrics.erase(tag);
+    self->_directContentInsets.erase(tag);
+    self->_directOverflowInsets.erase(tag);
+    self->_directSurfaceByTag.erase(tag);
+  }
+  self->_directTransactionObservers.erase(surfaceId);
+  LoomBinding::releaseSurface(surfaceId);
+#endif
+}
+
 // Event targets hold jsi::WeakObject instance handles, which can only be destroyed while their
 // runtime is alive. RCTInstance destroys the runtime right after suspending this presenter, but
 // the presenter itself is released later (scene teardown), so everything runtime-bound must be
@@ -2011,6 +2170,14 @@ extern "C" void LoomSnapshotNoteBundle(const char *identity)
 {
 #if LOOM_RENDERER
   dispatch_block_t release = ^{
+    // The mounted views first: their event emitters hold event targets too.
+    std::unordered_set<SurfaceId> surfaceIds;
+    for (const auto &[tag, surfaceId] : self->_directSurfaceByTag) {
+      surfaceIds.insert(surfaceId);
+    }
+    for (const auto surfaceId : surfaceIds) {
+      [self _releaseDirectViewsOfSurface:surfaceId];
+    }
     // The manager's destructor drops every target it still holds.
     self->_directEventManager.reset();
     self->_directEventFamilies.clear();

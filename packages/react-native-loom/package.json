@@ -29,6 +29,8 @@
   "files": [
     "index.js",
     "index.d.ts",
+    "internals.js",
+    "internals.d.ts",
     "inert.js",
     "bin",
     "adapters",
@@ -39,6 +41,7 @@
     "!src/**/__tests__",
     "!src/**/tests",
     "integration",
+    "runtime",
     "plugin",
     "babel",
     "app.plugin.js",

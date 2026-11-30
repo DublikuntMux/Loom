@@ -100,6 +100,8 @@ class FabricMountingManager final {
   bool directCanMeasureTextOnWorker();
   void directApplyBatch(SurfaceId surfaceId, LoomMountBatch operations);
   void directFailSurface(SurfaceId surfaceId, const std::string& reason);
+  /** Loom: typed props for mounted views, in one JNI call (`loomDirectUpdateProps`). */
+  void directUpdateViewProps(const std::vector<std::pair<Tag, LoomProps>>& updates);
 
   /*
    * Publishes the resolved text payload of a paragraph. Android renders text

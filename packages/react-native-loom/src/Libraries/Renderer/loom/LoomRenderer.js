@@ -34,6 +34,7 @@ const reconciler = createReconciler(
 );
 reconciler.injectIntoDevTools();
 UIManager.registerEventHandler(createDispatch(reconciler));
+require('./LoomListHost').setSyncFlush(reconciler.flushSyncFromReconciler ?? reconciler.flushSync);
 
 const roots = new Map(); // root tag -> {container, root}
 

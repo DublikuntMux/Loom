@@ -291,13 +291,13 @@ Pod::Spec.new do |s|
     ss.header_dir           = "react/renderer/uimanager"
   end
 
-  # Loom: the renderer module (react/renderer/loom/{binding,core,mounting,worker,text,host,compat,list}).
+  # Loom: the renderer module (react/renderer/loom/{binding,core,mounting,worker,text,host,compat,list,props}).
   s.subspec "loomRenderer" do |ss|
     ss.dependency             "React-Fabric/coreUmbrella"
     ss.dependency             "React-Fabric/components/viewUmbrella"
     ss.dependency             "React-Fabric/componentregistryUmbrella"
     ss.dependency             "React-Fabric/consistency"
-    ss.source_files         = podspec_sources("react/renderer/loom/{binding,core,mounting,worker,text,host,compat,list}/**/*.{m,mm,cpp,h}", "react/renderer/loom/{binding,core,mounting,worker,text,host,compat,list}/**/*.h")
+    ss.source_files         = podspec_sources("react/renderer/loom/{binding,core,mounting,worker,text,host,compat,list,props}/**/*.{m,mm,cpp,h,def}", "react/renderer/loom/{binding,core,mounting,worker,text,host,compat,list,props}/**/*.{h,def}")
     ss.header_dir           = ""
     ss.header_mappings_dir  = "./"
   end

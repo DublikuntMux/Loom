@@ -115,7 +115,7 @@ test('what neither programs nor a getter can follow gives the prop a reason', ()
   assert.match(two, /"\$r": 1/);
 });
 
-test('handlers, effects and dependency lists are free: the catch-up render keeps them on the current item', () => {
+test('handlers, effects and dependency lists are free: the render when the list rests puts them on the item on screen', () => {
   const out = compile(
     HEAD +
       `import {useCallback, useEffect} from 'react';
@@ -244,4 +244,35 @@ test('a JSX read the reactive feature rewrote still binds natively in a row: der
   assert.match(programs, /\["\?",\["g",0\],\["l","on"\],\["l","off"\]\]/);
   assert.match(programs, /\["\?",\["g",0\],\["l",1\],\["l",0\.5\]\]/);
   assert.deepStrictEqual(verdicts(out, 'Like'), {item: true, __root: true});
+});
+
+test('a Fragment gets no loomProps: what it would carry is evaluated beside it, and the element keeps only key and children', () => {
+  const out = compile(
+    HEAD +
+      `import React, {Fragment} from 'react';
+      function Badge({item}) {
+        return (
+          <Fragment>
+            <Text>{item.name}</Text>
+          </Fragment>
+        );
+      }
+      export function Row({item}) {
+        return (
+          <View>
+            {item.pinned && <Badge item={item} />}
+            <React.Fragment key="x">
+              <Text>{item.title}</Text>
+            </React.Fragment>
+          </View>
+        );
+      }`,
+  );
+  // No Fragment element carries a Loom prop.
+  assert.doesNotMatch(out, /<(React\.)?Fragment[^>]*loom(Props|Bind)/);
+  // The root Fragment's provenance is still resolved (the runtime puts the type in values mode when a parent shows the
+  // component for some items only: a Fragment has no view to hide).
+  assert.match(out, /return \(?_lp\d* !== undefined \? _loomList\.lp\([^]*?Fragment, 1\) : undefined, <Fragment>/);
+  // The Fragment's children are bound as usual.
+  assert.match(out, /<Text loomBind=/);
 });

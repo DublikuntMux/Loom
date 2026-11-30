@@ -39,8 +39,6 @@ jest.mock('../../../Components/View/ViewNativeComponent', () => ({__esModule: tr
 jest.mock('../../../Text/TextNativeComponent', () => ({NativeText: 'RCTText', NativeVirtualText: 'RCTVirtualText'}), {virtual: true});
 jest.mock('../../../Text/Text', () => ({__esModule: true, default: function Text() {}, loomHostTextProps: props => props, loomBlockTextProps: props => ({...props}), loomBlockTextStyle: style => style}), {virtual: true});
 
-// A component with props is registered for LoomList rows by the compiler.
-jest.mock('react-native/Libraries/Lists/LoomListBind', () => require('../../../Lists/LoomListBind'), {virtual: true});
 jest.mock('../LoomShell', () => ({LoomShell: 'RCTView'}));
 jest.mock('../LoomDevOverlay', () => ({LoomDevOverlay: () => null}));
 // The package entry is the renderer's API of the current module registry (each test builds a fresh one).

@@ -66,8 +66,8 @@ std::string LoomRenderer::nativeIdOf(Tag tag) const {
   if (node == nullptr) {
     return {};
   }
-  const auto* value = loom::findProp(node->props, "nativeID");
-  return value != nullptr && value->isString() ? value->asString() : std::string();
+  const auto* value = node->props.get(LoomKey::NativeID);
+  return value != nullptr && value->isString() ? value->getString() : std::string();
 }
 
 bool LoomRenderer::boolPropOf(Tag tag, const char* name) const {

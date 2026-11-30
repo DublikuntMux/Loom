@@ -138,7 +138,7 @@ class LoomTextLayoutManagerServices : public LoomTextServices {
   TextAttributes parseTextAttributes(
       SurfaceId surfaceId,
       const std::string& componentName,
-      const folly::dynamic& props,
+      const LoomProps& props,
       const TextAttributes& inherited,
       ParagraphAttributes& outParagraphAttributes) override {
     auto attributes = inherited;
@@ -147,7 +147,9 @@ class LoomTextLayoutManagerServices : public LoomTextServices {
       return attributes;
     }
     PropsParserContext context{surfaceId, *contextContainer_};
-    RawProps rawProps{props};
+    // React Native's text props parser reads `RawProps`: the text boundary converts once per
+    // changed text node (the result is cached by props generation, see `ParsedTextAttributes`).
+    RawProps rawProps{props.toDynamic()};
     if (unifiedName == "Paragraph") {
       rawProps.parse(parser<ParagraphTextProps>());
       ParagraphTextProps parsed{context, ParagraphTextProps{}, rawProps};

@@ -72,13 +72,13 @@ folly::dynamic encodeForTest(const LoomMountBatch& batch) {
             encoded.push_back(static_cast<int>(typed.tag));
             encoded.push_back(typed.layoutable ? 1 : 0);
             encoded.push_back(typed.componentName);
-            encoded.push_back(typed.props);
+            encoded.push_back(typed.props.toDynamic());
           } else if constexpr (std::is_same_v<T, DirectUpdatePropsOperation>) {
             instructionCount += 2;
             objectCount += 1;
             encoded.push_back(1);
             encoded.push_back(static_cast<int>(typed.tag));
-            encoded.push_back(typed.props);
+            encoded.push_back(typed.props.toDynamic());
           } else if constexpr (
               std::is_same_v<T, DirectInsertOperation> ||
               std::is_same_v<T, DirectRemoveOperation>) {
@@ -1448,9 +1448,7 @@ TEST(LoomRendererTest, AnimationLaneClassifiesNativeDriverTransform) {
                "style", folly::dynamic::object("transform", transform))};
   for (const auto& payload : payloads) {
     auto classified = classifyAnimatedProps(payload);
-    ASSERT_TRUE(classified.paint.isObject());
-    ASSERT_TRUE(classified.layout.isObject());
-    EXPECT_EQ(classified.paint.at("transform"), transform);
+    EXPECT_EQ(classified.paint.toDynamic().at("transform"), transform);
     EXPECT_TRUE(classified.layout.empty());
     EXPECT_FALSE(classified.text);
   }
@@ -1463,17 +1461,17 @@ TEST(LoomRendererTest, AnimationLaneSplitsPaintLayoutAndText) {
   folly::dynamic expectedPaint = folly::dynamic::object("opacity", 0.5);
   folly::dynamic expectedLayout =
       folly::dynamic::object("width", 40)("zIndex", 2)("fontSize", 16);
-  EXPECT_EQ(classified.paint, expectedPaint);
-  EXPECT_EQ(classified.layout, expectedLayout);
+  EXPECT_EQ(classified.paint.toDynamic(), expectedPaint);
+  EXPECT_EQ(classified.layout.toDynamic(), expectedLayout);
   EXPECT_TRUE(classified.text);
   EXPECT_TRUE(classifyAnimatedProps(nullptr).empty());
   EXPECT_TRUE(classifyAnimatedProps(folly::dynamic::array()).empty());
   auto clearedStyle =
       classifyAnimatedProps(folly::dynamic::object("style", nullptr));
-  EXPECT_TRUE(clearedStyle.paint.isObject());
-  EXPECT_TRUE(clearedStyle.layout.isObject());
+  EXPECT_TRUE(clearedStyle.paint.empty());
+  // Prop names are strings: a key no JS object can have is not a prop.
   auto nonStringKey = classifyAnimatedProps(folly::dynamic::object(42, true));
-  EXPECT_EQ(nonStringKey.layout.at(42), true);
+  EXPECT_TRUE(nonStringKey.empty());
 }
 
 TEST(LoomRendererTest, NativeAnimatedPatchShapesUseThePaintOnlyPath) {
@@ -1691,7 +1689,7 @@ TEST(LoomRendererTest, TextPreparationFailureFailStopsSurface) {
   };
   operations.parseTextAttributes = [](SurfaceId,
                                       const std::string&,
-                                      const folly::dynamic&,
+                                      const LoomProps&,
                                       const TextAttributes&,
                                       ParagraphAttributes*) -> TextAttributes {
     throw std::runtime_error("text attribute preparation failed");
@@ -1828,9 +1826,10 @@ TEST(
   auto operations = testOperations();
   operations.parseTextAttributes = [](SurfaceId,
                                       const std::string&,
-                                      const folly::dynamic& props,
+                                      const LoomProps& typedProps,
                                       const TextAttributes& inherited,
                                       ParagraphAttributes*) {
+    const auto props = typedProps.toDynamic();
     auto attributes = inherited;
     if (props.getDefault("color", "red").asString() == "blue") {
       attributes.foregroundColor = colorFromRGBA(0, 0, 255, 255);
@@ -2012,9 +2011,10 @@ TEST(LoomRendererTest, UnchangedTextNodesAreNotReparsedOnRebuild) {
   operations.parseTextAttributes = [&parseCalls](
                                       SurfaceId,
                                       const std::string&,
-                                      const folly::dynamic& props,
+                                      const LoomProps& typedProps,
                                       const TextAttributes& inherited,
                                       ParagraphAttributes*) {
+    const auto props = typedProps.toDynamic();
     ++parseCalls;
     auto attributes = inherited;
     attributes.fontSize = props.getDefault("fontSize", 14.0).asDouble();
@@ -2066,9 +2066,10 @@ TEST(LoomRendererTest, FontSizeChangeInvalidatesTextMeasurement) {
   auto operations = testOperations();
   operations.parseTextAttributes = [](SurfaceId,
                                       const std::string&,
-                                      const folly::dynamic& props,
+                                      const LoomProps& typedProps,
                                       const TextAttributes& inherited,
                                       ParagraphAttributes*) {
+    const auto props = typedProps.toDynamic();
     auto attributes = inherited;
     attributes.fontSize = props.getDefault("fontSize", 14.0).asDouble();
     return attributes;
@@ -3272,7 +3273,7 @@ TEST(LoomRendererTest, ScrollContentBoundsUseLaidOutContentChild) {
   auto operations = testOperations();
   operations.updateScrollContentBounds =
       [&reportedBounds, &scrollBoundsUpdates](
-          SurfaceId, Tag tag, const folly::dynamic&, const Rect& bounds) {
+          SurfaceId, Tag tag, const LoomProps&, const Rect& bounds) {
         ASSERT_EQ(tag, 2);
         reportedBounds = bounds;
         ++scrollBoundsUpdates;
@@ -3312,7 +3313,7 @@ TEST(LoomRendererTest, HorizontalScrollViewKeepsItsHostName) {
   };
   operations.updateScrollContentBounds =
       [&reportedBounds, &scrollBoundsUpdates](
-          SurfaceId, Tag tag, const folly::dynamic&, const Rect& bounds) {
+          SurfaceId, Tag tag, const LoomProps&, const Rect& bounds) {
         ASSERT_EQ(tag, 2);
         reportedBounds = bounds;
         ++scrollBoundsUpdates;
@@ -3565,8 +3566,7 @@ struct LoomBindingTestAccess {
     node->identity = identity;
     node->tag = tag;
     node->componentName = std::make_shared<const std::string>(std::move(componentName));
-    node->initialProps =
-        std::make_shared<const folly::dynamic>(std::move(props));
+    node->initialProps = LoomProps::hoisted(props);
     node->hasInitialProps = true;
     node->roles = LoomPlatformTraits::current().components.classify(
         *node->componentName);
@@ -3662,7 +3662,7 @@ struct LoomBindingTestAccess {
   static void patch(const std::shared_ptr<Draft>& node, folly::dynamic props) {
     auto next = std::make_shared<Binding::PropsPatch>();
     next->previous = node->propsTail;
-    next->props = std::move(props);
+    next->props = LoomProps::hoisted(props);
     node->propsTail = std::move(next);
   }
 
@@ -4356,7 +4356,7 @@ TEST(LoomRendererTest, MeasuredSizeRidesTheAnimationFrameWithOtherLayoutKeys) {
   renderer.applyAnimationFrame(
       {},
       {{2, first},
-       {3, folly::dynamic::object("width", 33)}});
+       {3, LoomProps::hoisted(folly::dynamic::object("width", 33))}});
   EXPECT_EQ(lastLayoutWidth(batch, 2), 25);
   EXPECT_EQ(lastLayoutWidth(batch, 3), 33);
 }
@@ -4370,12 +4370,13 @@ TEST(LoomRendererTest, InitialMeasuredSizeApplyAtCreation) {
   };
   operations.initialMeasuredSize =
       [](Tag, const std::string& name,
-         const folly::dynamic& props) -> std::optional<LoomMeasuredSize> {
-    if (name != "View" || props.find("hintWidth") == props.items().end()) {
+         const LoomProps& props) -> std::optional<LoomMeasuredSize> {
+    const auto* hint = props.get("hintWidth");
+    if (name != "View" || hint == nullptr) {
       return std::nullopt;
     }
     LoomMeasuredSize size;
-    size.width = static_cast<float>(props["hintWidth"].asDouble());
+    size.width = static_cast<float>(hint->asDouble());
     return size;
   };
   LoomRenderer renderer(1, std::move(operations));
@@ -5223,10 +5224,10 @@ TEST(LoomSignalTableTest, BindsSetsAndCoalescesPerTag) {
       [](const auto& a, const auto& b) { return a.first < b.first; });
   ASSERT_EQ(patches.size(), 2u);
   EXPECT_EQ(patches[0].first, 2);
-  EXPECT_EQ(patches[0].second["opacity"].asDouble(), 0.25);
-  EXPECT_EQ(patches[0].second["backgroundColor"].asInt(), 0xff00ff);
+  EXPECT_EQ(patches[0].second.get(LoomKey::Opacity)->asDouble(), 0.25);
+  EXPECT_EQ(patches[0].second.get(LoomKey::BackgroundColor)->asInt(), 0xff00ff);
   EXPECT_EQ(patches[1].first, 3);
-  EXPECT_EQ(patches[1].second["opacity"].asDouble(), 0.25);
+  EXPECT_EQ(patches[1].second.get(LoomKey::Opacity)->asDouble(), 0.25);
   // The pending set is drained: a second take is empty.
   EXPECT_TRUE(table.takePending().empty());
 }
@@ -5244,7 +5245,7 @@ TEST(LoomSignalTableTest, BindIsIdempotentAndRebindingReplacesTheSignal) {
   table.set(2, 0.2);
   const auto patches = table.takePending();
   ASSERT_EQ(patches.size(), 1u);
-  EXPECT_EQ(patches[0].second["opacity"].asDouble(), 0.2);
+  EXPECT_EQ(patches[0].second.get(LoomKey::Opacity)->asDouble(), 0.2);
 
   // And an unbind stops the updates for that tag.
   table.unbindTag(2);
@@ -5392,7 +5393,7 @@ TEST(LoomRendererTest, SignalSetTakesEveryPaintKeyThroughThePaintOnlyPath) {
 
     batch = folly::dynamic::array();
     renderer.bindSignal(2, key, 21);
-    renderer.setSignals(21, value);
+    renderer.setSignals(21, LoomValue::fromDynamic(value));
     ASSERT_EQ(batch.size(), 3) << key; // one Update op, no layout
     EXPECT_EQ(batch[2][key], value) << key;
   }
@@ -5493,7 +5494,7 @@ TEST(LoomRendererTest, SignalsWrittenTogetherApplyAsOneBatch) {
   renderer.bindSignal(2, "opacity", 41);
   renderer.bindSignal(2, "width", 42);
   batches = 0;
-  std::vector<std::pair<uint32_t, folly::dynamic>> values;
+  std::vector<std::pair<uint32_t, LoomValue>> values;
   values.emplace_back(41, 0.5);
   values.emplace_back(42, 80.0);
   renderer.setSignalValues(std::move(values));

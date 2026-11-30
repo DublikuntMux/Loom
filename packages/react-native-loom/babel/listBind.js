@@ -11,8 +11,8 @@
  *     and number methods);
  *   - provenance for a child component: a prop of another component, written as a program the child resolves against;
  *   - a visibility: `cond && <El/>` and `cond ? <A/> : <B/>` render every branch and bind each one's display;
- *   - free: inside a handler, an effect or a hook's dependency list (a cell renders again with its current item before
- *     any event reaches it, so these always see the right item);
+ *   - free: inside a handler, an effect or a hook's dependency list (a cell renders again with its current item when
+ *     the list comes to rest, so these see the item on screen);
  *   - anything else (control flow, an unknown call, a custom hook's argument, `useMemo`): the prop is not bindable,
  *     with the reason. A cell that gets item data into such a prop renders in values mode.
  * The function gets `fn.loomBindable = {prop: true | reason}`; host elements get a `loomBind` prop, components a
@@ -21,7 +21,8 @@
  * `useLoomSignal` and `useLoomComputed` get a call-site id (`loomId`), the initial value as a program (`loomInit`) and,
  * for a computed value the compiler can translate, its program (`loomProgram`): inside a cell they are per item.
  */
-const RUNTIME = 'react-native/Libraries/Lists/LoomListBind';
+// react-native/Libraries/Lists/LoomListBind, under a Loom name (runtime/listBind.js): no deep react-native import in app code.
+const RUNTIME = 'react-native-loom/runtime/listBind';
 const SIGNAL_HOOKS = new Set(['useLoomSignal', 'useLoomComputed']);
 const DEPS_HOOKS = new Set(['useEffect', 'useLayoutEffect', 'useInsertionEffect', 'useCallback', 'useMemo', 'useImperativeHandle']);
 const FREE_CALLBACK_HOOKS = new Set(['useEffect', 'useLayoutEffect', 'useInsertionEffect', 'useCallback', 'useImperativeHandle', 'useLoomEffect', 'useLoomLayoutEffect', 'useLoomMount']);
@@ -67,6 +68,44 @@ module.exports = function listBindFeature(api) {
     }
     const imported = importedFrom(element, name.name, 'react-native');
     return imported === 'View' || imported === 'Text' ? imported : null;
+  }
+
+  /** `<Fragment>` or `<React.Fragment>` from react: an element that may carry no props but `key` and `children`. */
+  function isFragment(element) {
+    const name = element.node.openingElement.name;
+    if (t.isJSXIdentifier(name)) {
+      return importedFrom(element, name.name, 'react') === 'Fragment';
+    }
+    if (t.isJSXMemberExpression(name) && t.isJSXIdentifier(name.object) && name.property.name === 'Fragment') {
+      const binding = element.scope.getBinding(name.object.name);
+      if (binding === undefined) {
+        return name.object.name === 'React';
+      }
+      return (
+        binding.kind === 'module' &&
+        (binding.path.isImportDefaultSpecifier() || binding.path.isImportNamespaceSpecifier()) &&
+        binding.path.parent.source.value === 'react'
+      );
+    }
+    return false;
+  }
+
+  /**
+   * Gives `element` its `loomBind` / `loomProps`. A Fragment takes no props (React warns about any other than `key` and
+   * `children`), so for one the value is evaluated next to the element instead: what the runtime decides from it (a
+   * Fragment given item data puts the row type in values mode) is the same, and the element is untouched.
+   */
+  function attachLoom(element, name, value) {
+    if (!isFragment(element)) {
+      element.node.openingElement.attributes.push(t.jsxAttribute(t.jsxIdentifier(name), t.jsxExpressionContainer(value)));
+      return;
+    }
+    const sequence = t.sequenceExpression([value, element.node]);
+    if (element.parentPath.isJSXElement() || element.parentPath.isJSXFragment()) {
+      element.replaceWith(t.jsxExpressionContainer(sequence));
+    } else {
+      element.replaceWith(sequence);
+    }
   }
 
   function elementTypeExpression(name) {
@@ -1035,7 +1074,7 @@ module.exports = function listBindFeature(api) {
             return;
           }
           if (isSignalRef || isFreeFunction(at)) {
-            return; // a handler, an effect: the catch-up render keeps its closure on the current item
+            return; // a handler, an effect: the render when the list rests puts its closure on the item on screen
           }
           if (call !== null && hookName(call) === 'useMemo') {
             fail(propsOfRef(ref), 'it is read in useMemo at ' + where(call));
@@ -1892,9 +1931,7 @@ module.exports = function listBindFeature(api) {
           const names = t.arrayExpression([...site.tainted].map(name => t.stringLiteral(name)).concat(site.textTainted ? [t.stringLiteral('children')] : []));
           call = t.callExpression(runtime('glp'), [t.cloneNode(lpG), t.numericLiteral(k), type, t.numericLiteral(flags), names]);
         }
-        site.element.node.openingElement.attributes.push(
-          t.jsxAttribute(t.jsxIdentifier(site.host !== null ? 'loomBind' : 'loomProps'), t.jsxExpressionContainer(t.conditionalExpression(guardG, call, t.identifier('undefined')))),
-        );
+        attachLoom(site.element, site.host !== null ? 'loomBind' : 'loomProps', t.conditionalExpression(guardG, call, t.identifier('undefined')));
         if (site.host === 'Text' && site.textTainted) {
           // One raw text child: native writes one text node (React shows the same string).
           const children = site.element.get('children').filter(child => !(child.isJSXText() && t.react.buildChildren({children: [child.node]}).length === 0));
@@ -2103,7 +2140,7 @@ module.exports = function listBindFeature(api) {
         call = t.callExpression(runtime('lp'), args);
       }
       const value = t.conditionalExpression(guard(site), call, t.identifier('undefined'));
-      element.node.openingElement.attributes.push(t.jsxAttribute(t.jsxIdentifier(host !== null ? 'loomBind' : 'loomProps'), t.jsxExpressionContainer(value)));
+      attachLoom(element, host !== null ? 'loomBind' : 'loomProps', value);
       emitted = true;
     }
 

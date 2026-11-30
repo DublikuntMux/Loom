@@ -465,8 +465,12 @@ void LoomAndroidHost::failSurface(SurfaceId surfaceId, const std::string& reason
   LOOM_ANDROID_FORWARD(loomFailSurface(surfaceId, reason))
 }
 
-void LoomAndroidHost::updateViewProps(Tag tag, const folly::dynamic& props) {
-  LOOM_ANDROID_FORWARD(schedulerShouldSynchronouslyUpdateViewOnUIThread(tag, props))
+void LoomAndroidHost::updateViewProps(Tag tag, const LoomProps& props) {
+  LOOM_ANDROID_FORWARD(loomUpdateViewProps({{tag, props}}))
+}
+
+void LoomAndroidHost::updateViewPropsBatch(const std::vector<std::pair<Tag, LoomProps>>& updates) {
+  LOOM_ANDROID_FORWARD(loomUpdateViewProps(updates))
 }
 
 void LoomAndroidHost::registerEventTarget(

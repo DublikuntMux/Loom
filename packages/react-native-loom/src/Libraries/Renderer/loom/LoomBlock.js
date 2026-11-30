@@ -13,7 +13,7 @@
 'use strict';
 
 const {OP_TEXT, OP_ADOPT, sideIndex, writeProps, writeUpdate, writeOp, writeCreate, writeCreateText, sameProps, writeWord, writeStyle, writeDynamicEntries, defineTemplate, writeInstantiate} = require('./LoomBuffer');
-const {registerHostBind} = require('./LoomListHost');
+const {registerHostBind, inBoundUpdates} = require('./LoomListHost');
 const {allocateTags, getType, Instance} = require('./LoomTypes');
 const Snapshot = require('./LoomSnapshot');
 const Bind = require('./LoomBind');
@@ -1358,9 +1358,11 @@ function updateBlock(block, oldProps, newProps) {
           text = instance.text;
           Bind.placedSignalText(instance);
         }
-        writeOp(OP_TEXT, tagOf(block, target.node), sideIndex(text));
-        if (Snapshot.isCapturing()) {
-          Snapshot.refresh({nativeTag: tagOf(block, target.node), type: undefined, text});
+        if (!inBoundUpdates()) {
+          writeOp(OP_TEXT, tagOf(block, target.node), sideIndex(text));
+          if (Snapshot.isCapturing()) {
+            Snapshot.refresh({nativeTag: tagOf(block, target.node), type: undefined, text});
+          }
         }
       } else {
         if (target.ref) {

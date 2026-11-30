@@ -62,7 +62,7 @@ struct Instance {
   std::unordered_map<uint64_t, Runtime::FrameListener> frame;
   std::unordered_map<SurfaceId, std::unordered_set<Tag>> changedSinceFrame;
   std::unordered_map<SurfaceId, std::vector<std::function<void()>>> beforeFrame;
-  std::unordered_map<std::string, Runtime::MeasuredSizeProvider> measuredSizeProviders;
+  std::unordered_map<std::string, Runtime::TypedMeasuredSizeProvider> measuredSizeProviders;
   std::atomic<int> measuredSizeProviderCount{0};
   std::atomic<int> commitCount{0};
   std::atomic<int> frameCount{0};
@@ -91,7 +91,7 @@ void notifyFrameApplied(Instance& instance, SurfaceId surfaceId);
 std::optional<LoomMeasuredSize> initialMeasuredSize(
     Instance& instance,
     const std::string& componentName,
-    const folly::dynamic& props);
+    const LoomProps& props);
 
 /** The surface was released: drop its pending callbacks and change sets. */
 void releaseSurface(Instance& instance, SurfaceId surfaceId);

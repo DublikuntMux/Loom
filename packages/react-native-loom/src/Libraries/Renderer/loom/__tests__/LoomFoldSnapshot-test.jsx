@@ -27,8 +27,6 @@ jest.mock('react-native/Libraries/Utilities/NativePlatformConstantsIOS', () => (
   __esModule: true,
   default: {getConstants: () => ({isTesting: true, reactNativeVersion: {major: 0, minor: 89, patch: 0}, osVersion: '1', interfaceIdiom: 'phone', forceTouchAvailable: false, systemName: 'iOS'})},
 }));
-// A component with a conditional return is registered for LoomList rows by the compiler.
-jest.mock('react-native/Libraries/Lists/LoomListBind', () => require('../../../Lists/LoomListBind'), {virtual: true});
 jest.mock('react-native/Libraries/Components/TextInput/TextInputState', () => ({__esModule: true, default: {}}));
 jest.mock('react-native/Libraries/Components/View/ViewNativeComponent', () => ({__esModule: true, default: 'RCTView'}));
 jest.mock('../../../../../../../node_modules/react-native/src/private/webapis/dom/nodes/specs/NativeDOM', () => ({
