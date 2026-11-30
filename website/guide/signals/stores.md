@@ -4,7 +4,7 @@ aside: false
 
 # Stores
 
-A store is a plain object or array where every field is reactive. Use one for state with structure
+A store is a plain object whose every field, nested objects and lists included, is reactive. Use one for state with structure
 (a signed-in user, a cart, a form, a list of items) and for global state shared across screens. This
 page covers creating stores, reading and writing them, lists, and passing store data to other
 components.
@@ -127,11 +127,11 @@ didn't change keep their identity, so the list updates only the rows that change
 />
 ```
 
-The plugin rewrites `data={app.cart.items}` to `data={snapshot(app.cart.items)}`, and `Cart`
-renders again when anything in the list changes. You can call `snapshot` yourself where the store
-goes to code outside your app another way, such as a function from a library. A snapshot is read-only, and development
-builds freeze it so a write through it fails loudly. Write through the store instead, as `onAdd`
-does above.
+The plugin rewrites `data={app.cart.items}` to `data={snapshot(app.cart.items)}`, and the component
+that renders the list renders again when anything in it changes. Call `snapshot` yourself where store
+data leaves your app some other way, such as an argument to a library function. A snapshot is
+read-only, and development builds freeze it so a write through it fails loudly. Write through the
+store instead, as `onAdd` does above.
 
 [LoomList](/guide/loomlist/) receives a snapshot the same way, and binds the rows that changed
 natively.
@@ -154,11 +154,10 @@ They work together and follow the same rules. Choose by shape:
   (`user.value = await fetchUser()`).
 - A **store** holds structure you change in place: fields, nested objects, lists you add to.
 
-Signals are the cheaper primitive, but not by much. On the slowest phone Loom is tested on, a store
-field read is one getter call: about one microsecond, and two when something tracks it, against a
-quarter and one microsecond for a signal. That is nothing for a screen that reads a few hundred
-fields per render. For a loop that reads a field hundreds of thousands of times, copy it into a local
-variable.
+Signals are the cheaper primitive, but not by much: a store field read is one getter call, a little
+more than a signal's `.value`. That is nothing for a screen that reads a few hundred fields per
+render. In a loop that reads the same field hundreds of thousands of times, copy it into a local
+variable first.
 
 ## Debugging
 

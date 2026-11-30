@@ -5,8 +5,9 @@ aside: false
 # Native updates
 
 By default a bound write goes through a small JavaScript commit: no component renders, but
-JavaScript still writes the change for native to apply. A native signal skips JavaScript entirely and
-writes straight to the view. Read this page for values that change every frame.
+JavaScript still builds the change for native to apply. A native signal skips that commit: the write
+goes straight to native, which patches the views itself. Read this page for values that change every
+frame.
 
 ## Turn it on
 

@@ -117,7 +117,7 @@ Guides: [LoomList](/guide/loomlist/).
 
 ## `loomComponent`
 
-```ts
+```ts no-check
 loomComponent<P extends object>(
   fn: (props: SignalProps<P>) => React.ReactElement | null,
 ): React.ComponentType<P>

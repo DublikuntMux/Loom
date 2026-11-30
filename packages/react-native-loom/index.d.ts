@@ -140,7 +140,16 @@ export function isSignalsUsed(): boolean;
  * Writing it renders only what reads it: a `View` or `Text` that shows `count.value` updates by itself,
  * a component whose body reads `count.value` renders again.
  */
-export function useLoomSignal<T>(initial: T | (() => T), options?: SignalOptions): Signal<T>;
+export function useLoomSignal<T>(
+  initial: T | (() => T),
+  options?: SignalOptions & {
+    /**
+     * In a LoomList row, whose state the signal is. `'item'` (the default): it belongs to the item and survives
+     * scrolling. `'cell'`: it belongs to the cell and starts over when the cell shows another item.
+     */
+    scope?: 'item' | 'cell';
+  },
+): Signal<T>;
 /** A computed value created once; `fn` always sees the latest closure. */
 export function useLoomComputed<T>(fn: () => T, options?: {name?: string}): Computed<T>;
 /** An effect with no dependency array: runs after commit and again when a signal it read changes. */

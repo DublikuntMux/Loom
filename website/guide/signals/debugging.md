@@ -75,14 +75,13 @@ their reason ([Rows and state](/guide/loomlist/rows)).
 
 ## Warnings
 
-Development builds report, once per place:
-- as a LogBox error, a component that reads Loom state during its render with nothing tracking it,
-  with the reason ([When a read is missed](/guide/signals/compiler#when-a-read-is-missed)), and a
-  store passed to a native view's prop;
-- when a signal is used as a primitive (`count + 1` instead of `count.value + 1`), which throws in
-  development;
-- when a binding marked `native` has to run in JavaScript, with the reason;
-- when an effect writes in a loop that never settles (more than 100 passes), naming the signals the
+Development builds report each of these once per place. The first two are LogBox errors:
+- a component that reads Loom state during its render with nothing tracking it, with the reason
+  ([When a read is missed](/guide/signals/compiler#when-a-read-is-missed));
+- a store passed to a native view's prop, which the view would never see change;
+- a signal used as a primitive (`count + 1` instead of `count.value + 1`), which throws;
+- a binding marked `native` that has to run in JavaScript, with the reason;
+- an effect that writes in a loop that never settles (more than 100 passes), naming the signals the
   effects wrote.
 
 ## React DevTools

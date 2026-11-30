@@ -159,7 +159,7 @@ async function processInChunks<T>(
     while (i < items.length && performance.now() - start < budgetMs) {
       work(items[i++]);
     }
-    await new Promise(resolve => setTimeout(resolve, 0)); // let a frame draw
+    await new Promise<void>(resolve => setTimeout(resolve, 0)); // let a frame draw
   }
 }
 ```
