@@ -4,433 +4,408 @@ aside: false
 
 # The JS renderer
 
-The Loom JS renderer (`loom-js`) is a replacement for React Native's `ReactFabric`. React's
-reconciler (`react-reconciler`) drives a small host config of Loom's own. The host config keeps
-plain JavaScript objects while React renders, writes each commit into numeric buffers, and sends
-them to native in one call, `loomCommit`. For how to turn it on and what changes for apps, see the
-[guide](/guide/js-renderer/).
+The Loom JS renderer (`loom-js`) replaces React Native's `ReactFabric`. React's reconciler
+(`react-reconciler`) drives a small host config of Loom's own, which writes each commit into numeric
+buffers and sends them to native in one call, `loomCommit`. This page explains that host config,
+the buffer format and what native does with it. For turning it on and what changes for apps, see
+the [guide](/guide/js-renderer/).
 
 <LoomDiagram name="jsrflow" />
 
-Source: `packages/react-native-loom/src/Libraries/Renderer/loom/` (JavaScript) and
-`src/ReactCommon/react/renderer/loom/binding/` (`LoomCommitFormat.h`, `LoomCommitReader.cpp`,
-`LoomCommitApply.cpp`, `LoomBindingLoomCommit.cpp`).
+## The idea in one example
 
-## Principles
+Fabric's renderer calls native once per node, during render and again at commit:
 
+```js
+// ReactFabric, mounting <View style={s.card}><Text>Hello</Text></View>
+const text = createNode(4, 'RCTText', root, {}, fiberText);        // a JSI call
+const raw = createNode(6, 'RCTRawText', root, {text: 'Hello'}, …); // a JSI call, props as an object
+appendChild(text, raw);                                             // a JSI call
+const view = createNode(2, 'RCTView', root, {style: …}, fiberView); // flattened style object
+appendChild(view, text);
+completeRoot(root, createChildSet(…));
+```
+
+Loom's host config only builds JavaScript objects while React renders. At commit it writes numbers
+into a reused buffer, then makes one call:
+
+```text
+loomCommit(rootTag=1, defs, ops, side)
+
+defs  DEFINE_TYPE   1 "RCTView"
+      DEFINE_TYPE   2 "RCTText"
+      DEFINE_STYLE  1 {borderRadius: 8, padding: 12}     # s.card, sent once per runtime
+ops   CREATE  tag=2  type=1                 props{style: STYLE_REF 1}
+      CREATE  tag=4  type=2  parent=2       inline text side[0]   # raw text child is tag 6
+      APPEND  parent=1  child=2
+side  ["Hello"]
+```
+
+A later update writes only what changed. For example, `TEXT tag=4 side[0]` when the string changes,
+or an `UPDATE` with one entry when a prop does.
+
+The rules behind the design:
 - **One crossing per commit.** No native call per node, during render or commit.
-- **Work runs where it is cheapest.** JavaScript has both prop objects, so it decides what
-  changed. C++ has typed values, so it merges and diffs styles.
+- **Work runs where it is cheapest.** JavaScript has both prop objects, so it decides what changed.
+  C++ has typed values, so it merges and diffs styles.
 - **JavaScript allocates nothing per update** beyond what React allocates: no payload object, no
   flattened style, no clone.
-- **Only what exists is on this page.** Planned work is listed at the end.
 
-## Components
+## Files
 
-| Component                  | File                                                                                                     | Role                                                                                      |
-| -------------------------- | -------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
-| Renderer exports           | `LoomRenderer.js`                                                                                        | `render`, `stopSurface`, `createPortal`, roots, error handlers                            |
-| Host config                | `LoomHostConfig.js`                                                                                      | The reconciler's mutation-mode hooks; places subtrees; flushes                            |
-| Instances and type records | `LoomTypes.js`                                                                                           | `Instance`, `TextInstance`, one type record per host type, tag allocator, root containers |
-| Buffer writer              | `LoomBuffer.js`                                                                                          | Opcodes, definitions, string interning, props blocks, style sections, `commit`            |
-| Registered styles          | `LoomStyleIds.js`                                                                                        | Hidden style IDs set by the `StyleSheet.create` override                                  |
-| React Native contract      | `LoomRNContract.js`                                                                                      | Every React Native module the renderer imports, in one file                               |
-| Selection                  | `LoomSelect.js`                                                                                          | Reads the `jsRenderer` setting once                                                       |
-| Events                     | `LoomEvents.js`, `LoomEventUtils.js`, `LoomResponder.js`, `LoomSyntheticEvent.js`, `LoomTouchHistory.js` | See [JS events](/architecture/js-events)                                                  |
-| Inspector data             | `LoomInspector.js`                                                                                       | Element inspector and DevTools inspect-on-device (development only)                       |
-| React version hooks        | `LoomReactVersion.js`                                                                                    | Host config hooks that only newer reconcilers call                                        |
-| JSX runtime                | `LoomJsxRuntime.js`                                                                                      | Turns `View` and `Text` elements into host elements                                       |
+| Part | File |
+|---|---|
+| Renderer exports: `render`, `stopSurface`, `createPortal`, roots, error handlers | `LoomRenderer.js` |
+| Host config: the reconciler's mutation-mode hooks, placement, flush | `LoomHostConfig.js` |
+| Instances, type records, the tag allocator, root containers | `LoomTypes.js` |
+| Buffer writer: opcodes, definitions, string interning, props blocks, styles | `LoomBuffer.js` |
+| Registered style IDs, set by Loom's `StyleSheet.create` | `LoomStyleIds.js` |
+| Every React Native module the renderer imports, in one file | `LoomRNContract.js` |
+| Reading the `jsRenderer` setting | `LoomSelect.js` |
+| Events | `LoomEvents.js`, `LoomResponder.js` and others ([JS events](/architecture/js-events)) |
+| Inspector data (development only) | `LoomInspector.js` |
+| JSX runtime: `View` and `Text` as host elements, folded blocks | `LoomJsxRuntime.js`, `LoomBlock.js`, `LoomBlockRuntime.js` |
+| Native: the format, the reader, the apply step, the JSI entry | `LoomCommitFormat.h`, `LoomCommitReader.cpp`, `LoomCommitApply.cpp`, `LoomBindingLoomCommit.cpp` |
 
-Other files in the same folder build on the renderer: signals (`LoomSignals.js`, `LoomBind.js`,
-`LoomHooks.js`, `LoomComponent.js`; see [Signals](/guide/signals/)) and snapshots
-(`LoomSnapshot.js`, `LoomShell.js`; see [snapshots](/architecture/snapshots)).
+## How it is selected
 
-### Serving the exports
+React Native always loads `Libraries/Renderer/shims/ReactFabric.js` as its renderer. Loom's version
+of that file picks one, once, before React loads:
 
-`src/Libraries/Renderer/shims/ReactFabric.js` is the module React Native loads as the renderer.
-It asks `LoomSelect.isEnabled()`, which reads `nativeFabricUIManager.loomSettings.jsRenderer`
-once, and exports either `LoomRenderer.js` or the stock `ReactFabric-dev` / `ReactFabric-prod`.
-Both are in the bundle; nothing in the app imports either directly. The same selection decides
-whether `StyleSheet.create` registers style IDs and whether the JSX runtime elides wrappers.
+```js
+if (require('../loom/LoomSelect').isEnabled()) {      // nativeFabricUIManager.loomSettings.jsRenderer
+  ReactFabric = require('../loom/LoomRenderer');
+} else if (__DEV__) {
+  ReactFabric = require('../implementations/ReactFabric-dev');
+} else {
+  ReactFabric = require('../implementations/ReactFabric-prod');
+}
+```
 
-The build is wired by the Metro integration (`integration/metro.js`):
+Both renderers are in the bundle, and nothing in the app imports either directly. The same check
+decides whether `StyleSheet.create` registers style IDs and whether the JSX runtime turns `View` and
+`Text` into host elements.
 
-- `react-reconciler` imports from the renderer resolve to Loom's own copy, pinned to 0.34.0
-  (`lib/jsRenderer.js` throws if the version differs).
-- That reconciler gets the app's `react`, never another copy, and the app's `scheduler`, which
-  must be `index.native.js`.
-- `react/jsx-runtime` resolves to `LoomJsxRuntime.js` outside the renderer.
+`withLoom` (`integration/metro.js`) wires the build:
+- **The renderer gets Loom's own `react-reconciler`,** pinned to 0.34.0. `lib/jsRenderer.js` throws
+  if the version differs.
+- **That reconciler gets the app's `react` and `scheduler`,** never another copy. The scheduler must
+  be `index.native.js`.
+- **Outside the renderer, `react/jsx-runtime` resolves to `LoomJsxRuntime.js`.**
 
-## Instances and type records
+## Instances
 
-A host instance is a plain object. Its field names are those of Fabric's `canonical` object, so
-code reading `fiber.stateNode.node`, `stateNode.canonical.nativeTag` or `currentProps` works.
+A host instance is a plain object. Its field names are those of Fabric's `canonical` object, so code
+that reads `fiber.stateNode.node`, `stateNode.canonical.nativeTag` or `currentProps` keeps working:
 
 ```js
 Instance     {nativeTag, type, currentProps, propCount, internalInstanceHandle,
               placed, hidden, children, publicInstance, container, _node}
-TextInstance {nativeTag, text, internalInstanceHandle, placed, hidden,
-              publicInstance, container, _node}
+TextInstance {nativeTag, text, internalInstanceHandle, placed, hidden, publicInstance, container, _node}
 ```
 
-`node`, `canonical` and `viewConfig` are accessors on the prototype, so they cost nothing per
-instance. `node` calls `loomNode` on first read (below).
+- **`nativeTag`** is allocated in JavaScript, starting at 2 and stepping by 2, and never reused. A
+  text view takes two slots, because its raw text child gets `tag + 2`.
+- **`placed`** means the node's `CREATE` has been written. Until then, `children` holds its pending
+  children.
+- **`node`, `canonical` and `viewConfig`** are getters on the prototype, so they cost nothing per
+  instance. `node` creates the native handle the first time it is read
+  ([Node handles](#node-handles)).
 
-| Field                    | Meaning                                                                                                                                                                                     |
-| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `nativeTag`              | Allocated in JavaScript, starting at 2 and stepping by 2, never reused. `allocateTags(n)` hands out `n` consecutive slots. Text views take two, because their raw text child gets `tag + 2` |
-| `type`                   | The type record                                                                                                                                                                             |
-| `currentProps`           | The props of the last commit; event listeners are read from here                                                                                                                            |
-| `propCount`              | The number of keys in `currentProps`, kept so an update can tell whether keys were removed without a second loop                                                                            |
-| `internalInstanceHandle` | The fiber; native stores it and passes it back with each event                                                                                                                              |
-| `placed`                 | The node's `CREATE` has been written                                                                                                                                                        |
-| `hidden`                 | Hide requested while the node was not yet placed                                                                                                                                            |
-| `children`               | Pending children, before placement only                                                                                                                                                     |
+Each host type gets one **type record**, built from its view config:
 
-A **type record** is built once per host type name from its view config:
-`{id, name, viewConfig, attrs, process, diffs}`. `attrs` maps a prop name to a key ID, and a
-prop missing from it is never sent. `process` holds the attributes' `process` functions
-(`processColor`, `transform`, ...). `diffs` holds custom `diff` functions other than React
-Native's known ones (insets, points, sizes, matrices). One shared style table holds the same
-maps for style attributes. Key IDs are global: an attribute name has one ID in every type and
-in the style table. A nested attribute set other than `style` is dropped, with a
-development-only error.
+```js
+{id, name, viewConfig,
+ attrs,     // prop name → key ID; a prop missing here is never sent
+ process,   // processColor, transform, ... from the view config
+ diffs}     // custom diff functions (insets, points, sizes, matrices)
+```
+
+Key IDs are global: an attribute has one ID in every type and in the shared style table. A nested
+attribute set other than `style` is dropped, with a development error.
 
 ## The host config
 
-Mutation mode. During render nothing reaches native.
+The host config runs in mutation mode, and nothing reaches native during render. A fiber that React
+renders and then throws away was never written, so it costs native nothing.
 
-| Hook                                                                               | Behavior                                                                                                                                                          |
-| ---------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `createInstance`, `createTextInstance`                                             | Build the JavaScript instance only. A string outside a `<Text>` logs `Text strings must be rendered within a <Text> component.` in development and does not throw |
-| `appendInitialChild`                                                               | Pushes onto the parent's pending `children`                                                                                                                       |
-| `finalizeInitialChildren`, `shouldSetTextContent`                                  | `false`                                                                                                                                                           |
-| `getRootHostContext`, `getChildHostContext`                                        | `{isInAParentText}`, true under text host types. It picks `RCTText` or `RCTVirtualText` for a text element                                                        |
-| `appendChild`, `appendChildToContainer`, `insertBefore`, `insertInContainerBefore` | An unplaced child writes its subtree (below); a placed child is moved with `APPEND` or `INSERT`                                                                   |
-| `removeChild`, `removeChildFromContainer`                                          | `REMOVE`                                                                                                                                                          |
-| `commitUpdate`                                                                     | Prop diff; then `currentProps` is replaced                                                                                                                        |
-| `commitTextUpdate`                                                                 | `TEXT`                                                                                                                                                            |
-| `hideInstance`, `unhideInstance` (and the text variants)                           | See below                                                                                                                                                         |
-| `resetAfterCommit`                                                                 | Flushes                                                                                                                                                           |
-| `detachDeletedInstance`                                                            | Clears `publicInstance` and `_node`                                                                                                                               |
-| `isPrimaryRenderer`                                                                | `false`, as in Fabric                                                                                                                                             |
-| `supportsMicrotasks`, `scheduleMicrotask`                                          | `true`, `queueMicrotask`                                                                                                                                          |
-| `getCurrentUpdatePriority`, `setCurrentUpdatePriority`, `resolveUpdatePriority`    | A module variable, `0` outside event dispatch; `DefaultEventPriority` when it is `0`                                                                              |
+| Hook | What it does |
+|---|---|
+| `createInstance`, `createTextInstance` | Build the JavaScript instance only |
+| `appendInitialChild` | Push onto the parent's pending `children` |
+| `appendChild`, `insertBefore` (and the container variants) | An unplaced child writes its whole subtree; a placed one is moved with `APPEND` or `INSERT` |
+| `removeChild`, `removeChildFromContainer` | `REMOVE` |
+| `commitUpdate` | Diff the props and write an `UPDATE`, or nothing |
+| `commitTextUpdate` | `TEXT` |
+| `hideInstance`, `unhideInstance` | `HIDE`, `UNHIDE`, or a flag on an unplaced node |
+| `resetAfterCommit` | Flush: one `loomCommit` |
+| `getChildHostContext` | `{isInAParentText}`, which picks `RCTText` or `RCTVirtualText` |
 
-React fibers of renders that React discards never reach native, because nothing is written until
-placement.
+A string outside a `<Text>` logs `Text strings must be rendered within a <Text> component.` in
+development and doesn't throw.
 
-**Containers.** A container is `{containerTag, publicInstance}`, one per root. A portal passes
-the bare root tag, and the container hooks accept both. A portal must target the tag of the root
-that renders it, so its ops belong to that root's commit.
+**Placement writes a whole subtree at once.** When React inserts an unplaced node, a depth-first walk
+writes it:
+- one `CREATE` per element, carrying its parent's tag, so a new subtree needs no `APPEND` inside it;
+- one `CREATE_TEXT` per string;
+- a `HIDE` right after the create of a node marked hidden.
 
-**Writing a subtree at placement.** When React appends or inserts an unplaced node, a depth-first
-walk writes it: a `CREATE` per instance carrying its parent's tag (so a new subtree needs no
-`APPEND`), a `CREATE_TEXT` per string, a `HIDE` right after the create of a node whose `hidden`
-is set, then every node is marked placed. A text view whose only child is a string writes that
-string inside its own `CREATE` and native creates the raw text node with the reserved `tag + 2`.
-A new subtree's root is then attached with the `INSERT` or `APPEND` the host hook writes.
+A text view whose only child is a string carries that string in its own `CREATE`. The root of the
+subtree is then attached by the `APPEND` or `INSERT` of the hook that placed it.
 
-**Hide.** Hidden state is separate from props. For a placed instance, `HIDE` and `UNHIDE` are
-written; both are idempotent in native. For an unplaced instance (for example `<Activity
-mode="hidden">` mounted inside a new parent, where the visibility effect runs before the
-ancestor is placed) the `hidden` flag is set and the subtree walk adds the `HIDE`. A hidden raw
-text node is left out of its paragraph.
+**Hidden state is separate from props.** A placed node gets `HIDE` and `UNHIDE`, which native treats
+as idempotent. A node that isn't placed yet just gets a flag, and the subtree walk adds the `HIDE`.
+That case comes up with `<Activity mode="hidden">` mounted inside a new parent, where the visibility
+effect runs before the ancestor is placed. A hidden raw text node is left out of its paragraph.
 
-**Flush.** `resetAfterCommit` returns when nothing was written. Otherwise it resets the writer,
-then calls `loomCommit`, so a call that throws never replays its ops. Native stores every
-definition before it can fail on an op, so definitions need no resend either. Signal updates use
-the same buffer and flush from a microtask; React's commit flushes whatever is pending, and the
-microtask finds nothing.
+**Flushing.** `resetAfterCommit` does nothing when nothing was written. Otherwise it resets the
+writer first and then calls `loomCommit`, so a call that throws never replays its ops. Signal
+bindings write into the same buffer and flush from a microtask. If React's commit got there first,
+the microtask finds nothing to send.
 
-**Roots.** Every root is concurrent; `render`'s `concurrentRoot` argument is ignored. `render`
-uses the `onUncaughtError`, `onCaughtError` and `onRecoverableError` options when given and
-React Native's error dialog (LogBox, with component stacks) otherwise.
+**Roots and portals.** Every root is concurrent, and `render`'s `concurrentRoot` argument is ignored.
+A container is `{containerTag, publicInstance}`, one per root. A portal must target the tag of the
+root that renders it, so its ops belong to that root's commit.
 
-### Exports
+**Exports.** These are served at the `ReactFabric` shim path:
+- `render`, `stopSurface`, `unmountComponentAtNode`, `createPortal`;
+- `dispatchCommand`, `sendAccessibilityEvent`;
+- `findNodeHandle`, `findHostInstance_DEPRECATED`;
+- `getNodeFromInternalInstanceHandle`, `getPublicInstanceFromInternalInstanceHandle`,
+  `getPublicInstanceFromRootTag`.
 
-Served at the `ReactFabric` shim path:
-
-- `render`, `stopSurface`, `unmountComponentAtNode`, `createPortal`
-- `dispatchCommand`, `sendAccessibilityEvent`, which go through `node`
-- `findNodeHandle` (the tag), `findHostInstance_DEPRECATED`
-- `getNodeFromInternalInstanceHandle` (returns `fiber.stateNode.node`),
-  `getPublicInstanceFromInternalInstanceHandle`, `getPublicInstanceFromRootTag`,
-  `isChildPublicInstance` (development only)
-
-React DevTools and Fast Refresh attach through `reconciler.injectIntoDevTools()`. In development
-builds the injection also receives `getInspectorDataForInstance` and
-`getInspectorDataForViewAtPoint` from `LoomInspector.js`. The host config reports
-`rendererPackageName: 'react-native-renderer'` and `rendererVersion: '19.3.0'`.
+React DevTools and Fast Refresh attach through `injectIntoDevTools`, which reports
+`rendererPackageName: 'react-native-renderer'`.
 
 ## The commit buffer
 
-Two `Float64Array`s and one plain array are reused across commits and doubled when full.
-
-| Part                        | Holds                                                                                                    |
-| --------------------------- | -------------------------------------------------------------------------------------------------------- |
-| `defs`                      | Definitions first needed since the last commit                                                           |
-| `ops` (`buf` in the writer) | The tree and prop ops of the commit                                                                      |
-| `side`                      | Values that are not numbers: names, text, fibers, objects, arrays, long strings. Cleared after each call |
-
-`loomCommit(rootTag, defsBuffer, defsLength, opsBuffer, opsLength, side)` is the single call.
-Native reads all of `defs` before the first op, so an op can always use a definition from the
-same commit, and a malformed op never leaves the tables incomplete.
-
 <LoomDiagram name="jsrbuffer" />
 
-### Definitions
+```js
+loomCommit(rootTag, defsBuffer, defsLength, opsBuffer, opsLength, side)
+```
 
-Native keeps definitions for the life of the runtime.
+| Part | Holds |
+|---|---|
+| `defs` (`Float64Array`) | Definitions first needed since the last commit |
+| `ops` (`Float64Array`) | The tree and prop ops of this commit |
+| `side` (array) | Values that aren't numbers: names, text, fibers, objects, long strings |
 
-| Op                  | Operands                                      |
-| ------------------- | --------------------------------------------- |
-| `DEFINE_KEY` (1)    | key ID, side index of the attribute name      |
-| `DEFINE_TYPE` (2)   | type ID, side index of the host type name     |
-| `DEFINE_STRING` (3) | string ID, side index of the text             |
-| `DEFINE_STYLE` (4)  | style ID, entry count, then that many entries |
+How the buffers are handled:
+- **They're reused across commits** and doubled when full. `side` is cleared after each call.
+- **Definitions come first.** Native reads all of `defs` before the first op, so an op can use a
+  definition from its own commit.
+- **Definitions never need resending.** Native keeps them for the life of the runtime, and a malformed
+  op never leaves its tables half-filled.
 
-### Ops
+### Opcodes
 
-| Op                         | Operands                                                                                                                       |
-| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| `CREATE` (5)               | `tag`, `typeId * 4 + flags`, side index of the fiber, `parent` if flag 1, side index of the text if flag 2, then a props block |
-| `CREATE_TEXT` (6)          | `tag`, `textIndex * 2 + hasParent`, `parent` if set                                                                            |
-| `UPDATE` (7)               | `tag`, props block                                                                                                             |
-| `TEXT` (8)                 | `tag`, side index of the text                                                                                                  |
-| `APPEND` (9)               | parent tag, child tag                                                                                                          |
-| `INSERT` (10)              | parent tag, child tag, before tag                                                                                              |
-| `REMOVE` (11)              | parent tag, child tag                                                                                                          |
-| `HIDE` (12), `UNHIDE` (13) | `tag`                                                                                                                          |
-| `ADOPT` (14)               | `tag`, side index of the fiber: a replayed node takes a JavaScript instance (see [snapshots](/architecture/snapshots))         |
+| Op | Operands |
+|---|---|
+| `DEFINE_KEY` (1), `DEFINE_TYPE` (2), `DEFINE_STRING` (3) | ID, side index of the name or text |
+| `DEFINE_STYLE` (4) | style ID, entry count, entries |
+| `CREATE` (5) | `tag`, `typeId * 4 + flags`, side index of the fiber, `parent` if flag 1, inline text if flag 2, props block |
+| `CREATE_TEXT` (6) | `tag`, `textIndex * 2 + hasParent`, `parent` if set |
+| `UPDATE` (7) | `tag`, props block |
+| `TEXT` (8) | `tag`, side index of the text |
+| `APPEND` (9), `REMOVE` (11) | parent tag, child tag |
+| `INSERT` (10) | parent tag, child tag, before tag |
+| `HIDE` (12), `UNHIDE` (13) | `tag` |
+| `ADOPT` (14) | `tag`, side index of the fiber: a replayed node takes a JavaScript instance ([snapshots](/architecture/snapshots)) |
+| `DEFINE_TEMPLATE` (15), `INSTANTIATE` (16) | A folded block's static nodes, defined once, and one mounted copy of them ([Folded blocks](#folded-blocks)) |
+| `LIST_CONFIG` … `LIST_SIGNAL` (17–23) | LoomList: settings, data splices, item fields, commands, row programs, cells, item signals |
 
-The container's tag is the root tag. Opcodes from 15 are reserved. The reader rejects them, a
-definition op in the ops region, and any other op in `defs`.
+The reader rejects an unknown opcode, a definition in the ops region and an op in `defs`.
 
-### Props block and entries
+### Props
 
-`nProps, nProps entries, nStyle, nStyle entries`. In the style count, `-1` means the style is
-unchanged, `0` means the node now has no style, and a value below `-1` is `-(count + 2)`: a
-style **delta** of `count` entries that native adds to the node's baseline. An entry is two slots,
-`keyId * 8 + kind` and a value.
+A props block is `nProps, entries…, nStyle, entries…`. Each entry is two slots: `keyId * 8 + kind`,
+then a value.
 
 <LoomDiagram name="jsrentry" />
 
-| Kind                    | Value slot                                          |
-| ----------------------- | --------------------------------------------------- |
-| `NUMBER` (0)            | the number                                          |
-| `TRUE` (1), `FALSE` (2) | unused; a function prop is written as `TRUE`        |
-| `RESET` (3)             | unused: the prop was `null`, `undefined` or removed |
-| `STRING` (4)            | a string ID                                         |
-| `SIDE` (5)              | an index into `side`                                |
-| `STYLE_REF` (6)         | a registered style ID; style sections only          |
+```text
+<View testID="row" opacity={0.5} onLayout={fn} style={[s.row, {height: 40}]} />
 
-**String interning.** A string value of at most 32 characters is interned (a `Map` gives its ID
-and the first use writes `DEFINE_STRING`, up to 4096 strings). Longer strings and text content go
-through `side`.
+nProps=3   key(testID)*8+STRING  str#7          # "row", interned
+           key(opacity)*8+NUMBER 0.5
+           key(onLayout)*8+TRUE  -              # a function: only its presence crosses
+nStyle=2   STYLE_REF  s.row's ID
+           key(height)*8+NUMBER 40
+```
 
-### Props in JavaScript
+| Kind | Value slot |
+|---|---|
+| `NUMBER` (0) | the number |
+| `TRUE` (1), `FALSE` (2) | unused (a function prop is written as `TRUE`) |
+| `RESET` (3) | unused: the prop was `null`, `undefined` or removed |
+| `STRING` (4) | a string ID. Strings up to 32 characters are interned, up to 4096 of them |
+| `SIDE` (5) | an index into `side`: longer strings, objects, arrays |
+| `STYLE_REF` (6) | a registered style's ID (style sections only) |
 
-- **`CREATE`.** `for...in` over the props. For every key except `children` and `style` with a
-  non-null value: look up `type.attrs[key]`, skip if absent, run `type.process[key]` if present,
-  write the entry. Then the style section.
-- **`UPDATE`.** `commitUpdate` first runs a cheap pass (`sameProps`): when every value is
-  identical, or a fresh copy with the same contents, nothing is written. Otherwise one pass over
-  `newProps` writes the keys that changed. Only when fewer keys of `newProps` exist in `oldProps`
-  than `propCount` does a second loop over `oldProps` write `RESET` for removed keys. When nothing
-  changed, no op is written.
-- **What counts as changed.** `newProps[key] !== oldProps[key]`, except that a function is written
-  (as `TRUE`) only when its presence changes, and an object or array with a new reference is
-  compared with the type's `diff` function or with `deepDiffer` (functions compare equal) and
-  written only when different.
-- **`process`** runs only on values being written. Color strings are cached by string
-  (512 entries).
+Writing a `CREATE`:
+1. Loop over the props, skipping `children`, `style`, null values and keys the type doesn't know
+   (`type.attrs`).
+2. Run `type.process[key]` where there is one (colors are cached, 512 entries).
+3. Write the style section.
 
-### Style
+Writing an `UPDATE`:
+1. **Check for no change.** `sameProps` first: if every value is identical, or a fresh copy with the
+   same contents, nothing is written.
+2. **Write what changed.** One pass over the new props writes the changed keys. A function counts as
+   changed only when it appears or disappears. An object or array with a new reference is compared
+   with the type's `diff` or with `deepDiffer`.
+3. **Reset removed keys.** A second loop over the old props writes `RESET` for them, but only when the
+   key count shows that some were removed.
 
-A style section is the node's whole style as an ordered list of layers. JavaScript walks it and
-writes it; it never flattens or diffs it.
+### Styles
 
-- An **array** is walked in order, recursively; falsy entries are skipped.
-- A **registered style** (an object `StyleSheet.create` returned) is one `STYLE_REF`.
-- **Any other object** writes an entry for each key that has a style key ID, after `process`.
-  `null` and `undefined` are written as `RESET`.
+A style section is the node's whole style, as an ordered list of layers. JavaScript walks it and
+never flattens or diffs it:
+- **An array** is walked in order, and falsy entries are skipped.
+- **A registered style** (one that `StyleSheet.create` returned) is one `STYLE_REF`. Loom's
+  `StyleSheet.create` gives each style a hidden ID (`$$loomStyleId`). The first use sends its entries
+  in a `DEFINE_STYLE`, processed once, up to 4096 styles.
+- **Any other object** writes one entry per style key, and `RESET` for `null` or `undefined`.
 
-**Registered styles.** Loom's override of `StyleSheet.create` stores an ID in a non-enumerable
-property (`$$loomStyleId`, set before the development freeze). The first time a style ID is used,
-the writer emits `DEFINE_STYLE` with its entries, processed once, up to 4096 styles. Platform and
-dynamic colors stay unresolved in `side` and are resolved when applied.
-
-**Style delta.** For `RCTView`, `RCTText` and `RCTVirtualText`, whose props never reach a
-component descriptor of their own, an `UPDATE` whose old and new style are one plain object each,
-or arrays of the same length that differ in one plain-object layer, sends only the changed keys.
-It falls back to the whole section when a key was removed or a later layer sets a changed key.
+**Style deltas.** On `RCTView`, `RCTText` and `RCTVirtualText`, an update that changes one plain-object
+layer sends only the changed keys, as `nStyle = -(count + 2)`. It falls back to the whole section when
+a key was removed, or when a later layer sets the changed key.
 
 ## Native side
 
 ### `loomCommit`
 
-Implemented in `LoomBindingLoomCommit.cpp`.
+`LoomBindingLoomCommit.cpp`:
 
-1. **Find the surface.** The surface's renderer is created by its first commit. A commit for a
-   surface that is gone returns.
-2. **Read**, on the JavaScript thread (`LoomCommitReader.cpp`). One pass over `defs` and then
-   `ops` by pointer produces a C++ op list. JSI is used only for the `side` entries the buffer
-   refers to, and `side` objects are converted to `folly::dynamic` here. Each created node gets an
-   identity, and its fiber is kept as a weak instance handle. For a component with a descriptor
-   of its own (a custom native component), the reader also parses its props into `Props` the way
-   Fabric does, from the same JavaScript values.
-3. **Submit.** A commit is applied inline on the submitting thread when it is small (64 op units,
-   with text counted extra) and recent small commits have been cheap (a moving average under
-   3 ms), or when the `inlineCommits` setting is on; otherwise it goes to the
-   [worker](/architecture/overview). A commit that creates or changes text is forced synchronous
-   when the host cannot measure text off the UI thread or a prop reaches host text state.
+1. **Find the surface.** Its renderer is created by its first commit, and a commit for a surface
+   that is gone returns.
+2. **Read**, on the JavaScript thread (`LoomCommitReader.cpp`):
+   - one pass over `defs`, then `ops`, produces a C++ op list;
+   - JSI is touched only for the `side` entries the ops refer to;
+   - each created node gets an identity, and its fiber is kept as a weak instance handle;
+   - a custom native component's props are parsed into `Props` here, as Fabric does.
+3. **Submit.** A commit runs inline when it is small (64 op units) and recent small commits were cheap
+   (a moving average under 3 ms), or when `inlineCommits` is on. Otherwise it goes to the worker.
+   A commit that touches text runs synchronously when the host can't measure text off the UI thread.
 4. **Apply** (`LoomCommitApply.cpp`), through the renderer's core API:
-   - `CREATE`: props (top-level entries, then the merged style), `createNode`, an identity,
-     inline text, and the insert into the parent named in the op;
-   - `UPDATE`: a props patch, applied with `cloneNodeWithNewProps`; a commit made only of
-     updates may take the paint-only path (`tryCommitPaintOnlyProps`) and skip layout;
-   - `TEXT`, `APPEND`, `INSERT`, `REMOVE`, `HIDE`, `UNHIDE`, `ADOPT` through the matching core
-     calls (`updateRawText`, `insertChildTag`, `removeChildTag`, `setOffscreenHidden`,
-     `setInstanceHandle`);
-   - then `completeRoot` runs layout and builds the mount batch, which the host applies on the
-     main thread.
-5. **Node lifetime.** `REMOVE` deletes the node and its subtree, and React never reinserts a
-   removed node. Tags the renderer dropped are returned to the reader, which forgets their parsed
-   props; the apply step forgets their style baselines.
-6. **Validation** (native debug builds only), before applying: every tag an op names exists or is
-   created earlier in the commit, and every ID is defined. A failure calls `abortCommit` with the
-   op offset and does not throw into JavaScript, because React has already finished its mutation
-   phase and cannot recover. Release builds skip it. An op that fails in apply is skipped and
-   logged once per commit.
 
-### Tables
+   | Op | Core call |
+   |---|---|
+   | `CREATE` | merge the style, `createNode`, insert into the parent named in the op |
+   | `UPDATE` | a props patch (`cloneNodeWithNewProps`); a commit of updates only may go paint-only (`tryCommitPaintOnlyProps`) and skip layout |
+   | `TEXT` | `updateRawText` |
+   | `APPEND`, `INSERT`, `REMOVE` | `insertChildTag`, `removeChildTag` |
+   | `HIDE`, `UNHIDE` | `setOffscreenHidden` |
+   | `ADOPT` | `setInstanceHandle` |
 
-`DEFINE_*` ops fill four tables that live as long as the runtime (`Tables` in
-`LoomCommitFormat.h`): keys, types (with the component roles from the platform's classifier),
-strings, and styles. Only the JavaScript thread reads or changes them, and a decoded commit
-holds pointers into them that stay valid because nothing is ever removed. A key ID is resolved
-to its name once, in the reader, so applying an entry does no string lookup. A registered style
-is parsed once, is immutable, and is shared by every node that refers to it.
+   Then `completeRoot` lays out and builds the mount batch for the main thread.
+5. **Validate (native debug builds only).** Before applying, every tag an op names must exist or be
+   created earlier in the commit, and every ID must be defined. A failure aborts the commit with the
+   op's offset. It doesn't throw into JavaScript, because React has already finished its mutation
+   phase. Release builds skip validation; an op that fails is skipped and logged once per commit.
 
-### Style merge and the React baseline
+`REMOVE` deletes the node and its subtree. React never reinserts a removed node, so tags the renderer
+dropped are forgotten by the reader (their parsed props) and the apply step (their style baselines).
+
+### Styles and the React baseline
 
 <LoomDiagram name="jsrstyle" />
 
-- **Merge.** The layers of a style section are applied in order into one flat style. For each key
-  the last layer that has it wins, and `RESET` removes the key.
-- **Baseline.** Each node keeps the flat style React last committed. Only `loomCommit` writes it.
-- **Diff.** The merged style is compared with the baseline. Changed keys go into the patch, keys
-  that are gone are set to `null`, and the merged style becomes the baseline. A style delta
-  skips the merge and edits the baseline directly.
-- `setNativeProps`, Native Animated and Reanimated write the node's props but never the baseline.
-  A re-render with an equal style therefore applies nothing and leaves an imperative or animated
-  value in place, as in Fabric.
-- A key that is both a style key and a top-level attribute (`tintColor`, `backgroundColor`, ...)
-  is applied from the top-level entries first and the style diff second.
+```text
+layers   [s.row {height: 40, opacity: 1}]  [{opacity: 0.5}]
+merged   {height: 40, opacity: 0.5}           # last layer wins; RESET removes a key
+baseline {height: 40, opacity: 1}             # what React last committed for this node
+patch    {opacity: 0.5}                       # merged vs baseline; a removed key is sent as null
+```
 
-### Values and boundaries
-
-`NUMBER`, `TRUE`, `FALSE`, `RESET` and `STRING` entries are applied as typed values; `SIDE`
-values arrive already converted. The apply step builds a `folly::dynamic` props map per node,
-which the core's props path takes, and from there the usual public formats are produced only for
-nodes that need them: `ReadableMap` for Android view managers, `RawProps` for custom component
-descriptors, `Props::rawProps` for compatibility shadow nodes and `NSDictionary` for iOS legacy
-interop.
+- **Only `loomCommit` writes the baseline.** `setNativeProps`, Native Animated and Reanimated write the
+  node's props but never its baseline. So a re-render with an equal style applies nothing, and leaves
+  an animated value in place, as in Fabric.
+- **A key that is both a style key and a top-level prop** (`backgroundColor`, `tintColor`) is applied
+  from the top-level entries first, then from the style diff.
+- **The definition tables** (keys, types, strings, styles; `Tables` in `LoomCommitFormat.h`) are
+  append-only and only the JavaScript thread uses them. A key ID is resolved to its name once, in the
+  reader. A registered style is parsed once and shared by every node that uses it.
+- **One props map per node.** The apply step builds a `folly::dynamic` props map per node. The public
+  formats are made from it only for the nodes that need one: `ReadableMap` for Android view managers,
+  `RawProps` for custom component descriptors, and `NSDictionary` for iOS legacy interop.
 
 ### Node handles
 
-`loomNode(tag, componentName, fiber)` returns a host object that NativeDOM, the `ref`'s public
-instance, `getNodeFromInternalInstanceHandle` consumers and `stateNode.node` readers accept. It
-never waits for the worker: it uses the identity the reader assigned, so a node created in a
-commit that has not been applied yet already has a handle. It returns `null` for an unknown tag.
-The compatibility shadow node (what Reanimated's `shadowNodeFromValue` needs) is made for the
-components that need one. Handles to a removed node are inert.
+`loomNode(tag, componentName, fiber)` returns the host object that a `ref`'s public instance,
+NativeDOM and `getNodeFromInternalInstanceHandle` users expect:
+- **It never waits for the worker.** It uses the identity the reader assigned, so a node from a commit
+  that hasn't been applied yet already has a handle.
+- **Reanimated's shadow node is made where needed.** The compatibility shadow node that
+  `shadowNodeFromValue` needs is created only for components that need one.
+- **Handles to a removed node do nothing.**
+
+## Folded blocks
+
+The `fold` feature of the Babel plugin compiles a tree of two or more host elements into one block:
+
+```tsx
+// What you write
+<View style={s.card}>
+  <Text style={s.title}>{title}</Text>
+  <Text>{count} items</Text>
+</View>
+```
+
+```js
+// What the compiler emits (shape)
+const _desc = define(/* the three nodes, their static props, two slots */);   // module scope
+block(_desc, key, [title, count], /* holes */ []);
+```
+
+With `jsFold` on, React sees one host fiber of type `LoomBlock:<id>` instead of three:
+- **The block's static part is defined natively once,** as a `DEFINE_TEMPLATE`. Each mount sends one
+  `INSTANTIATE` with its slot values, and the reader expands it into the nodes' `CREATE` ops.
+- **An update writes only the slots that changed:** here a `TEXT` for `title`, or one for `count`.
+- **Children that aren't host nodes stay ordinary React children of the block,** in hole order. That
+  covers a component with children, a fragment and an expression. Text and signal slots are written
+  directly.
+- **Hydration** adopts a block's nodes like any others.
+
+With another renderer, or with `jsFold` off, `block` builds the elements the JSX would have made, so
+one bundle runs everywhere. A tree the plugin can't decide is left as JSX, for example one with
+spread props, a string child of a `View`, or a key below the root.
 
 ## Where work runs
 
-| Work                                               | Where                  | Why                                                        |
-| -------------------------------------------------- | ---------------------- | ---------------------------------------------------------- |
-| Deciding which props changed                       | JavaScript             | Both prop objects are there                                |
-| Dropping unknown keys                              | JavaScript             | One table lookup per changed key; unknown keys never cross |
-| Walking style objects and arrays                   | JavaScript             | In-engine enumeration is cheaper than through JSI          |
-| `process` functions                                | JavaScript             | They run only on written values; colors are cached         |
-| Deep-comparing object props                        | JavaScript             | C++ keeps no copy of the old value                         |
-| Reading the buffer, converting `side` values       | C++, JavaScript thread | JSI is only legal there                                    |
-| Merging style layers, diffing against the baseline | C++, apply thread      | Typed values, compared in place                            |
-| Node creation, child edits, hide, text             | C++, apply thread      | From the op list                                           |
-| Layout, text measurement, mount batch              | C++, worker or inline  | As for every Loom commit                                   |
-| Applying views                                     | Platform, main thread  | One batch                                                  |
-| Events, responder, public instances                | JavaScript             | [JS events](/architecture/js-events)                       |
+| Work | Where | Why |
+|---|---|---|
+| Which props changed; dropping unknown keys; walking styles; `process` | JavaScript | Both prop objects are there, and in-engine work is cheaper than JSI |
+| Reading the buffer, converting `side` values | C++, JavaScript thread | JSI is only legal there |
+| Merging style layers, diffing against the baseline | C++, apply thread | Typed values, compared in place |
+| Layout, text measurement, the mount batch | C++, worker or inline | As for every Loom commit |
+| Applying views | Main thread | One batch |
+| Events, the responder, public instances | JavaScript | [JS events](/architecture/js-events) |
 
-## Scheduling and priority
+**Scheduling and priority.** React's scheduler is React Native's native one
+(`scheduler/index.native.js`), on whichever thread runs JavaScript. The update priority is one
+variable in the host config. The event dispatcher sets it for the duration of an event's batch, so a
+press handler's update is discrete work and a scroll handler's is continuous. Discrete updates flush
+through `queueMicrotask`, as in React Native.
 
-React's scheduler is React Native's native scheduler (`scheduler/index.native.js`), which runs
-on the thread that runs JavaScript: the JS thread, or the main thread in main-thread mode. See
-[Choosing a mode](/guide/modes).
+## Extending it
 
-Update priority is a single variable in the host config. It is `0` during render and commit, and
-`resolveUpdatePriority` then answers `DefaultEventPriority`. The event dispatcher sets it to the
-priority of the event's category for the duration of its batch and restores the previous value,
-so an update made in a press handler is scheduled as discrete work and one made in a scroll handler as continuous work.
-Discrete updates flush through `queueMicrotask`, as in React Native.
+- **The writer is plain functions** (`writeProps`, `writeStyle`, `writeEntry`, `writeCreate`,
+  `writeOp`), so other modules write the same entries. Signal bindings and folded blocks do.
+- **The reader dispatches opcodes through one table,** so a new op adds a handler and touches no other.
+- **Tags come from one allocator,** `allocateTags(n)`, which can reserve a contiguous range.
+- **Instance handles are opaque to native.** Native returns whatever `side` value `CREATE` named. A
+  block's inner nodes use this for their pseudo-fibers, and `eventPath(handle)` resolves their events.
 
-## Verification and tooling
+## Testing it
 
-- Jest tests in `src/Libraries/Renderer/loom/__tests__/` run the host config, signals and
-  snapshot paths against `react-reconciler` 0.34.
-- The C++ tests under `src/ReactCommon/react/renderer/loom/tests` and
-  `hosts/headless/tests` run the core without a device.
-- `apps/loom-bench-app/src/bench/differential.ts` is a test-only wrapper around the writer that
-  logs what is written for each host node, so two configurations can be compared. It lives in
-  the app, not in the renderer.
-- `apps/loom-bench-app/bench/` runs both renderers from one build (`fabric-js` and `loom-js`
-  arms), counts native views per screen against stock (`view-counts.js`, `check.sh`), and reports
-  per-commit JavaScript and native time (`commits.js`).
-- `loomCommitStats()` returns per-commit numbers when profiling is on: definition and op slots,
-  `side` entries, op counts by code, read, submit and apply time, and nodes created, updated and
-  removed. Writer time is kept by `LoomBuffer.js` in a profiling build.
-
-## Extension points
-
-- **The writer is a set of plain functions** (`writeProps`, `writeStyle`, `writeEntry`,
-  `writeCreate`, `writeOp`), not methods of the host config, so other modules write the same
-  entries. Signals (`LoomBind.js`) and fiber blocks do.
-- **Opcodes are dispatched through one table** in the reader, so a new op adds a handler and
-  touches no other op.
-- **Tags come from one allocator**, `allocateTags(n)`, which can reserve a contiguous range.
-- **Instance handles are opaque to native.** Native stores and returns whatever `side` value
-  `CREATE` named; JavaScript resolves it. Fiber blocks use pseudo-fibers this way.
-- **Event paths go through `eventPath(handle)`**, which a handle that is not a fiber can
-  override.
-- **Parsed styles shared between nodes are immutable**, so a per-node write copies first.
-- **Definitions are append-only and versioned by ID.**
-
-### Fiber blocks
-
-Folding is compile-time. The `fold` feature of the Babel plugin (`react-native-loom/babel`) finds
-each tree of two or more host nodes (`View`, `Text`, native components) in a module, hoists one
-descriptor for it to module scope (`define`) and replaces the JSX with `block(descriptor, key,
-[dynamic values], [holes])` (`LoomBlockRuntime.js`). Static props are baked into the descriptor.
-
-At runtime, with the Loom JS renderer and `jsFold` on, a block is one host fiber of type
-`LoomBlock:<id>`. React reconciles that one fiber, and `LoomBlock.js` writes the inner nodes into
-the buffer on mount and only the changed slots on update. A child that is not a node (a component
-with children, a fragment, an expression) is a hole: it stays an ordinary React child of the block,
-in hole order. A text slot or a signal slot is written directly. Hydration adopts a block's nodes
-like any others.
-
-With another renderer, or with `jsFold` off, `block` builds the host elements the JSX would have
-made, so one bundle runs everywhere. A tree the plugin cannot decide (spread props, props `View` or
-`Text` rewrite themselves, a string child of a `View`, a key below the root) is left as JSX.
-
-### Not built yet
-
-Compiled or runtime templates (`CREATE_TEMPLATE`, `UPDATE_SLOTS`, `CLONE_SUBTREE`), native list
-windowing, and a typed props entry point in the core that would avoid the `folly::dynamic` map per
-node. The extension points above are what they would use.
-
-## Related
-
-- [Signals architecture](/architecture/signals)
-- [Configuration](/reference/configuration)
+- **Jest:** `src/Libraries/Renderer/loom/__tests__/` runs the host config, blocks, signals and snapshots
+  against `react-reconciler` 0.34.
+- **C++:** `src/ReactCommon/react/renderer/loom/tests` and `hosts/headless/tests` run the core without a
+  device.
+- **Profiling:** `loomCommitStats()` returns per-commit numbers when profiling is on: buffer sizes, op
+  counts by code, read, submit and apply time, and nodes created, updated and removed.
+- **Comparing renderers:** the bench app runs both JS renderers from one build. It logs what the
+  writer sends for each node (`apps/loom-bench-app/src/bench/differential.ts`), and counts native views
+  per screen against stock (`apps/loom-bench-app/bench/view-counts.js`).
