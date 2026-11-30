@@ -12,6 +12,40 @@ unchanged.
 Loom is not a fork. It is a package of overrides applied to the unmodified `react-native` from
 npm (0.89.0-rc.0), so it tracks React Native releases closely.
 
+## In your app
+
+Your components don't change. Loom is set up once, in the build and in Metro:
+
+```properties
+# android/gradle.properties (iOS: ios/Podfile.properties.json, same key)
+loom.js=background        # or main: run JavaScript on the main thread
+```
+
+```js
+// metro.config.js
+module.exports = withLoom(getDefaultConfig(__dirname), __dirname);
+```
+
+The features on top are opt-in, and each is a few lines where you want it:
+
+```tsx
+// Loom state: each press updates the text natively, and Counter renders once
+function Counter() {
+  const count = useLoomSignal(0);
+  return <Text onPress={() => count.value++}>{count.value}</Text>;
+}
+
+// LoomList: rows bound to items in native code, so scrolling runs no JavaScript
+function Chat({messages}: {messages: Message[]}) {
+  return <LoomList data={messages} keyExtractor={m => m.id} renderItem={({item}) => <Bubble message={item} />} />;
+}
+
+// Snapshots: save the first screen, and draw it before JavaScript on the next launch
+LoomSnapshot.capture('home');
+```
+
+[Getting started](/guide/getting-started) walks through all of it in about five minutes.
+
 ## Where Loom sits
 
 <LoomDiagram name="sits" />
