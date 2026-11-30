@@ -207,3 +207,8 @@
 .vp-doc .custom-block p {
   line-height: 1.7;
 }
+
+/* Plain-text blocks hold diagrams drawn with box characters: tight lines so the borders join. */
+.vp-doc div[class*='language-text'] code {
+  line-height: 1.35;
+}

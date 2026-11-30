@@ -29,10 +29,10 @@ list:
 ┌───────────────────────────┐        ┌───────────────────────────┐
 │ Inbox                  ✎  │        │ Inbox                  ✎  │   ← real views in both
 ├───────────────────────────┤        ├───────────────────────────┤
-│ (●) Ann                   │        │ (░) ▓▓▓▓▓▓                 │
-│     Lunch on Friday?      │        │     ▓▓▓▓▓▓▓▓▓▓▓▓▓          │   ← bars where text was,
-│ (●) Bo                    │        │ (░) ▓▓▓▓                   │     boxes where images were
-│     The build is green    │        │     ▓▓▓▓▓▓▓▓▓▓▓            │
+│ (●) Ann                   │        │ ( ) ━━━━━━                │
+│     Lunch on Friday?      │        │     ━━━━━━━━━━━━━         │   ← bars where text was,
+│ (●) Bo                    │        │ ( ) ━━━━                  │     boxes where images were
+│     The build is green    │        │     ━━━━━━━━━━━           │
 ├───────────────────────────┤        ├───────────────────────────┤
 │ [ Write a message…      ] │        │ [ Write a message…      ] │
 └───────────────────────────┘        └───────────────────────────┘

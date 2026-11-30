@@ -9,6 +9,13 @@ JavaScript still builds the change for native to apply. A native signal skips th
 goes straight to native, which patches the views itself. Read this page for values that change every
 frame.
 
+::: tip Think of a dimmer switch
+A normal binding is like asking the front desk to dim the lights in your room: quick, but it goes
+through the desk (a small JavaScript commit) every time. A native signal wires a dimmer into the
+wall. You turn it, and the light changes. For a value that changes every frame, that difference adds
+up.
+:::
+
 ## Turn it on
 
 ```tsx
