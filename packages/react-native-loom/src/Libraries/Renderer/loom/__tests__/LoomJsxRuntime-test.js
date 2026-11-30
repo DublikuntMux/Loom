@@ -47,27 +47,44 @@ describe('LoomJsxRuntime', () => {
     expect(viaJsx.props.children.map(child => child._store.validated)).toEqual([0, 0]);
   });
 
-  test('names the component a signal prop was passed to in the untracked render-read warning (development)', () => {
+  test('an untracked render read is a LogBox error naming the component and what it read (development)', () => {
     const React = require('react');
     const {act, create} = require('react-test-renderer');
     const {signal} = require('../LoomSignals');
-    require('../LoomHooks'); // installs the render probe the warning needs
+    const {createStore} = require('../LoomStore');
+    require('../LoomHooks'); // installs the render probe the error needs
     global.IS_REACT_ACT_ENVIRONMENT = true;
     const shared = signal(3, {name: 'handed'});
-    function Reader({sig}) {
-      return real.jsx('LoomTestText', {children: String(sig.value)});
+    const app = createStore({user: {name: 'Ann'}}, {name: 'app'});
+    function Reader({sig, user}) {
+      return real.jsx('LoomTestText', {children: String(sig.value) + user.name});
     }
-    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    const error = jest.spyOn(console, 'error').mockImplementation(() => {});
     let renderer;
     act(() => {
-      renderer = create(loomRuntime.jsx(Reader, {sig: shared}));
+      renderer = create(loomRuntime.jsx(Reader, {sig: shared, user: app.user}));
     });
     act(() => {
       renderer.unmount();
     });
-    const message = warn.mock.calls.map(call => call[0]).find(text => /handed\.value/.test(text));
-    warn.mockRestore();
-    expect(message).toMatch(/passed to <Reader>/);
+    const messages = error.mock.calls.map(call => String(call[0]));
+    error.mockRestore();
+    expect(messages.find(text => /handed\.value/.test(text))).toMatch(/^Loom: <Reader> read `handed\.value` while rendering .* nothing tracks it/);
+    expect(messages.find(text => /app\.user\.name/.test(text))).toMatch(/^Loom: <Reader> read `app\.user\.name`/);
     expect(React).toBeDefined();
+  });
+
+  test('a store passed to a native view is a LogBox error (development)', () => {
+    const {signal} = require('../LoomSignals');
+    const {createStore, snapshot} = require('../LoomStore');
+    signal(0); // the checks are inert until Loom state exists
+    const app = createStore({style: {opacity: 1}});
+    const error = jest.spyOn(console, 'error').mockImplementation(() => {});
+    loomRuntime.jsx('RCTView', {style: app.style});
+    loomRuntime.jsx('RCTView', {style: snapshot(app.style)});
+    const messages = error.mock.calls.map(call => String(call[0]));
+    error.mockRestore();
+    expect(messages).toHaveLength(1);
+    expect(messages[0]).toMatch(/a store was passed to the `style` prop of the native view <RCTView>/);
   });
 });

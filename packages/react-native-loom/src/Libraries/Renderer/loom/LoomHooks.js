@@ -48,10 +48,26 @@ if (__DEV__) {
   // or the "context only" dispatcher whose every hook is the same throwing function (so two different
   // hooks being one function means no component is rendering).
   const internals = React.__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE;
-  setRenderProbe(() => {
-    const dispatcher = internals != null ? internals.H : null;
-    return dispatcher != null && dispatcher.useState !== dispatcher.useReducer;
-  });
+  // React's async dispatcher `A` knows the component rendering now (`getOwner`, development builds).
+  const nameOf = type =>
+    type == null
+      ? null
+      : typeof type === 'function'
+        ? type.displayName || type.name || null
+        : typeof type === 'object'
+          ? type.displayName || nameOf(type.type) || nameOf(type.render)
+          : null;
+  setRenderProbe(
+    () => {
+      const dispatcher = internals != null ? internals.H : null;
+      return dispatcher != null && dispatcher.useState !== dispatcher.useReducer;
+    },
+    () => {
+      const dispatcher = internals != null ? internals.A : null;
+      const fiber = dispatcher != null && typeof dispatcher.getOwner === 'function' ? dispatcher.getOwner() : null;
+      return fiber != null ? nameOf(fiber.type) : null;
+    },
+  );
 }
 
 function debugValue(sig) {

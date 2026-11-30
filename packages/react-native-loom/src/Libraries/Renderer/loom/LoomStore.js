@@ -189,7 +189,7 @@ function defineField(meta, key, initial) {
         }
         state.signal.value; // eslint-disable-line no-unused-expressions
       } else if (__DEV__) {
-        checkUntrackedRead(meta.path + '.' + key);
+        checkUntrackedRead(meta.path + '.' + key, meta.passedTo);
       }
       return __DEV__ ? exposed(value) : value;
     },
@@ -454,4 +454,12 @@ function isStore(value) {
   return metaOf(rawOf(value)) !== undefined;
 }
 
-module.exports = {createStore, isStore, snapshot, setKey, deleteKey};
+/** Development only: the component a store part was last passed to as a prop, named in the untracked-read error. */
+function notePassedTo(value, componentName) {
+  const meta = metaOf(rawOf(value));
+  if (meta !== undefined) {
+    meta.passedTo = componentName;
+  }
+}
+
+module.exports = {createStore, isStore, snapshot, setKey, deleteKey, notePassedTo};

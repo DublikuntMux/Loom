@@ -11,6 +11,7 @@
 const real = require('react/jsx-runtime');
 const LoomSelect = require('./LoomSelect');
 const {isSignal, isSignalsUsed, notePassedTo} = require('./LoomSignals');
+const LoomStore = require('./LoomStore');
 
 // The props `View.js` rewrites (its VIEW_OWN_PROPS): a View with any of them keeps its wrapper.
 const VIEW_OWN_PROPS = {
@@ -80,11 +81,33 @@ function bindChildren(children) {
   return children;
 }
 
-/** Development only: remembers which component a signal prop went to, for the render-read warning. */
+/** Development only: remembers which component Loom state went to as a prop, for the untracked-read error. */
 function noteSignalProps(type, props) {
   for (const name in props) {
-    if (isSignal(props[name])) {
-      notePassedTo(props[name], type.displayName || type.name || 'Anonymous');
+    const value = props[name];
+    if (isSignal(value)) {
+      notePassedTo(value, type.displayName || type.name || 'Anonymous');
+    } else if (LoomStore.isStore(value)) {
+      LoomStore.notePassedTo(value, type.displayName || type.name || 'Anonymous');
+    }
+  }
+}
+
+const warnedNativeStores = new Set();
+
+/**
+ * Development only: a store part given to a native view. Its props are read when the view is committed, outside any
+ * render, so nothing would update it: the compiler snapshots what it can see, and this catches the rest.
+ */
+function checkNativeStoreProps(type, props) {
+  for (const name in props) {
+    if (name !== 'children' && LoomStore.isStore(props[name]) && !warnedNativeStores.has(type + '.' + name)) {
+      warnedNativeStores.add(type + '.' + name);
+      console.error(
+        'Loom: a store was passed to the `' + name + '` prop of the native view <' + type + '>. A native view reads ' +
+          'its props when it is committed, so it would not update when the store changes. Pass snapshot(value), or ' +
+          'the fields it needs.',
+      );
     }
   }
 }
@@ -105,6 +128,9 @@ function load() {
 }
 
 function build(create, type, props, key) {
+  if (__DEV__ && typeof type === 'string' && props != null && isSignalsUsed() === true) {
+    checkNativeStoreProps(type, props);
+  }
   if (isEnabled()) {
     if (View === null) {
       load();

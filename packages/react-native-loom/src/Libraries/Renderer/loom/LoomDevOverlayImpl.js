@@ -126,7 +126,8 @@ function RendersTab({c}) {
 const KIND_TEXT = {
   bind: 'bound (no render)',
   derive: 'bound as a computed (no render)',
-  track: 're-renders on the signals its body reads',
+  track: 'tracked: re-renders on the Loom state its render reads',
+  untracked: 'not tracked: its render reads no Loom state',
   render: 'left to a re-render',
   snapshot: 'passed as an immutable snapshot',
 };

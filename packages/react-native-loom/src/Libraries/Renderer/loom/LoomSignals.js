@@ -60,7 +60,18 @@ const toPrimitive = __DEV__
 // Development only: React sets its hooks dispatcher while it renders, and LoomHooks installs the probe
 // that reads it. A `.value` read during render that nothing tracks is a stale read waiting to happen.
 let renderProbe = null;
+let ownerProbe = null; // the name of the component rendering now (LoomHooks)
 const warnedReadSites = new Set();
+// Development only: what the compiler did with each component it saw (`__loom.report`): 'track' or 'untracked'.
+const compiledComponents = new Map();
+
+function noteCompiled(entries) {
+  for (const entry of entries) {
+    if ((entry.kind === 'track' || entry.kind === 'untracked') && typeof entry.component === 'string') {
+      compiledComponents.set(entry.component, entry.kind);
+    }
+  }
+}
 // Development only: the component a signal was last passed to as a prop, named in the render-read warning.
 const passedTo = new WeakMap();
 
@@ -68,12 +79,17 @@ function notePassedTo(sig, componentName) {
   passedTo.set(sig, componentName);
 }
 
-function setRenderProbe(probe) {
+function setRenderProbe(probe, owner) {
   renderProbe = probe;
+  ownerProbe = owner || null;
 }
 
-/** Development only: a `.value` read with no active observer while a component renders. Warns once per call site. */
-function checkRenderRead(node) {
+/**
+ * Development only: Loom state read while a component renders, with nothing tracking the read: that component will
+ * not render again when the value changes. The compiler follows Loom state across the app, so this is the rare read
+ * it cannot see; it is a LogBox error (once per call site) naming the component, what it read and why.
+ */
+function checkRenderRead(node, passed) {
   if (renderProbe === null || renderProbe() !== true) {
     return;
   }
@@ -82,20 +98,29 @@ function checkRenderRead(node) {
     return;
   }
   warnedReadSites.add(site);
-  const component = node.source !== undefined ? passedTo.get(node.source) : undefined;
-  console.warn(
-    'Loom: `' + (node.name || 'a signal') + '.value` was read while rendering ' + site + ' and is not tracked, so ' +
-      'this component will not update when it changes. ' +
-      (component !== undefined ? 'The signal was passed to <' + component + '>, which is not a View or Text, so nothing binds it. ' : '') +
-      'Signal reads in render are tracked by the react-native-loom/babel plugin (its `reactive` feature): check that it ' +
-      'compiles this file, or read the value inside a computed or an effect.',
+  const owner = ownerProbe !== null ? ownerProbe() : null;
+  const who = owner !== null ? '<' + owner + '>' : 'A component';
+  const what = node.kind === 'store' ? '`' + node.name + '`' : '`' + (node.name || 'a signal') + '.value`';
+  const component = passed !== undefined ? passed : node.source !== undefined ? passedTo.get(node.source) : undefined;
+  const seen = owner !== null ? compiledComponents.get(owner) : undefined;
+  let reason;
+  if (component !== undefined && component !== owner) {
+    reason = 'It was passed to <' + component + '>, which the compiler does not compile (a library, or code outside the app), so nothing tracks it there.';
+  } else if (seen === 'untracked') {
+    reason = 'The compiler compiled ' + who + ' but did not see Loom state reach it: it came through code the compiler does not follow (a library, or code outside the app).';
+  } else {
+    reason = 'The compiler did not see Loom state reach ' + who + '. If you just changed which component this value is passed to, restart Metro so the components it now reaches are compiled again.';
+  }
+  console.error(
+    'Loom: ' + who + ' read ' + what + ' while rendering (' + site + '), but nothing tracks it, so it will not render again when the value changes. ' +
+      reason + ' To fix it, read the value in a component that receives it as a prop, or hand code outside the app a snapshot(value).',
   );
 }
 
 // Frames of these functions belong to the signal modules. A bundled app has no file names to tell them
 // apart by (Metro serves one bundle URL), so they are skipped by function name as well as by file.
 const OWN_FRAMES = new Set([
-  'callSite', 'signal', 'computed', 'checkRenderRead', 'get value', 'Object.get value',
+  'callSite', 'signal', 'computed', 'checkRenderRead', 'checkUntrackedRead', 'get value', 'Object.get value',
   'useLoomSignal', 'useLoomComputed', 'useLoomStore', 'derive', 'read', 'get', 'Object.get',
 ]);
 
@@ -109,7 +134,7 @@ function callSite() {
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i].trim().replace(/^at\s+/, '');
     const name = line.split(/ \(|@/)[0];
-    if (line === '' || line.indexOf('Error') === 0 || OWN_FRAMES.has(name) || line.indexOf('LoomSignals.js') !== -1 || line.indexOf('LoomHooks.js') !== -1) {
+    if (line === '' || line.indexOf('Error') === 0 || OWN_FRAMES.has(name) || line.indexOf('LoomSignals.js') !== -1 || line.indexOf('LoomHooks.js') !== -1 || line.indexOf('LoomStore.js') !== -1) {
       continue;
     }
     // A bundle URL tells nothing (and is long): name it by the function and the bundle line.
@@ -125,8 +150,8 @@ function isTracking() {
 }
 
 /** Development only: a store field read while a component renders that nothing tracks (see `checkRenderRead`). */
-function checkUntrackedRead(name) {
-  checkRenderRead({name, source: undefined});
+function checkUntrackedRead(name, passed) {
+  checkRenderRead({name, kind: 'store', source: undefined}, passed);
 }
 
 /** True once any `signal()` was created; the renderer's binding hooks are inert before that. */
@@ -898,6 +923,7 @@ module.exports = {
   stopTrack,
   isTracking,
   checkUntrackedRead,
+  noteCompiled,
   startBatch,
   endBatch,
   notify,

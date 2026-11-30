@@ -18,6 +18,7 @@ const {
   isSignalsUsed,
   derive,
   read,
+  noteCompiled,
 } = require('../Renderer/loom/LoomSignals');
 const {createStore, isStore, snapshot, setKey, deleteKey} = require('../Renderer/loom/LoomStore');
 const {loomComponent} = require('../Renderer/loom/LoomComponent');
@@ -48,6 +49,7 @@ const __loom = {
   track: useLoomTrack,
   report: (file, entries) => {
     if (__DEV__) {
+      noteCompiled(entries);
       LoomDevtools.reactiveCompiled(file, entries);
     }
   },

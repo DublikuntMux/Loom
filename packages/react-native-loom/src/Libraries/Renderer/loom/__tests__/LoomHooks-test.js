@@ -101,14 +101,15 @@ describe('Loom hooks', () => {
 
   describe('a .value read while rendering', () => {
     let warn;
+    const loom = () => warn.mock.calls.filter(call => /^Loom:/.test(String(call[0])));
     beforeEach(() => {
-      warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+      warn = jest.spyOn(console, 'error').mockImplementation(() => {});
     });
     afterEach(() => {
       warn.mockRestore();
     });
 
-    it('does not subscribe an uncompiled component, and warns once per call site naming the plugin', () => {
+    it('does not subscribe an uncompiled component, and reports it once per call site, naming the component', () => {
       let renders = 0;
       let sig = null;
       function Reader() {
@@ -130,9 +131,9 @@ describe('Loom hooks', () => {
       act(() => {
         root.update(React.createElement(Reader));
       });
-      expect(warn).toHaveBeenCalledTimes(1);
-      expect(warn.mock.calls[0][0]).toMatch(/count\.value/);
-      expect(warn.mock.calls[0][0]).toMatch(/react-native-loom\/babel/);
+      expect(loom()).toHaveLength(1);
+      expect(loom()[0][0]).toMatch(/^Loom: <Reader> read `count\.value` while rendering/);
+      expect(loom()[0][0]).toMatch(/restart Metro/);
     });
 
     it('stays quiet for tracked renders, computed values, effects and event-time reads', () => {
@@ -150,7 +151,7 @@ describe('Loom hooks', () => {
         create(React.createElement(Quiet));
       });
       void sig.value; // outside render
-      expect(warn).not.toHaveBeenCalled();
+      expect(loom()).toHaveLength(0);
     });
   });
 
