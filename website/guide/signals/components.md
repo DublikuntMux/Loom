@@ -52,6 +52,12 @@ const Row = loomComponent<{title: string; done: boolean}>(function Row(props$) {
 <Row title={todo.title} done={todo.done} />
 ```
 
+::: tip Think of a puppet
+A normal component is redrawn from scratch every time its parent hands it new props. A
+`loomComponent` is a puppet built once: new props pull the strings (the signals) and only the parts
+attached to those strings move.
+:::
+
 Use it for rows and widgets that a parent re-renders often with props that change in value but not in
 structure. The body runs again only for its own reasons: React state inside it, a context it reads
 changing, or a value its body reads (not one its views read) changing. Development builds report

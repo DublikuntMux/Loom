@@ -70,6 +70,13 @@ deleteKey(app.user, 'avatar');     // removed; whatever read app.user hears of i
 for a key that doesn't exist yet adds an ordinary property that nothing tracks, and so does `delete`.
 Development builds catch both and warn with the call to use instead.
 
+::: tip Think of doorbells
+Each field of a store has a doorbell, and a component that reads the field is listening for it.
+Writing `app.user.name` rings that one bell. But a bell has to be installed before anyone can
+listen, and a plain `app.user.avatar = url` on a brand-new key adds a door with no bell. `setKey`
+is how you add the door and its bell together.
+:::
+
 <LoomDiagram name="storefields" />
 
 ## Lists
@@ -113,6 +120,14 @@ quantity changes, and nothing else does: not the parent, not the other rows. It 
 through the prop ([How it finds Loom state](/guide/signals/compiler#how-it-finds-loom-state)), so a
 field read in its `View` or `Text` is a binding with no render, and a read in its body renders only
 the child.
+
+::: tip Why a library needs a photo, not the object
+A memoized row checks "is this the same object as last time?" A store object always is: it changes
+inside, but keeps its identity. So handing a library the store is like showing someone the same
+whiteboard and asking whether anything changed. They glance at the frame and say no. A snapshot is
+a photo of the whiteboard. A new photo means something changed, and parts of the photo that didn't
+change are the very same pieces as before.
+:::
 
 Components from libraries are different. A `FlatList`, a FlashList or a memoized row compares its
 props by identity, and a store object keeps its identity when its contents change. So when you pass a

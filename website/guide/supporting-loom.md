@@ -166,7 +166,38 @@ Everything else, the TurboModule, its methods and the platform glue, is shared. 
 
 Loom does not clone a tree to change a prop. A library holding a `Tag` writes the prop to the node.
 
-The API (all in `facebook::react::loom`, value types are React Native's own):
+The whole API in one sketch:
+
+```cpp
+using namespace facebook::react;
+
+auto runtime = loom::Runtime::from(jsRuntime);       // std::nullopt when the app doesn't run Loom
+if (!runtime) return;                                 // → take your Fabric path
+
+auto surface = runtime->surfaceOf(tag);              // which surface the node is on
+
+// Reads: latest() never blocks; synced() waits until JS's own commits are applied
+auto frame = runtime->latest().layout(*surface, tag);        // UI thread
+auto props = runtime->synced().props(*surface, tag);         // JS thread: sees what JS just wrote
+
+// Writes: three lanes
+runtime->updateProps(*surface, tag, folly::dynamic::object("opacity", 0.5));        // like a React commit
+runtime->updateAnimatedProps(*surface, tag, std::move(bag));                        // per frame, no commit
+runtime->updateNativeProps(*surface, tag, folly::dynamic::object("opacity", 0.5)); // like setNativeProps
+
+// Frames: subscriptions unsubscribe when the handle is destroyed
+auto sub = runtime->onFrameApplied([](const loom::FrameInfo& frame) { /* UI thread, after a batch */ });
+runtime->beforeNextFrame(*surface, [] { /* UI thread, before this surface's next batch */ });
+```
+
+::: tip Think of a shared notebook
+Fabric hands you a photocopy of the page for every change: you edit the copy and hand it back. Loom
+has one notebook, and each line has a number (the `Tag`), so you write on the line directly.
+`latest()` is reading over someone's shoulder, which is instant but may miss the sentence they're
+writing. `synced()` waits until they put the pen down.
+:::
+
+The details (all in `facebook::react::loom`, value types are React Native's own):
 
 - **Entry:** `Runtime::from(jsi::Runtime&)` on the JS thread, or `Runtime::from(const ContextContainer&)`
   anywhere you have the container. Both return `std::nullopt` when the app does not run Loom. A

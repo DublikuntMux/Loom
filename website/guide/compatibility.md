@@ -14,6 +14,12 @@ shadow tree and mounting, not the interfaces libraries are written against:
   - `UIManager::getNewestCloneOfShadowNode` and `getRelativeLayoutMetrics` read Loom's tree;
   - React Native's shared animation backend writes animated props straight to views.
 
+::: tip Think of a travel adapter
+Libraries are built with Fabric-shaped plugs. Loom's wall sockets are a different shape, so Loom
+keeps an adapter in every socket that a Fabric plug can use. A library plugs in exactly as before.
+An adapter that nothing is plugged into costs nothing.
+:::
+
 Each of these costs nothing until a library uses it: a plain generated component gets no
 ShadowNode, and an app without animations pays nothing for the animation backend.
 

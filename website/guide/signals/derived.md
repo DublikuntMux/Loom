@@ -80,7 +80,9 @@ values of the render it was created in, so it must be re-created whenever one ch
 the dependency array and `useCallback` are for, and each change costs a render and a re-subscribe.
 
 A signal is an object, not a value captured by the closure, so a listener that reads `.value` when it
-runs always sees the current value. Add it once:
+runs always sees the current value. It's the difference between a photo of a clock and a window that
+looks at the clock: React's listener holds a photo from its render, and a signal is the window. Add
+the listener once:
 
 ```tsx
 function KeyboardSpacer() {
@@ -131,6 +133,10 @@ batch(() => {
   status.value = 'idle';
 });
 ```
+
+Without `batch`, a view that shows both the email and the status could update twice, once per
+write. With it, everything settles first and each view updates once: like sending one message with
+three changes instead of three messages.
 
 Views update, effects run and components render once, at the end of the outermost batch. A store's
 array methods (`push`, `splice`, `sort` and the rest) batch their own writes.

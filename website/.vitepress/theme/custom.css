@@ -190,3 +190,20 @@
 .VPNavBarTitle .title {
   background-color: var(--vp-nav-bg-color) !important;
 }
+
+/* Tip and info boxes carry analogies and key points: same size as body text, not VitePress's 14px. */
+:root {
+  --vp-custom-block-font-size: 16px;
+  --vp-custom-block-code-font-size: 14px;
+}
+.vp-doc .custom-block {
+  padding: 16px 20px 12px;
+  line-height: 1.7;
+}
+.vp-doc .custom-block .custom-block-title {
+  font-size: 16px;
+  margin-bottom: 6px;
+}
+.vp-doc .custom-block p {
+  line-height: 1.7;
+}

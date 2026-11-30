@@ -55,6 +55,15 @@ render (`Inbox <- session`). A component listed here is reading a value in its b
 more than you expect, read a computed value instead
 ([Reading values](/guide/signals/reading#choosing-where-to-read)).
 
+```text
+Re-rendered by a signal read in the body (component <- written signal)
+  14x  Inbox (src/Inbox.tsx:8)  <- session
+   3x  CartBadge (src/Cart.tsx:40)  <- cart.items
+```
+
+Read it as: "`Inbox` rendered 14 times, each time because `session` was written". If `Inbox` only
+needs to know whether someone is signed in, read a computed `signedIn` instead, and it renders twice.
+
 The tab also lists the components that track reads, the
 [`loomComponent`](/guide/signals/components) bodies that ran more than once, and the fold summary.
 
@@ -69,6 +78,16 @@ Everything the plugin rewrote, file by file: the line, the code, and what it bec
 - **passed as an immutable snapshot**: store data passed to a library component;
 - **left to a re-render**, with the reason: a read the plugin couldn't bind. These are worth a look on
   a hot screen.
+
+A file in the tab reads roughly like this:
+
+```text
+src/Cart.tsx
+  12  <Text>{total.value.toFixed(2)}</Text>     bound as a computed (no render)
+  15  <Text>{count}</Text>                       bound (no render)
+  20  function CartBadge                         tracked: re-renders on the Loom state its render reads
+  31  <FlatList data={cart.items} />             passed as an immutable snapshot
+```
 
 LoomList row types that fall back to rendering in JavaScript (values mode) are listed at the top with
 their reason ([Rows and state](/guide/loomlist/rows)).
