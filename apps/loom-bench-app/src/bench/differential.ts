@@ -8,7 +8,10 @@ function install() {
   let buffer: {writeProps(type: {name: string}, props: object): unknown; sideIndex(value: unknown): number};
   try {
     // eslint-disable-next-line @typescript-eslint/no-var-requires
-    buffer = require('react-native/Libraries/Renderer/loom/LoomBuffer');
+    buffer = require('react-native-loom/internals').LoomBuffer;
+    if (buffer == null) {
+      return; // not a Loom build
+    }
   } catch {
     return; // not a Loom build
   }

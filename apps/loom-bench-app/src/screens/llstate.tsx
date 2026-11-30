@@ -1,13 +1,15 @@
 import React, {useCallback, useMemo, useRef} from 'react';
-import {Pressable, StyleSheet, Text, View} from 'react-native';
+import {Image, Pressable, StyleSheet, Text, View, type HostComponent, type StyleProp, type ViewStyle} from 'react-native';
 import {LegendList, useRecyclingState} from '@legendapp/list/react-native';
 import {useRoute} from '@react-navigation/native';
 import {create} from 'zustand';
-import {useLoomComputed, useLoomSignal} from 'react-native/Libraries/Loom';
+import {useLoomComputed, useLoomSignal} from 'react-native-loom';
 import {useScreenReady, ReadyMark} from '../components/common';
 import {launchConfig, mark} from '../bench/probe';
-// A native component that is not a View (what React Native's Image renders): a string at runtime.
-import ImageView from 'react-native/Libraries/Image/ImageViewNativeComponent';
+// React Native's image view, by its native name: the `Image` component registers it, and this is what its native
+// component is at runtime. Folded as a host node (a module-level string).
+const ImageView = 'RCTImageView' as unknown as HostComponent<{style?: StyleProp<ViewStyle>}>;
+void Image; // loads Image's module, which registers RCTImageView's view config
 
 // LoomList v2 benchmarks with STATEFUL rows (.local/loom-list-v2-plan.md section 10): rows written the way apps write
 // them, with per-item state, a store, async per-item work and neighbour-dependent layout.
@@ -24,12 +26,9 @@ import ImageView from 'react-native/Libraries/Image/ImageViewNativeComponent';
 // badge reads the store with a hook inside the row: that type is a values-mode type, the others stay bound) and
 // `legend` (Legend List with `useRecyclingState`: the Fabric baseline on a stock build).
 
-let LoomList: any = null;
-try {
-  LoomList = require('react-native/Libraries/Lists/LoomList');
-} catch {
-  LoomList = null;
-}
+// react-native-loom's LoomList: null on stock React Native.
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const LoomList: any = require('react-native-loom').LoomList;
 
 const WORDS = [
   'the', 'quick', 'build', 'ships', 'when', 'every', 'frame', 'lands', 'on', 'time', 'and', 'nobody', 'sees', 'a', 'blank',

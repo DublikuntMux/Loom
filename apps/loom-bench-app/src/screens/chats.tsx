@@ -1,5 +1,5 @@
 import React, {memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
-import {LoomShell} from 'react-native/Libraries/Loom';
+import {LoomShell} from 'react-native-loom';
 import {FlatList, Pressable, StyleSheet, Text, TextInput, View} from 'react-native';
 import {useInfiniteQuery, useQuery} from '@tanstack/react-query';
 import {useNavigation, useRoute} from '@react-navigation/native';

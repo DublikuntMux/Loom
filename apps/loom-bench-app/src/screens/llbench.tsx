@@ -1,13 +1,15 @@
 import React, {useCallback, useMemo, useRef} from 'react';
-import {Image, StyleSheet, Text, View} from 'react-native';
+import {Image, StyleSheet, Text, View, type HostComponent, type StyleProp, type ViewStyle} from 'react-native';
 import FastImage from '@d11/react-native-fast-image';
 import {SERVER} from '../config';
 import {LegendList} from '@legendapp/list/react-native';
 import {useRoute} from '@react-navigation/native';
 import {useScreenReady, ReadyMark} from '../components/common';
 import {launchConfig, mark} from '../bench/probe';
-// A native component that is not a View (what React Native's Image renders): a string at runtime, typed by the compiler.
-import ImageView from 'react-native/Libraries/Image/ImageViewNativeComponent';
+// React Native's image view, by its native name: the `Image` component registers it, and this is what its native
+// component is at runtime. Folded as a host node (a module-level string).
+const ImageView = 'RCTImageView' as unknown as HostComponent<{style?: StyleProp<ViewStyle>}>;
+void Image; // loads Image's module, which registers RCTImageView's view config
 
 // LoomList against Legend List on heavy rows (the 4b benchmark). Both arms render the SAME row components from the
 // SAME data with the equivalent props; the arm is a launch setting (`debug.loom.bench_list_arm`), so one build, one
@@ -16,12 +18,9 @@ import ImageView from 'react-native/Libraries/Image/ImageViewNativeComponent';
 // nothing is hand-tuned. Images are View blocks (local, no network in the numbers).
 
 // Stock React Native has no LoomList: the stock build only ever runs the Legend arm.
-let LoomList: any = null;
-try {
-  LoomList = require('react-native/Libraries/Lists/LoomList');
-} catch {
-  LoomList = null;
-}
+// react-native-loom's LoomList: null on stock React Native.
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const LoomList: any = require('react-native-loom').LoomList;
 
 const WORDS = [
   'the', 'quick', 'build', 'ships', 'when', 'every', 'frame', 'lands', 'on', 'time', 'and', 'nobody', 'sees', 'a', 'blank',

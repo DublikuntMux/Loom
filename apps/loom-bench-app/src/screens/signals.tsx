@@ -1,6 +1,6 @@
 import React, {useEffect, useRef, useState as reactUseState} from 'react';
 import {Pressable, ScrollView, StyleSheet, Text, View} from 'react-native';
-import {LoomDevOverlay, loomComponent, useLoomComputed, useLoomSignal} from 'react-native/Libraries/Loom';
+import {LoomDevOverlay, loomComponent, useLoomComputed, useLoomSignal} from 'react-native-loom';
 import {Screen, Sub, Title, useScreenReady} from '../components/common';
 import {getLog, launchConfig, windowStart, windowStop} from '../bench/probe';
 import {useTheme} from '../theme';

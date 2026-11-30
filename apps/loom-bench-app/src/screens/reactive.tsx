@@ -4,7 +4,7 @@
 // The screen ends in a known state, for a screenshot: count 7 -> "14", open, "Bo", 3 todos with the second done.
 import React, {useEffect} from 'react';
 import {FlatList, StyleSheet, Text, View} from 'react-native';
-import {computed, createStore, effect, signal, useLoomSignal} from 'react-native/Libraries/Loom';
+import {computed, createStore, effect, signal, useLoomSignal} from 'react-native-loom';
 import {Screen, useScreenReady} from '../components/common';
 import {log} from '../bench/probe';
 

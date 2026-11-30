@@ -2,7 +2,7 @@
 // `reactive` feature leaves every component here exactly as written: each arm's tracking is hand-written.
 const React = require('react');
 const {Text, View} = require('react-native');
-const Signals = require('react-native/Libraries/Renderer/loom/LoomSignals');
+const Signals = require('react-native-loom/internals').LoomSignals;
 
 const {useEffect, useLayoutEffect, useReducer, useRef, useState, useSyncExternalStore} = React;
 

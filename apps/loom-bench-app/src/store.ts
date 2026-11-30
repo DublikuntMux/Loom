@@ -1,7 +1,7 @@
 import {create} from 'zustand';
 import {createJSONStorage, persist} from 'zustand/middleware';
 import {createMMKV} from 'react-native-mmkv';
-import {LoomSnapshot} from 'react-native/Libraries/Loom';
+import {LoomSnapshot} from 'react-native-loom';
 import {Platform} from 'react-native';
 import {mark} from './bench/probe';
 

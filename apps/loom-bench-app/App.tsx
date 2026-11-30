@@ -14,7 +14,7 @@ import {RootNavigator} from './src/nav';
 import {SheetsProvider} from './src/screens/sheets';
 import {Splash} from './src/Splash';
 import {useApp} from './src/store';
-import {LoomSnapshot} from 'react-native/Libraries/Loom';
+import {LoomSnapshot} from 'react-native-loom';
 import {SUITES} from './src/suites/definitions';
 import {ThemeProvider, useTheme} from './src/theme';
 import {useSession} from './src/store';

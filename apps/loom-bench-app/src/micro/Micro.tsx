@@ -7,7 +7,7 @@
 // LoomDirectMountProfile). bench/micro.js launches it and makes the table.
 import React, {useEffect, useLayoutEffect, useState} from 'react';
 import {StyleSheet, Text, View} from 'react-native';
-import {batch, useLoomSignal} from 'react-native/Libraries/Loom';
+import {batch, useLoomSignal} from 'react-native-loom';
 import {launchConfig, log} from '../bench/probe';
 
 const now = (): number => (globalThis as unknown as {performance: {now(): number}}).performance.now();

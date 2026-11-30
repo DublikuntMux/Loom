@@ -8,7 +8,7 @@
 //   native  useLoomSignal(.., {native: true}): the value goes to the native signal table
 import React, {memo, useEffect, useState} from 'react';
 import {StyleSheet, Text, View} from 'react-native';
-import {batch, useLoomSignal} from 'react-native/Libraries/Loom';
+import {batch, useLoomSignal} from 'react-native-loom';
 import {Screen, useScreenReady} from '../components/common';
 import {registerController} from '../bench/bridge';
 import {log, windowStart, windowStop} from '../bench/probe';
@@ -264,7 +264,7 @@ export function SignalsCostScreen() {
         /** Retained bytes per object of the signal core's parts, after a full GC (Loom builds only). */
         heapParts: async () => {
           // eslint-disable-next-line @typescript-eslint/no-var-requires
-          const core = require('react-native/Libraries/Renderer/loom/LoomSignals');
+          const core = require('react-native-loom/internals').LoomSignals;
           const N = 2000;
           const measure = (make: () => unknown) => {
             const keep: unknown[] = new Array(N);

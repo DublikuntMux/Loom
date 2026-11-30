@@ -22,6 +22,11 @@ import {Settings, Profile} from '../screens/settings';
 import {CommitsScreen} from '../screens/commits';
 import {SignalsCostScreen} from '../screens/signalsCost';
 import {ReactiveScreen} from '../screens/reactive';
+import {AnimatedCheckScreen} from '../screens/animatedCheck';
+import {AnimLayoutScreen, AnimPaintScreen} from '../screens/animStress';
+import {CommitHeavyScreen} from '../screens/commitHeavy';
+import {AnimReanimatedScreen} from '../screens/animReanimated';
+import {AnimLoomApiScreen} from '../screens/animLoomApi';
 import {TrackCostScreen} from '../screens/trackcost';
 import {LongList} from '../screens/longlist';
 import {LLBenchChat, LLBenchFeed} from '../screens/llbench';
@@ -136,6 +141,12 @@ const ProfileStack = makeStack([
   ['commits', CommitsScreen],
   ['signals-cost', SignalsCostScreen],
   ['reactive', ReactiveScreen],
+  ['animated', AnimatedCheckScreen],
+  ['anim-paint', AnimPaintScreen],
+  ['anim-layout', AnimLayoutScreen],
+  ['commit-heavy', CommitHeavyScreen],
+  ['anim-reanimated', AnimReanimatedScreen],
+  ['anim-loom-api', AnimLoomApiScreen],
   ['trackcost', TrackCostScreen],
   ['ll-feed', LLBenchFeed],
   ['ll-chat', LLBenchChat],

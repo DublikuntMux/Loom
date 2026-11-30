@@ -13,10 +13,9 @@ import {makeCarousels, makeMessages, makePosts, makeSections, type Post, type Se
 
 // Stock React Native has no LoomList: the requires are optional (Metro skips a require inside try), so the stock
 // benchmark build still bundles this file; its LoomList screens are never opened there.
-let LoomList: any = null;
-try {
-  LoomList = require('react-native/Libraries/Lists/LoomList');
-} catch {}
+// react-native-loom's LoomList: null on stock React Native.
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const LoomList: any = require('react-native-loom').LoomList;
 
 /** Both platforms have a LoomList host now (iOS: RCTLoomListComponentView, plan 17 item 8). */
 const LoomListHost = LoomList;
