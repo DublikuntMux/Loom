@@ -1,0 +1,77 @@
+'use strict';
+
+/**
+ * The Loom API for an app that is not running the Loom renderer (stock React Native, `loom.renderer`
+ * false). Everything imports and behaves as plain JavaScript, so shared code and libraries need no
+ * guard:
+ *
+ *   - signals, computed values, effects, stores and the hooks are the real implementations (pure JS);
+ *   - code compiled by react-native-loom/babel (`reactive`) reads a signal in JSX as its value, and the component
+ *     re-renders when it changes (nothing binds a host prop here);
+ *   - `LoomShell` is a `View` that shows its children when `ready`;
+ *   - `LoomSnapshot` methods do nothing.
+ *
+ * Nothing binds a signal to a host prop here: `<Text>{sig}</Text>` needs the Loom renderer.
+ */
+
+const React = require('react');
+const signals = require('./src/Libraries/Renderer/loom/LoomSignals');
+const hooks = require('./src/Libraries/Renderer/loom/LoomHooks');
+const stores = require('./src/Libraries/Renderer/loom/LoomStore');
+const {loomComponent} = require('./src/Libraries/Renderer/loom/LoomComponent');
+
+function LoomShell(props) {
+  const {id, ready, color, children, ...viewProps} = props;
+  // Required lazily: this module also loads where React Native is not installed (tooling, tests).
+  const {View} = require('react-native');
+  return React.createElement(View, viewProps, ready === false ? null : children);
+}
+
+const noop = () => {};
+
+const LoomSnapshot = {
+  capture: noop,
+  disable: noop,
+  clearAll: noop,
+  invalidate: noop,
+  setVariant: noop,
+  status: () => null,
+  isHydrating: () => false,
+  isReplayed: () => false,
+};
+
+module.exports = {
+  IS_SIGNAL: signals.IS_SIGNAL,
+  signal: signals.signal,
+  computed: signals.computed,
+  effect: signals.effect,
+  batch: signals.batch,
+  untracked: signals.untracked,
+  isSignal: signals.isSignal,
+  isSignalsUsed: signals.isSignalsUsed,
+  createStore: stores.createStore,
+  isStore: stores.isStore,
+  snapshot: stores.snapshot,
+  setKey: stores.setKey,
+  deleteKey: stores.deleteKey,
+  useLoomSignal: hooks.useLoomSignal,
+  useLoomComputed: hooks.useLoomComputed,
+  useLoomEffect: hooks.useLoomEffect,
+  useLoomLayoutEffect: hooks.useLoomLayoutEffect,
+  useLoomMount: hooks.useLoomMount,
+  useLoomStore: hooks.useLoomStore,
+  // No host binds a signal here: an expression is its value, read while the tracked render runs.
+  __loom: {
+    derive: fn => fn(),
+    read: target => target.value,
+    snapshot: stores.snapshot,
+    track: hooks.useLoomTrack,
+    report: noop,
+  },
+  loomComponent,
+  LoomShell,
+  // The overlay and the devtools stream exist only under the Loom renderer.
+  LoomDevOverlay: () => null,
+  LoomDevtools: null,
+  LoomSnapshot,
+};

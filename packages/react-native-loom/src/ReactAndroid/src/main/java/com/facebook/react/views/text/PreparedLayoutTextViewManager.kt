@@ -72,8 +72,8 @@ internal class PreparedLayoutTextViewManager :
     )
   }
 
-  public override fun createViewInstance(context: ThemedReactContext): PreparedLayoutTextView =
-      PreparedLayoutTextView(context)
+  override fun createViewInstance(context: ThemedReactContext): PreparedLayoutTextView =
+      com.facebook.react.fabric.mounting.LoomViewPool.takeText(context.surfaceId) ?: PreparedLayoutTextView(context)
 
   override fun updateExtraData(view: PreparedLayoutTextView, extraData: Any) {
     SystraceSection("PreparedLayoutTextViewManager.updateExtraData").use { _ ->

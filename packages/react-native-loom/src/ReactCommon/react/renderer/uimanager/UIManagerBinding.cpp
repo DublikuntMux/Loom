@@ -9,6 +9,9 @@
 #if LOOM_RENDERER
 #include <react/renderer/loom/binding/LoomBinding.h>
 #endif
+#if LOOM_RENDERER
+#include <react/renderer/loom/core/LoomMarks.h>
+#endif
 
 #include <cxxreact/TraceSection.h>
 #include <react/renderer/runtimescheduler/JankReporter.h>
@@ -38,7 +41,16 @@ void UIManagerBinding::createAndInstallIfNeeded(
     // The global namespace does not have an instance of the binding;
     // we need to create, install and return it.
 #if LOOM_RENDERER
-    auto uiManagerBinding = std::make_shared<LoomBinding>(uiManager);
+    // The scheduler made this binding early (its UI manager is all it needs); reuse it so the
+    // surface hook's replay is not thrown away, and only create one here when there is none.
+    auto uiManagerBinding = LoomBinding::takeEarly(uiManager);
+    if (uiManagerBinding == nullptr) {
+      LoomMarks::trace(
+          "early binding",
+          "install missed manager=" +
+              std::to_string(reinterpret_cast<uintptr_t>(uiManager.get())));
+      uiManagerBinding = std::make_shared<LoomBinding>(uiManager);
+    }
     uiManagerBinding->setRuntimeExecutor(uiManager->runtimeExecutor_);
 #else
     auto uiManagerBinding = std::make_shared<UIManagerBinding>(uiManager);
@@ -191,11 +203,29 @@ void UIManagerBinding::dispatchEventToJS(
 #endif
   currentEventPriority_ = priority;
   if (eventHandler_) {
+    // Loom: the event's priority class as a fourth argument, which the Loom JS
+    // renderer reads (0 default, 1 discrete, 2 continuous, 3 idle). The Fabric
+    // JS renderer ignores extra arguments.
+    int category = 0;
+    switch (priority) {
+      case ReactEventPriority::Discrete:
+        category = 1;
+        break;
+      case ReactEventPriority::Continuous:
+        category = 2;
+        break;
+      case ReactEventPriority::Idle:
+        category = 3;
+        break;
+      default:
+        break;
+    }
     eventHandler_->call(
         runtime,
         std::move(instanceHandle),
         jsi::String::createFromUtf8(runtime, type),
-        std::move(payload));
+        std::move(payload),
+        jsi::Value(category));
   }
   currentEventPriority_ = ReactEventPriority::Default;
 }

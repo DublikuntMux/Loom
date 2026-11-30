@@ -37,6 +37,17 @@ class LoomAndroidTextServices final : public LoomTextLayoutManagerServices {
       const ParagraphAttributes&,
       const Size& minimumSize,
       const Size& maximumSize) override;
+  /**
+   * Android's prepared-layout path (`prepareText`) carries the inline-view frames; this fallback, used only when
+   * preparation fails, measures sizes through the binding and reports no attachments.
+   */
+  std::optional<Size> measureTextWithAttachments(
+      SurfaceId surfaceId,
+      const AttributedString& attributedString,
+      const ParagraphAttributes& paragraphAttributes,
+      const Size& minimumSize,
+      const Size& maximumSize,
+      LoomTextAttachments& outAttachments) override;
   bool canMeasureOnWorker() override;
   LoomTextMeasurement prepareText(
       SurfaceId,
@@ -78,6 +89,16 @@ class LoomAndroidHost final : public LoomHost {
   static void loadSettings(facebook::jni::alias_ref<jobject> javaUIManager);
   /** Brings up the text measurement threads before the first surface measures. */
   static void warmUpTextPool();
+  /** Background text-stack warm-up (fonts/ICU for emoji and RTL), off the launch path. */
+  static void warmTextAtInstall(jni::alias_ref<jobject> javaUIManager);
+  /** Parses the snapshot config JSON into the store and starts the preload (idempotent per key). */
+  static void applySnapshotConfig(const std::string& json, bool readBundled);
+  static void applyBundledSnapshots();
+  /**
+   * Starts the snapshot read+parse before the runtime or the Fabric binding exist. A no-op unless the
+   * setting is on (`manifestSnapshot` is the manifest value, INT_MIN when absent).
+   */
+  static void prefetchSnapshot(const std::string& json, int manifestSnapshot);
 
   LoomPlatformTraits traits() const override {
     return platformTraits();
@@ -85,7 +106,8 @@ class LoomAndroidHost final : public LoomHost {
   std::function<void(std::function<void()>)> uiExecutor() override;
   void applyBatch(SurfaceId, LoomMountBatch) override;
   void failSurface(SurfaceId, const std::string& reason) override;
-  void updateViewProps(Tag, const folly::dynamic& props) override;
+  void updateViewProps(Tag, const LoomProps& props) override;
+  void updateViewPropsBatch(const std::vector<std::pair<Tag, LoomProps>>& updates) override;
   void registerEventTarget(SurfaceId, Tag, InstanceHandle::Shared) override;
   void unregisterEventTarget(SurfaceId, Tag) override;
   void dispatchEvent(
@@ -110,7 +132,6 @@ class LoomAndroidHost final : public LoomHost {
       Tag,
       const std::string& eventType) override;
   void setIsJSResponder(SurfaceId, Tag, bool, bool) override;
-  void reportUnsupportedInlineAttachment(SurfaceId, Tag) override;
   std::pair<float, float> getScrollOffset(SurfaceId, Tag) override;
   LoomLiveReads getLiveReads(
       SurfaceId,

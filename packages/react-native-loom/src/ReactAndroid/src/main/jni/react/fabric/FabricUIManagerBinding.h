@@ -109,6 +109,8 @@ class FabricUIManagerBinding : public jni::HybridClass<FabricUIManagerBinding>,
   std::function<void(std::function<void()>)> loomGetUIExecutor();
   bool loomCanMeasureTextOnWorker();
   void loomApplyBatch(SurfaceId, LoomMountBatch);
+  /** Typed props written to mounted views now: one JNI call for all of them. UI thread. */
+  void loomUpdateViewProps(const std::vector<std::pair<Tag, LoomProps>>& updates);
   void loomFailSurface(SurfaceId, const std::string&);
   void loomRegisterEventTarget(SurfaceId, Tag, InstanceHandle::Shared);
   void loomUnregisterEventTarget(SurfaceId, Tag);
@@ -139,7 +141,6 @@ class FabricUIManagerBinding : public jni::HybridClass<FabricUIManagerBinding>,
       Tag locationTag);
   std::optional<std::pair<float, float>>
   loomGetViewLocationInSurface(SurfaceId, Tag);
-  void loomReportUnsupportedInlineAttachment(SurfaceId, Tag);
   void loomUpdateState(const LoomTextStateUpdate&);
   void loomUpdateComponentState(
       SurfaceId,

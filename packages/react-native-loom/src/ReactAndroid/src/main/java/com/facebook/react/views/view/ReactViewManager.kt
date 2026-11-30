@@ -7,6 +7,7 @@
 
 package com.facebook.react.views.view
 
+import android.graphics.Color
 import android.graphics.Rect
 import android.view.View
 import com.facebook.react.BuildConfig
@@ -14,17 +15,20 @@ import com.facebook.common.logging.FLog
 import com.facebook.react.bridge.Dynamic
 import com.facebook.react.bridge.DynamicFromObject
 import com.facebook.react.bridge.JSApplicationIllegalArgumentException
+import com.facebook.react.fabric.mounting.LoomViewPool
 import com.facebook.react.bridge.ReactContext
 import com.facebook.react.bridge.ReadableArray
 import com.facebook.react.bridge.ReadableMap
 import com.facebook.react.bridge.ReadableType
 import com.facebook.react.common.ReactConstants
+import com.facebook.react.fabric.mounting.LoomTypedViewProps
 import com.facebook.react.internal.featureflags.ReactNativeFeatureFlags
 import com.facebook.react.module.annotations.ReactModule
 import com.facebook.react.uimanager.BackgroundStyleApplicator
 import com.facebook.react.uimanager.LengthPercentage
 import com.facebook.react.uimanager.PixelUtil.dpToPx
 import com.facebook.react.uimanager.PointerEvents
+import com.facebook.react.uimanager.ReactStylesDiffMap
 import com.facebook.react.uimanager.ReactAxOrderHelper
 import com.facebook.react.uimanager.Spacing
 import com.facebook.react.uimanager.ThemedReactContext
@@ -37,6 +41,7 @@ import com.facebook.react.uimanager.style.BackgroundPosition
 import com.facebook.react.uimanager.style.BackgroundRepeat
 import com.facebook.react.uimanager.style.BackgroundSize
 import com.facebook.react.uimanager.style.BorderRadiusProp
+import com.facebook.react.uimanager.style.BorderRadiusStyle
 import com.facebook.react.uimanager.style.BorderStyle
 import com.facebook.react.uimanager.style.LogicalEdge
 
@@ -292,7 +297,7 @@ public open class ReactViewManager : ReactClippingViewManager<ReactViewGroup>() 
   public open fun setBorderRadius(view: ReactViewGroup, index: Int, rawBorderRadius: Dynamic) {
     val borderRadius = LengthPercentage.setFromDynamic(rawBorderRadius)
 
-    BackgroundStyleApplicator.setBorderRadius(view, BorderRadiusProp.values()[index], borderRadius)
+    BackgroundStyleApplicator.setBorderRadius(view, BorderRadiusProp.entries[index], borderRadius)
   }
 
   @Deprecated(
@@ -379,7 +384,7 @@ public open class ReactViewManager : ReactClippingViewManager<ReactViewGroup>() 
       defaultFloat = Float.NaN,
   )
   public open fun setBorderWidth(view: ReactViewGroup, index: Int, width: Float) {
-    BackgroundStyleApplicator.setBorderWidth(view, LogicalEdge.values()[index], width)
+    BackgroundStyleApplicator.setBorderWidth(view, LogicalEdge.entries[index], width)
   }
 
   @ReactPropGroup(
@@ -449,6 +454,105 @@ public open class ReactViewManager : ReactClippingViewManager<ReactViewGroup>() 
     view.setBackfaceVisibility(backfaceVisibility)
   }
 
+  /**
+   * Loom: the create-time props of a plain `RCTView`, applied through the same setters the
+   * property cache would call (same value conversions), without the props map or the reflective
+   * dispatch. `onAfterUpdateTransaction` only reads the transform, filter, hardware-layer and
+   * accessibility tags; of the keys handled here only `testID` and the accessibility state and
+   * value set such tags, so the transaction runs only then (after all setters, as in the map path).
+   */
+  // Profiling builds: `setprop debug.loom.one_step_bg 0` takes the setters, for A/B runs and the equivalence dump.
+  private val oneStepBackground =
+      !BuildConfig.LOOM_PROFILE ||
+          try {
+            Class.forName("android.os.SystemProperties").getMethod("get", String::class.java, String::class.java)
+                .invoke(null, "debug.loom.one_step_bg", "1") != "0"
+          } catch (e: Exception) {
+            true
+          }
+
+  internal fun applyLoomCreateProps(view: ReactViewGroup, props: LoomTypedViewProps) {
+    // A fresh view gets its background colour, radii and borders as one composite drawable (the result
+    // is the one the setters leave); a recycled view that already has a background takes the setters.
+    val radiusSet = props.borderRadiusSet
+    val oneStep = oneStepBackground && view.background == null &&
+        (props.hasBackgroundColor || radiusSet != 0 || props.borderWidthSet != 0 || props.borderColorSet != 0)
+    if (oneStep) {
+      var radii: BorderRadiusStyle? = null
+      if (radiusSet != 0) {
+        radii = BorderRadiusStyle()
+        var bits = radiusSet
+        while (bits != 0) {
+          val index = Integer.numberOfTrailingZeros(bits)
+          bits = bits and (bits - 1)
+          val text = props.borderRadiusText[index]
+          radii.set(
+              BorderRadiusProp.entries[index],
+              LengthPercentage.setFromDynamic(DynamicFromObject(text ?: props.borderRadii[index])))
+        }
+      }
+      BackgroundStyleApplicator.setInitialBackground(
+          view,
+          if (props.hasBackgroundColor) props.backgroundColor else Color.TRANSPARENT,
+          radii,
+          props.borderWidthSet,
+          props.borderWidths,
+          { LogicalEdge.entries[it] },
+          props.borderColorSet,
+          props.borderColors,
+          { LogicalEdge.fromSpacingType(SPACING_TYPES[it]) })
+    } else if (props.hasBackgroundColor) {
+      setBackgroundColor(view, props.backgroundColor)
+    }
+    if (props.hasOpacity) setOpacity(view, props.opacity)
+    props.testId?.let { setTestId(view, it) }
+    props.nativeId?.let { setNativeId(view, it) }
+    props.pointerEvents?.let { setPointerEvents(view, it) }
+    props.overflow?.let { setOverflow(view, it) }
+    if (props.hasAccessible) setAccessible(view, props.accessible)
+    if (props.hasFocusable) setFocusable(view, props.focusable)
+    if (props.hasClick) setClick(view, props.click)
+    props.accessibilityState?.let { setViewState(view, it) }
+    props.accessibilityValue?.let { setAccessibilityValue(view, it) }
+    var set = if (oneStep) 0 else props.borderWidthSet
+    while (set != 0) {
+      val index = Integer.numberOfTrailingZeros(set)
+      set = set and (set - 1)
+      setBorderWidth(view, index, props.borderWidths[index])
+    }
+    set = if (oneStep) 0 else props.borderColorSet
+    while (set != 0) {
+      val index = Integer.numberOfTrailingZeros(set)
+      set = set and (set - 1)
+      setBorderColor(view, index, props.borderColors[index])
+    }
+    set = if (oneStep) 0 else props.borderRadiusSet
+    while (set != 0) {
+      val index = Integer.numberOfTrailingZeros(set)
+      set = set and (set - 1)
+      val text = props.borderRadiusText[index]
+      setBorderRadius(view, index, DynamicFromObject(text ?: props.borderRadii[index]))
+    }
+    if (props.needsAfterUpdate) {
+      onAfterUpdateTransaction(view)
+    }
+  }
+
+  /**
+   * `accessible` and `focusable` both write the view's focusable flag, so the result depends on which
+   * is applied last, and a props map yields them in hash order, which flips with the map's size. When
+   * both arrive they are applied again after the rest, `accessible` then `focusable`, so the order is
+   * fixed; the typed create path ([applyLoomCreateProps]) uses the same order.
+   */
+  override fun updateProperties(viewToUpdate: ReactViewGroup, props: ReactStylesDiffMap) {
+    super.updateProperties(viewToUpdate, props)
+    if (props.hasKey("accessible") && props.hasKey("focusable") && !props.isNull("accessible") &&
+        !props.isNull("focusable")) {
+      setAccessible(viewToUpdate, props.getBoolean("accessible", false))
+      setFocusable(viewToUpdate, props.getBoolean("focusable", false))
+    }
+  }
+
   override fun setOpacity(view: ReactViewGroup, opacity: Float) {
     view.setOpacityIfPossible(opacity)
   }
@@ -465,7 +569,7 @@ public open class ReactViewManager : ReactClippingViewManager<ReactViewGroup>() 
   override fun getName(): String = REACT_CLASS
 
   public override fun createViewInstance(context: ThemedReactContext): ReactViewGroup =
-      ReactViewGroup(context)
+      LoomViewPool.take(context.surfaceId) ?: ReactViewGroup(context)
 
   override fun getCommandsMap(): MutableMap<String, Int> =
       mutableMapOf(HOTSPOT_UPDATE_KEY to CMD_HOTSPOT_UPDATE, "setPressed" to CMD_SET_PRESSED)

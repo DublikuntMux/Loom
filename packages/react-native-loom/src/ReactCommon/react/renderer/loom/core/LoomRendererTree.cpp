@@ -107,7 +107,7 @@ std::optional<LoomRenderer::FabricNodeInfo> LoomRenderer::fabricNodeInfo(
   }
   FabricNodeInfo info;
   info.componentName = &node->componentName.str();
-  info.props = &node->props.get();
+  info.props = &node->props;
   info.propsGeneration = node->propsGeneration;
   info.identity = node->identity;
   info.parent = node->parent;
@@ -156,7 +156,7 @@ Tag LoomRenderer::findByNativeId(const std::string& nativeId) const {
     return 0;
   }
   for (const auto& entry : nodes_) {
-    const auto* value = findProp(entry.second->props, "nativeID");
+    const auto* value = entry.second->props.get(LoomKey::NativeID);
     if (value != nullptr && value->isString() &&
         value->getString() == nativeId && isConnected(entry.first)) {
       return entry.first;
@@ -192,13 +192,8 @@ std::string LoomRenderer::textContent(Tag tag) const {
 
 double LoomRenderer::numericProp(Tag tag, const char* name) const {
   const auto* node = find(tag);
+  // Props are hoisted: a `style` key never holds an object here.
   const auto* value = node == nullptr ? nullptr : findProp(node->props, name);
-  if (value == nullptr && node != nullptr) {
-    if (const auto* style = findProp(node->props, "style");
-        style != nullptr && style->isObject()) {
-      value = findProp(*style, name);
-    }
-  }
   return value != nullptr && value->isNumber() ? value->asDouble() : 0;
 }
 
@@ -207,21 +202,21 @@ std::array<double, 4> LoomRenderer::borderWidths(Tag tag) const {
   if (node == nullptr) {
     return {};
   }
-  const auto number = [&](const char* name) -> std::optional<double> {
-    const auto* value = findProp(node->props, name);
+  const auto number = [&](LoomPropKey name) -> std::optional<double> {
+    const auto* value = node->props.get(name);
     return value != nullptr && value->isNumber()
         ? std::optional<double>(value->asDouble())
         : std::nullopt;
   };
-  const auto all = number("borderWidth");
-  const auto horizontal = number("borderHorizontalWidth");
-  const auto vertical = number("borderVerticalWidth");
-  const auto start = number("borderStartWidth");
-  const auto end = number("borderEndWidth");
-  const auto top = number("borderTopWidth");
-  const auto right = number("borderRightWidth");
-  const auto bottom = number("borderBottomWidth");
-  const auto left = number("borderLeftWidth");
+  const auto all = number(LoomKey::BorderWidth);
+  const auto horizontal = number(LoomKey::BorderHorizontalWidth);
+  const auto vertical = number(LoomKey::BorderVerticalWidth);
+  const auto start = number(LoomKey::BorderStartWidth);
+  const auto end = number(LoomKey::BorderEndWidth);
+  const auto top = number(LoomKey::BorderTopWidth);
+  const auto right = number(LoomKey::BorderRightWidth);
+  const auto bottom = number(LoomKey::BorderBottomWidth);
+  const auto left = number(LoomKey::BorderLeftWidth);
   const bool rtl = node->direction == YGDirectionRTL || isRTL_;
   const auto resolveHorizontal = [&](const std::optional<double>& physical,
                                      const std::optional<double>& logical) {
@@ -243,13 +238,7 @@ std::array<double, 4> LoomRenderer::borderWidths(Tag tag) const {
 bool LoomRenderer::isPositioned(Tag tag) const {
   const auto* node = find(tag);
   const auto* value =
-      node == nullptr ? nullptr : findProp(node->props, "position");
-  if (value == nullptr && node != nullptr) {
-    if (const auto* style = findProp(node->props, "style");
-        style != nullptr && style->isObject()) {
-      value = findProp(*style, "position");
-    }
-  }
+      node == nullptr ? nullptr : node->props.get(LoomKey::Position);
   return value != nullptr && value->isString() &&
       value->getString() != "static";
 }

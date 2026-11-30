@@ -6,6 +6,7 @@
  */
 
 #include "FabricMountingManager.h"
+#include "LoomPropsWire.h"
 
 #include <chrono>
 #include <cmath>
@@ -107,149 +108,6 @@ class DirectGenericStateData final {
 
 } // namespace
 
-namespace {
-
-/*
- * Loom: props for the Loom renderer's create and update operations,
- * encoded as ints instead of one ReadableNativeMap per view.
- *
- * Java read every ReadableNativeMap back through JNI (key array, then a value
- * array), which cost several microseconds per view and dominated applying a
- * large update on the UI thread. The encoded form crosses JNI once per batch:
- * Java rebuilds plain JavaOnlyMap/JavaOnlyArray objects from it
- * (LoomPropsTable.kt), so view managers still receive a ReadableMap.
- *
- * Layout of one value in `data`:
- *   0 null | 1 false | 2 true | 3 int32 value | 4 double hi lo
- *   5 string <string index> | 6 map <count> (<key string index> <value>)*
- *   7 array <count> <value>*
- * `offsets[objectSlot]` is where the map for that object slot starts, -1 when
- * the slot carries a Java object instead. Strings, keys included, are sent once
- * per batch.
- */
-class LoomPropsEncoder {
- public:
-  explicit LoomPropsEncoder(size_t objectCount) : offsets_(objectCount, -1) {}
-
-  bool encode(const folly::dynamic& props, size_t objectSlot) {
-    const auto start = data_.size();
-    offsets_[objectSlot] = static_cast<jint>(start);
-    if (props.isObject() && writeValue(props, 0)) {
-      return true;
-    }
-    data_.resize(start);
-    offsets_[objectSlot] = -1;
-    return false;
-  }
-
-  bool empty() const {
-    return data_.empty();
-  }
-
-  jni::local_ref<jobject> toJava() const {
-    static auto tableClass = jni::findClassStatic(
-        "com/facebook/react/fabric/mounting/LoomPropsTable");
-    static auto constructor = tableClass->getConstructor<jobject(
-        jintArray, jintArray, jni::jtypeArray<jstring>)>();
-    auto env = jni::Environment::current();
-    auto offsets = env->NewIntArray(static_cast<jsize>(offsets_.size()));
-    env->SetIntArrayRegion(
-        offsets, 0, static_cast<jsize>(offsets_.size()), offsets_.data());
-    auto data = env->NewIntArray(static_cast<jsize>(data_.size()));
-    env->SetIntArrayRegion(
-        data, 0, static_cast<jsize>(data_.size()), data_.data());
-    auto strings = jni::JArrayClass<jstring>::newArray(strings_.size());
-    for (size_t index = 0; index < strings_.size(); ++index) {
-      strings->setElement(index, jni::make_jstring(strings_[index]).get());
-    }
-    auto table = tableClass->newObject(constructor, offsets, data, strings.get());
-    env->DeleteLocalRef(offsets);
-    env->DeleteLocalRef(data);
-    return table;
-  }
-
- private:
-  static constexpr int kMaxDepth = 32;
-
-  jint stringIndex(const std::string& value) {
-    auto [it, inserted] =
-        stringIds_.try_emplace(value, static_cast<jint>(strings_.size()));
-    if (inserted) {
-      strings_.push_back(value);
-    }
-    return it->second;
-  }
-
-  bool writeValue(const folly::dynamic& value, int depth) {
-    if (depth > kMaxDepth) {
-      return false;
-    }
-    switch (value.type()) {
-      case folly::dynamic::NULLT:
-        data_.push_back(0);
-        return true;
-      case folly::dynamic::BOOL:
-        data_.push_back(value.getBool() ? 2 : 1);
-        return true;
-      case folly::dynamic::INT64: {
-        const auto number = value.getInt();
-        if (number >= std::numeric_limits<jint>::min() &&
-            number <= std::numeric_limits<jint>::max()) {
-          data_.push_back(3);
-          data_.push_back(static_cast<jint>(number));
-        } else {
-          writeDouble(static_cast<double>(number));
-        }
-        return true;
-      }
-      case folly::dynamic::DOUBLE:
-        writeDouble(value.getDouble());
-        return true;
-      case folly::dynamic::STRING:
-        data_.push_back(5);
-        data_.push_back(stringIndex(value.getString()));
-        return true;
-      case folly::dynamic::OBJECT:
-        data_.push_back(6);
-        data_.push_back(static_cast<jint>(value.size()));
-        for (const auto& [key, item] : value.items()) {
-          if (!key.isString()) {
-            return false;
-          }
-          data_.push_back(stringIndex(key.getString()));
-          if (!writeValue(item, depth + 1)) {
-            return false;
-          }
-        }
-        return true;
-      case folly::dynamic::ARRAY:
-        data_.push_back(7);
-        data_.push_back(static_cast<jint>(value.size()));
-        for (const auto& item : value) {
-          if (!writeValue(item, depth + 1)) {
-            return false;
-          }
-        }
-        return true;
-    }
-    return false;
-  }
-
-  void writeDouble(double number) {
-    const auto bits = std::bit_cast<int64_t>(number);
-    data_.push_back(4);
-    data_.push_back(static_cast<jint>(bits >> 32));
-    data_.push_back(static_cast<jint>(bits & 0xffffffff));
-  }
-
-  std::vector<jint> offsets_;
-  std::vector<jint> data_;
-  std::vector<std::string> strings_;
-  std::unordered_map<std::string, jint> stringIds_;
-};
-
-} // namespace
-
 void FabricMountingManager::directApplyBatch(
     SurfaceId surfaceId,
     LoomMountBatch batch) {
@@ -283,7 +141,7 @@ void FabricMountingManager::directApplyBatch(
   instructions.reserve(batch.instructionCount);
   auto objects = jni::JArrayClass<jobject>::newArray(batch.objectCount);
   size_t objectIndex = 0;
-  LoomPropsEncoder propsEncoder(batch.objectCount);
+  LoomPropsWire propsWire(batch.objectCount);
   const auto opcode = [](LoomOpcode value) {
     return static_cast<jint>(value);
   };
@@ -304,30 +162,14 @@ void FabricMountingManager::directApplyBatch(
                  static_cast<jint>(typed.layoutable)});
             auto name = jni::make_jstring(typed.componentName);
             objects->setElement(objectIndex++, name.get());
-            // Shared with the renderer: read in place, copied only for the
-            // ReadableNativeMap fallback.
-            static const folly::dynamic kNoProps = folly::dynamic::object();
-            const folly::dynamic& props =
-                typed.props.isObject() ? typed.props.get() : kNoProps;
-            if (propsEncoder.encode(props, objectIndex)) {
-              objectIndex++;
-            } else {
-              auto map = ReadableNativeMap::newObjectCxxArgs(props);
-              objects->setElement(objectIndex++, map.get());
-            }
+            // Shared with the renderer: encoded in place.
+            propsWire.encode(typed.props, objectIndex++);
           } else if constexpr (std::is_same_v<T, DirectUpdatePropsOperation>) {
             instructions.insert(
                 instructions.end(),
                 {opcode(LoomOpcode::UpdateProps),
                  static_cast<jint>(typed.tag)});
-            auto props = std::move(typed.props);
-            if (!props.isObject()) props = folly::dynamic::object();
-            if (propsEncoder.encode(props, objectIndex)) {
-              objectIndex++;
-            } else {
-              auto map = ReadableNativeMap::newObjectCxxArgs(std::move(props));
-              objects->setElement(objectIndex++, map.get());
-            }
+            propsWire.encode(typed.props, objectIndex++);
           } else if constexpr (
               std::is_same_v<T, DirectInsertOperation> ||
               std::is_same_v<T, DirectRemoveOperation>) {
@@ -432,8 +274,7 @@ void FabricMountingManager::directApplyBatch(
         static_cast<jsize>(stateTags.size()),
         stateTags.data());
   }
-  jni::local_ref<jobject> propsTable =
-      propsEncoder.empty() ? nullptr : propsEncoder.toJava();
+  jni::local_ref<jobject> propsTable = propsWire.toJava();
 #if LOOM_PROFILE
   const auto profileEncoded = std::chrono::steady_clock::now();
 #endif
@@ -475,6 +316,32 @@ void FabricMountingManager::directApplyBatch(
       states.size(),
       preparedTextTags.size());
 #endif
+}
+
+void FabricMountingManager::directUpdateViewProps(
+    const std::vector<std::pair<Tag, LoomProps>>& updates) {
+  static auto method =
+      JFabricUIManager::javaClassStatic()->getMethod<void(jintArray, jni::alias_ref<jobject>)>(
+          "loomDirectUpdateProps");
+  LoomPropsWire wire(updates.size());
+  std::vector<jint> tags;
+  tags.reserve(updates.size());
+  for (size_t index = 0; index < updates.size(); ++index) {
+    tags.push_back(static_cast<jint>(updates[index].first));
+    wire.encode(updates[index].second, index);
+  }
+  auto env = jni::Environment::current();
+  auto tagArray = env->NewIntArray(static_cast<jsize>(tags.size()));
+  env->SetIntArrayRegion(tagArray, 0, static_cast<jsize>(tags.size()), tags.data());
+  auto table = wire.toJava();
+  try {
+    method(javaUIManager_, tagArray, table);
+  } catch (const jni::JniException& error) {
+    logDirectRendererJavaException("updateViewProps", error);
+    env->DeleteLocalRef(tagArray);
+    throw;
+  }
+  env->DeleteLocalRef(tagArray);
 }
 
 void FabricMountingManager::directFailSurface(

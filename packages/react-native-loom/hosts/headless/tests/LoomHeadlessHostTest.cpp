@@ -75,7 +75,7 @@ TEST(LoomHeadlessHostTest, RendererBatchReachesTheHost) {
       2,
       "View",
       folly::dynamic::object("width", 100.0)("height", 50.0)(
-          "backgroundColor", "red"));
+          "backgroundColor", static_cast<int64_t>(0xFFFF0000)));
   renderer.setChildren(1, {2});
   renderer.completeRoot(1, {2});
 

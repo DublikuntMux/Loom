@@ -209,7 +209,16 @@ class LoomHost {
    * `setNativeProps` and animated-paint path. UI thread. `props` is the
    * flat changed-key payload; the callee does not retain the reference.
    */
-  virtual void updateViewProps(Tag, const folly::dynamic& props) {}
+  virtual void updateViewProps(Tag, const LoomProps& props) {}
+  /**
+   * The same for several views at once (an animation frame's paint): a host that crosses a language
+   * boundary per call does it once. Defaults to `updateViewProps` per view.
+   */
+  virtual void updateViewPropsBatch(const std::vector<std::pair<Tag, LoomProps>>& updates) {
+    for (const auto& [tag, props] : updates) {
+      updateViewProps(tag, props);
+    }
+  }
 
   // ---------------------------------------------------------------------
   // Output: per-node effects. UI thread.
@@ -270,7 +279,7 @@ class LoomHost {
   virtual void updateScrollContentBounds(
       SurfaceId,
       Tag,
-      const folly::dynamic& props,
+      const LoomProps& props,
       const Rect& bounds) {}
 
   /** A `UIManager.dispatchCommand` addressed by tag. */
@@ -290,12 +299,6 @@ class LoomHost {
       Tag,
       bool isJSResponder,
       bool blockNativeResponder) {}
-
-  /**
-   * A native view was found inside a Text. The core calls this and then
-   * `failSurface`, so a host only reports it for diagnostics.
-   */
-  virtual void reportUnsupportedInlineAttachment(SurfaceId, Tag) {}
 
   // ---------------------------------------------------------------------
   // Input: live native state. UI thread, unless the host opts out.

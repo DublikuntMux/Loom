@@ -2,6 +2,8 @@
 
 #include "LoomRenderer.h"
 
+#include <algorithm>
+#include <cmath>
 #include <limits>
 #include <utility>
 
@@ -112,13 +114,14 @@ void LoomRenderer::syncCompatNode(Node& node) {
                 node.tag,
                 surfaceId_,
                 node.instanceHandle,
-                node.props);
+                // The compatibility boundary: a Fabric descriptor parses `RawProps`.
+                node.props.toDynamic());
       cold.compat->propsGeneration = node.propsGeneration;
     } else if (cold.compat->propsGeneration != node.propsGeneration) {
       if (parsed != nullptr) {
         cold.compat->updateProps(std::move(parsed));
       } else {
-        cold.compat->updateProps(node.props);
+        cold.compat->updateProps(node.props.toDynamic());
       }
       cold.compat->propsGeneration = node.propsGeneration;
     }
@@ -172,6 +175,14 @@ YGSize LoomRenderer::measureCompat(
 }
 
 void LoomRenderer::syncYogaChildren(Node& node) {
+  if (node.textRoot) {
+    // A paragraph measures its own content (its inline views are laid out on their own, see
+    // `layoutAttachments`): Yoga does not allow children under a measured node.
+    if (YGNodeGetChildCount(node.yogaNode) != 0) {
+      YGNodeRemoveAllChildren(node.yogaNode);
+    }
+    return;
+  }
   // Yoga's own child list is the record of what is attached: compare the
   // live, Yoga-backed children against it in place, and rebuild it only when
   // they differ. A steady-state commit finds it correct and allocates nothing.
@@ -204,6 +215,102 @@ void LoomRenderer::syncYogaChildren(Node& node) {
   }
 }
 
+void LoomRenderer::calculateAttachmentLayout(
+    Node& attachment,
+    const Size& minimumSize,
+    const Size& maximumSize) const {
+  if (attachment.yogaNode == nullptr) {
+    return;
+  }
+  // `Float` is float on Android and double on iOS; keep the whole calculation in it and convert once.
+  const auto bounded = [](Float value) { return std::isfinite(value); };
+  const auto minimumWidth = bounded(minimumSize.width)
+      ? std::max(static_cast<Float>(0), minimumSize.width)
+      : static_cast<Float>(0);
+  const auto minimumHeight = bounded(minimumSize.height)
+      ? std::max(static_cast<Float>(0), minimumSize.height)
+      : static_cast<Float>(0);
+  const auto maximumWidth = bounded(maximumSize.width)
+      ? std::max(minimumWidth, maximumSize.width)
+      : static_cast<Float>(YGUndefined);
+  const auto maximumHeight = bounded(maximumSize.height)
+      ? std::max(minimumHeight, maximumSize.height)
+      : static_cast<Float>(YGUndefined);
+  // Yoga infers a root's sizing mode from its style, so the constraint has to be written there; the maximum is
+  // also the owner size, which is what makes percent styles resolve. Fabric does exactly this on the attachment's
+  // clone (`YogaLayoutableShadowNode::layoutTree`).
+  YGNodeStyleSetMinWidth(attachment.yogaNode, static_cast<float>(minimumWidth));
+  YGNodeStyleSetMinHeight(attachment.yogaNode, static_cast<float>(minimumHeight));
+  YGNodeStyleSetMaxWidth(attachment.yogaNode, static_cast<float>(maximumWidth));
+  YGNodeStyleSetMaxHeight(attachment.yogaNode, static_cast<float>(maximumHeight));
+  YGNodeCalculateLayout(
+      attachment.yogaNode,
+      maximumWidth,
+      maximumHeight,
+      isRTL_ ? YGDirectionRTL : YGDirectionLTR);
+}
+
+void LoomRenderer::measureDirtyAttachmentParagraphs() {
+  if (attachmentParagraphs_.empty()) {
+    return;
+  }
+  for (const Tag paragraphTag : attachmentParagraphs_) {
+    auto* paragraph = find(paragraphTag);
+    if (paragraph == nullptr || paragraph->yogaNode == nullptr ||
+        !paragraph->text) {
+      continue;
+    }
+    const auto& text = *paragraph->text;
+    for (const Tag attachmentTag : text.attachmentTags) {
+      const auto* attachment = find(attachmentTag);
+      if (attachment != nullptr && attachment->yogaNode != nullptr &&
+          YGNodeIsDirty(attachment->yogaNode)) {
+        // A child of the inline view changed size: the placeholder, and so the paragraph, is now stale.
+        paragraph->textDirty = true;
+        YGNodeMarkDirty(paragraph->yogaNode);
+        break;
+      }
+    }
+  }
+}
+
+void LoomRenderer::layoutAttachments() {
+  if (attachmentParagraphs_.empty()) {
+    return;
+  }
+  const float scale = pointScaleFactor_ > 0 ? pointScaleFactor_ : 1.0f;
+  for (const Tag paragraphTag : attachmentParagraphs_) {
+    const auto* paragraph = find(paragraphTag);
+    if (paragraph == nullptr || !paragraph->text) {
+      continue;
+    }
+    const auto& text = *paragraph->text;
+    const auto frames = text.latestAttachments();
+    if (frames == nullptr) {
+      continue;
+    }
+    for (size_t index = 0;
+         index < text.attachmentTags.size() && index < frames->size();
+         ++index) {
+      auto* attachment = find(text.attachmentTags[index]);
+      if (attachment == nullptr || attachment->yogaNode == nullptr) {
+        continue;
+      }
+      const auto& frame = (*frames)[index];
+      attachment->attachmentClipped = frame.clipped;
+      if (frame.clipped) {
+        continue;
+      }
+      // Fixed constraints: the subtree is laid out at exactly its placeholder's size, as Fabric does at layout
+      // time. Its position is applied when the frame is emitted, not here.
+      const auto size = Size{
+          std::ceil(std::max(0.0f, frame.width) * scale) / scale,
+          std::ceil(std::max(0.0f, frame.height) * scale) / scale};
+      calculateAttachmentLayout(*attachment, size, size);
+    }
+  }
+}
+
 void LoomRenderer::layoutTree() {
   auto* root = find(rootTag_);
   if (root == nullptr || root->yogaNode == nullptr) {
@@ -229,11 +336,17 @@ void LoomRenderer::layoutTree() {
     laidOutMaxHeight_ = maxHeight_;
   }
 
+  measureDirtyAttachmentParagraphs();
   YGNodeCalculateLayout(
       root->yogaNode,
       maxWidth_ > 0 ? maxWidth_ : YGUndefined,
       maxHeight_ > 0 ? maxHeight_ : YGUndefined,
       isRTL_ ? YGDirectionRTL : YGDirectionLTR);
+  // The inline views' own subtrees now that the text layout answered where their placeholders go. The estimating
+  // pass of `speculateTextMeasurements` has no real frames to apply.
+  if (speculativeTextRequests_ == nullptr) {
+    layoutAttachments();
+  }
 #if LOOM_PROFILE
   if (LoomWorkerProfile::enabled()) {
     // TEMPORARY DIAGNOSTIC: is the root actually bounded to the viewport?

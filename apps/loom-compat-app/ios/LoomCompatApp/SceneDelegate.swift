@@ -56,15 +56,17 @@ class SceneDelegate: RCTDefaultReactNativeFactoryDelegate, UIWindowSceneDelegate
   override func bundleURL() -> URL? {
     #if DEBUG
     // On a device, React Native's build step writes the Mac's address to ip.txt. This app's Metro
-    // runs on 8088 (8081 is often taken by another project's dev server).
+    // runs on 8088 by default (8081 is often taken by another project's dev server); the launch
+    // environment's RCT_METRO_PORT (React Native's own name for it) picks another port, for a second Metro.
+    let port = ProcessInfo.processInfo.environment["RCT_METRO_PORT"] ?? "8088"
     if let path = Bundle.main.path(forResource: "ip", ofType: "txt"),
        let ip = try? String(contentsOfFile: path, encoding: .utf8)
          .trimmingCharacters(in: .whitespacesAndNewlines),
        !ip.isEmpty {
-      RCTBundleURLProvider.sharedSettings().jsLocation = "\(ip):8088"
+      RCTBundleURLProvider.sharedSettings().jsLocation = "\(ip):\(port)"
     } else {
       // Simulator: the Mac is localhost.
-      RCTBundleURLProvider.sharedSettings().jsLocation = "localhost:8088"
+      RCTBundleURLProvider.sharedSettings().jsLocation = "localhost:\(port)"
     }
     return RCTBundleURLProvider.sharedSettings().jsBundleURL(forBundleRoot: "index")
     #else

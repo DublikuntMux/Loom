@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <limits>
 
 namespace facebook::react {
 
@@ -51,6 +52,76 @@ std::optional<Size> LoomHeadlessTextServices::measureText(
   width = std::clamp(width, minimumSize.width, std::max(minimumSize.width, maximumSize.width));
   height = std::clamp(
       height, minimumSize.height, std::max(minimumSize.height, maximumSize.height));
+  return Size{width, height};
+}
+
+std::optional<Size> LoomHeadlessTextServices::measureTextWithAttachments(
+    SurfaceId surfaceId,
+    const AttributedString& attributedString,
+    const ParagraphAttributes& paragraphAttributes,
+    const Size& minimumSize,
+    const Size& maximumSize,
+    LoomTextAttachments& outAttachments) {
+  const auto& fragments = attributedString.getFragments();
+  const bool hasAttachment = std::any_of(
+      fragments.begin(), fragments.end(), [](const auto& fragment) {
+        return fragment.isAttachment();
+      });
+  if (!hasAttachment) {
+    return measureText(
+        surfaceId, attributedString, paragraphAttributes, minimumSize, maximumSize);
+  }
+  const float maxWidth = std::isfinite(maximumSize.width)
+      ? std::max(minimumSize.width, maximumSize.width)
+      : std::numeric_limits<float>::infinity();
+  auto frames = std::make_shared<std::vector<LoomTextAttachment>>();
+  float x = 0;
+  float y = 0;
+  float widest = 0;
+  for (const auto& fragment : fragments) {
+    if (fragment.isAttachment()) {
+      const auto size = fragment.parentShadowView.layoutMetrics.frame.size;
+      if (x > 0 && x + size.width > maxWidth) {
+        x = 0;
+        y += metrics_.lineHeight;
+      }
+      frames->push_back(
+          LoomTextAttachment{.x = x, .y = y, .width = size.width, .height = size.height, .clipped = false});
+      x += size.width;
+      widest = std::max(widest, x);
+      continue;
+    }
+    for (const char character : fragment.string) {
+      if (character == '\n') {
+        x = 0;
+        y += metrics_.lineHeight;
+        continue;
+      }
+      if (x + metrics_.characterWidth > maxWidth) {
+        x = 0;
+        y += metrics_.lineHeight;
+      }
+      x += metrics_.characterWidth;
+      widest = std::max(widest, x);
+    }
+  }
+  if (paragraphAttributes.maximumNumberOfLines > 0) {
+    const auto lineLimit = static_cast<float>(paragraphAttributes.maximumNumberOfLines) *
+        metrics_.lineHeight;
+    for (auto& frame : *frames) {
+      frame.clipped = frame.y >= lineLimit;
+    }
+    y = std::min(y, lineLimit - metrics_.lineHeight);
+  }
+  outAttachments = std::move(frames);
+  const auto width = std::clamp(
+      widest,
+      minimumSize.width,
+      std::max(minimumSize.width, std::isfinite(maximumSize.width) ? maximumSize.width : widest));
+  const auto height = std::clamp(
+      y + metrics_.lineHeight,
+      minimumSize.height,
+      std::max(minimumSize.height, std::isfinite(maximumSize.height) ? maximumSize.height : y + metrics_.lineHeight));
   return Size{width, height};
 }
 
@@ -116,9 +187,9 @@ void LoomHeadlessHost::failSurface(SurfaceId surfaceId, const std::string& reaso
   failures_.emplace_back(surfaceId, reason);
 }
 
-void LoomHeadlessHost::updateViewProps(Tag tag, const folly::dynamic& props) {
+void LoomHeadlessHost::updateViewProps(Tag tag, const LoomProps& props) {
   std::lock_guard lock(mutex_);
-  viewProps_.push_back({tag, props});
+  viewProps_.push_back({tag, props.toDynamic()});
 }
 
 void LoomHeadlessHost::dispatchEvent(

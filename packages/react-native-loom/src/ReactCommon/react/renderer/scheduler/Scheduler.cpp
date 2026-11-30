@@ -26,6 +26,12 @@
 #if LOOM_RENDERER
 #include <react/renderer/loom/binding/LoomBinding.h>
 #endif
+#if LOOM_RENDERER
+#include <react/renderer/loom/core/LoomMarks.h>
+#endif
+#if !LOOM_RENDERER
+#include <react/renderer/viewtransition/ViewTransitionModule.h>
+#endif
 #include <mutex>
 
 namespace facebook::react {
@@ -60,6 +66,15 @@ Scheduler::Scheduler(
 
   auto uiManager =
       std::make_shared<UIManager>(runtimeExecutor_, contextContainer_);
+#if LOOM_RENDERER
+  // The Loom binding exists from here on, not from JavaScript's install: surface registration can
+  // then start a snapshot replay before the bundle has evaluated.
+  if (auto early = LoomBinding::createEarly(uiManager)) {
+    LoomMarks::trace(
+        "early binding",
+        "manager=" + std::to_string(reinterpret_cast<uintptr_t>(uiManager.get())));
+  }
+#endif
 
   auto eventOwnerBox = std::make_shared<EventBeat::OwnerBox>();
   eventOwnerBox->owner = eventDispatcher_;

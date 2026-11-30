@@ -6,6 +6,8 @@
  */
 
 #include "FabricUIManagerBinding.h"
+
+#include <android/log.h>
 #if LOOM_RENDERER
 #include <react/renderer/loom/binding/LoomBinding.h>
 #endif
@@ -49,7 +51,9 @@
 #include <algorithm>
 
 #if LOOM_RENDERER
+#include <react/renderer/loom/core/LoomMarks.h>
 #include <react/renderer/loom/core/LoomRenderer.h>
+#include <react/renderer/loom/core/LoomSnapshot.h>
 #include <react/renderer/loom/host/LoomHost.h>
 #include <cstring>
 #include <mutex>
@@ -312,6 +316,16 @@ void FabricUIManagerBinding::startSurfaceWithSurfaceHandler(
     mountingManager->onSurfaceStart(surfaceId);
   }
 
+#if LOOM_RENDERER
+  // First-screen snapshots: replay before the surface starts, so the captured tree is on screen
+  // while the bundle loads. A miss is a normal launch.
+  if (scheduler && scheduler->getUIManager() != nullptr) {
+    LoomBinding::startSnapshotReplay(
+        *scheduler->getUIManager(),
+        static_cast<SurfaceId>(surfaceId),
+        surfaceHandler.getModuleName());
+  }
+#endif
   surfaceHandler.start();
 
 #if !LOOM_RENDERER // Loom animates layout itself (LoomLayoutAnimations)
@@ -374,6 +388,15 @@ void FabricUIManagerBinding::startSurface(
     mountingManager->onSurfaceStart(surfaceId);
   }
 
+#if LOOM_RENDERER
+  // First-screen snapshots: replay before the surface starts (see startSurfaceWithSurfaceHandler).
+  if (scheduler->getUIManager() != nullptr) {
+    LoomBinding::startSnapshotReplay(
+        *scheduler->getUIManager(),
+        static_cast<SurfaceId>(surfaceId),
+        surfaceHandler->getModuleName());
+  }
+#endif
   surfaceHandler->start();
 
 #if !LOOM_RENDERER
@@ -869,6 +892,9 @@ void FabricUIManagerBinding::installFabricUIManager(
   // than it won; `Loom.parallelText = true` or `setprop debug.loom.paralleltext 1`
   // turns it on.
   LoomAndroidHost::loadSettings(globalJavaUiManager);
+  if (LoomSettings::enabled(LoomSettingId::Snapshot)) {
+    LoomAndroidHost::warmTextAtInstall(globalJavaUiManager);
+  }
   if (LoomSettings::enabled(LoomSettingId::ParallelText)) {
     LoomAndroidHost::warmUpTextPool(); // threads up before the first surface measures
   }
@@ -937,6 +963,16 @@ void FabricUIManagerBinding::loomApplyBatch(
   }
 }
 
+void FabricUIManagerBinding::loomUpdateViewProps(
+    const std::vector<std::pair<Tag, LoomProps>>& updates) {
+  if (updates.empty()) {
+    return;
+  }
+  if (auto manager = getMountingManager("loomUpdateViewProps")) {
+    manager->directUpdateViewProps(updates);
+  }
+}
+
 void FabricUIManagerBinding::loomFailSurface(
     SurfaceId surfaceId, const std::string& reason) {
   if (auto manager = getMountingManager("loomFailSurface")) {
@@ -987,6 +1023,27 @@ void FabricUIManagerBinding::loomDispatchEvent(
     eventManager->dispatch(
         surfaceId, tag, eventName, std::move(payload), category, unique);
 }
+
+namespace {
+/** The platform text layout's inline-view frames in the form the Loom core reads. */
+LoomTextAttachments loomAttachmentsFrom(
+    const TextMeasurement::Attachments& attachments) {
+  if (attachments.empty()) {
+    return nullptr;
+  }
+  auto result = std::make_shared<std::vector<LoomTextAttachment>>();
+  result->reserve(attachments.size());
+  for (const auto& attachment : attachments) {
+    result->push_back(LoomTextAttachment{
+        .x = attachment.frame.origin.x,
+        .y = attachment.frame.origin.y,
+        .width = attachment.frame.size.width,
+        .height = attachment.frame.size.height,
+        .clipped = attachment.isClipped});
+  }
+  return result;
+}
+} // namespace
 
 std::optional<Size> FabricUIManagerBinding::loomMeasureText(
     SurfaceId surfaceId,
@@ -1064,6 +1121,7 @@ LoomTextMeasurement FabricUIManagerBinding::loomPrepareText(
     result.maximumSize = maximumSize;
     result.pointScaleFactor = layoutContext.pointScaleFactor;
     result.valid = true;
+    result.attachments = loomAttachmentsFrom(measurement.attachments);
     result.preparedLayout = std::move(prepared);
   #if LOOM_PROFILE
     result.profile = {
@@ -1167,14 +1225,6 @@ FabricUIManagerBinding::loomGetViewLocationInSurface(
     return manager->directGetViewLocationInSurface(surfaceId, tag);
   }
   return std::nullopt;
-}
-
-void FabricUIManagerBinding::loomReportUnsupportedInlineAttachment(
-    SurfaceId surfaceId,
-    Tag tag) {
-  LOG(ERROR) << "LOOM_RENDERER does not support inline native text attachment "
-             << tag << " on surface " << surfaceId
-             << "; use the standard Fabric renderer for this tree";
 }
 
 void FabricUIManagerBinding::loomUpdateState(
@@ -1509,17 +1559,23 @@ void FabricUIManagerBinding::recordDirectNativeProps(jint tag, NativeMap* props)
 #if LOOM_RENDERER
 namespace {
 // Must match FabricUIManager.encodeAnimatedPaint. Only the Loom renderer decodes these.
-constexpr const char* kPaintDoubleKeys[] = {
-    "opacity", "elevation", "shadowOpacity", "shadowRadius"};
-constexpr const char* kPaintIntKeys[] = {
-    "backgroundColor", "tintColor", "overlayColor", "borderColor",
-    "borderTopColor", "borderBottomColor", "borderLeftColor",
-    "borderRightColor", "shadowColor"};
-constexpr const char* kTransformOps[] = {
-    "translateX", "translateY", "scale", "scaleX", "scaleY", "rotateX",
-    "rotateY", "rotateZ", "skewX", "skewY", "perspective"};
+constexpr LoomPropKey kPaintDoubleKeys[] = {
+    LoomKey::Opacity, LoomKey::Elevation, LoomKey::ShadowOpacity, LoomKey::ShadowRadius};
+constexpr LoomPropKey kPaintIntKeys[] = {
+    LoomKey::BackgroundColor, LoomKey::TintColor, LoomKey::OverlayColor, LoomKey::BorderColor,
+    LoomKey::BorderTopColor, LoomKey::BorderBottomColor, LoomKey::BorderLeftColor,
+    LoomKey::BorderRightColor, LoomKey::ShadowColor};
+constexpr LoomTransform::Op kTransformOps[] = {
+    LoomTransform::Op::TranslateX, LoomTransform::Op::TranslateY, LoomTransform::Op::Scale,
+    LoomTransform::Op::ScaleX, LoomTransform::Op::ScaleY, LoomTransform::Op::RotateX,
+    LoomTransform::Op::RotateY, LoomTransform::Op::RotateZ, LoomTransform::Op::SkewX,
+    LoomTransform::Op::SkewY, LoomTransform::Op::Perspective};
 constexpr int kTransformKey = 100;
 constexpr int kIntKeyBase = 10;
+template <typename T, size_t N>
+constexpr int countOf(const T (&)[N]) {
+  return static_cast<int>(N);
+}
 } // namespace
 #endif
 
@@ -1538,30 +1594,33 @@ void FabricUIManagerBinding::recordDirectPaintBatch(
     const auto tag = static_cast<Tag>(values[i]);
     const int end = std::min<int>(length, i + 2 + static_cast<int>(values[i + 1]));
     i += 2;
-    folly::dynamic paint = folly::dynamic::object();
+    LoomProps paint;
     while (i + 1 < end) {
       const int key = static_cast<int>(values[i]);
       if (key == kTransformKey) {
         const int n = static_cast<int>(values[i + 1]);
         i += 2;
-        folly::dynamic ops = folly::dynamic::array();
+        auto* transform = new LoomTransform();
+        auto owned = LoomValue::adopt(transform);
         for (int j = 0; j < n && i + 1 < end; ++j, i += 2) {
           const int op = static_cast<int>(values[i]);
-          if (op < 0 || op >= static_cast<int>(sizeof(kTransformOps) / sizeof(kTransformOps[0]))) {
+          if (op < 0 || op >= countOf(kTransformOps)) {
             continue;
           }
-          ops.push_back(folly::dynamic::object(kTransformOps[op], values[i + 1]));
+          // Rotations and skews arrive in radians, as numbers.
+          transform->operations.push_back(LoomTransform::Operation{
+              kTransformOps[op], LoomTransform::Unit::Number, 0, values[i + 1]});
         }
-        paint["transform"] = std::move(ops);
+        paint.set(LoomKey::Transform, std::move(owned));
       } else if (key >= kIntKeyBase) {
         const int index = key - kIntKeyBase;
-        if (index < static_cast<int>(sizeof(kPaintIntKeys) / sizeof(kPaintIntKeys[0]))) {
-          paint[kPaintIntKeys[index]] = static_cast<int64_t>(values[i + 1]);
+        if (index < countOf(kPaintIntKeys)) {
+          paint.set(kPaintIntKeys[index], static_cast<int64_t>(values[i + 1]));
         }
         i += 2;
       } else {
-        if (key >= 0 && key < static_cast<int>(sizeof(kPaintDoubleKeys) / sizeof(kPaintDoubleKeys[0]))) {
-          paint[kPaintDoubleKeys[key]] = values[i + 1];
+        if (key >= 0 && key < countOf(kPaintDoubleKeys)) {
+          paint.set(kPaintDoubleKeys[key], values[i + 1]);
         }
         i += 2;
       }
@@ -1581,10 +1640,53 @@ void FabricUIManagerBinding::flushDirectAnimationFrame() {
 #endif
 }
 
+#if LOOM_RENDERER
+namespace {
+void loomPrefetchSnapshotNative(
+    jni::alias_ref<jclass>,
+    jni::alias_ref<jstring> config,
+    jint manifestSnapshot) {
+  LoomAndroidHost::prefetchSnapshot(config->toStdString(), manifestSnapshot);
+}
+
+// `LoomSnapshotEvents.clearAll`: the files are already gone; the store forgets its index.
+void loomSnapshotClearAllNative(jni::alias_ref<jclass>) {
+  LoomSnapshotStore::shared().clearAll();
+}
+
+// `LoomSnapshotEvents.setVariant` while the app runs: persisted for the next launch, and in effect
+// now for a capture.
+void loomSnapshotSetVariantNative(jni::alias_ref<jclass>, jni::alias_ref<jstring> variant) {
+  LoomSnapshotStore::shared().setVariant(variant->toStdString());
+  LoomSnapshotStore::shared().setNativeVariant(variant->toStdString());
+}
+
+// The JS bundle this process loads (before its script runs): re-enables a disabled route.
+void loomSnapshotNoteBundleNative(jni::alias_ref<jclass>, jni::alias_ref<jstring> identity) {
+  LoomSnapshotStore::shared().noteBundle(identity->toStdString());
+}
+
+// The first replayed frame is drawn (called from the mounting layer's frame callback).
+void loomMarkFirstFrameNative(jni::alias_ref<jclass>) {
+  LoomMarks::mark(LoomMarks::kFirstFrame);
+}
+} // namespace
+#endif
+
 void FabricUIManagerBinding::registerNatives() {
 #if LOOM_RENDERER
   // Before any runtime exists: the core reads the traits from its first use.
   LoomPlatformTraits::install(LoomAndroidHost::platformTraits());
+#endif
+#if LOOM_RENDERER
+  jni::findClassStatic("com/facebook/react/fabric/FabricUIManager")
+      ->registerNatives({makeNativeMethod(
+          "loomPrefetchSnapshotNative",
+          loomPrefetchSnapshotNative),
+      makeNativeMethod("loomSnapshotClearAllNative", loomSnapshotClearAllNative),
+      makeNativeMethod("loomSnapshotSetVariantNative", loomSnapshotSetVariantNative),
+      makeNativeMethod("loomSnapshotNoteBundleNative", loomSnapshotNoteBundleNative),
+      makeNativeMethod("loomMarkFirstFrameNative", loomMarkFirstFrameNative)});
 #endif
   registerHybrid({
       makeNativeMethod("initHybrid", FabricUIManagerBinding::initHybrid),

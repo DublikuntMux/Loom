@@ -45,7 +45,10 @@ jsi::Value LoomBinding::getDirectDOM(
   //
   // These three only need ordering against mounts, and the pointer-capture
   // writes do not read the tree at all, so they run as ordered UI effects
-  // rather than draining the worker queue on the calling thread.
+  // rather than draining the worker queue on the calling thread. `linkRootNode`
+  // only stores the document's instance handle and returns the root reference, so
+  // it must not wait either: with a snapshot it would block JavaScript for the
+  // whole replay mount.
   const bool measureMethod =
       method == "measure" || method == "measureInWindow" || method == "measureLayout";
   // With `asyncMeasure` the measurement runs after the pending commits apply and its callback is
@@ -57,15 +60,23 @@ jsi::Value LoomBinding::getDirectDOM(
   // the renderer's own state, and nothing it reports needs a native view.
   const bool fastMeasure = measureMethod && !asyncMeasure && worker_->computesAhead() &&
       !worker_->onUIThread();
+  // The layout readers answer from the renderer's computed layout alone, like `measure`: with
+  // `computeAhead` and JavaScript on its own thread they wait for the layout of every submitted commit
+  // but not for it to be mounted. Waiting for the mount (`synchronize`) made a screen whose first
+  // commit creates a heavy native view (a map) stall JavaScript for as long as the UI thread took to
+  // create it, because a library read a bounding rect in a layout effect.
+  const bool layoutReader = method == "getBoundingClientRect" || method == "getInnerSize" ||
+      method == "getBorderWidth" || method == "getOffset";
+  const bool fastRead = layoutReader && worker_->computesAhead() && !worker_->onUIThread();
   const bool timeMeasure = LoomWorkerProfile::enabled() && measureMethod;
   const auto measureStart = timeMeasure ? LoomWorkerProfile::Clock::now() : LoomWorkerProfile::Clock::time_point{};
   std::shared_lock<std::shared_mutex> computedReadGate;
   bool computedOnly = false;
-  if (fastMeasure && worker_->awaitComputed()) {
+  if ((fastMeasure || fastRead) && worker_->awaitComputed()) {
     computedReadGate = worker_->readLock();
     computedOnly = true;
   }
-  if (!asyncMeasure && !computedOnly && method != "setNativeProps" &&
+  if (!asyncMeasure && !computedOnly && method != "setNativeProps" && method != "linkRootNode" &&
       method != "setPointerCapture" && method != "releasePointerCapture") {
     worker_->synchronize();
   }
@@ -92,8 +103,8 @@ jsi::Value LoomBinding::getDirectDOM(
     if (ref->tag != 0) {
       return ref->tag;
     }
-    auto iterator = renderers_.find(ref->surfaceId);
-    return iterator == renderers_.end() ? 0 : iterator->second->rootTag();
+    const auto renderer = findRenderer(ref->surfaceId);
+    return renderer == nullptr ? 0 : renderer->rootTag();
   };
   auto requireNativeMetrics = [&](LoomRenderer* renderer, Tag tag) {
     if (renderer != nullptr &&
@@ -160,7 +171,7 @@ jsi::Value LoomBinding::getDirectDOM(
         ref->surfaceId,
         [this, tag, relativeTag, hasValidRelativeTarget, method, callbacks, executor, deliver]() mutable {
           Result result;
-          if (auto* owner = rendererOwning(tag);
+          if (auto owner = rendererOwning(tag);
               owner != nullptr && !owner->componentRoles(tag).isRawText()) {
             LoomRenderer::LiveReadScope liveReads(*owner, tag, method != "measureLayout");
             LoomRenderer::Metrics metrics;
@@ -238,14 +249,14 @@ jsi::Value LoomBinding::getDirectDOM(
       surface = ref->surfaceId;
       tag = tagFor(ref);
     }
-    auto owner = renderers_.find(surface);
-    if (owner == renderers_.end() || tag == 0) {
+    auto owner = findRenderer(surface);
+    if (owner == nullptr || tag == 0) {
       return jsi::Array(rt, 0);
     }
-    auto children = owner->second->childrenOf(tag);
+    auto children = owner->childrenOf(tag);
     jsi::Array result(rt, children.size());
     for (size_t i = 0; i < children.size(); ++i) {
-      auto handle = owner->second->instanceHandle(children[i]);
+      auto handle = owner->instanceHandle(children[i]);
       if (handle == nullptr) {
         result.setValueAtIndex(rt, i, jsi::Value::undefined());
         continue;
@@ -262,12 +273,12 @@ jsi::Value LoomBinding::getDirectDOM(
   if (method == "getElementById") {
     requireArguments(rt, method, 2, count);
     const auto surface = documentSurface();
-    auto owner = renderers_.find(surface);
-    if (owner == renderers_.end() || !arguments[1].isString()) {
+    auto owner = findRenderer(surface);
+    if (owner == nullptr || !arguments[1].isString()) {
       return jsi::Value::undefined();
     }
-    const auto tag = owner->second->findByNativeId(arguments[1].asString(rt).utf8(rt));
-    auto handle = owner->second->instanceHandle(tag);
+    const auto tag = owner->findByNativeId(arguments[1].asString(rt).utf8(rt));
+    auto handle = owner->instanceHandle(tag);
     if (handle == nullptr) {
       return jsi::Value::undefined();
     }
@@ -357,7 +368,26 @@ jsi::Value LoomBinding::getDirectDOM(
       return jsi::Value::undefined();
     }
     if (method != "getTagName" && method != "getTextContent") {
-      requireNativeMetrics(owner, tag);
+      requireNativeMetrics(owner.get(), tag);
+    }
+    // Read while holding only the computed-layout gate: a live read (a scroll offset, a position) is
+    // one UI thread round trip made through a scope, which releases the gate while it waits (the UI
+    // thread may be waiting for that gate to apply a job), exactly as `measure` does. Without the
+    // scope each scroll ancestor would be its own round trip made with the gate held.
+    const std::function<bool(Tag)> layoutIsMounted = [this](Tag candidate) {
+      std::lock_guard state(stateMutex_);
+      const auto found = mounted_.find(candidate);
+      return found != mounted_.end() && found->second.token->active;
+    };
+    std::optional<LoomRenderer::LiveReadScope> layoutLiveReads;
+    if (computedOnly) {
+      layoutLiveReads.emplace(
+          *owner,
+          tag,
+          true,
+          &layoutIsMounted,
+          &computedReadGate,
+          !LoomPlatformTraits::current().measureReadsLivePosition || !owner->hasNativelyPositionedAncestor(tag));
     }
     LoomRenderer::Metrics metrics;
     const bool includeTransform =
@@ -471,7 +501,7 @@ jsi::Value LoomBinding::getDirectDOM(
         (relativeRef != nullptr && ref != nullptr &&
          relativeRef->surfaceId == ref->surfaceId);
     if (ref != nullptr && owner != nullptr) {
-      requireNativeMetrics(owner, ref->tag);
+      requireNativeMetrics(owner.get(), ref->tag);
     }
     // Pressability measures on every press-in. The metrics below all read the
     // same live view state; read it from the UI thread once, not once each.
@@ -489,7 +519,12 @@ jsi::Value LoomBinding::getDirectDOM(
           method != "measureLayout",
           computedOnly ? &isMounted : nullptr,
           computedOnly ? &computedReadGate : nullptr,
-          computedOnly && !LoomPlatformTraits::current().measureReadsLivePosition);
+          // The layout alone places a view that no scroll container or natively positioned host view
+          // (a native-stack header item, a Modal, a pager) sits above, on every platform; only a view
+          // inside those needs the host's live position (Android hosts list cells in separate scroll
+          // content views that are not layout ancestors).
+          computedOnly &&
+              (!LoomPlatformTraits::current().measureReadsLivePosition || !owner->hasNativelyPositionedAncestor(ref->tag)));
     }
     const auto measureLive = timeMeasure ? LoomWorkerProfile::Clock::now() : LoomWorkerProfile::Clock::time_point{};
     LoomRenderer::Metrics metrics;
@@ -549,7 +584,7 @@ jsi::Value LoomBinding::getDirectDOM(
   if (method == "setNativeProps") {
     requireArguments(rt, method, 2, count);
     if (auto ref = refAt(0)) {
-      setWorkerNativeProps(*ref, propsFromValue(rt, arguments[1]));
+      setWorkerNativeProps(*ref, LoomProps::hoisted(rt, arguments[1]));
     }
     return jsi::Value::undefined();
   }
@@ -559,8 +594,8 @@ jsi::Value LoomBinding::getDirectDOM(
     requireArguments(rt, method, 2, count);
     auto ref = refAt(0);
     if (ref == nullptr) return jsi::Value{false};
-    auto owner = renderers_.find(ref->surfaceId);
-    if (owner == renderers_.end() || !isLiveNodeRef(*ref)) {
+    auto owner = findRenderer(ref->surfaceId);
+    if (owner == nullptr || !isLiveNodeRef(*ref)) {
       return jsi::Value{false};
     }
     const auto pointerId = static_cast<int32_t>(arguments[1].asNumber());

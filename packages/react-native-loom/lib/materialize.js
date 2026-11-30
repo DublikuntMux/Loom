@@ -53,7 +53,7 @@ function computeStamp(manifest, upstream) {
   h.update(upstream.dir);
   h.update(JSON.stringify(manifest));
   for (const o of manifest.overrides) {
-    if (o.type === 'patch' || o.type === 'platform') {
+    if ((o.type === 'patch' || o.type === 'platform') && !(o.devOnly && !fs.existsSync(overridePath(o)))) {
       h.update(o.file);
       h.update(sha256File(overridePath(o)));
     }
@@ -273,6 +273,7 @@ function syncTree({manifest, upstream, dest}) {
   for (const rel of listFiles(upstream.dir)) desired.set(rel, path.join(upstream.dir, rel));
   for (const o of manifest.overrides) {
     const rel = path.normalize(o.file);
+    if (o.devOnly && !fs.existsSync(overridePath(o))) continue; // test files are not published to npm
     if (o.monorepoOnly && !desired.has(rel)) continue; // monorepo build tooling, not in the npm package
     if (o.type === 'patch' || o.type === 'platform') desired.set(rel, overridePath(o));
     else if (o.type === 'delete') desired.delete(rel);
@@ -329,4 +330,4 @@ function writeSwitches(upstream, dest, switches) {
   placeContent(path.join(dest, 'gradle.properties'), base + block);
 }
 
-module.exports = {materialize, materializedDir, readGradleSwitches, GRADLE_SWITCHES, STAMP};
+module.exports = {materialize, materializedDir, readGradleSwitches, GRADLE_SWITCHES, STAMP, FILES};

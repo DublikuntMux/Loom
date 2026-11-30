@@ -122,9 +122,32 @@ public abstract class ViewManager<T extends View, C extends ReactShadowNode>
     Iterator<Map.Entry<String, Object>> iterator = props.internal_backingMap().getEntryIterator();
     while (iterator.hasNext()) {
       Map.Entry<String, Object> entry = iterator.next();
-      delegate.setProperty(viewToUpdate, entry.getKey(), entry.getValue());
+      if (BuildConfig.LOOM_TRACE_SECTIONS) {
+        // Loom bench (loom.trace only): one section per prop, to see which setters cost the most.
+        android.os.Trace.beginSection("loom.prop:" + getName() + "." + entry.getKey());
+        try {
+          delegate.setProperty(viewToUpdate, entry.getKey(), entry.getValue());
+        } finally {
+          android.os.Trace.endSection();
+        }
+      } else {
+        delegate.setProperty(viewToUpdate, entry.getKey(), entry.getValue());
+      }
     }
     onAfterUpdateTransaction(viewToUpdate);
+  }
+
+  /**
+   * Loom: the delegate {@link #updateProperties} sets each prop through, for the typed apply path
+   * (LoomPropApplier), which then calls {@link #loomAfterUpdateTransaction} as updateProperties does.
+   */
+  public final ViewManagerDelegate<T> loomDelegate() {
+    return getOrCreateViewManagerDelegate();
+  }
+
+  /** Loom: {@link #onAfterUpdateTransaction} for the typed apply path. */
+  public final void loomAfterUpdateTransaction(@NonNull T view) {
+    onAfterUpdateTransaction(view);
   }
 
   /**
@@ -244,12 +267,23 @@ public abstract class ViewManager<T extends View, C extends ReactShadowNode>
 
       view = recycleView(reactContext, recyclableView);
     } else {
-      view = createViewInstance(reactContext);
+      // Loom trace sections (bench, loom.trace only): constructor and initial props apart.
+      if (BuildConfig.LOOM_TRACE_SECTIONS) android.os.Trace.beginSection("loom.construct:" + getName());
+      try {
+        view = createViewInstance(reactContext);
+      } finally {
+        if (BuildConfig.LOOM_TRACE_SECTIONS) android.os.Trace.endSection();
+      }
     }
     view.setId(reactTag);
     addEventEmitters(reactContext, view);
     if (initialProps != null) {
-      updateProperties(view, initialProps);
+      if (BuildConfig.LOOM_TRACE_SECTIONS) android.os.Trace.beginSection("loom.initialProps:" + getName());
+      try {
+        updateProperties(view, initialProps);
+      } finally {
+        if (BuildConfig.LOOM_TRACE_SECTIONS) android.os.Trace.endSection();
+      }
     }
     // Only present in Fabric; but always present in Fabric.
     if (stateWrapper != null) {
@@ -288,10 +322,10 @@ public abstract class ViewManager<T extends View, C extends ReactShadowNode>
     ThemedReactContext themedReactContext = (ThemedReactContext) viewContext;
     int surfaceId = themedReactContext.getSurfaceId();
     @Nullable Stack<T> recyclableViews = getRecyclableViewStack(surfaceId, false);
-    if (recyclableViews != null) {
+    // Check the pool limit first: resetting a view that will be dropped is wasted work.
+    if (recyclableViews != null && shouldRetainRecycledView(recyclableViews.size())) {
       T recyclableView = prepareToRecycleView(themedReactContext, view);
-      if (recyclableView != null
-          && shouldRetainRecycledView(recyclableViews.size())) {
+      if (recyclableView != null) {
         recyclableViews.push(recyclableView);
       }
     }

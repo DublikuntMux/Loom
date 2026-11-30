@@ -7,6 +7,7 @@
 #include <unordered_map>
 
 #include <folly/dynamic.h>
+#include <react/renderer/loom/props/LoomProps.h>
 #include <react/renderer/core/Props.h>
 #include <react/renderer/mounting/ShadowTree.h>
 
@@ -54,7 +55,10 @@ std::atomic<LoomShadowTreeNotifyInterceptor>& loomShadowTreeNotifyInterceptor();
 void installLoomFabricBridge();
 
 /** `LoomBinding::recordAnimationProps`, for the animation backend. */
-void loomRecordAnimationProps(Tag tag, folly::dynamic props, bool viewApplied);
+void loomRecordAnimationProps(Tag tag, LoomProps props, bool viewApplied);
+
+/** `LoomBinding::applyPaintFrame`, for the animation backend. */
+void loomApplyPaintFrame(std::vector<std::pair<Tag, LoomProps>> frame);
 
 /** `LoomBinding::flushAnimationFrames`, for the animation backend. */
 void loomFlushAnimationFrames();

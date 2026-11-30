@@ -3,6 +3,30 @@
 const path = require('path');
 
 /**
+ * Development: folding needs the Babel plugin (`react-native-loom/babel`). Without it nothing folds, which is
+ * correct but slower, so say so once. Reads the project's babel config as text; it cannot run it.
+ */
+function warnIfPluginMissing(projectRoot) {
+  if (process.env.NODE_ENV === 'production' || process.env.LOOM_SKIP_PLUGIN_CHECK === '1') {
+    return;
+  }
+  const fs = require('fs');
+  for (const name of ['babel.config.js', 'babel.config.cjs', '.babelrc', '.babelrc.js', 'package.json']) {
+    try {
+      if (fs.readFileSync(path.join(projectRoot, name), 'utf8').includes('react-native-loom/babel')) {
+        return;
+      }
+    } catch {
+      // not there
+    }
+  }
+  console.warn(
+    "react-native-loom: the Babel plugin is not in this project's babel config, so views are not folded. " +
+      "Add `plugins: ['react-native-loom/babel']` to babel.config.js.",
+  );
+}
+
+/**
  * Point every `react-native` / `react-native/...` import at the materialized
  * tree so JS overrides (e.g. LayoutAnimation.js) are what gets bundled.
  *
@@ -10,7 +34,49 @@ const path = require('path');
  *   const {withLoom} = require('react-native-loom/integration/metro');
  *   module.exports = withLoom(mergeConfig(getDefaultConfig(__dirname), {...}), __dirname);
  */
+/** A hash of the Babel plugin's sources (babel/*.js). */
+/** runtime/<name>.js -> the materialized module it stands for (relative to the materialized react-native). */
+const RUNTIME_FILES = {
+  api: 'Libraries/Loom/index.js',
+  list: 'Libraries/Lists/LoomList.js',
+  listBind: 'Libraries/Lists/LoomListBind.js',
+  listBindOptional: 'Libraries/Lists/LoomListBind.js',
+  blocks: 'Libraries/Renderer/loom/LoomBlockRuntime.js',
+  signals: 'Libraries/Renderer/loom/LoomSignals.js',
+  buffer: 'Libraries/Renderer/loom/LoomBuffer.js',
+};
+
+function babelPluginHash() {
+  const fs = require('fs');
+  const dir = path.join(__dirname, '..', 'babel');
+  const hash = require('crypto').createHash('sha1');
+  for (const name of fs.readdirSync(dir).filter(file => file.endsWith('.js')).sort()) {
+    hash.update(name);
+    hash.update(fs.readFileSync(path.join(dir, name)));
+  }
+  return hash.digest('hex').slice(0, 12);
+}
+
+/** The project's flow index, up to date: LOOM_FLOW_DIR for the transform workers. Null if it cannot be built. */
+function prepareFlowIndex(projectRoot) {
+  if (process.env.LOOM_SKIP_FLOW_INDEX === '1') {
+    return null;
+  }
+  try {
+    const prepared = require('../babel/flowIndex').prepare(path.resolve(projectRoot));
+    process.env.LOOM_FLOW_DIR = prepared.dir;
+    if (prepared.parsed > 0) {
+      console.log(`react-native-loom: indexed ${prepared.files} files for Loom state (${prepared.parsed} parsed) in ${prepared.ms} ms`);
+    }
+    return prepared;
+  } catch (error) {
+    console.warn('react-native-loom: the Loom state index could not be built, so only what each file shows is compiled: ' + error.message);
+    return null;
+  }
+}
+
 function withLoom(config, projectRoot) {
+  warnIfPluginMissing(projectRoot);
   const {materialize, materializedDir} = require('../lib/materialize');
   if (process.env.LOOM_SKIP_MATERIALIZE !== '1') {
     materialize({projectRoot, log: () => {}});
@@ -18,16 +84,88 @@ function withLoom(config, projectRoot) {
   // Absolute: the rewritten module names go straight back into Metro, which
   // only treats them as paths (rather than package names) when they are rooted.
   const rnDir = path.resolve(materializedDir(projectRoot));
+  const rendererDir = path.join(rnDir, 'Libraries', 'Renderer', 'loom') + path.sep;
+  // The renderer's own react-reconciler (a package outside the app's root, so Metro must watch it).
+  // Loom's patched copy (lib/reconcilerPatch.js), under the app's node_modules/.loom.
+  const reconcilerRoot = require('fs').realpathSync(
+    require('../lib/reconcilerPatch').patchedReconcilerDir(projectRoot, require('../lib/jsRenderer').resolveReconcilerDir()),
+  );
+  const reconcilerDir = () => reconcilerRoot;
+  // Loom's own package (real path, with a trailing separator).
+  const loomRoot = require('fs').realpathSync(path.join(__dirname, '..')) + path.sep;
+  const appReactDir = path.dirname(require.resolve('react/package.json', {paths: [projectRoot]}));
+  // The JS renderer ships in every Loom build (`jsRenderer` only picks which one runs), so its React
+  // requirement is checked whenever Loom is wired in.
+  require('../lib/jsRenderer').assertAppReactVersion(
+    JSON.parse(require('fs').readFileSync(path.join(appReactDir, 'package.json'), 'utf8')).version,
+    appReactDir,
+  );
+  // Where Loom state flows across the app (babel/flowIndex.js): built here, once, before any file is transformed.
+  // The transform workers inherit the variable and solve their own file against it.
+  const flowIndex = prepareFlowIndex(projectRoot);
   const upstream = config.resolver && config.resolver.resolveRequest;
   const serializer = config.serializer || {};
   const upstreamRunBeforeMainModule = serializer.getModulesRunBeforeMainModule;
+  const transformer = config.transformer || {};
 
-  return {
+  return withDevtoolsPanel({
     ...config,
+    // Metro's transform cache keys on the Babel config, not on the plugins' sources: a new Loom compiler must not
+    // reuse a module compiled by the old one (a row the old one could not mark stays a React row).
+    // The flow hash covers what one file's output can take from others: a changed flow compiles everything again.
+    cacheVersion: [config.cacheVersion || '', 'loom-babel-' + babelPluginHash(), flowIndex !== null ? 'loom-flow-' + flowIndex.hash : ''].join(':'),
+    transformer: {
+      ...transformer,
+      getTransformOptions: withRendererRequiresKept(transformer.getTransformOptions, rendererDir),
+    },
     resolver: {
       ...config.resolver,
       resolveRequest(context, moduleName, platform) {
         const resolve = upstream || context.resolveRequest;
+        const fromRenderer = context.originModulePath.startsWith(rendererDir);
+        if (fromRenderer && (moduleName === 'react-reconciler' || moduleName.startsWith('react-reconciler/'))) {
+          return resolve(context, reconcilerDir() + moduleName.slice('react-reconciler'.length), platform);
+        }
+        // Exactly one React: the reconciler gets the app's `react`, not whichever copy sits next to it.
+        if (
+          (moduleName === 'react' || moduleName.startsWith('react/')) &&
+          context.originModulePath.startsWith(reconcilerDir() + path.sep)
+        ) {
+          const resolved = resolve({...context, originModulePath: path.join(projectRoot, 'index.js')}, moduleName, platform);
+          if (resolved.type === 'sourceFile' && !resolved.filePath.startsWith(appReactDir + path.sep)) {
+            throw new Error(`Loom's JS renderer must use the app's react (${appReactDir}), but "${moduleName}" resolved to ${resolved.filePath}.`);
+          }
+          return resolved;
+        }
+        if (moduleName === 'scheduler' && (fromRenderer || context.originModulePath.startsWith(reconcilerDir() + path.sep))) {
+          // The app's own scheduler, as for react: Metro does not look next to the reconciler. The renderer
+          // itself orders its bound commits behind React's queued render with it (LoomBind.js), so both
+          // must be the same module.
+          const resolved = resolve({...context, originModulePath: path.join(projectRoot, 'index.js')}, moduleName, platform);
+          if (resolved.type === 'sourceFile' && !resolved.filePath.endsWith('index.native.js')) {
+            throw new Error(`Loom's JS renderer needs scheduler's native runtime (index.native.js), but it resolved to ${resolved.filePath}.`);
+          }
+          return resolved;
+        }
+        // Loom's runtime/*.js stand for modules of the materialized tree: the compiler's output requires them by package
+        // name, Loom's entry files by relative path. They resolve to the modules themselves, so app code and Loom's
+        // entry never carry a deep `react-native/...` import, and the stock fallbacks in runtime/ are not bundled.
+        const runtimeName = moduleName.startsWith('react-native-loom/runtime/')
+          ? moduleName.slice('react-native-loom/runtime/'.length)
+          : moduleName.startsWith('./runtime/') && context.originModulePath.startsWith(loomRoot)
+            ? moduleName.slice('./runtime/'.length)
+            : null;
+        if (runtimeName !== null && RUNTIME_FILES[runtimeName] !== undefined) {
+          return {type: 'sourceFile', filePath: path.join(rnDir, RUNTIME_FILES[runtimeName])};
+        }
+        // W1: every element goes through the Loom JSX runtime (which forwards to the real one).
+        if (
+          (moduleName === 'react/jsx-runtime' || moduleName === 'react/jsx-dev-runtime') &&
+          !context.originModulePath.startsWith(rendererDir) &&
+          !context.originModulePath.startsWith(reconcilerDir() + path.sep)
+        ) {
+          return {type: 'sourceFile', filePath: path.join(rendererDir, 'LoomJsxRuntime.js')};
+        }
         if (moduleName === 'react-native' || moduleName.startsWith('react-native/')) {
           const rest = moduleName.slice('react-native'.length);
           return resolve(
@@ -35,6 +173,11 @@ function withLoom(config, projectRoot) {
             rest ? rnDir + exportsSubpath(rnDir, rest) : rnDir,
             platform,
           );
+        }
+        // Loom's own files take their dependencies (react, ...) from the app, as an installed package does: a linked
+        // Loom (a workspace, `file:`) has none next to it, or a second copy.
+        if (context.originModulePath.startsWith(loomRoot) && !moduleName.startsWith('.') && !path.isAbsolute(moduleName)) {
+          return resolve({...context, originModulePath: path.join(projectRoot, 'index.js')}, moduleName, platform);
         }
         return resolve(context, moduleName, platform);
       },
@@ -47,8 +190,75 @@ function withLoom(config, projectRoot) {
           : []
         ).map(modulePath => retargetReactNativePath(modulePath, rnDir)),
     },
-    watchFolders: [...(config.watchFolders || []), rnDir],
+    // Loom's own package too: linked into an app (a workspace, `file:`), it lives outside the app's folders.
+    watchFolders: [...(config.watchFolders || []), rnDir, reconcilerRoot, loomRoot.slice(0, -1)],
+  }, projectRoot);
+}
+
+/**
+ * Inline requires stay on for the app, but not inside the renderer's own modules. They all load with the first
+ * render anyway, and the renderer calls across them per node: inlined, each use of an imported name is a
+ * `require()` call (8-12% of the renderer's JS time on a low-end phone). Metro's per-file `blockList` keeps
+ * their top-level requires as written; every other module is transformed as before.
+ */
+function withRendererRequiresKept(upstream, rendererDir) {
+  return async (...args) => {
+    const options = upstream ? await upstream(...args) : {};
+    const transform = (options && options.transform) || {};
+    if (!transform.inlineRequires) {
+      return options;
+    }
+    const fs = require('fs');
+    const blockList = {...(typeof transform.inlineRequires === 'object' ? transform.inlineRequires.blockList : null)};
+    const dirs = new Set([rendererDir]);
+    try {
+      dirs.add(fs.realpathSync(rendererDir) + path.sep);
+    } catch {
+      // not materialized yet: the plain path is all there is
+    }
+    for (const dir of dirs) {
+      let names = [];
+      try {
+        names = fs.readdirSync(dir);
+      } catch {
+        continue;
+      }
+      for (const name of names) {
+        if (name.endsWith('.js')) {
+          blockList[dir + name] = true;
+        }
+      }
+    }
+    return {...options, transform: {...transform, inlineRequires: {blockList}}};
   };
+}
+
+/**
+ * The Loom panel in React Native DevTools (signals, renders, snapshots, renderer) is a Rozenite plugin this
+ * package ships (`dist/rozenite.json`). When the app has `@rozenite/metro` installed, the dev server hosts
+ * it with no other setup. Development servers only: a bundling command, a production NODE_ENV or
+ * `LOOM_DEVTOOLS=0` leave the config as it is. Without the package this returns `config` unchanged.
+ */
+function withDevtoolsPanel(config, projectRoot) {
+  const command = process.argv[2];
+  if (
+    process.env.LOOM_DEVTOOLS === '0' ||
+    process.env.NODE_ENV === 'production' ||
+    command !== 'start'
+  ) {
+    // Only `react-native start` serves the panel; a bundling command, a test or another tool gets the plain
+    // (synchronous) config, because Rozenite's wrapper returns a promise.
+    return config;
+  }
+  let rozenite;
+  try {
+    rozenite = require(require.resolve('@rozenite/metro', {paths: [projectRoot]}));
+  } catch {
+    return config;
+  }
+  // Metro takes a config that is an async function. Another plugin that wraps this result with an object
+  // merge should call `withLoom` last, or set LOOM_DEVTOOLS=0.
+  return rozenite.withRozenite(config, {enabled: true});
 }
 
 /**

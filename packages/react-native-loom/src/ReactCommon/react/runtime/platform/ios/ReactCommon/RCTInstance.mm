@@ -115,6 +115,14 @@ __attribute__((deprecated(
 @end
 
 #if LOOM_RENDERER_IOS
+// Implemented in RCTSurfacePresenter (Loom): the deep link that launched the app keys its snapshot.
+@interface RCTSurfacePresenter (LoomLaunchURL)
++ (void)loomSetSnapshotLaunchURL:(nullable NSURL *)url;
+@end
+
+// Implemented in RCTSurfacePresenter (Loom): the bundle identity re-enables disabled snapshot routes.
+extern "C" void LoomSnapshotNoteBundle(const char *identity);
+
 // Where JavaScript runs is a startup setting, not a build one: the app's generated `LoomRuntimeConfig`
 // pod (Podfile `loom.js`) calls this from its `+load`, before `main`. Without that pod the platform
 // default applies (background).
@@ -256,6 +264,11 @@ extern "C" __attribute__((visibility("default"))) void LoomSetJavaScriptOnUIThre
           }];
     }
     _launchOptions = launchOptions;
+#if LOOM_RENDERER_IOS
+    if ([launchOptions[UIApplicationLaunchOptionsURLKey] isKindOfClass:NSURL.class]) {
+      [RCTSurfacePresenter loomSetSnapshotLaunchURL:launchOptions[UIApplicationLaunchOptionsURLKey]];
+    }
+#endif
 
     [[NSNotificationCenter defaultCenter] addObserver:self
                                              selector:@selector(_handleMemoryWarning)
@@ -674,6 +687,22 @@ extern "C" __attribute__((visibility("default"))) void LoomSetJavaScriptOnUIThre
 
   auto script = std::make_unique<NSDataBigString>(source.data);
   const auto *url = deriveSourceURL(source.url).UTF8String;
+#if LOOM_RENDERER_IOS
+  {
+    // Which bundle runs: a disabled snapshot route recorded under another bundle is enabled again.
+    NSURL *bundleURL = source.url;
+    std::string identity;
+    if ([bundleURL.scheme hasPrefix:@"http"]) {
+      identity = "dev:" + std::string(bundleURL.absoluteString.UTF8String);
+    } else {
+      NSDictionary *attributes = [NSFileManager.defaultManager attributesOfItemAtPath:bundleURL.path error:nil];
+      identity = "file:" + std::string(bundleURL.path.UTF8String ?: "") + ":" +
+          std::to_string([attributes[NSFileSize] unsignedLongLongValue]) + ":" +
+          std::to_string(static_cast<long long>([attributes[NSFileModificationDate] timeIntervalSince1970]));
+    }
+    LoomSnapshotNoteBundle(identity.c_str());
+  }
+#endif
 
   auto beforeLoad = [waitUntilModuleSetupComplete = self->_waitUntilModuleSetupComplete](jsi::Runtime &_) {
     if (waitUntilModuleSetupComplete) {

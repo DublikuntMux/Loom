@@ -1,0 +1,302 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Loom</title>
+<style>
+  :root { --bg:#ffffff; --fg:#1c1c1e; --dim:#6b7280; --line:#e5e7eb; --accent:#0a66ff; --warn:#b45309; --bad:#b91c1c; --chip:#eef2ff; --sel:#eef4ff; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#1e1e1e; --fg:#e5e7eb; --dim:#9ca3af; --line:#3a3a3c; --accent:#6ea8ff; --warn:#fbbf24; --bad:#f87171; --chip:#2a2f45; --sel:#27303f; } }
+  html, body { margin:0; height:100%; background:var(--bg); color:var(--fg); font:12px/1.45 -apple-system, system-ui, "Segoe UI", sans-serif; }
+  body { display:flex; flex-direction:column; }
+  header { display:flex; align-items:center; gap:14px; padding:6px 12px; border-bottom:1px solid var(--line); }
+  nav { display:flex; gap:2px; }
+  nav button { background:none; border:0; border-bottom:2px solid transparent; padding:6px 10px; color:var(--dim); font:inherit; cursor:pointer; }
+  nav button.on { color:var(--accent); border-bottom-color:var(--accent); }
+  .grow { flex:1; }
+  #status { color:var(--dim); }
+  #status.bad { color:var(--bad); }
+  button.act { background:var(--chip); color:var(--fg); border:1px solid var(--line); border-radius:4px; padding:2px 8px; font:inherit; cursor:pointer; }
+  main { flex:1; overflow:auto; padding:10px 12px; }
+  table { border-collapse:collapse; width:100%; }
+  th { text-align:left; color:var(--dim); font-weight:500; padding:3px 8px; border-bottom:1px solid var(--line); }
+  td { padding:3px 8px; border-bottom:1px solid var(--line); vertical-align:top; }
+  tr.row { cursor:pointer; }
+  tr.row.on { background:var(--sel); }
+  code, .mono { font-family:ui-monospace, Menlo, monospace; font-size:11px; }
+  .chip { display:inline-block; background:var(--chip); border-radius:3px; padding:0 5px; margin-right:4px; }
+  .warn { color:var(--warn); } .bad { color:var(--bad); } .dim { color:var(--dim); }
+  h3 { margin:14px 0 4px; font-size:12px; color:var(--accent); font-weight:600; }
+  .split { display:grid; grid-template-columns: minmax(260px, 1fr) minmax(320px, 1.4fr); gap:16px; }
+  @media (max-width:760px) { .split { grid-template-columns:1fr; } }
+  pre { margin:2px 0; white-space:pre-wrap; color:var(--dim); font-size:10px; }
+  svg text { fill:var(--fg); font-size:11px; } svg rect { fill:var(--chip); stroke:var(--line); } svg rect.me { stroke:var(--accent); } svg line { stroke:var(--dim); }
+  .empty { color:var(--dim); padding:8px 0; }
+</style>
+</head>
+<body>
+<header>
+  <strong>Loom</strong>
+  <nav id="tabs"></nav>
+  <span class="grow"></span>
+  <label class="dim"><input type="checkbox" id="verbose"> write stacks</label>
+  <button class="act" id="clear">clear log</button>
+  <span id="status" class="bad">waiting for the app</span>
+</header>
+<main id="main"></main>
+<script>
+(function () {
+  'use strict';
+  var PLUGIN = 'react-native-loom';
+  var TABS = ['Signals', 'Renders', 'Compiler', 'Snapshots', 'Renderer'];
+  var state = null;
+  var events = [];
+  var tab = 'Signals';
+  var selected = null;
+  var lastState = 0;
+  var hint = null;
+  var MAX_EVENTS = 1500;
+
+  function send(type, payload) {
+    window.parent.postMessage({type: 'rozenite-message', payload: {pluginId: PLUGIN, type: type, payload: payload || {}}}, '*');
+  }
+  window.addEventListener('message', function (e) {
+    var m = e.data;
+    if (!m || m.pluginId !== PLUGIN) return;
+    if (m.type === 'state') {
+      state = m.payload;
+      events = state.events.slice();
+      lastState = Date.now();
+      document.getElementById('verbose').checked = state.verbose === true;
+      render();
+    } else if (m.type === 'highlight-result') {
+      hint = {ok: m.payload.ok, until: Date.now() + 6000, text: m.payload.ok ? 'highlighted #' + m.payload.tag : 'cannot highlight: open the Components panel once so React DevTools connects'};
+      render();
+    } else if (m.type === 'events') {
+      events = events.concat(m.payload.events);
+      if (events.length > MAX_EVENTS) events = events.slice(-MAX_EVENTS);
+      if (tab === 'Signals' || tab === 'Renders') scheduleRender();
+    }
+  });
+
+  var renderTimer = null;
+  function scheduleRender() { if (renderTimer === null) renderTimer = setTimeout(function () { renderTimer = null; render(); }, 150); }
+
+  function el(tag, attrs, kids) {
+    var n = document.createElement(tag);
+    if (attrs) for (var k in attrs) {
+      if (k === 'text') n.textContent = attrs[k];
+      else if (k === 'class') n.className = attrs[k];
+      else if (k.slice(0, 2) === 'on') n.addEventListener(k.slice(2), attrs[k]);
+      else n.setAttribute(k, attrs[k]);
+    }
+    (kids || []).forEach(function (c) { if (c != null) n.appendChild(typeof c === 'string' ? document.createTextNode(c) : c); });
+    return n;
+  }
+  function table(head, rows, onRow, isOn) {
+    var t = el('table', null, [el('tr', null, head.map(function (h) { return el('th', {text: h}); }))]);
+    rows.forEach(function (r) {
+      var tr = el('tr', {class: 'row' + (isOn && isOn(r) ? ' on' : ''), onclick: onRow ? function () { onRow(r); } : null}, r.cells.map(function (c) { return el('td', null, [c]); }));
+      t.appendChild(tr);
+    });
+    return t;
+  }
+  function mono(text, cls) { return el('code', {text: String(text), class: cls || ''}); }
+
+  // ---- tabs ----------------------------------------------------------------------------------
+  function signalsTab(root) {
+    var list = state.signals;
+    if (list.length === 0) { root.appendChild(el('div', {class: 'empty', text: 'No signals created yet.'})); }
+    var sel = list.filter(function (s) { return s.id === selected; })[0] || null;
+    var left = el('div'), right = el('div');
+    left.appendChild(table(['signal', 'kind', 'value'], list.map(function (s) {
+      return {id: s.id, cells: [
+        el('span', null, [s.name, s.native ? el('span', {class: 'chip', text: 'native'}) : null]),
+        s.kind,
+        mono(s.value)
+      ]};
+    }), function (r) { selected = r.id; render(); }, function (r) { return r.id === selected; }));
+    if (sel) {
+      right.appendChild(el('h3', {text: sel.name + ' = ' + sel.value}));
+      if (sel.place) right.appendChild(el('div', {class: 'dim', text: sel.kind + ' at ' + sel.place}));
+      right.appendChild(graph(sel));
+      right.appendChild(el('h3', {text: 'Bound views'}));
+      if (sel.bindings.length === 0) right.appendChild(el('div', {class: 'empty', text: 'Not bound to a view (read in render or by a computed or effect).'}));
+      else right.appendChild(table(['view', 'prop', 'path', ''], sel.bindings.map(function (b) {
+        return {cells: [
+          mono('#' + b.tag),
+          mono(b.path),
+          el('span', null, [el('span', {class: 'chip', text: b.mode}), b.reason ? el('span', {class: 'warn', text: b.reason}) : null]),
+          el('button', {class: 'act', text: 'highlight', onmouseenter: function () { send('highlight', {tag: b.tag}); }, onmouseleave: function () { send('unhighlight'); }, onclick: function () { send('highlight', {tag: b.tag}); }})
+        ]};
+      })));
+    } else if (list.length > 0) {
+      right.appendChild(el('div', {class: 'empty', text: 'Select a signal for its dependency graph, bound views and writes.'}));
+    }
+    var stores = state.stores || [];
+    if (stores.length > 0) {
+      right.appendChild(el('h3', {text: 'Stores'}));
+      right.appendChild(table(['store', 'where', 'value'], stores.map(function (st) { return {cells: [mono(st.name), mono(st.place || ''), mono(st.value)]}; })));
+      right.appendChild(el('div', {class: 'dim', text: 'A store field becomes a signal (kind "store", named by its path) once a binding, a computed or a render reads it.'}));
+    }
+    var split = el('div', {class: 'split'}, [left, right]);
+    root.appendChild(split);
+    right.appendChild(el('h3', {text: sel ? 'Writes to ' + sel.name : 'Write log'}));
+    var writes = events.filter(function (e) { return e.type === 'signal:write' && (!sel || e.id === sel.id); }).slice(-40).reverse();
+    if (writes.length === 0) right.appendChild(el('div', {class: 'empty', text: 'No writes yet.'}));
+    writes.forEach(function (e) {
+      right.appendChild(el('div', null, [
+        mono((e.t / 1000).toFixed(2) + 's ', 'dim'),
+        sel ? null : mono(e.name + ': '),
+        mono(e.old + ' -> ' + e.new),
+        e.stack ? el('pre', {text: e.stack.split('\n').slice(2, 8).join('\n')}) : null
+      ]));
+    });
+  }
+
+  function graph(sel) {
+    var NS = 'http://www.w3.org/2000/svg';
+    var src = sel.sources, obs = sel.observers;
+    var rows = Math.max(src.length, obs.length, 1);
+    var h = rows * 26 + 8, w = 480, bw = 130;
+    var svg = document.createElementNS(NS, 'svg');
+    svg.setAttribute('viewBox', '0 0 ' + w + ' ' + h);
+    svg.setAttribute('width', '100%');
+    function box(x, y, text, me) {
+      var r = document.createElementNS(NS, 'rect');
+      r.setAttribute('x', x); r.setAttribute('y', y); r.setAttribute('width', bw); r.setAttribute('height', 20); r.setAttribute('rx', 4);
+      if (me) r.setAttribute('class', 'me');
+      var t = document.createElementNS(NS, 'text');
+      t.setAttribute('x', x + 6); t.setAttribute('y', y + 14); t.textContent = text.length > 20 ? text.slice(0, 19) + '…' : text;
+      svg.appendChild(r); svg.appendChild(t);
+    }
+    function line(x1, y1, x2, y2) {
+      var l = document.createElementNS(NS, 'line');
+      l.setAttribute('x1', x1); l.setAttribute('y1', y1); l.setAttribute('x2', x2); l.setAttribute('y2', y2);
+      svg.appendChild(l);
+    }
+    var cy = h / 2 - 10;
+    box((w - bw) / 2, cy, sel.name, true);
+    src.forEach(function (n, i) { var y = 4 + i * 26 + (rows - src.length) * 13; box(0, y, n, false); line(bw, y + 10, (w - bw) / 2, cy + 10); });
+    obs.forEach(function (n, i) { var y = 4 + i * 26 + (rows - obs.length) * 13; box(w - bw, y, n, false); line((w + bw) / 2, cy + 10, w - bw, y + 10); });
+    var wrap = el('div');
+    wrap.appendChild(el('div', {class: 'dim', text: 'reads  ->  ' + sel.name + '  ->  read by'}));
+    wrap.appendChild(svg);
+    return wrap;
+  }
+
+  function rendersTab(root) {
+    var byComponent = {};
+    events.forEach(function (e) {
+      if (e.type === 'render:signal') { var k = e.component + (e.place ? ' (' + e.place + ')' : '') + '  <-  ' + (e.cause || 'a signal'); byComponent[k] = (byComponent[k] || 0) + 1; }
+    });
+    root.appendChild(el('h3', {text: 'Re-rendered by a signal read in the body'}));
+    var keys = Object.keys(byComponent).sort(function (a, b) { return byComponent[b] - byComponent[a]; });
+    if (keys.length === 0) root.appendChild(el('div', {class: 'empty', text: 'No component has re-rendered for a signal (a signal read in JSX is bound and never renders).'}));
+    else root.appendChild(table(['renders', 'component  <-  written signal'], keys.map(function (k) { return {cells: [String(byComponent[k]), mono(k)]}; })));
+    var tracked = events.filter(function (e) { return e.type === 'render:track'; });
+    root.appendChild(el('h3', {text: 'Components that track signals in their body'}));
+    if (tracked.length === 0) root.appendChild(el('div', {class: 'empty', text: 'None mounted.'}));
+    else root.appendChild(table(['component', 'where'], tracked.slice(-40).map(function (e) { return {cells: [mono(e.component), mono(e.place || '')]}; })));
+    root.appendChild(el('h3', {text: 'Fold refusals'}));
+    var fr = state.foldRefusals || {};
+    var reasons = Object.keys(fr);
+    if (reasons.length === 0) root.appendChild(el('div', {class: 'empty', text: 'None: every host element folds.'}));
+    reasons.forEach(function (r) { root.appendChild(el('div', {class: 'warn', text: fr[r] + 'x not folded: ' + r})); });
+    var reruns = events.filter(function (e) { return e.type === 'component:rerun'; });
+    if (reruns.length > 0) {
+      root.appendChild(el('h3', {text: 'loomComponent bodies that ran again'}));
+      reruns.forEach(function (e) { root.appendChild(el('div', {class: 'warn', text: e.component + ': a hook inside it re-rendered it (React state, context or a signal read)'})); });
+    }
+    root.appendChild(el('h3', {text: 'Warnings'}));
+    var w = events.filter(function (e) { return e.type === 'warning'; });
+    if (w.length === 0) root.appendChild(el('div', {class: 'empty', text: 'None.'}));
+    w.slice(-20).forEach(function (e) { root.appendChild(el('div', {class: 'warn', text: e.message})); });
+  }
+
+  var KIND_TEXT = {bind: 'bound, no render', derive: 'bound as a computed, no render', track: 're-renders on the signals its body reads', render: 'left to a re-render', snapshot: 'passed as an immutable snapshot'};
+  function compilerTab(root) {
+    var files = state.compiled || [];
+    var lists = events.filter(function (e) { return e.type === 'list:values'; });
+    if (lists.length > 0) {
+      root.appendChild(el('h3', {text: 'LoomList row types rendered in JS (values mode)'}));
+      lists.forEach(function (e) { root.appendChild(el('div', {class: 'warn', text: e.type + ': ' + e.reason})); });
+    }
+    root.appendChild(el('div', {class: 'dim', text: 'What react-native-loom/babel (the reactive feature) rewrote, per file. Development builds only.'}));
+    if (files.length === 0) { root.appendChild(el('div', {class: 'empty', text: 'Nothing compiled yet.'})); return; }
+    files.forEach(function (f) {
+      root.appendChild(el('h3', {text: f.file}));
+      root.appendChild(table(['where', 'component', 'code', 'result'], f.entries.map(function (e) {
+        return {cells: [mono(e.place || ''), mono(e.component || ''), mono(e.code), el('span', {class: e.kind === 'render' ? 'warn' : '', text: KIND_TEXT[e.kind] + (e.reason ? ': ' + e.reason : '')})]};
+      })));
+    });
+  }
+
+  function snapshotsTab(root) {
+    var s = state.snapshots;
+    if (s == null) { root.appendChild(el('div', {class: 'empty', text: 'This build has no native snapshot store.'})); }
+    else {
+      var last = s.lastLaunch;
+      if (last) root.appendChild(el('div', {class: 'dim', text: 'Launch route ' + (s.launchRoute || 'none') + ': ' + (last.outcome || 'no snapshot used') + (last.readMs != null ? ' (read ' + last.readMs + ' ms, parse ' + last.parseMs + ' ms)' : '')}));
+      root.appendChild(el('h3', {text: 'Files'}));
+      var files = s.routes || [];
+      if (files.length === 0) root.appendChild(el('div', {class: 'empty', text: 'No snapshot files.'}));
+      else root.appendChild(table(['route', 'nodes', 'bytes', 'mismatches', 'age', '', ''], files.map(function (f) {
+        return {cells: [
+          el('span', null, [mono(f.route), f.disabled ? el('span', {class: 'chip warn', text: 'disabled'}) : null]),
+          String(f.nodes != null ? f.nodes : ''), String(f.bytes != null ? f.bytes : ''), String(f.mismatches != null ? f.mismatches : 0), f.ageMs != null ? Math.round(f.ageMs / 60000) + ' min' : '',
+          el('button', {class: 'act', text: 'delete', onclick: function () { send('snapshot-delete', {route: f.route}); }}),
+          f.disabled ? '' : el('button', {class: 'act', text: 'disable route', onclick: function () { send('snapshot-disable', {route: f.route}); }})
+        ]};
+      })));
+    }
+    root.appendChild(el('h3', {text: 'Capture and hydration events'}));
+    var ev = events.filter(function (e) { return e.type.slice(0, 9) === 'snapshot:'; }).slice(-30).reverse();
+    if (ev.length === 0) root.appendChild(el('div', {class: 'empty', text: 'None.'}));
+    ev.forEach(function (e) { root.appendChild(el('div', null, [mono(e.type + ' ', 'dim'), mono(JSON.stringify(strip(e)))])); });
+  }
+
+  function strip(e) { var o = {}; for (var k in e) if (k !== 'seq' && k !== 't' && k !== 'type') o[k] = e[k]; return o; }
+
+  function rendererTab(root) {
+    var c = state.counters;
+    root.appendChild(el('h3', {text: 'JS commits'}));
+    root.appendChild(table(['commits', 'ops', 'ms in loomCommit', 'signal re-renders'], [{cells: [String(c.commits), String(c.ops), c.commitMs.toFixed(1), String(c.signalRenders)]}]));
+    root.appendChild(el('h3', {text: 'Native commit statistics'}));
+    if (state.commitStats == null) root.appendChild(el('div', {class: 'empty', text: 'Not available: this build has no worker profiling compiled in (Loom.profileWorker).'}));
+    else root.appendChild(el('pre', {text: JSON.stringify(state.commitStats, null, 1).slice(0, 4000)}));
+    root.appendChild(el('h3', {text: 'Fold'}));
+    var fr = state.foldRefusals || {};
+    Object.keys(fr).forEach(function (r) { root.appendChild(el('div', {class: 'warn', text: fr[r] + 'x not folded: ' + r})); });
+    var shapes = events.filter(function (e) { return e.type === 'fold:shape'; }).slice(-15).reverse();
+    if (shapes.length === 0 && Object.keys(fr).length === 0) root.appendChild(el('div', {class: 'empty', text: 'No fold activity.'}));
+    shapes.forEach(function (e) { root.appendChild(el('div', null, [mono('block ' + e.shape + ': ' + e.folded + ' folded, ' + e.holes + ' holes')])); });
+  }
+
+  // ---- shell ---------------------------------------------------------------------------------
+  function render() {
+    var nav = document.getElementById('tabs');
+    nav.textContent = '';
+    TABS.forEach(function (t) { nav.appendChild(el('button', {text: t, class: t === tab ? 'on' : '', onclick: function () { tab = t; render(); }})); });
+    var status = document.getElementById('status');
+    status.textContent = state ? 'connected' : 'waiting for the app';
+    status.className = state ? 'dim' : 'bad';
+    if (hint && Date.now() < hint.until) { status.textContent = hint.text; status.className = hint.ok ? 'dim' : 'warn'; }
+    var main = document.getElementById('main');
+    var top = main.scrollTop;
+    main.textContent = '';
+    if (!state) { main.appendChild(el('div', {class: 'empty', text: 'Waiting for a Loom app in development mode. Open the app on a device or simulator.'})); return; }
+    ({Signals: signalsTab, Renders: rendersTab, Compiler: compilerTab, Snapshots: snapshotsTab, Renderer: rendererTab})[tab](main);
+    main.scrollTop = top;
+  }
+
+  document.getElementById('clear').addEventListener('click', function () { send('clear'); });
+  document.getElementById('verbose').addEventListener('change', function (e) { send('verbose', {value: e.target.checked}); });
+
+  render();
+  send('hello');
+  setInterval(function () { send(state ? 'refresh' : 'hello'); }, 1000);
+})();
+</script>
+</body>
+</html>

@@ -42,7 +42,7 @@ class LoomLayoutAnimationGeometry {
    * `processBatch` returns; null if unknown. Only in `processBatch`.
    */
   virtual const std::string* componentNameOf(Tag tag) const = 0;
-  virtual const folly::dynamic* propsOf(Tag tag) const = 0;
+  virtual const LoomProps* propsOf(Tag tag) const = 0;
 
   /**
    * Origin of `tag`'s mounted native view in the surface (scroll offsets,

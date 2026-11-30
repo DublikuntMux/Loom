@@ -7,6 +7,7 @@
 
 #include "AnimationBackend.h"
 #include "AnimatedPropsRegistry.h"
+#include "LoomAnimatedProps.h"
 
 #include <react/debug/react_native_assert.h>
 #include <react/featureflags/ReactNativeFeatureFlags.h>
@@ -19,9 +20,15 @@ namespace facebook::react {
 
 #if LOOM_RENDERER
 /** Loom's renderer (LoomFabricBridge.cpp): records one view's animated props. */
-void loomRecordAnimationProps(Tag tag, folly::dynamic props, bool viewApplied);
+void loomRecordAnimationProps(Tag tag, LoomProps props, bool viewApplied);
+/** Loom's renderer: writes a frame's paint to the views in one host call, and records it. */
+void loomApplyPaintFrame(std::vector<std::pair<Tag, LoomProps>> frame);
 /** Loom's renderer: folds the animation frame collected so far. */
 void loomFlushAnimationFrames();
+
+static LoomProps loomPropsOf(AnimatedProps& animatedProps) {
+  return loomPropsFromAnimatedProps(animatedProps);
+}
 #endif
 
 static inline Props::Shared cloneProps(
@@ -114,21 +121,24 @@ void AnimationBackend::applySurfaceUpdates(
   // Loom skips the props registry: it only feeds the commit hook, which
   // re-applies animated props to React's shadow-tree commits, and Loom's
   // renderer keeps the values itself.
-  if (auto uiManager = uiManager_.lock()) {
-    std::unordered_map<Tag, AnimatedProps> paintOnly;
+  {
+    std::vector<std::pair<Tag, LoomProps>> paintFrame;
     for (auto& [surfaceId, updates] : surfaceUpdates) {
-      for (auto& [tag, props] : updates.propsMap) {
-        auto packed = animationbackend::packAnimatedProps(props);
+      for (auto& [tag, animatedProps] : updates.propsMap) {
+        auto props = loomPropsOf(animatedProps);
+        if (props.empty()) {
+          continue;
+        }
         if (updates.hasLayoutUpdates) {
-          loomRecordAnimationProps(tag, std::move(packed), /*viewApplied=*/false);
+          loomRecordAnimationProps(tag, std::move(props), /*viewApplied=*/false);
         } else {
-          loomRecordAnimationProps(tag, std::move(packed), /*viewApplied=*/true);
-          paintOnly.emplace(tag, std::move(props));
+          // Written to the views in one host call, then kept in the paint ledger (no per-frame fold).
+          paintFrame.emplace_back(tag, std::move(props));
         }
       }
     }
-    if (!paintOnly.empty()) {
-      synchronouslyUpdateProps(paintOnly);
+    if (!paintFrame.empty()) {
+      loomApplyPaintFrame(std::move(paintFrame));
     }
   }
   loomFlushAnimationFrames();
@@ -149,6 +159,30 @@ void AnimationBackend::applySurfaceUpdates(
 }
 
 void AnimationBackend::applyMutations(AnimationMutations mutations) {
+#if LOOM_RENDERER
+  // One producer (C++ Animated, or Reanimated): its mutations name each view once, so they go to
+  // the lane as they are, with no per-frame maps.
+  {
+    std::vector<std::pair<Tag, LoomProps>> paintFrame;
+    paintFrame.reserve(mutations.batch.size());
+    for (auto& mutation : mutations.batch) {
+      auto props = loomPropsOf(mutation.props);
+      if (props.empty()) {
+        continue;
+      }
+      if (mutation.hasLayoutUpdates) {
+        loomRecordAnimationProps(mutation.tag, std::move(props), /*viewApplied=*/false);
+      } else {
+        paintFrame.emplace_back(mutation.tag, std::move(props));
+      }
+    }
+    if (!paintFrame.empty()) {
+      loomApplyPaintFrame(std::move(paintFrame));
+    }
+    loomFlushAnimationFrames();
+    return;
+  }
+#endif
   std::unordered_map<SurfaceId, SurfaceUpdates> surfaceUpdates;
   std::set<SurfaceId> asyncFlushSurfaces;
   unpackMutations(mutations, surfaceUpdates, asyncFlushSurfaces);
@@ -162,6 +196,14 @@ void AnimationBackend::onAnimationFrame(AnimationTimestamp timestamp) {
     std::lock_guard lock(mutex_);
     callbacksCopy = callbacks;
   }
+
+#if LOOM_RENDERER
+  // The common case, one producer: straight to the lane (applyMutations), with no per-frame maps.
+  if (callbacksCopy.size() == 1) {
+    applyMutations(callbacksCopy.front().callback(timestamp));
+    return;
+  }
+#endif
 
   std::unordered_map<SurfaceId, SurfaceUpdates> surfaceUpdates;
   std::set<SurfaceId> asyncFlushSurfaces;

@@ -64,24 +64,6 @@ if (!new File(loomReactNativeDir, ".loom-stamp.json").exists()) {
 }
 gradle.ext.loomReactNativeDir = loomReactNativeDir
 
-// Native libraries (Reanimated, Worklets, gesture-handler, screens, svg, ...) compile against
-// React Native's C++ headers, and find them through this conventional root-project property, or
-// failing that through Node resolution, which lands on the stock package. Point them at the Loom
-// tree so their native code is built against the headers React Native itself is built from.
-// Libraries read it from the root project or from the app project, so every project carries it.
-// Set on every project even when the app set it already: in a monorepo it often points at the
-// hoisted stock package, and a library compiled against those headers would mismatch Loom's.
-gradle.beforeProject { p ->
-  def loomPath = loomReactNativeDir.absolutePath
-  if (p.ext.has("REACT_NATIVE_NODE_MODULES_DIR")) {
-    def current = p.ext.REACT_NATIVE_NODE_MODULES_DIR?.toString()
-    if (current != null && new File(current).canonicalPath != new File(loomPath).canonicalPath) {
-      logger.warn("Loom: ${p.path} set REACT_NATIVE_NODE_MODULES_DIR=${current}; using ${loomPath} so its " +
-          "native code builds against the React Native that Loom builds.")
-    }
-  }
-  p.ext.REACT_NATIVE_NODE_MODULES_DIR = loomPath
-}
 
 // Public switches (gradle.properties or -P). Everything else (loom.profile, loom.cppTests) is a
 // diagnostic that only exists in a from-source build and therefore implies one.
@@ -113,6 +95,27 @@ def loomDiagnostics = loomBool("loom.profile", false) || loomBool("loom.cppTests
 
 // A prebuilt exists for exactly one configuration per flavor: renderer on (it serves both JavaScript-thread modes).
 def loomFromSource = loomCompileFromSource || loomDiagnostics
+
+// Native libraries (Reanimated, Worklets, gesture-handler, screens, svg, ...) compile against
+// React Native's C++ headers, and find them through this conventional root-project property, or
+// failing that through Node resolution, which lands on the stock package. Point them at the Loom
+// tree so their native code is built against the headers React Native itself is built from.
+// Libraries read it from the root project or from the app project, so every project carries it.
+// Set on every project even when the app set it already: in a monorepo it often points at the
+// hoisted stock package, and a library compiled against those headers would mismatch Loom's.
+// Plain React Native (loom.renderer=false with React Native's own artifacts) keeps the stock headers:
+// its libraries link against stock libreactnative, which has none of Loom's symbols.
+if (loomFromSource || loomRendererOn) gradle.beforeProject { p ->
+  def loomPath = loomReactNativeDir.absolutePath
+  if (p.ext.has("REACT_NATIVE_NODE_MODULES_DIR")) {
+    def current = p.ext.REACT_NATIVE_NODE_MODULES_DIR?.toString()
+    if (current != null && new File(current).canonicalPath != new File(loomPath).canonicalPath) {
+      logger.warn("Loom: ${p.path} set REACT_NATIVE_NODE_MODULES_DIR=${current}; using ${loomPath} so its " +
+          "native code builds against the React Native that Loom builds.")
+    }
+  }
+  p.ext.REACT_NATIVE_NODE_MODULES_DIR = loomPath
+}
 if (!loomFromSource && !loomRendererOn) {
   // Plain React Native: no Loom code at all, RN's own com.facebook artifacts.
   logger.lifecycle("Loom: loom.renderer=false, using React Native's own artifacts.")
@@ -202,6 +205,30 @@ if (loomRendererOn) {
       p.extensions.getByName("androidComponents").finalizeDsl { android ->
         android.defaultConfig.resValue("bool", "loom_js_on_main", loomJs == "main" ? "true" : "false")
       }
+    }
+  }
+}
+
+// The JS bundle task fingerprints the app's own sources and leaves node_modules out, so a change to
+// Loom's JavaScript (the materialized react-native tree, or the react-native-loom package itself)
+// did not rebuild a release bundle: the app shipped the previous JS. Declare that JavaScript as an
+// input of the bundle tasks. Only JS and JSON files take part, so the fingerprint stays cheap.
+def loomJsInputs = { Project p ->
+  def loomPackageDir = new File(loomAppRoot, "node_modules/react-native-loom").canonicalFile
+  return p.files(
+      p.fileTree(new File(loomReactNativeDir, "Libraries")) { include "**/*.js", "**/*.json" },
+      p.fileTree(new File(loomReactNativeDir, "src")) { include "**/*.js", "**/*.json" },
+      new File(loomReactNativeDir, "index.js"),
+      new File(loomReactNativeDir, ".loom-stamp.json"),
+      p.fileTree(loomPackageDir) {
+        include "*.js", "src/**/*.js", "lib/**/*.js", "runtime/**/*.js", "babel/**/*.js", "integration/**/*.js"
+        exclude "**/__tests__/**", "**/node_modules/**"
+      })
+}
+gradle.allprojects { p ->
+  p.tasks.configureEach { t ->
+    if (t.class.name.contains("BundleHermesCTask")) {
+      t.inputs.files(loomJsInputs(p)).withPropertyName("loomJavaScript").withPathSensitivity(PathSensitivity.RELATIVE)
     }
   }
 }

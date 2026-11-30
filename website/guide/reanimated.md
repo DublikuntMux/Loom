@@ -8,10 +8,12 @@ aside: false
 styles and shared values, `measure` and `scrollTo`, layout animations (`entering`, `exiting`,
 `layout`), and shared element transitions.
 
-| | Supported |
-|---|---|
-| react-native-reanimated | 4.7.1 |
-| react-native-worklets | 0.13.x |
+| react-native-reanimated | react-native-worklets |
+| ----------------------- | --------------------- |
+| 4.7.1                   | 0.13.x                |
+| 4.8.0                   | 0.14.x                |
+
+Each Reanimated version needs its own worklets version, as Reanimated's own compatibility table says.
 
 ## Animations
 
@@ -22,6 +24,23 @@ frame. Nothing is committed to a tree for an animation frame.
 
 <LoomDiagram name="animprops" />
 
+Reanimated hands each frame's styles over as JavaScript objects. Loom reads them straight into its
+typed props, with no `folly::dynamic` in between, and remembers each view's node between frames.
+Then the frame takes the same path as `Animated`'s: paint-only writes reach the views in one call
+to the platform.
+
+60 views animating `opacity` and `translateX` with `withTiming`, on a low-end Android phone
+(Infinix X6516), main-thread time spent on animation per frame:
+
+|                               | Stock   | Loom        |
+| ----------------------------- | ------- | ----------- |
+| Reanimated, per frame         | 31.0 ms | **7.94 ms** |
+
+About two thirds of Loom's time is Reanimated's own worklets, which run the same on both. Most of
+the rest is reading the style objects from JavaScript. Every read is a call into the JS engine, and
+Reanimated's worklet runtime takes a lock on each call, so the cost grows with the number of
+animated props, not the number of frames Loom paints.
+
 Until the frame is folded into the renderer's props, the lane keeps the paint values as a
 replayable overlay. Writes to a text node leave the lane and take the ordinary per-call path.
 
@@ -29,10 +48,10 @@ Reanimated chooses that path at build time through two static feature flags. Loo
 integration sets them for Reanimated's native build on both platforms, whatever the app
 configures:
 
-| Flag | Value on Loom |
-|---|---|
-| `USE_ANIMATION_BACKEND` | `true` |
-| `FORCE_REACT_RENDER_FOR_SETTLED_ANIMATIONS` | `false` |
+| Flag                                        | Value on Loom |
+| ------------------------------------------- | ------------- |
+| `USE_ANIMATION_BACKEND`                     | `true`        |
+| `FORCE_REACT_RENDER_FOR_SETTLED_ANIMATIONS` | `false`       |
 
 Other static flags are the app's own (`reanimated.staticFeatureFlags` in `package.json`).
 
@@ -94,7 +113,11 @@ import Animated, {SharedTransitionBoundary} from 'react-native-reanimated';
 function Detail() {
   return (
     <SharedTransitionBoundary isActive>
-      <Animated.Image sharedTransitionTag="photo" source={source} style={styles.photo} />
+      <Animated.Image
+        sharedTransitionTag="photo"
+        source={source}
+        style={styles.photo}
+      />
     </SharedTransitionBoundary>
   );
 }

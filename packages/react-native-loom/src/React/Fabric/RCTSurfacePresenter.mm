@@ -6,6 +6,10 @@
  */
 
 #import "RCTSurfacePresenter.h"
+#import "RCTSurfacePresenter+Loom.h"
+#include <chrono>
+#import <UIKit/UIKit.h>
+
 #import <React/RCTFont.h>
 
 #import <mutex>
@@ -31,9 +35,11 @@
 #import <React/RCTSurfaceView.h>
 #import <React/RCTComponent.h>
 #import <React/RCTUtils.h>
+#import <React/RCTViewComponentView.h>
 #import <react/utils/FollyConvert.h>
 
 #import <react/featureflags/ReactNativeFeatureFlags.h>
+#import <react/renderer/animationbackend/AnimatedProps.h>
 #import <react/renderer/componentregistry/ComponentDescriptorFactory.h>
 #import <react/renderer/components/image/ImageComponentDescriptor.h>
 #import <react/renderer/components/image/ImageShadowNode.h>
@@ -58,6 +64,8 @@
 #import <react/utils/ManagedObjectWrapper.h>
 #import <react/renderer/componentregistry/componentNameByReactViewName.h>
 #import <react/renderer/loom/mounting/LoomMountBatch.h>
+#import <react/renderer/components/view/conversions.h>
+#import <react/renderer/graphics/fromRawValueShared.h>
 #import <react/renderer/core/RawPropsParser.h>
 #import <react/renderer/imagemanager/ImageManager.h>
 #import <react/renderer/imagemanager/ImageRequestParams.h>
@@ -66,6 +74,8 @@
 #import <react/renderer/loom/binding/LoomBinding.h>
 #import <react/renderer/loom/binding/LoomEventManager.h>
 #import <react/renderer/loom/core/LoomRenderer.h>
+#import <react/renderer/loom/core/LoomSnapshot.h>
+#import <react/renderer/loom/core/LoomMarks.h>
 #import <react/renderer/loom/host/LoomHost.h>
 #import <react/renderer/loom/text/LoomTextLayoutManagerServices.h>
 #import <react/renderer/loom/host/LoomViewManagerNames.h>
@@ -87,7 +97,13 @@ using namespace facebook::react;
 // What the Loom host (LoomIOSHost, below) forwards to.
 - (BOOL)schedulerDirectRendererCanMeasureTextOnWorker;
 - (void)schedulerDirectRendererApplyBatch:(SurfaceId)surfaceId batch:(LoomMountBatch)batch;
+- (void)loomFlushDirectBatchesAwaitingRootForSurface:(SurfaceId)surfaceId;
 - (void)schedulerDirectRendererFailSurface:(SurfaceId)surfaceId reason:(const std::string &)reason;
+- (void)loomApplyViewProps:(const std::vector<std::pair<Tag, LoomProps>> &)updates;
+- (Props::Shared)loomCloneProps:(const Props::Shared &)oldProps
+                     descriptor:(const ComponentDescriptor &)descriptor
+                        context:(const PropsParserContext &)context
+                          patch:(const LoomProps &)patch;
 - (void)schedulerDirectRendererRegisterEventTarget:(SurfaceId)surfaceId
                                                tag:(Tag)tag
                                     instanceHandle:(InstanceHandle::Shared)instanceHandle;
@@ -98,6 +114,11 @@ using namespace facebook::react;
                                      payload:(folly::dynamic)payload
                                     category:(RawEvent::Category)category
                                       unique:(BOOL)unique;
+- (LoomTextMeasurement)schedulerDirectRendererMeasureTextRun:(SurfaceId)surfaceId
+                                             attributedString:(const AttributedString &)attributedString
+                                          paragraphAttributes:(const ParagraphAttributes &)paragraphAttributes
+                                                  minimumSize:(const facebook::react::Size &)minimumSize
+                                                  maximumSize:(const facebook::react::Size &)maximumSize;
 - (std::optional<facebook::react::Size>)schedulerDirectRendererMeasureText:(SurfaceId)surfaceId
                                                           attributedString:(const AttributedString &)attributedString
                                                        paragraphAttributes:(const ParagraphAttributes &)paragraphAttributes
@@ -128,6 +149,7 @@ using namespace facebook::react;
 - (void)schedulerDirectRendererAccessibilityEvent:(SurfaceId)surfaceId tag:(Tag)tag name:(const std::string &)name;
 /** Origin of `tag`'s view in its surface's root view, on the main thread. NO if it is not mounted. */
 - (BOOL)schedulerDirectRendererViewLocationInSurface:(SurfaceId)surfaceId tag:(Tag)tag location:(CGPoint *)location;
+- (BOOL)schedulerDirectRendererScrollOffset:(SurfaceId)surfaceId tag:(Tag)tag offset:(CGPoint *)offset;
 - (void)schedulerDirectRendererSetJSResponder:(SurfaceId)surfaceId
                                           tag:(Tag)tag
                                   isResponder:(BOOL)isResponder
@@ -169,11 +191,109 @@ class ReactRevisionMergeRunLoopObserverDelegate final : public RunLoopObserver::
 static int LoomSettingNumber(id value, facebook::react::LoomSettingType type, bool *found)
 {
   const bool isBool = type == facebook::react::LoomSettingType::Bool;
+  if (isBool && [value isKindOfClass:NSString.class] && [value caseInsensitiveCompare:@"loom"] == NSOrderedSame) {
+    *found = true; // `-LoomJsRenderer loom`
+    return 1;
+  }
   *found = [value respondsToSelector:isBool ? @selector(boolValue) : @selector(intValue)];
   if (!*found) {
     return 0;
   }
   return isBool ? ([value boolValue] ? 1 : 0) : [value intValue];
+}
+
+static NSString *gLoomSnapshotLaunchKey = nil;
+static NSString *gLoomSnapshotLaunchURL = nil;
+static NSString *gLoomSnapshotVariant = nil;
+
+/**
+ * First-screen snapshots: the store's directory, the launch environment and the launch key. The
+ * key comes from `loomSetSnapshotLaunchKey:`, the `LoomSnapshotLaunchKey` user default, the launching
+ * deep link (`loomSetSnapshotLaunchURL:`), else "default"; with no key every launch shares one route, which is the intended single-launch-screen
+ * behaviour.
+ */
+
+static void LoomIOSConfigureSnapshots()
+{
+  using namespace facebook::react;
+  NSArray<NSString *> *caches = NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, YES);
+  NSString *root = caches.firstObject;
+  if (root == nil) {
+    return;
+  }
+  auto &store = LoomSnapshotStore::shared();
+  store.setDirectory(std::string(root.UTF8String) + "/loom-snapshots");
+
+  LoomSnapshotEnv env;
+  NSString *version = [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"];
+  env.appVersion = version != nil ? std::string(version.UTF8String) : std::string();
+  NSString *build = [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleVersion"];
+  env.buildNumber = build != nil ? std::string(build.UTF8String) : std::string();
+  if (@available(iOS 12.0, *)) {
+    env.scheme =
+        UITraitCollection.currentTraitCollection.userInterfaceStyle == UIUserInterfaceStyleDark ? "dark" : "light";
+  } else {
+    env.scheme = "light";
+  }
+  if (LoomSettings::get(LoomSettingId::SnapshotIgnoreSystemScheme) != 0) {
+    env.scheme.clear(); // an app that draws its own theme: one snapshot for light and dark
+  }
+  env.locale = std::string(NSLocale.currentLocale.localeIdentifier.UTF8String);
+  // What JS reads as Platform.Version: libraries render differently per iOS version.
+  env.osVersion = std::string(UIDevice.currentDevice.systemVersion.UTF8String);
+  const UIFont *body = [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
+  env.fontScale = body != nil ? static_cast<float>(body.pointSize / 17.0) : 1.0f;
+  // The window's scene, not the screen: an iPad window can be smaller than the display.
+  CGSize screen = UIScreen.mainScreen.bounds.size;
+  UIWindowScene *windowScene = nil;
+  for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+    if (![scene isKindOfClass:UIWindowScene.class]) {
+      continue;
+    }
+    if (windowScene == nil || scene.activationState == UISceneActivationStateForegroundActive) {
+      windowScene = (UIWindowScene *)scene;
+    }
+  }
+  if (windowScene != nil) {
+    screen = windowScene.coordinateSpace.bounds.size;
+  }
+  env.width = static_cast<float>(screen.width);
+  env.height = static_cast<float>(screen.height);
+  store.setEnv(std::move(env));
+  if (gLoomSnapshotVariant != nil) {
+    store.setVariant(std::string(gLoomSnapshotVariant.UTF8String)); // saved for the next launch too
+    store.setNativeVariant(std::string(gLoomSnapshotVariant.UTF8String));
+  }
+  // Snapshots the build ships (the `loom-snapshots` folder reference): the store selects one, this
+  // reads it. Looked up only when snapshots are on.
+  NSString *bundled = LoomSettings::get(LoomSettingId::Snapshot) != 0
+      ? [NSBundle.mainBundle pathForResource:@"loom-snapshots" ofType:nil]
+      : nil;
+  if (bundled != nil) {
+    std::string directory(bundled.UTF8String);
+    auto read = [directory](const std::string &file) -> std::optional<std::string> {
+      NSData *data = [NSData dataWithContentsOfFile:[NSString stringWithUTF8String:(directory + "/" + file).c_str()]];
+      if (data == nil) {
+        return std::nullopt;
+      }
+      return std::string(static_cast<const char *>(data.bytes), data.length);
+    };
+    if (auto manifest = read("manifest.json")) {
+      store.setBundledManifest(*manifest, read);
+    }
+  }
+
+  // An app that knows its launch route names it with `+[RCTSurfacePresenter loomSetSnapshotLaunchKey:]`
+  // (before the first surface starts); otherwise the `LoomSnapshotLaunchKey` user default (a launch
+  // argument `-LoomSnapshotLaunchKey <key>` sets it too); otherwise one shared route.
+  NSString *launchKey = gLoomSnapshotLaunchKey;
+  if (launchKey == nil) {
+    launchKey = [NSUserDefaults.standardUserDefaults stringForKey:@"LoomSnapshotLaunchKey"];
+  }
+  if (launchKey == nil) {
+    launchKey = gLoomSnapshotLaunchURL; // explicit key, then the deep link, then "default"
+  }
+  store.setLaunchKey(launchKey != nil ? std::string(launchKey.UTF8String) : std::string("default"));
 }
 
 static void LoomIOSLoadSettings()
@@ -221,10 +341,6 @@ static bool LoomSendsPropDiffs(const std::string &hostName)
 static void LoomLog(LoomLogLevel level, const char *tag, const char *message)
 {
   os_log(OS_LOG_DEFAULT, "%{public}s: %{public}s", tag, message);
-  if (level != LoomLogLevel::Info) {
-    // The bench harness reads the device console, which has stderr only.
-    fprintf(stderr, "%s: %s\n", tag, message);
-  }
 }
 
 static LoomPlatformTraits LoomIOSTraits()
@@ -284,6 +400,27 @@ class LoomIOSTextServices final : public LoomTextLayoutManagerServices {
                                               maximumSize:maximumSize];
   }
 
+  std::optional<facebook::react::Size> measureTextWithAttachments(
+      SurfaceId surfaceId,
+      const AttributedString &attributedString,
+      const ParagraphAttributes &paragraphAttributes,
+      const facebook::react::Size &minimumSize,
+      const facebook::react::Size &maximumSize,
+      facebook::react::LoomTextAttachments &outAttachments) override
+  {
+    RCTSurfacePresenter *presenter = presenter_;
+    if (!presenter) {
+      return std::nullopt;
+    }
+    auto measurement = [presenter schedulerDirectRendererMeasureTextRun:surfaceId
+                                                      attributedString:attributedString
+                                                   paragraphAttributes:paragraphAttributes
+                                                           minimumSize:minimumSize
+                                                           maximumSize:maximumSize];
+    outAttachments = measurement.attachments;
+    return measurement.size;
+  }
+
   bool canMeasureOnWorker() override
   {
     RCTSurfacePresenter *presenter = presenter_;
@@ -293,7 +430,7 @@ class LoomIOSTextServices final : public LoomTextLayoutManagerServices {
   TextAttributes parseTextAttributes(
       SurfaceId surfaceId,
       const std::string &componentName,
-      const folly::dynamic &props,
+      const LoomProps &props,
       const TextAttributes &inherited,
       ParagraphAttributes &outParagraphAttributes) override
   {
@@ -385,13 +522,22 @@ class LoomIOSHost final : public LoomHost {
     [presenter schedulerDirectRendererFailSurface:surfaceId reason:reason];
   }
 
-  void updateViewProps(Tag tag, const folly::dynamic &props) override
+  void updateViewProps(Tag tag, const LoomProps &props) override
   {
     RCTSurfacePresenter *presenter = presenter_;
     if (!presenter) {
       return;
     }
-    [presenter schedulerDidSynchronouslyUpdateViewOnUIThread:tag props:props];
+    [presenter loomApplyViewProps:{{tag, props}}];
+  }
+
+  void updateViewPropsBatch(const std::vector<std::pair<Tag, LoomProps>> &updates) override
+  {
+    RCTSurfacePresenter *presenter = presenter_;
+    if (!presenter) {
+      return;
+    }
+    [presenter loomApplyViewProps:updates];
   }
 
   void registerEventTarget(SurfaceId surfaceId, Tag tag, InstanceHandle::Shared instanceHandle) override
@@ -453,14 +599,17 @@ class LoomIOSHost final : public LoomHost {
   void updateScrollContentBounds(
       SurfaceId surfaceId,
       Tag tag,
-      const folly::dynamic &props,
+      const LoomProps &props,
       const facebook::react::Rect &bounds) override
   {
     RCTSurfacePresenter *presenter = presenter_;
     if (!presenter) {
       return;
     }
-    [presenter schedulerDirectRendererUpdateScrollContentBounds:surfaceId tag:tag props:props bounds:bounds];
+    [presenter schedulerDirectRendererUpdateScrollContentBounds:surfaceId
+                                                            tag:tag
+                                                          props:props.toDynamic()
+                                                         bounds:bounds];
   }
 
   void dispatchCommand(SurfaceId surfaceId, Tag tag, const std::string &commandName, const folly::dynamic &args)
@@ -494,6 +643,16 @@ class LoomIOSHost final : public LoomHost {
                                  blockNativeResponder:blockNativeResponder];
   }
 
+  std::pair<float, float> getScrollOffset(SurfaceId surfaceId, Tag tag) override
+  {
+    RCTSurfacePresenter *presenter = presenter_;
+    CGPoint offset;
+    if (!presenter || ![presenter schedulerDirectRendererScrollOffset:surfaceId tag:tag offset:&offset]) {
+      return {0, 0};
+    }
+    return {static_cast<float>(offset.x), static_cast<float>(offset.y)};
+  }
+
   std::optional<std::pair<float, float>> getViewLocationInSurface(SurfaceId surfaceId, Tag tag) override
   {
     RCTSurfacePresenter *presenter = presenter_;
@@ -520,6 +679,59 @@ class LoomIOSHost final : public LoomHost {
 #endif
 
 extern "C" void LoomTextSetApplyingAnimationFrame(bool animationFrame);
+
+extern "C" void LoomSnapshotNoteBundle(const char *identity)
+{
+  facebook::react::LoomSnapshotStore::shared().noteBundle(identity);
+}
+
+// Loom: a view Loom dropped lets go of its event emitter (see `directDropFinalize:`).
+@interface RCTViewComponentView (LoomDroppedView)
+- (void)loom_dropEventEmitter;
+@end
+
+@implementation RCTViewComponentView (LoomDroppedView)
+- (void)loom_dropEventEmitter
+{
+  _eventEmitter.reset();
+}
+@end
+
+@implementation RCTSurfacePresenter (Loom)
+
++ (void)loomSetSnapshotLaunchKey:(NSString *)launchKey
+{
+  gLoomSnapshotLaunchKey = [launchKey copy];
+}
+
++ (void)loomSetSnapshotLaunchURL:(NSURL *)url
+{
+  gLoomSnapshotLaunchURL = [url.absoluteString copy];
+  // The store may be configured already (a scene's URL arrives after the presenter started).
+  if (gLoomSnapshotLaunchKey == nil && gLoomSnapshotLaunchURL != nil &&
+      [NSUserDefaults.standardUserDefaults stringForKey:@"LoomSnapshotLaunchKey"] == nil) {
+    facebook::react::LoomSnapshotStore::shared().setLaunchKey(std::string(gLoomSnapshotLaunchURL.UTF8String));
+  }
+}
+
++ (void)loomSetSnapshotVariant:(NSString *)variant
+{
+  gLoomSnapshotVariant = [variant copy] ?: @"";
+  // Before the first surface it applies to this launch; later it is saved for the next launch and a
+  // capture records it.
+  auto &store = facebook::react::LoomSnapshotStore::shared();
+  std::string key(gLoomSnapshotVariant.UTF8String);
+  store.setVariant(key);
+  store.setNativeVariant(key);
+}
+
++ (void)loomClearSnapshots
+{
+  LoomIOSConfigureSnapshots(); // the directory must be set
+  facebook::react::LoomSnapshotStore::shared().clearAll();
+}
+
+@end
 
 @implementation RCTSurfacePresenter {
   RCTMountingManager *_mountingManager; // Thread-safe.
@@ -555,21 +767,30 @@ extern "C" void LoomTextSetApplyingAnimationFrame(bool animationFrame);
   // component views that actually exist.
   std::shared_ptr<LoomEventManager> _directEventManager;
   std::unordered_map<Tag, ShadowNodeFamily::Shared> _directEventFamilies;
+  // Descriptors bound to the replay dispatcher, one per component (see directReplayEmitterForSurface).
+  std::unordered_map<ComponentHandle, ComponentDescriptor::Unique> _directReplayDescriptors;
   std::unordered_map<Tag, InstanceHandle::Shared> _directInstanceHandles;
   std::unordered_map<Tag, std::string> _directComponentNames;
   std::unordered_map<Tag, SurfaceId> _directSurfaceByTag;
+  // Direct renderer batches that arrived before the surface's root view existed (an early replay at
+  // registerSurface time). Main thread only; flushed right after the root is attached.
+  std::unordered_map<SurfaceId, std::vector<LoomMountBatch>> _directBatchesAwaitingRoot;
+  /** The replay slice being applied: it bypasses the queue that holds later batches behind the replay. */
+  BOOL _applyingReplaySlice;
   std::unordered_set<Tag> _directViewlessTags;
   std::unordered_map<Tag, State::Shared> _directPendingStates;
   // The last paragraph state delivered per tag, with what it was built from. A republish whose
-  // string (by identity) and paragraph attributes are unchanged reuses it instead of copying the
-  // attributed string into a new ParagraphState.
+  // string (by identity), paragraph attributes and layout size are unchanged reuses it instead of
+  // copying the attributed string into a new ParagraphState.
   struct DirectTextState {
     std::shared_ptr<const AttributedString> attributedString;
     ParagraphAttributes paragraphAttributes;
+    facebook::react::Size layoutSize;
     ParagraphShadowNode::ConcreteState::Shared state;
   };
   std::unordered_map<Tag, DirectTextState> _directTextStates;
   std::unordered_map<Tag, folly::dynamic> _directImageProps;
+  std::unordered_set<Tag> _directImageStateDeferred;
   std::unordered_map<Tag, ImageShadowNode::ConcreteState::Shared> _directImageStates;
   std::unordered_map<Tag, ScrollViewShadowNode::ConcreteState::Shared> _directScrollStates;
   // Fabric compatibility layer: the last state object of each compat node's own ShadowNode.
@@ -593,6 +814,37 @@ extern "C" void LoomTextSetApplyingAnimationFrame(bool animationFrame);
 }
 
 #if LOOM_RENDERER
+- (LoomEventManager *)directEventManager:(RCTScheduler *)scheduler
+{
+  if (!_directEventManager) {
+    _directEventManager = std::make_shared<LoomEventManager>(scheduler.directRendererEventDispatcher);
+  }
+  return _directEventManager.get();
+}
+
+- (EventEmitter::Shared)directReplayEmitterForSurface:(SurfaceId)surfaceId
+                                                  tag:(Tag)tag
+                                       viewDescriptor:(const RCTComponentViewDescriptor &)viewDescriptor
+                                            scheduler:(RCTScheduler *)scheduler
+{
+  auto weakRuntimeScheduler = _contextContainer->find<std::weak_ptr<RuntimeScheduler>>(RuntimeSchedulerKey);
+  auto runtimeScheduler = weakRuntimeScheduler.has_value() ? weakRuntimeScheduler.value().lock() : nullptr;
+  if (!runtimeScheduler) {
+    return nullptr;
+  }
+  auto dispatcher = [self directEventManager:scheduler]->replayDispatcher(*runtimeScheduler);
+  const auto provider = [viewDescriptor.view.class componentDescriptorProvider];
+  auto &descriptor = _directReplayDescriptors[provider.handle];
+  if (!descriptor) {
+    descriptor = provider.constructor(ComponentDescriptorParameters{dispatcher, _contextContainer, provider.flavor});
+  }
+  auto family = descriptor->createFamily(ShadowNodeFamilyFragment{tag, surfaceId, nullptr});
+  auto eventEmitter = family->getEventEmitter();
+  eventEmitter->getEventTarget()->setEnabled(true);
+  _directEventFamilies[tag] = std::move(family);
+  return eventEmitter;
+}
+
 - (EventEmitter::Shared)directEventEmitterForSurface:(SurfaceId)surfaceId
                                                  tag:(Tag)tag
                                  componentDescriptor:(const ComponentDescriptor &)componentDescriptor
@@ -623,6 +875,7 @@ extern "C" void LoomTextSetApplyingAnimationFrame(bool animationFrame);
     _directFontSizeMultiplier.store(1.0f);
     _directTextLayoutManager = std::make_shared<TextLayoutManager>(_contextContainer);
     LoomIOSLoadSettings();
+    LoomIOSConfigureSnapshots();
     LoomHost::registerIn(*_contextContainer, std::make_shared<LoomIOSHost>(self, _contextContainer));
 #endif
 
@@ -681,6 +934,14 @@ extern "C" void LoomTextSetApplyingAnimationFrame(bool animationFrame);
   RCTScheduler *scheduler = [self scheduler];
   if (scheduler) {
     [scheduler registerSurface:surface.surfaceHandler];
+#if LOOM_RENDERER
+    // First-screen snapshots: a surface registered after startup begins with its tree replayed,
+    // before it starts and before JS runs.
+    if (scheduler.uiManager != nullptr) {
+      LoomBinding::startSnapshotReplay(
+          *scheduler.uiManager, surface.surfaceHandler.getSurfaceId(), surface.surfaceHandler.getModuleName());
+    }
+#endif
   }
 }
 
@@ -688,49 +949,9 @@ extern "C" void LoomTextSetApplyingAnimationFrame(bool animationFrame);
 {
 #if LOOM_RENDERER
   const auto surfaceId = surface.surfaceHandler.getSurfaceId();
+  _directBatchesAwaitingRoot.erase(surfaceId);
   dispatch_block_t releaseDirectViews = ^{
-    RCTAssertMainQueue();
-    auto registry = self->_mountingManager.componentViewRegistry;
-    std::vector<Tag> tags;
-    for (const auto &[tag, ownerSurface] : self->_directSurfaceByTag) {
-      if (ownerSurface == surfaceId) {
-        tags.push_back(tag);
-      }
-    }
-    for (const auto tag : tags) {
-      if (auto *view = [registry findComponentViewWithTag:tag]) {
-        [view removeFromSuperview];
-      }
-    }
-    for (const auto tag : tags) {
-      if (self->_directViewlessTags.erase(tag) == 0) {
-        if (auto *view = [registry findComponentViewWithTag:tag]) {
-          auto descriptor = [registry componentViewDescriptorWithTag:tag];
-          auto handle = [descriptor.view.class componentDescriptorProvider].handle;
-          [registry enqueueComponentViewWithComponentHandle:handle
-                                                        tag:tag
-                                    componentViewDescriptor:descriptor];
-        }
-      }
-      if (self->_directEventManager) {
-        self->_directEventManager->unregisterTarget(surfaceId, tag);
-      }
-      self->_directEventFamilies.erase(tag);
-      self->_directInstanceHandles.erase(tag);
-      self->_directPendingStates.erase(tag);
-      self->_directImageProps.erase(tag);
-      self->_directImageStates.erase(tag);
-      self->_directScrollStates.erase(tag);
-      self->_directTextStates.erase(tag);
-      self->_directCompatStates.erase(tag);
-      self->_directComponentNames.erase(tag);
-      self->_directLayoutMetrics.erase(tag);
-      self->_directContentInsets.erase(tag);
-      self->_directOverflowInsets.erase(tag);
-      self->_directSurfaceByTag.erase(tag);
-    }
-    self->_directTransactionObservers.erase(surfaceId);
-    LoomBinding::releaseSurface(surfaceId);
+    [self _releaseDirectViewsOfSurface:surfaceId];
   };
   if (RCTIsMainQueue()) {
     releaseDirectViews();
@@ -799,6 +1020,160 @@ extern "C" void LoomTextSetApplyingAnimationFrame(bool animationFrame);
 }
 
 #if LOOM_RENDERER
+/**
+ * Loom: new props for `oldProps` with `patch` applied. A plain view (`ViewProps`) whose patch holds
+ * only keys this method sets typed (opacity, transform, background colour) is copied and the
+ * fields set in place: no RawProps and no parse of every field. Anything else goes through the
+ * descriptor's parser, with the patch converted once.
+ */
+- (Props::Shared)loomCloneProps:(const Props::Shared &)oldProps
+                     descriptor:(const ComponentDescriptor &)descriptor
+                        context:(const PropsParserContext &)context
+                          patch:(const LoomProps &)patch
+{
+  if (oldProps != nullptr && typeid(*oldProps) == typeid(ViewProps)) {
+    bool typed = true;
+    for (const auto &entry : patch) {
+      if (entry.key != LoomKey::Opacity && entry.key != LoomKey::Transform &&
+          entry.key != LoomKey::BackgroundColor) {
+        typed = false;
+        break;
+      }
+    }
+    if (typed) {
+      auto next = std::make_shared<ViewProps>(static_cast<const ViewProps &>(*oldProps));
+      for (const auto &entry : patch) {
+        switch (entry.key) {
+          case LoomKey::Opacity:
+            next->opacity = entry.value.isNumber() ? static_cast<Float>(entry.value.asDouble()) : 1.0;
+            break;
+          case LoomKey::Transform: {
+            Transform transform{};
+            if (!entry.value.isNull()) {
+              fromRawValue(context, RawValue(entry.value.toDynamic()), transform);
+            }
+            next->transform = transform;
+            break;
+          }
+          case LoomKey::BackgroundColor: {
+            SharedColor color{};
+            if (!entry.value.isNull()) {
+              fromRawValue(context, RawValue(entry.value.toDynamic()), color);
+            }
+            next->backgroundColor = color;
+            break;
+          }
+          default:
+            break;
+        }
+      }
+      return next;
+    }
+  }
+  return descriptor.cloneProps(context, oldProps, RawProps(patch.toDynamic()));
+}
+
+/**
+ * Loom: typed props written to mounted views now (an animation frame's paint, a native props
+ * write). The renderer already recorded them, so this only writes the views.
+ */
+- (void)loomApplyViewProps:(const std::vector<std::pair<Tag, LoomProps>> &)updates
+{
+  RCTAssertMainQueue();
+  RCTScheduler *scheduler = [self scheduler];
+  if (!scheduler || !_contextContainer) {
+    return;
+  }
+  auto *registry = _mountingManager.componentViewRegistry;
+  for (const auto &[tag, props] : updates) {
+    UIView<RCTComponentViewProtocol> *view = [registry findComponentViewWithTag:tag];
+    if (view == nil) {
+      continue;
+    }
+    const auto handle = [[view class] componentDescriptorProvider].handle;
+    const auto *descriptor = [scheduler findComponentDescriptorByHandle_DO_NOT_USE_THIS_IS_BROKEN:handle];
+    if (descriptor == nullptr) {
+      const auto name = _directComponentNames.find(tag);
+      auto descriptors = scheduler.directRendererComponentDescriptorRegistry;
+      if (name == _directComponentNames.end() || !descriptors) {
+        continue;
+      }
+      descriptor = &descriptors->at(ComponentName{name->second.c_str()});
+    }
+    SurfaceId surfaceId = -1;
+    if (const auto surface = _directSurfaceByTag.find(tag); surface != _directSurfaceByTag.end()) {
+      surfaceId = surface->second;
+    } else {
+      for (UIView *ancestor = view; ancestor != nil; ancestor = ancestor.superview) {
+        if (RCTIsReactRootView(@(ancestor.tag))) {
+          surfaceId = static_cast<SurfaceId>(ancestor.tag);
+          break;
+        }
+      }
+    }
+    const PropsParserContext context{surfaceId, *_contextContainer};
+    const auto oldProps = [view props];
+    auto newProps = [self loomCloneProps:oldProps descriptor:*descriptor context:context patch:props];
+    // A view skips the keys an earlier synchronous update marked as managed by Animated; like that
+    // update, this one is the animation writing them.
+    NSSet<NSString *> *managedKeys = view.propKeysManagedByAnimated_DO_NOT_USE_THIS_IS_BROKEN;
+    view.propKeysManagedByAnimated_DO_NOT_USE_THIS_IS_BROKEN = nil;
+    [view updateProps:newProps oldProps:oldProps];
+    view.propKeysManagedByAnimated_DO_NOT_USE_THIS_IS_BROKEN = managedKeys;
+    [view finalizeUpdates:RNComponentViewUpdateMaskProps];
+  }
+}
+
+- (void)schedulerDidSynchronouslyUpdateAnimatedProps:
+    (const std::unordered_map<facebook::react::Tag, facebook::react::AnimatedProps> &)updates
+{
+  // Loom's animation lane already recorded these frames; this only writes them
+  // to the views. Each view's current props are copied and the animated fields
+  // set in place, which costs no dictionary and no parse.
+  RCTAssertMainQueue();
+  RCTScheduler *scheduler = [self scheduler];
+  if (!scheduler || !_contextContainer) {
+    return;
+  }
+  auto *registry = _mountingManager.componentViewRegistry;
+  for (const auto &[tag, animated] : updates) {
+    UIView<RCTComponentViewProtocol> *view = [registry findComponentViewWithTag:tag];
+    if (view == nil) {
+      continue;
+    }
+    const auto handle = [[view class] componentDescriptorProvider].handle;
+    const auto *descriptor = [scheduler findComponentDescriptorByHandle_DO_NOT_USE_THIS_IS_BROKEN:handle];
+    if (descriptor == nullptr) {
+      continue;
+    }
+    const auto oldProps = [view props];
+    SurfaceId surfaceId = -1;
+    for (UIView *ancestor = view; ancestor != nil; ancestor = ancestor.superview) {
+      if (RCTIsReactRootView(@(ancestor.tag))) {
+        surfaceId = static_cast<SurfaceId>(ancestor.tag);
+        break;
+      }
+    }
+    const PropsParserContext context{surfaceId, *_contextContainer};
+    auto newProps = animated.rawProps
+        ? descriptor->cloneProps(context, oldProps, RawProps(*animated.rawProps))
+        : descriptor->cloneProps(context, oldProps, RawProps(folly::dynamic::object()));
+    if (auto viewProps = std::dynamic_pointer_cast<const BaseViewProps>(newProps)) {
+      auto &mutableProps = const_cast<BaseViewProps &>(*viewProps);
+      for (const auto &animatedProp : animated.props) {
+        cloneProp(mutableProps, *animatedProp);
+      }
+    }
+    // A view skips the keys an earlier synchronous update marked as managed by
+    // Animated; like that update, this one is the animation writing them.
+    NSSet<NSString *> *managedKeys = view.propKeysManagedByAnimated_DO_NOT_USE_THIS_IS_BROKEN;
+    view.propKeysManagedByAnimated_DO_NOT_USE_THIS_IS_BROKEN = nil;
+    [view updateProps:newProps oldProps:oldProps];
+    view.propKeysManagedByAnimated_DO_NOT_USE_THIS_IS_BROKEN = managedKeys;
+    [view finalizeUpdates:RNComponentViewUpdateMaskProps];
+  }
+}
+
 - (void)directDeferFinalize:(UIView<RCTComponentViewProtocol> *)view mask:(RNComponentViewUpdateMask)mask
 {
   if (!_directFinalizeViews) {
@@ -826,6 +1201,13 @@ extern "C" void LoomTextSetApplyingAnimationFrame(bool animationFrame);
   if (_directFinalizeMasks.erase((__bridge const void *)view) != 0) {
     [_directFinalizeViews removeObjectIdenticalTo:view];
   }
+  // A dropped view can outlive its runtime: a view that is not recycled (react-native-screens opts
+  // out, and a full pool discards) is only invalidated, and a library can keep it (a navigation
+  // controller, a header config). Its event emitter holds an event target with a jsi::WeakObject,
+  // which must die while the runtime is alive, so it goes now, recycled or not.
+  if ([view isKindOfClass:[RCTViewComponentView class]]) {
+    [(RCTViewComponentView *)view loom_dropEventEmitter];
+  }
 }
 
 - (void)directFinalizeUpdates
@@ -845,6 +1227,24 @@ extern "C" void LoomTextSetApplyingAnimationFrame(bool animationFrame);
 - (void)schedulerDirectRendererApplyBatch:(SurfaceId)surfaceId batch:(LoomMountBatch)batch
 {
   RCTAssertMainQueue();
+  const bool rootMissing = [_mountingManager.componentViewRegistry findComponentViewWithTag:surfaceId] == nil;
+  // Replay batches still waiting (the root is missing, or the replay mount is queued): later batches
+  // queue behind them, so a JS commit never reaches views the replay has not created yet.
+  if (rootMissing || (!_applyingReplaySlice && _directBatchesAwaitingRoot.find(surfaceId) != _directBatchesAwaitingRoot.end())) {
+    // No root component view yet: this surface was started early (a replay from registerSurface).
+    // Applying here would create children with no parent; keep the batch in order and apply it when
+    // the surface view attaches.
+    auto &queued = _directBatchesAwaitingRoot[surfaceId];
+    if (rootMissing && queued.size() >= 8) {
+      queued.erase(queued.begin());
+      LoomMarks::trace("direct batch dropped", "surface=" + std::to_string(surfaceId));
+    }
+    queued.push_back(std::move(batch));
+    LoomMarks::trace(
+        "direct batch awaiting root",
+        "surface=" + std::to_string(surfaceId) + " queued=" + std::to_string(queued.size()));
+    return;
+  }
   // Text resized by an animation frame is drawn in this frame (RCTParagraphComponentView).
   LoomTextSetApplyingAnimationFrame(batch.animationFrame);
   RCTScheduler *scheduler = [self scheduler];
@@ -873,66 +1273,7 @@ extern "C" void LoomTextSetApplyingAnimationFrame(bool animationFrame);
                                   before:YES
                              transaction:transactionForObservers];
   auto updateImageState = [&](Tag tag, const folly::dynamic &rawProps) {
-    const auto componentName = _directComponentNames.find(tag);
-    const auto layoutMetrics = _directLayoutMetrics.find(tag);
-    auto *view = [registry findComponentViewWithTag:tag];
-    if (view == nullptr || componentName == _directComponentNames.end() ||
-        componentName->second != "Image" ||
-        layoutMetrics == _directLayoutMetrics.end()) {
-      return;
-    }
-
-    const auto &descriptor = descriptors->at("RCTImageView");
-    auto props = descriptor.cloneProps(context, nullptr, RawProps(rawProps));
-    const auto &imageProps = static_cast<const ImageProps &>(*props);
-    const auto contentSize = layoutMetrics->second.getContentFrame().size;
-    const auto scale = layoutMetrics->second.pointScaleFactor;
-
-    ImageSource imageSource{ImageSource::Type::Invalid};
-    if (imageProps.sources.size() == 1) {
-      imageSource = imageProps.sources.front();
-      imageSource.size = contentSize;
-      imageSource.scale = scale;
-    } else if (!imageProps.sources.empty()) {
-      const auto targetArea = contentSize.width * contentSize.height * scale * scale;
-      auto bestFit = std::numeric_limits<Float>::infinity();
-      for (const auto &source : imageProps.sources) {
-        const auto sourceScale = source.scale == 0 ? scale : source.scale;
-        const auto sourceArea = source.size.width * source.size.height *
-            sourceScale * sourceScale;
-        const auto fit = std::abs(1 - sourceArea / targetArea);
-        if (fit < bestFit) {
-          bestFit = fit;
-          imageSource = source;
-        }
-      }
-      imageSource.size = contentSize;
-      imageSource.scale = scale;
-    }
-
-    const ImageRequestParams requestParams{imageProps.blurRadius};
-    const auto oldState = _directImageStates.find(tag);
-    if (oldState != _directImageStates.end() &&
-        oldState->second->getData().getImageSource() == imageSource &&
-        oldState->second->getData().getImageRequestParams() == requestParams) {
-      return;
-    }
-
-    if (!_directImageManager) {
-      _directImageManager = getManagerByName<ImageManager>(
-          _contextContainer, ImageManagerKey);
-    }
-    ImageState imageState{
-        imageSource,
-        _directImageManager->requestImage(
-            imageSource, surfaceId, requestParams, tag),
-        requestParams};
-    auto stateData = std::make_shared<const ImageState>(std::move(imageState));
-    auto state = std::make_shared<const ImageShadowNode::ConcreteState>(
-        std::move(stateData), ShadowNodeFamily::Weak{});
-    [view updateState:state oldState:nullptr];
-    [self directDeferFinalize:view mask:RNComponentViewUpdateMaskState];
-    _directImageStates[tag] = std::move(state);
+    [self directUpdateImageStateForTag:tag surfaceId:surfaceId rawProps:rawProps];
   };
   size_t applyingPhase = 0;
   auto applyOperation = [&](size_t operationIndex) {
@@ -973,14 +1314,15 @@ extern "C" void LoomTextSetApplyingAnimationFrame(bool animationFrame);
             const auto unifiedName = componentNameByReactViewName(operation.componentName);
             _directComponentNames[operation.tag] = unifiedName;
             if (unifiedName == "Image") {
-              _directImageProps[operation.tag] = operation.props;
+              _directImageProps[operation.tag] = operation.props.toDynamic();
               _directImageStates.erase(operation.tag);
             }
             // A component with its own descriptor arrives with the props that descriptor parsed
             // from the JSI value; re-parsing the folly copy would lose JS-only values.
             Props::Shared props = operation.parsedProps != nullptr
                 ? operation.parsedProps
-                : componentDescriptor.cloneProps(context, nullptr, RawProps(operation.props));
+                // The descriptor's parser reads RawProps: the props convert once, at this boundary.
+                : componentDescriptor.cloneProps(context, nullptr, RawProps(operation.props.toDynamic()));
             [viewDescriptor.view updateProps:props oldProps:nullptr];
             EventEmitter::Shared eventEmitter;
             auto instanceHandle = _directInstanceHandles.find(operation.tag);
@@ -990,6 +1332,18 @@ extern "C" void LoomTextSetApplyingAnimationFrame(bool animationFrame);
                                             componentDescriptor:componentDescriptor
                                                  instanceHandle:instanceHandle->second];
               [viewDescriptor.view updateEventEmitter:eventEmitter];
+            } else if (operation.tag >= LoomRenderer::kReplayTagOffset) {
+              // A replayed view has no JS instance yet, but the view may report right away (a once-only
+              // reporter such as safe-area-context's provider). Its emitter comes from a descriptor bound
+              // to LoomEventManager's replay dispatcher, which parks those events until the node is
+              // adopted (registerTarget) and never lets them reach the app's shared dispatcher.
+              eventEmitter = [self directReplayEmitterForSurface:surfaceId
+                                                             tag:operation.tag
+                                                    viewDescriptor:viewDescriptor
+                                                        scheduler:scheduler];
+              if (eventEmitter) {
+                [viewDescriptor.view updateEventEmitter:eventEmitter];
+              }
             }
             [self directDeferFinalize:viewDescriptor.view
                                  mask:RNComponentViewUpdateMaskProps |
@@ -1009,18 +1363,30 @@ extern "C" void LoomTextSetApplyingAnimationFrame(bool animationFrame);
             const auto handle = [view.class componentDescriptorProvider].handle;
             const auto *componentDescriptor = [scheduler findComponentDescriptorByHandle_DO_NOT_USE_THIS_IS_BROKEN:handle];
             if (!componentDescriptor) {
+              // A legacy view manager reached through the interop layer has one descriptor per component name (the
+              // class's own provider is the generic interop one), so the class handle is not in the registry: look the
+              // tag's component up by the name the create recorded.
+              const auto name = _directComponentNames.find(operation.tag);
+              if (name != _directComponentNames.end()) {
+                componentDescriptor = &descriptors->at(ComponentName{name->second.c_str()});
+              }
+            }
+            if (!componentDescriptor) {
               RCTLogError(@"Loom renderer has no component descriptor for iOS view tag %d", operation.tag);
               return;
             }
             auto oldProps = [view props];
             auto newProps = operation.parsedProps != nullptr
                 ? operation.parsedProps
-                : componentDescriptor->cloneProps(context, oldProps, RawProps(operation.props));
+                : [self loomCloneProps:oldProps
+                                   descriptor:*componentDescriptor
+                                      context:context
+                                        patch:operation.props];
             [view updateProps:newProps oldProps:oldProps];
             [self directDeferFinalize:view mask:RNComponentViewUpdateMaskProps];
             if (_directComponentNames[operation.tag] == "Image") {
-              _directImageProps[operation.tag] = operation.props;
-              updateImageState(operation.tag, operation.props);
+              _directImageProps[operation.tag] = operation.props.toDynamic();
+              updateImageState(operation.tag, _directImageProps[operation.tag]);
             }
           } else if constexpr (std::is_same_v<Operation, DirectRemoveOperation>) {
             auto *parent = [registry findComponentViewWithTag:operation.parentTag];
@@ -1268,6 +1634,86 @@ extern "C" void LoomTextSetApplyingAnimationFrame(bool animationFrame);
   RCTLogError(@"Direct iOS renderer failed surface %d: %s", surfaceId, reason.c_str());
 }
 
+- (void)directUpdateImageStateForTag:(Tag)tag surfaceId:(SurfaceId)surfaceId rawProps:(const folly::dynamic &)rawProps
+{
+  RCTScheduler *scheduler = [self scheduler];
+  if (!scheduler) {
+    return;
+  }
+  auto descriptors = scheduler.directRendererComponentDescriptorRegistry;
+  if (!descriptors) {
+    return;
+  }
+  auto registry = _mountingManager.componentViewRegistry;
+  auto context = PropsParserContext{surfaceId, *_contextContainer};
+  const auto componentName = _directComponentNames.find(tag);
+  const auto layoutMetrics = _directLayoutMetrics.find(tag);
+  auto *view = [registry findComponentViewWithTag:tag];
+  if (view == nullptr || componentName == _directComponentNames.end() ||
+      componentName->second != "Image" ||
+      layoutMetrics == _directLayoutMetrics.end()) {
+    return;
+  }
+  // A replayed view has no event emitter until its node is adopted, and RCTImageComponentView sends
+  // `onLoadStart` as soon as it has a state: wait for the emitter (see RegisterEventTarget).
+  if (_directEventFamilies.find(tag) == _directEventFamilies.end()) {
+    _directImageStateDeferred.insert(tag);
+    return;
+  }
+
+  const auto &descriptor = descriptors->at("RCTImageView");
+  auto props = descriptor.cloneProps(context, nullptr, RawProps(rawProps));
+  const auto &imageProps = static_cast<const ImageProps &>(*props);
+  const auto contentSize = layoutMetrics->second.getContentFrame().size;
+  const auto scale = layoutMetrics->second.pointScaleFactor;
+
+  ImageSource imageSource{ImageSource::Type::Invalid};
+  if (imageProps.sources.size() == 1) {
+    imageSource = imageProps.sources.front();
+    imageSource.size = contentSize;
+    imageSource.scale = scale;
+  } else if (!imageProps.sources.empty()) {
+    const auto targetArea = contentSize.width * contentSize.height * scale * scale;
+    auto bestFit = std::numeric_limits<Float>::infinity();
+    for (const auto &source : imageProps.sources) {
+      const auto sourceScale = source.scale == 0 ? scale : source.scale;
+      const auto sourceArea = source.size.width * source.size.height *
+          sourceScale * sourceScale;
+      const auto fit = std::abs(1 - sourceArea / targetArea);
+      if (fit < bestFit) {
+        bestFit = fit;
+        imageSource = source;
+      }
+    }
+    imageSource.size = contentSize;
+    imageSource.scale = scale;
+  }
+
+  const ImageRequestParams requestParams{imageProps.blurRadius};
+  const auto oldState = _directImageStates.find(tag);
+  if (oldState != _directImageStates.end() &&
+      oldState->second->getData().getImageSource() == imageSource &&
+      oldState->second->getData().getImageRequestParams() == requestParams) {
+    return;
+  }
+
+  if (!_directImageManager) {
+    _directImageManager = getManagerByName<ImageManager>(
+        _contextContainer, ImageManagerKey);
+  }
+  ImageState imageState{
+      imageSource,
+      _directImageManager->requestImage(
+          imageSource, surfaceId, requestParams, tag),
+      requestParams};
+  auto stateData = std::make_shared<const ImageState>(std::move(imageState));
+  auto state = std::make_shared<const ImageShadowNode::ConcreteState>(
+      std::move(stateData), ShadowNodeFamily::Weak{});
+  [view updateState:state oldState:nullptr];
+  [self directDeferFinalize:view mask:RNComponentViewUpdateMaskState];
+  _directImageStates[tag] = std::move(state);
+}
+
 - (void)schedulerDirectRendererRegisterEventTarget:(SurfaceId)surfaceId
                                                tag:(Tag)tag
                                     instanceHandle:(InstanceHandle::Shared)instanceHandle
@@ -1279,10 +1725,7 @@ extern "C" void LoomTextSetApplyingAnimationFrame(bool animationFrame);
   _directInstanceHandles[tag] = instanceHandle;
   auto scheduler = [self scheduler];
   if (scheduler) {
-    if (!_directEventManager) {
-      _directEventManager =
-          std::make_shared<LoomEventManager>(scheduler.directRendererEventDispatcher);
-    }
+    [self directEventManager:scheduler];
     // Register before the component-view lookup: flattened tags have no view,
     // and they are exactly the ones whose onLayout/responder events were being
     // dropped.
@@ -1301,6 +1744,12 @@ extern "C" void LoomTextSetApplyingAnimationFrame(bool animationFrame);
                                             instanceHandle:std::move(instanceHandle)];
     [view updateEventEmitter:eventEmitter];
     [self directDeferFinalize:view mask:RNComponentViewUpdateMaskEventEmitter];
+    // An image state that had to wait for this emitter (a replayed view, adopted just now).
+    if (_directImageStateDeferred.erase(tag) != 0) {
+      if (const auto props = _directImageProps.find(tag); props != _directImageProps.end()) {
+        [self directUpdateImageStateForTag:tag surfaceId:surfaceId rawProps:props->second];
+      }
+    }
   }
 }
 
@@ -1367,7 +1816,7 @@ extern "C" void LoomTextSetApplyingAnimationFrame(bool animationFrame);
 #endif
 }
 
-- (std::optional<facebook::react::Size>)schedulerDirectRendererMeasureText:(SurfaceId)surfaceId
+- (LoomTextMeasurement)schedulerDirectRendererMeasureTextRun:(SurfaceId)surfaceId
                                           attributedString:(const AttributedString &)attributedString
                                        paragraphAttributes:(const ParagraphAttributes &)paragraphAttributes
                                               minimumSize:(const facebook::react::Size &)minimumSize
@@ -1387,10 +1836,34 @@ extern "C" void LoomTextSetApplyingAnimationFrame(bool animationFrame);
   LayoutConstraints constraints;
   constraints.minimumSize = minimumSize;
   constraints.maximumSize = maximumSize;
-  return _directTextLayoutManager
-      ->measure(AttributedStringBox{attributedString}, paragraphAttributes, layoutContext, constraints)
-      .size;
+  auto measurement = _directTextLayoutManager
+      ->measure(AttributedStringBox{attributedString}, paragraphAttributes, layoutContext, constraints);
+  LoomTextMeasurement result;
+  result.size = measurement.size;
+  result.minimumSize = minimumSize;
+  result.maximumSize = maximumSize;
+  result.pointScaleFactor = layoutContext.pointScaleFactor;
+  result.valid = true;
+  result.attachments = LoomTextLayoutManagerServices::loomAttachmentsFrom(measurement.attachments);
+  return result;
   }
+}
+
+- (std::optional<facebook::react::Size>)schedulerDirectRendererMeasureText:(SurfaceId)surfaceId
+                                          attributedString:(const AttributedString &)attributedString
+                                       paragraphAttributes:(const ParagraphAttributes &)paragraphAttributes
+                                               minimumSize:(const facebook::react::Size &)minimumSize
+                                               maximumSize:(const facebook::react::Size &)maximumSize
+{
+  LoomTextMeasurement measurement = [self schedulerDirectRendererMeasureTextRun:surfaceId
+                                                               attributedString:attributedString
+                                                            paragraphAttributes:paragraphAttributes
+                                                                    minimumSize:minimumSize
+                                                                    maximumSize:maximumSize];
+  if (!measurement.valid) {
+    return std::nullopt;
+  }
+  return measurement.size;
 }
 
 - (LoomTextMeasurement)schedulerDirectRendererPrepareText:(SurfaceId)surfaceId
@@ -1399,12 +1872,11 @@ extern "C" void LoomTextSetApplyingAnimationFrame(bool animationFrame);
                                                minimumSize:(const facebook::react::Size &)minimumSize
                                                maximumSize:(const facebook::react::Size &)maximumSize
 {
-  LoomTextMeasurement result;
-  result.size = *[self schedulerDirectRendererMeasureText:surfaceId
-                                         attributedString:attributedString
-                                      paragraphAttributes:paragraphAttributes
-                                             minimumSize:minimumSize
-                                             maximumSize:maximumSize];
+  LoomTextMeasurement result = [self schedulerDirectRendererMeasureTextRun:surfaceId
+                                                         attributedString:attributedString
+                                                      paragraphAttributes:paragraphAttributes
+                                                              minimumSize:minimumSize
+                                                              maximumSize:maximumSize];
   result.minimumSize = minimumSize;
   result.maximumSize = maximumSize;
 #if LOOM_RENDERER
@@ -1436,6 +1908,7 @@ extern "C" void LoomTextSetApplyingAnimationFrame(bool animationFrame);
   }
   const SurfaceId surfaceId = update.surfaceId;
   const Tag tag = update.tag;
+  const auto &layoutSize = update.prepared.size;
   _directSurfaceByTag[tag] = surfaceId;
   if (!_directTextLayoutManager) {
     _directTextLayoutManager = std::make_shared<TextLayoutManager>(_contextContainer);
@@ -1443,11 +1916,11 @@ extern "C" void LoomTextSetApplyingAnimationFrame(bool animationFrame);
   ParagraphShadowNode::ConcreteState::Shared state;
   auto &last = _directTextStates[tag];
   if (last.state && last.attributedString == update.attributedString &&
-      last.paragraphAttributes == update.paragraphAttributes) {
+      last.paragraphAttributes == update.paragraphAttributes && last.layoutSize == layoutSize) {
     state = last.state;
   } else {
-    // RCTParagraphComponentView draws into its layout metrics' content frame. The string copy here
-    // is the one the platform state type requires.
+    // React Native 0.88's ParagraphState has no layout size (RCTParagraphComponentView draws into its
+    // own frame). The string copy here is the one the platform state type requires.
     ParagraphState data{
         .attributedString = *update.attributedString,
         .paragraphAttributes = update.paragraphAttributes,
@@ -1456,6 +1929,7 @@ extern "C" void LoomTextSetApplyingAnimationFrame(bool animationFrame);
     state = std::make_shared<const ParagraphShadowNode::ConcreteState>(sharedData, ShadowNodeFamily::Weak{});
     last.attributedString = update.attributedString;
     last.paragraphAttributes = update.paragraphAttributes;
+    last.layoutSize = layoutSize;
     last.state = state;
   }
   if (auto *view = [_mountingManager.componentViewRegistry findComponentViewWithTag:tag]) {
@@ -1536,6 +2010,25 @@ extern "C" void LoomTextSetApplyingAnimationFrame(bool animationFrame);
   [_mountingManager sendAccessibilityEvent:tag eventType:RCTNSStringFromString(name)];
 }
 
+- (BOOL)schedulerDirectRendererScrollOffset:(SurfaceId)surfaceId tag:(Tag)tag offset:(CGPoint *)offset
+{
+  (void)surfaceId;
+  if (!NSThread.isMainThread) {
+    return NO;
+  }
+  // The live content offset of a mounted scroll view (RCTScrollViewComponentView hosts a UIScrollView).
+  UIView *view = [_mountingManager.componentViewRegistry findComponentViewWithTag:tag];
+  if (![view respondsToSelector:@selector(scrollView)]) {
+    return NO;
+  }
+  UIScrollView *scrollView = [(id)view scrollView];
+  if (![scrollView isKindOfClass:[UIScrollView class]]) {
+    return NO;
+  }
+  *offset = scrollView.contentOffset;
+  return YES;
+}
+
 - (BOOL)schedulerDirectRendererViewLocationInSurface:(SurfaceId)surfaceId tag:(Tag)tag location:(CGPoint *)location
 {
   if (!NSThread.isMainThread) {
@@ -1613,6 +2106,59 @@ extern "C" void LoomTextSetApplyingAnimationFrame(bool animationFrame);
   return YES;
 }
 
+// Removes and recycles the views Loom mounted for `surfaceId` and drops its per-tag state. Recycling
+// resets each view's event emitter, whose event target holds a jsi::WeakObject: this must run while
+// the surface's runtime is alive (`unregisterSurface:`, and `suspend` before a reload destroys the
+// runtime), as Fabric's surface stop recycles its views.
+- (void)_releaseDirectViewsOfSurface:(SurfaceId)surfaceId
+{
+#if LOOM_RENDERER
+  RCTAssertMainQueue();
+  auto registry = self->_mountingManager.componentViewRegistry;
+  std::vector<Tag> tags;
+  for (const auto &[tag, ownerSurface] : self->_directSurfaceByTag) {
+    if (ownerSurface == surfaceId) {
+      tags.push_back(tag);
+    }
+  }
+  for (const auto tag : tags) {
+    if (auto *view = [registry findComponentViewWithTag:tag]) {
+      [view removeFromSuperview];
+    }
+  }
+  for (const auto tag : tags) {
+    if (self->_directViewlessTags.erase(tag) == 0) {
+      if (auto *view = [registry findComponentViewWithTag:tag]) {
+        [self directDropFinalize:view];
+        auto descriptor = [registry componentViewDescriptorWithTag:tag];
+        auto handle = [descriptor.view.class componentDescriptorProvider].handle;
+        [registry enqueueComponentViewWithComponentHandle:handle
+                                                      tag:tag
+                                  componentViewDescriptor:descriptor];
+      }
+    }
+    if (self->_directEventManager) {
+      self->_directEventManager->unregisterTarget(surfaceId, tag);
+    }
+    self->_directEventFamilies.erase(tag);
+    self->_directInstanceHandles.erase(tag);
+    self->_directPendingStates.erase(tag);
+    self->_directImageProps.erase(tag);
+    self->_directImageStates.erase(tag);
+    self->_directScrollStates.erase(tag);
+    self->_directTextStates.erase(tag);
+    self->_directCompatStates.erase(tag);
+    self->_directComponentNames.erase(tag);
+    self->_directLayoutMetrics.erase(tag);
+    self->_directContentInsets.erase(tag);
+    self->_directOverflowInsets.erase(tag);
+    self->_directSurfaceByTag.erase(tag);
+  }
+  self->_directTransactionObservers.erase(surfaceId);
+  LoomBinding::releaseSurface(surfaceId);
+#endif
+}
+
 // Event targets hold jsi::WeakObject instance handles, which can only be destroyed while their
 // runtime is alive. RCTInstance destroys the runtime right after suspending this presenter, but
 // the presenter itself is released later (scene teardown), so everything runtime-bound must be
@@ -1622,9 +2168,18 @@ extern "C" void LoomTextSetApplyingAnimationFrame(bool animationFrame);
 {
 #if LOOM_RENDERER
   dispatch_block_t release = ^{
+    // The mounted views first: their event emitters hold event targets too.
+    std::unordered_set<SurfaceId> surfaceIds;
+    for (const auto &[tag, surfaceId] : self->_directSurfaceByTag) {
+      surfaceIds.insert(surfaceId);
+    }
+    for (const auto surfaceId : surfaceIds) {
+      [self _releaseDirectViewsOfSurface:surfaceId];
+    }
     // The manager's destructor drops every target it still holds.
     self->_directEventManager.reset();
     self->_directEventFamilies.clear();
+    self->_directReplayDescriptors.clear();
     self->_directInstanceHandles.clear();
   };
   if (RCTIsMainQueue()) {
@@ -1708,6 +2263,14 @@ extern "C" void LoomTextSetApplyingAnimationFrame(bool animationFrame);
   [_surfaceRegistry enumerateWithBlock:^(NSEnumerator<RCTFabricSurface *> *enumerator) {
     for (RCTFabricSurface *surface in enumerator) {
       [scheduler registerSurface:surface.surfaceHandler];
+#if LOOM_RENDERER
+      // First-screen snapshots: replay before the surface starts, so the captured tree is on
+      // screen while the bundle loads. A miss is a normal launch.
+      if (scheduler.uiManager != nullptr) {
+        LoomBinding::startSnapshotReplay(
+          *scheduler.uiManager, surface.surfaceHandler.getSurfaceId(), surface.surfaceHandler.getModuleName());
+      }
+#endif
       [surface start];
     }
   }];
@@ -1836,6 +2399,101 @@ extern "C" void LoomTextSetApplyingAnimationFrame(bool animationFrame);
   if (it != _observers.end()) {
     _observers.erase(it);
   }
+}
+
+/**
+ * Mounts the replayed batches in time-boxed slices, one main-queue task each. The replay creates a few
+ * hundred views (about 100 ms on a fast machine); done in one task it holds the main thread while the
+ * JS thread, which makes short synchronous hops to the main queue as the app starts, waits behind it.
+ * Between slices the main queue runs whatever JS asked for, so JS starts while the replay is mounted.
+ * Batches JS sends meanwhile stay queued behind the replay (the entry exists until the last slice).
+ */
+- (void)loomFlushDirectBatchesAwaitingRootForSurface:(SurfaceId)surfaceId
+{
+#if LOOM_RENDERER
+  RCTAssertMainQueue();
+  // `-LoomReplaySliceMs <ms>` tunes the slice budget (100 or more mounts the replay in one pass).
+  static const double kSliceBudgetMs =
+      [[NSUserDefaults standardUserDefaults] objectForKey:@"LoomReplaySliceMs"] != nil
+      ? [[NSUserDefaults standardUserDefaults] doubleForKey:@"LoomReplaySliceMs"]
+      : 4.0;
+  static const size_t kSliceOperations = kSliceBudgetMs >= 100.0 ? SIZE_MAX : 48;
+  const auto start = std::chrono::steady_clock::now();
+  auto elapsedMs = [&start] {
+    return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+  };
+  bool first = true;
+  while (true) {
+    auto entry = _directBatchesAwaitingRoot.find(surfaceId);
+    if (entry == _directBatchesAwaitingRoot.end()) {
+      return;
+    }
+    auto &queue = entry->second;
+    if (queue.empty()) {
+      _directBatchesAwaitingRoot.erase(entry);
+      break;
+    }
+    // The next slice: up to kSliceOperations operations of the front batch, in phase order.
+    LoomMountBatch &front = queue.front();
+    LoomMountBatch slice;
+    slice.animationFrame = front.animationFrame;
+    size_t taken = 0;
+    for (size_t phase = 0; phase < LoomMountBatch::PhaseCount && taken < kSliceOperations; phase++) {
+      auto &indexes = front.phaseOperationIndexes[phase];
+      size_t used = 0;
+      while (used < indexes.size() && taken < kSliceOperations) {
+        slice.append(std::move(front.operations[indexes[used]]), phase);
+        used++;
+        taken++;
+      }
+      indexes.erase(indexes.begin(), indexes.begin() + static_cast<long>(used));
+    }
+    bool drained = true;
+    for (const auto &indexes : front.phaseOperationIndexes) {
+      if (!indexes.empty()) {
+        drained = false;
+        break;
+      }
+    }
+    if (drained) {
+      queue.erase(queue.begin());
+    }
+    if (first) {
+      LoomMarks::trace("replay mount begin", "surface=" + std::to_string(surfaceId));
+      first = false;
+    }
+    _applyingReplaySlice = YES;
+    [self schedulerDirectRendererApplyBatch:surfaceId batch:std::move(slice)];
+    _applyingReplaySlice = NO;
+    if (_directBatchesAwaitingRoot[surfaceId].empty()) {
+      _directBatchesAwaitingRoot.erase(surfaceId);
+      break;
+    }
+    if (elapsedMs() >= kSliceBudgetMs) {
+      // Yield: the main queue serves JS's requests, then the next slice.
+      dispatch_async(dispatch_get_main_queue(), ^{
+        [self loomFlushDirectBatchesAwaitingRootForSurface:surfaceId];
+      });
+      return;
+    }
+  }
+  LoomMarks::trace("replay mount end", "surface=" + std::to_string(surfaceId));
+  // First frame of a replayed tree: the app's native splash may hide now. Fires once per process,
+  // only when a replay actually produced batches; a miss never reaches here.
+  static bool firstFramePosted = false;
+  if (!firstFramePosted) {
+    firstFramePosted = true;
+    // Posted synchronously, on the main thread, in the turn that applied the last mount slice: an
+    // observer that hides a splash does it in the same Core Animation commit that puts the replayed
+    // tree on screen (a completion block would run a frame later, after the tree is already shown).
+    [CATransaction begin];
+    [CATransaction setCompletionBlock:^{
+      LoomMarks::mark(LoomMarks::kFirstFrame);
+      [[NSNotificationCenter defaultCenter] postNotificationName:@"LoomSnapshotFirstFrame" object:nil];
+    }];
+    [CATransaction commit];
+  }
+#endif
 }
 
 #pragma mark - RCTMountingManagerDelegate

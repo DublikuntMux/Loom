@@ -40,7 +40,7 @@ npm install react-native-loom
 
 See [Getting started](website/guide/getting-started.md) for the Android, iOS, Metro and Jest setup.
 
-Loom targets React Native **0.88.1**, the exact version it pins as a peer dependency.
+Loom 0.88.x targets React Native 0.88 (peer range `>=0.88.0 <0.89.0`) and React 19.3.
 
 ## Status
 

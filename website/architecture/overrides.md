@@ -1,35 +1,77 @@
 # Overrides model
 
-Loom is not a fork. `packages/react-native-loom/overrides.json` lists every file Loom touches:
+Loom isn't a fork of React Native. It is a package that lists every React Native file it changes,
+applies those changes on top of the unmodified `react-native` from npm, and checks them against it.
+This page explains that list and the commands built on it. It is for people changing Loom itself.
 
-| Type | Meaning |
-|---|---|
-| `patch` | A full copy of an upstream file with Loom's edits, recorded against the sha256 of the pristine npm file (`baseHash`) |
-| `platform` | A Loom-only file that does not exist upstream |
-| `delete` | An upstream file Loom removes |
-| `test` | A unit test npm doesn't ship, kept for CI |
+## The list
 
-Loom is maintained out of tree: a package that layers explicit, hash-tracked, 3-way-mergeable
-overrides on top of the unmodified `react-native` from npm, instead of a fork of
-`facebook/react-native`. Taking an upstream fix is a version bump plus `loom upgrade`, not a fork
-rebase.
+`packages/react-native-loom/overrides.json` names the React Native version it targets and one entry
+per file:
 
-`loom materialize` compiles the overrides into `node_modules/.loom/react-native`: a copy of the
-pristine `node_modules/react-native` with the overrides applied, plus a `.loom-stamp.json` that
-makes the step a no-op while it is current. `node_modules/react-native` is never modified; it
-stays the 3-way merge base and the tree `loom validate` hashes against.
+```json
+{
+  "upstream": {"package": "react-native", "minor": "0.88", "version": "0.88.1", "supported": ["0.88.1"]},
+  "overrides": [
+    {"type": "patch", "file": "Libraries/Components/View/View.js", "area": "js-renderer", "layer": "core",
+     "baseHash": "dd100d02b96a665bc16773bc5b68f01007a11680803046c598610a19ff134f7e"},
+    {"type": "platform", "file": "Libraries/Core/setUpJankReporter.js", "area": "threading", "layer": "core"}
+  ]
+}
+```
 
-Materialize refuses to run when validation fails: the installed React Native version is not the
-one the overrides target (`overrides.json > upstream.version`), an upstream file no longer
-matches its `baseHash`, a `platform` file now also exists upstream, or `src/` has untracked
-files.
+| Type | Means | The file in `src/` |
+|---|---|---|
+| `patch` | An upstream file with Loom's edits | A full copy, edits included. `baseHash` is the sha256 of the pristine npm file it was made from |
+| `platform` | A file only Loom has | The file |
+| `delete` | An upstream file Loom removes | None |
+| `test` | A unit test npm doesn't ship, kept for CI | The test |
 
-Because the overrides patch React-Core and ReactAndroid sources, React Native always builds from
-source in an app that uses Loom; prebuilt React Native core binaries cannot contain the
-overrides.
+`src/` mirrors React Native's package paths, so `src/Libraries/Components/View/View.js` is the
+override of `react-native/Libraries/Components/View/View.js`.
 
-Taking a new React Native release is `loom upgrade --to <version>`: a 3-way merge of each patch
-onto the new upstream file. `loom status` reports how much Loom carries, and is the headline metric for shrinking the patch
-surface.
+## Building the tree an app runs
+
+```sh
+npx loom materialize
+```
+
+This writes `node_modules/.loom/react-native`, a copy of the pristine `node_modules/react-native`
+with the overrides applied. A `.loom-stamp.json` in it makes the next run a no-op while nothing
+changed. `node_modules/react-native` itself is never modified. It stays the merge base, and the tree
+`loom validate` hashes against.
+
+`materialize` refuses to run when `loom validate` fails, which happens when:
+- **the version is wrong:** the installed React Native isn't the one in `upstream.version`;
+- **upstream moved:** an upstream file no longer matches its `baseHash`, so the patch was made
+  against something else;
+- **a `platform` file now exists upstream,** so it would silently replace React Native's;
+- **`src/` has files that aren't listed.**
+
+The overrides patch React-Core and ReactAndroid sources, so an app can't use React Native's own
+prebuilt core binaries. Loom publishes a prebuilt core of its own, one per build type, and uses it
+by default. `loom.compileFromSource=true` builds the materialized tree instead
+([Configuration](/reference/configuration)).
+
+## Upgrading and measuring
+
+```sh
+loom upgrade --to 0.89.1 --dry-run     # report what each patch's 3-way merge would do
+loom upgrade --to 0.89.1               # merge every patch onto the new upstream file
+loom status                            # what Loom carries, by area
+```
+
+```text
+react-native@0.89.0-rc.0: 271 overrides
+
+area               files    +lines   -lines  types
+renderer-core         50     30429        0  platform:50
+lists                 36     13143      237  patch:4 platform:32
+js-renderer           48     13011       97  patch:9 platform:39
+...
+```
+
+Taking an upstream fix is a version bump and `loom upgrade`, not a fork rebase. `loom status` is
+the measure of the patch surface: a smaller `patch` count is less to merge on each upgrade.
 
 The workflow for changing the overrides is in [Maintaining Loom](/architecture/maintaining).

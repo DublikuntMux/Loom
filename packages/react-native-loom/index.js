@@ -33,8 +33,11 @@ const WRITABLE = {
   computeAhead: false,
   inlineCommits: false,
   presentFirst: false,
+  snapshot: false,
+  snapshotTrace: false,
+  snapshotIgnoreSystemScheme: false,
 };
-const READ_ONLY = ['renderer', 'jsOnMainThread', 'worker', 'version'];
+const READ_ONLY = ['renderer', 'jsRenderer', 'jsFold', 'jsOnMainThread', 'worker', 'version'];
 
 let cached = null;
 
@@ -89,8 +92,8 @@ READ_ONLY.forEach(name => {
         return version;
       }
       const native = host();
-      if (name === 'renderer') {
-        return native != null ? native.renderer : 'fabric';
+      if (name === 'renderer' || name === 'jsRenderer') {
+        return native != null ? native[name] : 'fabric';
       }
       return native != null ? native[name] : false;
     },
@@ -100,4 +103,63 @@ READ_ONLY.forEach(name => {
   });
 });
 
-module.exports = {Loom};
+/**
+ * The rest of the public API: signals, stores, hooks, `loomComponent`, `LoomShell`, `LoomSnapshot`. Under the
+ * Loom renderer these are the renderer's own modules (`react-native/Libraries/Loom`), so an app and the
+ * renderer share one signal graph. Without it (stock React Native) the inert versions in `inert.js`
+ * stand in (runtime/api.js).
+ */
+const api = require('./runtime/api');
+
+module.exports = {
+  Loom,
+  IS_SIGNAL: api.IS_SIGNAL,
+  signal: api.signal,
+  computed: api.computed,
+  effect: api.effect,
+  batch: api.batch,
+  untracked: api.untracked,
+  isSignal: api.isSignal,
+  isSignalsUsed: api.isSignalsUsed,
+  createStore: api.createStore,
+  isStore: api.isStore,
+  snapshot: api.snapshot,
+  setKey: api.setKey,
+  deleteKey: api.deleteKey,
+  useLoomSignal: api.useLoomSignal,
+  useLoomComputed: api.useLoomComputed,
+  useLoomEffect: api.useLoomEffect,
+  useLoomLayoutEffect: api.useLoomLayoutEffect,
+  useLoomMount: api.useLoomMount,
+  useLoomStore: api.useLoomStore,
+  // What code compiled by react-native-loom/babel calls (`reactive`): not an API for apps.
+  __loom: api.__loom,
+  loomComponent: api.loomComponent,
+  LoomShell: api.LoomShell,
+  LoomDevOverlay: api.LoomDevOverlay,
+  LoomDevtools: api.LoomDevtools,
+  LoomSnapshot: api.LoomSnapshot,
+  // LoomList: the list primitive (needs the Loom renderer; stock React Native has no native component for it, and this
+  // is null there).
+  get LoomList() {
+    return listModule();
+  },
+  // Makes a library component (an image view) bindable in LoomList rows: see LoomListBind.js `registerListAdapter`.
+  get registerListAdapter() {
+    const bind = listBindModule();
+    return bind !== null ? bind.registerListAdapter : null;
+  },
+  get registerListProcessor() {
+    const bind = listBindModule();
+    return bind !== null ? bind.registerProcessor : null;
+  },
+};
+
+// Each is null on stock React Native (runtime/*.js).
+function listModule() {
+  return require('./runtime/list');
+}
+
+function listBindModule() {
+  return require('./runtime/listBindOptional');
+}

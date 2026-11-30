@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const {test} = require('node:test');
-const {materialize, STAMP} = require('../lib/materialize');
+const {materialize, STAMP, FILES} = require('../lib/materialize');
 
 // Uses the test app's installed pristine React Native as the validation base.
 // All materialization and generated-cache fixtures live in a private temp dir.
@@ -34,6 +34,11 @@ test('source refreshes and --force preserve Android build artifacts', () => {
     for (const force of [false, true]) {
       const staleSource = path.join(out, 'ReactCommon/stale-source.txt');
       fs.writeFileSync(staleSource, 'must disappear');
+      // Only files an earlier materialize wrote are removed (anything else may be a build output),
+      // so record the stale file as one of them, as a since-dropped override would be.
+      const filesPath = path.join(out, FILES);
+      const written = JSON.parse(fs.readFileSync(filesPath, 'utf8'));
+      fs.writeFileSync(filesPath, JSON.stringify([...written, 'ReactCommon/stale-source.txt']));
       const stampPath = path.join(out, STAMP);
       const stamp = JSON.parse(fs.readFileSync(stampPath, 'utf8'));
       stamp.hash = 'previous override revision';

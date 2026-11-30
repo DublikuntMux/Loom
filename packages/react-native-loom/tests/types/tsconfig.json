@@ -1,0 +1,18 @@
+{
+  "compilerOptions": {
+    "strict": true,
+    "noEmit": true,
+    "jsx": "react-jsx",
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    "target": "esnext",
+    "skipLibCheck": true,
+    "types": [],
+    "baseUrl": ".",
+    "paths": {
+      "react-native-loom": ["../../index.d.ts"],
+      "react-native/Libraries/Loom": ["../../src/Libraries/Loom/index.d.ts"]
+    }
+  },
+  "files": ["fixture.tsx"]
+}

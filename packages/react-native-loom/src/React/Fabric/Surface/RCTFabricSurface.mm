@@ -30,6 +30,14 @@
 
 #import "RCTSurfacePresenter.h"
 
+#if LOOM_RENDERER
+// Implemented by RCTSurfacePresenter: applies the direct renderer batches that arrived before this
+// surface's root view existed (a snapshot replay started at registerSurface time).
+@interface RCTSurfacePresenter (LoomEarlyReplay)
+- (void)loomFlushDirectBatchesAwaitingRootForSurface:(facebook::react::SurfaceId)surfaceId;
+@end
+#endif
+
 using namespace facebook::react;
 
 @implementation RCTFabricSurface {
@@ -112,6 +120,17 @@ using namespace facebook::react;
       [self _propagateStageChange];
 
       [self->_surfacePresenter setupAnimationDriverWithSurfaceHandler:*self->_surfaceHandler];
+#if LOOM_RENDERER
+      // A snapshot replay started at registerSurface time: its batches waited for this root view.
+      // Mounted after the surface start and the stage change went out; a batch JS sends before this
+      // runs queues behind them (see schedulerDirectRendererApplyBatch), so the order holds.
+      if ([self->_surfacePresenter respondsToSelector:@selector(loomFlushDirectBatchesAwaitingRootForSurface:)]) {
+        const auto surfaceId = self->_surfaceHandler->getSurfaceId();
+        dispatch_async(dispatch_get_main_queue(), ^{
+          [self->_surfacePresenter loomFlushDirectBatchesAwaitingRootForSurface:surfaceId];
+        });
+      }
+#endif
     });
   });
 }
