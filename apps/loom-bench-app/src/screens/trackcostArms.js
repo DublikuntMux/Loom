@@ -2,10 +2,9 @@
 // `reactive` feature leaves every component here exactly as written: each arm's tracking is hand-written.
 const React = require('react');
 const {Text, View} = require('react-native');
-const Loom = require('react-native/Libraries/Loom');
 const Signals = require('react-native/Libraries/Renderer/loom/LoomSignals');
 
-const {useLayoutEffect, useReducer, useRef, useState, useSyncExternalStore} = React;
+const {useEffect, useLayoutEffect, useReducer, useRef, useState, useSyncExternalStore} = React;
 
 const commits = {last: 0};
 const shared = Signals.signal(0);
@@ -28,7 +27,7 @@ function WithState({tick}) {
   return React.createElement(Cell, {tick: tick + value});
 }
 
-/** The previous tracker: a ref slot plus useSyncExternalStore (a subscribe effect on mount, a check per render). */
+/** The shipped tracker: a ref slot plus useSyncExternalStore (a subscribe effect on mount, a check per render). */
 function useSesTrack() {
   const ref = useRef(null);
   if (ref.current === null) {
@@ -51,7 +50,7 @@ function SesNoRead({tick}) {
   try {
     return React.createElement(Cell, {tick});
   } finally {
-    t.end ? t.end() : Signals.endTrack(t);
+    Signals.endTrack(t);
   }
 }
 
@@ -60,35 +59,96 @@ function SesRead({tick}) {
   try {
     return React.createElement(Cell, {tick, read: shared.value});
   } finally {
-    t.end ? t.end() : Signals.endTrack(t);
+    Signals.endTrack(t);
   }
 }
 
-/** The light tracker the compiler injects now (`__loom.track`): one useReducer slot, no effect. */
+/** The light tracker: one useReducer slot, no effect (unlinked only when next notified). */
+function useLightTrack() {
+  const [state, rerender] = useReducer(trackerBump, undefined, createTracker);
+  const t = state.tracker;
+  t.notify = rerender;
+  Signals.beginTrack(t);
+  return t;
+}
+
 function LightNoRead({tick}) {
-  const t = Loom.__loom.track();
+  const t = useLightTrack();
   try {
     return React.createElement(Cell, {tick});
   } finally {
-    t.end();
+    Signals.endTrack(t);
   }
 }
 
 function LightRead({tick}) {
-  const t = Loom.__loom.track();
+  const t = useLightTrack();
   try {
     return React.createElement(Cell, {tick, read: shared.value});
   } finally {
-    t.end();
+    Signals.endTrack(t);
   }
+}
+
+/**
+ * useReducer for the tracker and the re-render, one mount effect for the lifecycle: unlinked at unmount, and StrictMode's
+ * remount renders again to record its reads. `check`: a layout effect after every commit re-renders synchronously, before
+ * paint, if a value the render read changed in between (the tearing check useSyncExternalStore does before commit).
+ */
+function trackerBump(state) {
+  return {tracker: state.tracker, n: state.n + 1};
+}
+function createTracker() {
+  return {tracker: Signals.renderTracker(), n: 0};
+}
+function useEffectTrack(check) {
+  const [state, rerender] = useReducer(trackerBump, undefined, createTracker);
+  const t = state.tracker;
+  t.notify = rerender;
+  useEffect(() => {
+    if (t.unlinked === true) {
+      t.unlinked = false;
+      rerender();
+    }
+    return () => {
+      Signals.stopTrack(t);
+      t.unlinked = true;
+    };
+  }, []);
+  if (check) {
+    const seen = t.version;
+    // eslint-disable-next-line react-hooks/rules-of-hooks
+    useLayoutEffect(() => {
+      if (t.version !== seen) {
+        rerender();
+      }
+    });
+  }
+  Signals.beginTrack(t);
+  return t;
+}
+
+function effectArm(check, read) {
+  return function EffectArm({tick}) {
+    const t = useEffectTrack(check);
+    try {
+      return React.createElement(Cell, read ? {tick, read: shared.value} : {tick});
+    } finally {
+      Signals.endTrack(t);
+    }
+  };
 }
 
 const ARMS = {
   plain: Plain,
   useState: WithState,
   'ses-noread': SesNoRead,
+  'effect-noread': effectArm(false, false),
+  'effectcheck-noread': effectArm(true, false),
   'light-noread': LightNoRead,
   'ses-read': SesRead,
+  'effect-read': effectArm(false, true),
+  'effectcheck-read': effectArm(true, true),
   'light-read': LightRead,
 };
 

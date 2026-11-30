@@ -4,3 +4,13 @@
 {"suite": "trackcost", "device": "Infinix X6516 (armeabi-v7a, Android 12)", "build": "release, Loom JS renderer, commit 5c4cf25 + light tracker", "date": "2026-11-30", "arm": "light-noread", "components": 300, "rounds": 5, "repeats": 8, "median_mount_ms": 94.8, "median_update_ms": 87.9}
 {"suite": "trackcost", "device": "Infinix X6516 (armeabi-v7a, Android 12)", "build": "release, Loom JS renderer, commit 5c4cf25 + light tracker", "date": "2026-11-30", "arm": "ses-read", "components": 300, "rounds": 5, "repeats": 8, "median_mount_ms": 100.03, "median_update_ms": 95.75, "median_signal_ms": 132.76}
 {"suite": "trackcost", "device": "Infinix X6516 (armeabi-v7a, Android 12)", "build": "release, Loom JS renderer, commit 5c4cf25 + light tracker", "date": "2026-11-30", "arm": "light-read", "components": 300, "rounds": 5, "repeats": 8, "median_mount_ms": 99.67, "median_update_ms": 90.8, "median_signal_ms": 132.71}
+{"run":2,"timing":"to passive effects","n":300,"arm":"plain","mount":92.04,"update":87.24,"unmount":24.01}
+{"run":2,"arm":"useState","mount":95.05,"update":87.85,"unmount":23.89}
+{"run":2,"arm":"ses-noread","mount":107.57,"update":94.10,"unmount":26.00}
+{"run":2,"arm":"effect-noread","mount":101.31,"update":91.90,"unmount":26.15}
+{"run":2,"arm":"effectcheck-noread","mount":104.65,"update":95.04,"unmount":27.03}
+{"run":2,"arm":"light-noread","mount":100.08,"update":90.58,"unmount":24.00}
+{"run":2,"arm":"ses-read","mount":125.56,"update":116.03,"unmount":28.49,"signal":216.17}
+{"run":2,"arm":"effect-read","mount":124.32,"update":109.61,"unmount":28.06,"signal":214.47}
+{"run":2,"arm":"effectcheck-read","mount":139.58,"update":123.56,"unmount":28.83,"signal":216.36}
+{"run":2,"arm":"light-read","mount":127.85,"update":113.32,"unmount":26.12,"signal":194.56}
