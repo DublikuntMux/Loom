@@ -120,7 +120,46 @@ still being computed.
 
 ## `LoomHost`
 
-Only `uiExecutor` and `applyBatch` are required; everything else defaults to doing nothing.
+Only `uiExecutor` and `applyBatch` are required; everything else defaults to doing nothing. A
+minimal host:
+
+```cpp
+#include <react/renderer/loom/host/LoomHost.h>
+
+using namespace facebook::react;
+
+class MyHost : public LoomHost {
+ public:
+  // Post work to your UI thread: FIFO, never run inline on the caller's stack.
+  std::function<void(std::function<void()>)> uiExecutor() override {
+    return [this](std::function<void()> work) { ui_.post(std::move(work)); };
+  }
+
+  // One commit. Apply the phases in order; each phase lists indexes into `operations`.
+  void applyBatch(SurfaceId surface, LoomMountBatch batch) override {
+    for (size_t phase = 0; phase < LoomMountBatch::PhaseCount; phase++) {
+      for (size_t i : batch.phaseOperationIndexes[phase]) {
+        std::visit([&](auto& op) { apply(surface, op); }, batch.operations[i]);
+      }
+    }
+  }
+
+ private:
+  void apply(SurfaceId, const DirectCreateOperation& op);   // make a view for op.componentName
+  void apply(SurfaceId, const DirectInsertOperation& op);   // op.parentTag, op.tag, op.index
+  void apply(SurfaceId, const DirectLayoutOperation& op);   // a frame in DIP, relative to the parent
+  // ... one overload per DirectMountOperation alternative
+  MyUIQueue ui_;
+};
+
+// Before the JS runtime installs the binding:
+LoomHost::registerIn(*contextContainer, std::make_shared<MyHost>());
+```
+
+`hosts/headless/LoomHeadlessHost.cpp` is a complete host that records what it receives instead of
+making views ([Starting from the headless host](#starting-from-the-headless-host)).
+
+The full interface:
 
 | Method                                                          | Called                                        | Meaning                                                                                                                                                                                                                                |
 | --------------------------------------------------------------- | --------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -161,8 +200,8 @@ the phases in this order:
 6. **Deletes.** `DirectDeleteOperation` (tag): destroy the view.
 
 Other fields: `instructionCount` and `objectCount` size a host's own encoding;
-`requiresTagReplacement` says a tag is deleted and created in the same batch, so a host that keys
-views by tag must apply the delete first; `animationFrame` marks a batch produced by an
+`requiresTagReplacement` is deprecated and always false (a view replaced under the same tag has
+its remove and delete ordered before its create in `CreateAndProps`, so no host needs a pre-pass); `animationFrame` marks a batch produced by an
 animation lane rather than a React commit, whose resized text must be drawn in the same frame.
 The `componentName` in a create is the node's _host name_ (see the component table).
 
