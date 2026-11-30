@@ -9,6 +9,8 @@
 // LoomBinding: worker jobs, and publishing and reconciling React commits.
 
 #include "LoomBindingInternals.h"
+#include "../core/LoomMarks.h"
+#include "../core/LoomSnapshot.h"
 
 #if LOOM_RENDERER
 namespace facebook::react {
@@ -49,8 +51,23 @@ void LoomBinding::submitWorkerJob(
       reason += exception.what();
     } catch (...) {
     }
+    // A surface that failed after a snapshot replay must never replay it again: the next launch is
+    // a normal one (and its capture writes a fresh snapshot).
+    if (const auto route = snapshotRouteFor(token->surfaceId); !route.empty()) {
+      LoomSnapshotStore::shared().disable(route);
+      LoomMarks::trace("replay surface failed", "route disabled route=" + route + " reason=" + reason);
+    }
     host_->failSurface(token->surfaceId, reason);
   };
+  // Animated paint the views already show is folded into the nodes first, so what the job reads and
+  // emits includes it (`paintLedger_`).
+  if (job->compute) {
+    auto compute = std::move(job->compute);
+    job->compute = [this, surfaceId = token->surfaceId, compute = std::move(compute)]() mutable {
+      foldPaintLedger(surfaceId);
+      compute();
+    };
+  }
   if (const auto scope = LoomPlatformTraits::current().withWorkerScope;
       scope != nullptr && job->compute) {
     auto compute = std::move(job->compute);
@@ -146,11 +163,11 @@ void LoomBinding::publishWorkerCommit(
         DraftNode::FreezeFacts facts;
         facts.retainsLiveSnapshot = !draft->childrenExplicit;
         facts.unsafeTextProps = draft->retainedUnsafeTextProps;
-        if (draft->initialProps) {
+        if (!draft->initialProps.empty()) {
           if (!draft->initialPropsTextScanned) {
             draft->initialPropsTextScanned = true;
             draft->initialPropsHasTextEffects =
-                propsContainTextEffects(*draft->initialProps);
+                propsContainTextEffects(draft->initialProps);
           }
           facts.unsafeTextProps |= draft->initialPropsHasTextEffects;
         }
@@ -457,7 +474,7 @@ void LoomBinding::reconcileWorkerCommit(
     // that mode.
     bool paintOnly =
         !selected.empty() && liveRenderer.childrenOf(rootTag) == rootChildren;
-    std::vector<std::pair<Tag, folly::dynamic>> paintPatches;
+    std::vector<std::pair<Tag, LoomProps>> paintPatches;
     for (const auto& entry : selected) {
       if (!paintOnly)
         break;
@@ -736,7 +753,7 @@ void LoomBinding::reconcileSelectedDrafts(
         currentIdentity != 0 && currentIdentity == draft.identity;
     if (!sameLiveIdentity) {
       if (!draft.hasInitialProps || draft.componentName == nullptr ||
-          (draft.initialProps == nullptr && draft.initialRawText == nullptr)) {
+          (!draft.hasInitialProps && draft.initialRawText == nullptr)) {
         throw std::logic_error("Stale UI-thread renderer draft identity");
       }
       if (draft.initialRawText != nullptr) {
@@ -810,7 +827,7 @@ void LoomBinding::reconcileSelectedDrafts(
     draft.propsTail = nullptr;
     draft.committedSnapshot = true;
     draft.hasInitialProps = false;
-    draft.initialProps.reset();
+    draft.initialProps.clear();
     draft.initialPropsTextScanned = false;
     draft.initialPropsHasTextEffects = false;
     draft.initialRawText.reset();
@@ -898,7 +915,7 @@ void LoomBinding::publishRootCommit(
     bool paintOnlyCandidate =
         pendingDocumentInstanceHandles_.count(surfaceId) == 0 &&
         !selected.empty() && liveRenderer.childrenOf(rootTag) == rootChildren;
-    std::vector<std::pair<Tag, folly::dynamic>> paintOnlyPatches;
+    std::vector<std::pair<Tag, LoomProps>> paintOnlyPatches;
     if (paintOnlyCandidate) {
       for (const auto& entry : selected) {
         const auto& draft = *entry.draft;
@@ -950,7 +967,7 @@ void LoomBinding::publishRootCommit(
         draft.propsTail = nullptr;
         draft.committedSnapshot = true;
         draft.hasInitialProps = false;
-        draft.initialProps.reset();
+        draft.initialProps.clear();
     draft.initialPropsTextScanned = false;
     draft.initialPropsHasTextEffects = false;
         draft.initialRawText.reset();
@@ -1087,7 +1104,7 @@ void LoomBinding::flushPendingPatches(SurfaceId surfaceId) {
   // Queued like a commit, so it applies after every commit React made before
   // it, and its view operations reach the UI thread the same way.
   job->compute = [owner, patches] {
-    std::vector<std::pair<Tag, folly::dynamic>> props;
+    std::vector<std::pair<Tag, LoomProps>> props;
     bool text = false;
     for (auto& patch : *patches) {
       // A node that is gone, or whose tag now names another node, is skipped.

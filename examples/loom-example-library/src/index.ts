@@ -7,6 +7,8 @@ interface Native {
   measure(tag: number): Frame | null;
   setOpacity(tag: number, opacity: number): boolean;
   frames(): number;
+  animate(tags: number[]): boolean;
+  stopAnimating(): void;
 }
 
 // A C++ TurboModule registered from native code (cpp/LoomExample.cpp): the same on Android and iOS.
@@ -30,4 +32,17 @@ export function setOpacity(tag: number, opacity: number): boolean {
 /** Frames (Loom, `onFrameApplied`) or mounts (Fabric, a mount hook) the renderer reported so far. */
 export function frames(): number {
   return native ? native.frames() : 0;
+}
+
+/**
+ * Animates the views from C++ (opacity and translateX, every frame, no JS): through Loom's API on Loom,
+ * through React Native's animation backend on Fabric. False when the renderer offers no frame clock.
+ */
+export function animate(tags: number[]): boolean {
+  return native ? native.animate(tags) : false;
+}
+
+/** Stops `animate`. */
+export function stopAnimating(): void {
+  native?.stopAnimating();
 }

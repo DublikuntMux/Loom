@@ -64,6 +64,338 @@ final class LoomBenchUITests: XCTestCase {
     XCTAssertTrue(updated.waitForExistence(timeout: 8), "inline tap did not update the counter")
   }
 
+  /// The LoomList iOS host scenarios (plan 17 item 8): a jump, a press, a prepend above the viewport, sticky
+  /// headers, a 50k-row jump and a reorder drop, all through real touches. Run directly:
+  ///   TEST_RUNNER_BENCH_BUNDLE=com.loombenchapp.bench.js xcodebuild test -only-testing:LoomBenchUITests/LoomBenchUITests/testLoomListHost
+  func testLoomListHost() throws {
+    let env = ProcessInfo.processInfo.environment
+    let bundle = env["BENCH_BUNDLE"] ?? "com.loombenchapp.bench.js"
+
+    func launch(_ screen: String) -> XCUIApplication {
+      let app = XCUIApplication(bundleIdentifier: bundle)
+      app.launchArguments = ["-BenchScreen", screen, "-LoomJsRenderer", "loom"]
+      app.launch()
+      return app
+    }
+    func any(_ app: XCUIApplication, _ id: String) -> XCUIElement {
+      return app.descendants(matching: .any).matching(identifier: id).firstMatch
+    }
+    func status(_ app: XCUIApplication) -> String {
+      let node = any(app, "ll-status")
+      _ = node.waitForExistence(timeout: 15)
+      return node.label
+    }
+    func statusWhere(_ app: XCUIApplication, _ predicate: (String) -> Bool, _ timeout: TimeInterval = 10) -> Bool {
+      let deadline = Date().addingTimeInterval(timeout)
+      while Date() < deadline {
+        if predicate(status(app)) { return true }
+        usleep(200_000)
+      }
+      return false
+    }
+    func offset(_ label: String) -> Double {
+      guard let range = label.range(of: "offset ") else { return -1 }
+      let rest = label[range.upperBound...]
+      let digits = rest.prefix { $0.isNumber || $0 == "." }
+      return Double(digits) ?? -1
+    }
+    func postText(_ app: XCUIApplication) -> XCUIElement {
+      return app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Post ")).firstMatch
+    }
+    func hittablePost(_ app: XCUIApplication) -> XCUIElement? {
+      return app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Post "))
+        .allElementsBoundByIndex.first(where: { $0.isHittable })
+    }
+
+    // A jump inside the window: the rows of the new anchor are placed and the host shows them, not a blank hold.
+    var app = launch("loomlist-selftest")
+    XCTAssertTrue(statusWhere(app, { $0.contains("step 1") && offset($0) > 20000 }, 15), "selftest jump: \(status(app))")
+    XCTAssertTrue(postText(app).waitForExistence(timeout: 8), "selftest rows not visible after the jump")
+    print("LOOMLIST selftest \(status(app))")
+    app.terminate()
+
+    // A toolbar jump, a row press, then a data replacement: the host must keep showing rows through all three.
+    app = launch("loomlist-feed")
+    _ = status(app)
+    any(app, "ll-mid").tap()
+    XCTAssertTrue(statusWhere(app, { offset($0) > 10000 }), "feed jump: \(status(app))")
+    XCTAssertTrue(postText(app).waitForExistence(timeout: 8), "feed rows not visible after the jump")
+    guard let pressRow = hittablePost(app) else {
+      XCTFail("feed: no hittable row after the jump")
+      return
+    }
+    pressRow.tap()
+    XCTAssertTrue(statusWhere(app, { $0.contains("press 1/") }), "feed row press: \(status(app))")
+    // A held touch is a long press, not a tap: the second counter moves.
+    guard let longRow = hittablePost(app) else {
+      XCTFail("feed: no hittable row for the long press")
+      return
+    }
+    longRow.press(forDuration: 1.2)
+    XCTAssertTrue(statusWhere(app, { $0.contains("press 1/1") }), "feed row long press: \(status(app))")
+    any(app, "ll-replace").tap()
+    XCTAssertTrue(statusWhere(app, { _ in postText(app).exists }), "feed replace: \(status(app))")
+    print("LOOMLIST feed \(status(app))")
+    app.terminate()
+
+    // A prepend above the viewport: the list stays anchored at the end and the count grows.
+    app = launch("loomlist-chat")
+    let before = status(app)
+    any(app, "ll-prepend").tap()
+    XCTAssertTrue(statusWhere(app, { $0.contains("rows 320") && $0.contains("prepends 1") }), "chat prepend: \(status(app)) (was \(before))")
+    print("LOOMLIST chat \(status(app))")
+    app.terminate()
+
+    // Sticky section headers: after scrolling, a header is pinned at the top of the list.
+    app = launch("loomlist-sections")
+    _ = status(app)
+    XCTAssertTrue(app.staticTexts["Day 1"].waitForExistence(timeout: 10), "sections: Day 1 header missing")
+    app.swipeUp()
+    app.swipeUp()
+    app.swipeUp()
+    let header = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Day ")).firstMatch
+    XCTAssertTrue(header.exists, "sections: no header visible after scrolling")
+    // The header is pinned at the list's top edge, which is right below the status line.
+    let listTop = status(app).isEmpty ? header.frame.minY : any(app, "ll-status").frame.maxY
+    XCTAssertLessThan(header.frame.minY, listTop + 24, "sections: header not pinned (\(header.frame))")
+    print("LOOMLIST sections \(status(app))")
+    app.terminate()
+
+    // A jump over 50000 rows: the destination window is prepared before the offset moves.
+    app = launch("loomlist-100k")
+    _ = status(app)
+    any(app, "ll-mid").tap()
+    XCTAssertTrue(statusWhere(app, { offset($0) > 4_000_000 }, 15), "100k jump: \(status(app))")
+    XCTAssertTrue(app.staticTexts["Post 50000"].waitForExistence(timeout: 10), "100k rows not visible after the jump")
+    print("LOOMLIST 100k \(status(app))")
+    app.terminate()
+
+    // A drag to reorder: long press a row, drag it down a few rows, drop; the app receives one reorder.
+    app = launch("loomlist-reorder")
+    _ = status(app)
+    let rows = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Post "))
+    XCTAssertTrue(rows.firstMatch.waitForExistence(timeout: 10), "reorder rows missing")
+    rows.element(boundBy: 0).press(forDuration: 0.9, thenDragTo: rows.element(boundBy: 3))
+    XCTAssertTrue(statusWhere(app, { $0.contains("drops 1") }, 12), "reorder drop: \(status(app))")
+    print("LOOMLIST reorder \(status(app))")
+    app.terminate()
+  }
+
+  /// Snapping and content insets on the LoomList iOS host (plan 6.4): a fling ends exactly on a placed row or on an
+  /// interval/offset target, and a top inset shows up in the event offset as -80. Matrix values come from the bench
+  /// screens: rows are 100 tall, cards 120 wide, offsets [0, 250, 700].
+  func testLoomListSnap() throws {
+    let env = ProcessInfo.processInfo.environment
+    let bundle = env["BENCH_BUNDLE"] ?? "com.loombenchapp.bench.js"
+
+    func launch(_ screen: String) -> XCUIApplication {
+      let app = XCUIApplication(bundleIdentifier: bundle)
+      app.launchArguments = ["-BenchScreen", screen, "-LoomJsRenderer", "loom"]
+      app.launch()
+      return app
+    }
+    func any(_ app: XCUIApplication, _ id: String) -> XCUIElement {
+      return app.descendants(matching: .any).matching(identifier: id).firstMatch
+    }
+    func status(_ app: XCUIApplication) -> String {
+      let node = any(app, "ll-status")
+      _ = node.waitForExistence(timeout: 15)
+      return node.label
+    }
+    func offset(_ label: String) -> Double {
+      guard let range = label.range(of: "offset ") else { return .nan }
+      let digits = label[range.upperBound...].prefix { $0.isNumber || $0 == "-" || $0 == "." }
+      return Double(digits) ?? .nan
+    }
+    func maxOffset(_ label: String) -> Double {
+      guard let range = label.range(of: "max ") else { return -1 }
+      let digits = label[range.upperBound...].prefix { $0.isNumber || $0 == "-" }
+      return Double(digits) ?? -1
+    }
+    func settled(_ app: XCUIApplication, _ predicate: (Double) -> Bool) -> Bool {
+      let deadline = Date().addingTimeInterval(6)
+      while Date() < deadline {
+        if predicate(offset(status(app))) { return true }
+        usleep(200_000)
+      }
+      return false
+    }
+
+    // Item snapping: every row is 100 tall, so the resting offset is a row top.
+    var app = launch("loomlist-snap-items")
+    _ = status(app)
+    app.swipeUp()
+    XCTAssertTrue(settled(app, { $0 > 0 && abs($0.truncatingRemainder(dividingBy: 100)) < 1 }), "item snap: \(status(app))")
+    print("LOOMLIST snap-items \(status(app))")
+    app.terminate()
+
+    // Interval snapping: cards are 120 wide with no gaps or padding.
+    app = launch("loomlist-snap-interval")
+    _ = status(app)
+    app.swipeLeft()
+    XCTAssertTrue(settled(app, { $0 > 0 && abs($0.truncatingRemainder(dividingBy: 120)) < 1 }), "interval snap: \(status(app))")
+    print("LOOMLIST snap-interval \(status(app))")
+    app.terminate()
+
+    // Offset snapping: the app's own stopping points. A slow drag projects before the last offset, so the target is
+    // 250 or 700, not the list end.
+    app = launch("loomlist-snap-offsets")
+    _ = status(app)
+    app.swipeUp(velocity: .slow)
+    XCTAssertTrue(
+      settled(app, { value in [250, 700].contains { abs(value - Double($0)) <= 1 } }),
+      "offset snap: \(status(app))")
+    print("LOOMLIST snap-offsets \(status(app))")
+    app.terminate()
+
+    // A top content inset of 80: the event offset includes it, so logical 40 reads as -40 (RN ScrollView semantics).
+    app = launch("loomlist-inset")
+    _ = status(app)
+    XCTAssertTrue(settled(app, { abs($0 + 40) < 1 }), "content inset: \(status(app))")
+    print("LOOMLIST inset \(status(app))")
+    app.terminate()
+  }
+
+  /// Pull-to-refresh on the iOS host: a pull at the top fires the RefreshControl element's onRefresh, which the bench
+  /// screen shows as a count.
+  func testLoomListRefresh() throws {
+    let env = ProcessInfo.processInfo.environment
+    let bundle = env["BENCH_BUNDLE"] ?? "com.loombenchapp.bench.js"
+    let app = XCUIApplication(bundleIdentifier: bundle)
+    app.launchArguments = ["-BenchScreen", "loomlist-refresh", "-LoomJsRenderer", "loom"]
+    app.launch()
+    let status = app.descendants(matching: .any).matching(identifier: "ll-status").firstMatch
+    XCTAssertTrue(status.waitForExistence(timeout: 15), "refresh screen did not launch")
+    // A pull-to-refresh is a slow drag past the control's threshold, not a fling.
+    let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
+    let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.85))
+    start.press(forDuration: 0.1, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.2)
+    let deadline = Date().addingTimeInterval(8)
+    var label = status.label
+    while Date() < deadline && !(label.contains("count 1") || label.contains("count 2") || label.contains("count 3")) {
+      usleep(200_000)
+      label = status.label
+    }
+    XCTAssertTrue(label.contains("count 1") || label.contains("count 2") || label.contains("count 3"),
+                  "pull did not refresh: \(label)")
+    print("LOOMLIST refresh \(label)")
+  }
+
+  /// Drives the bench check screens so the host's stale-frame check (LoomList `loomTestHooks`) sees scrolling,
+  /// jumps and rebinds; the counts are read from the `LoomListCheck` log lines after the run.
+  func testLoomListCheck() throws {
+    let env = ProcessInfo.processInfo.environment
+    let bundle = env["BENCH_BUNDLE"] ?? "com.loombenchapp.bench.js"
+
+    func launch(_ screen: String) -> XCUIApplication {
+      let app = XCUIApplication(bundleIdentifier: bundle)
+      app.launchArguments = ["-BenchScreen", screen, "-LoomJsRenderer", "loom"]
+      app.launch()
+      return app
+    }
+    func any(_ app: XCUIApplication, _ id: String) -> XCUIElement {
+      return app.descendants(matching: .any).matching(identifier: id).firstMatch
+    }
+    func status(_ app: XCUIApplication) -> String {
+      let node = any(app, "ll-status")
+      _ = node.waitForExistence(timeout: 15)
+      return node.label
+    }
+
+    var app = launch("loomlist-check-feed")
+    _ = status(app)
+    for _ in 0..<6 {
+      app.swipeUp(velocity: .fast)
+      usleep(400_000)
+    }
+    for _ in 0..<3 {
+      app.swipeDown(velocity: .fast)
+      usleep(400_000)
+    }
+    print("LOOMLIST check-feed \(status(app))")
+    app.terminate()
+
+    app = launch("loomlist-check-chat")
+    _ = status(app)
+    for _ in 0..<4 {
+      app.swipeUp(velocity: .fast)
+      usleep(400_000)
+    }
+    print("LOOMLIST check-chat \(status(app))")
+    app.terminate()
+  }
+
+  /// The signals demo screen: display-only state must not re-render, a render-body read must, and
+  /// the loomComponent row body must run once. Values are printed as `SIGNALS ...` for the report.
+  ///   TEST_RUNNER_BENCH_BUNDLE=com.loombenchapp.bench.js xcodebuild test -only-testing:LoomBenchUITests/LoomBenchUITests/testSignals
+  func testSignals() throws {
+    let env = ProcessInfo.processInfo.environment
+    server = env["BENCH_SERVER"] ?? "http://localhost:8099"
+    let bundle = env["BENCH_BUNDLE"] ?? "com.loombenchapp.bench.js"
+    let app = XCUIApplication(bundleIdentifier: bundle)
+    app.launchArguments = ["-BenchScreen", "signals", "-BenchServer", server, "-LoomJsRenderer", "loom"]
+    app.launch()
+    XCTAssertTrue(app.staticTexts["Signals"].waitForExistence(timeout: 20), "signals screen did not launch")
+
+    func element(_ id: String) -> XCUIElement {
+      app.descendants(matching: .any).matching(identifier: id).firstMatch
+    }
+    func text(_ id: String) -> String {
+      let node = element(id)
+      _ = node.waitForExistence(timeout: 8)
+      return node.label
+    }
+
+    let inc = element("inc")
+    XCTAssertTrue(inc.waitForExistence(timeout: 8), "increment button missing")
+    for _ in 0..<5 {
+      inc.tap()
+    }
+    let count = text("count")
+    let renders = text("renders")
+    let doubled = text("doubled")
+    let big = element("big").exists
+    print("SIGNALS count=\(count) renders=\(renders) doubled=\(doubled) big=\(big)")
+
+    let plainInc = element("plain-inc")
+    XCTAssertTrue(plainInc.waitForExistence(timeout: 8), "plain increment missing")
+    for _ in 0..<5 {
+      plainInc.tap()
+    }
+    print("SIGNALS plain-count=\(text("plain-count")) plain-renders=\(text("plain-renders"))")
+
+    // Bound style: the toggle runs, the swatch's opacity changes (screenshots compared by the harness).
+    try XCUIScreen.main.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: NSTemporaryDirectory() + "signals-before.png"))
+    element("fade-native-toggle").tap()
+    element("fade-js-toggle").tap()
+    try XCUIScreen.main.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: NSTemporaryDirectory() + "signals-after.png"))
+
+    // loomComponent: the row title updates, its body did not run again.
+    element("row-toggle").tap()
+    print("SIGNALS row-title=\(text("row-title")) row-runs=\(text("row-runs")) parent-renders=\(text("parent-renders"))")
+  }
+
+  /// One perf variant (A/B/C from BENCH_PERF): the screen drives 200 views for 5 s and the probe
+  /// logs `frames`/`cpu` lines; the result is also on screen as `perf-result`.
+  func testSignalsPerf() throws {
+    let env = ProcessInfo.processInfo.environment
+    server = env["BENCH_SERVER"] ?? "http://localhost:8099"
+    let bundle = env["BENCH_BUNDLE"] ?? "com.loombenchapp.bench.js"
+    let variant = env["BENCH_PERF"] ?? "B"
+    let app = XCUIApplication(bundleIdentifier: bundle)
+    app.launchArguments = [
+      "-BenchScreen", "signals", "-BenchServer", server, "-BenchNetwork", variant,
+      "-LoomJsRenderer", "loom",
+    ]
+    app.launch()
+    let result = app.descendants(matching: .any).matching(identifier: "perf-result").firstMatch
+    XCTAssertTrue(result.waitForExistence(timeout: 20), "perf card missing")
+    let ready = NSPredicate(format: "label CONTAINS %@", "cpu label=signals-")
+    expectation(for: ready, evaluatedWith: result)
+    waitForExpectations(timeout: 25)
+    print("PERF \(variant) \(result.label)")
+  }
+
   func testRunSuite() throws {
     let env = ProcessInfo.processInfo.environment
     server = env["BENCH_SERVER"] ?? "http://localhost:8099"
@@ -74,6 +406,8 @@ final class LoomBenchUITests: XCTestCase {
 
     let app = XCUIApplication(bundleIdentifier: bundle)
     app.launchArguments = ["-BenchSuite", suite, "-BenchServer", server, "-BenchNetwork", network]
+    // Arm settings from the runner (renderer, fold, list arm), space separated.
+    app.launchArguments += (env["BENCH_ARGS"] ?? "").split(separator: " ").map(String.init)
     app.launch()
 
     // The first launch of a freshly installed variant asks for local-network access (the data server

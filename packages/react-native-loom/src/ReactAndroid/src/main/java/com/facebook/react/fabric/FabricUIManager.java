@@ -291,6 +291,10 @@ public class FabricUIManager
    */
   @DoNotStrip
   public int loomMetaDataInt(String key, int absent) {
+    return loomMetaDataIntFor(mReactApplicationContext, key, absent);
+  }
+
+  private static int loomMetaDataIntFor(android.content.Context mReactApplicationContext, String key, int absent) {
     try {
       android.content.pm.ApplicationInfo info =
           mReactApplicationContext
@@ -313,6 +317,225 @@ public class FabricUIManager
       // Treated as absent.
     }
     return absent;
+  }
+
+  /**
+   * Loom: the first-screen snapshot store's location, the launch environment and the launch key, as
+   * one JSON object. Null when the platform values cannot be read (the snapshot path then stays off
+   * even with the setting on).
+   */
+  /**
+   * Loom: warms the platform text stack off the critical path. The first StaticLayout for a given
+   * script pays Typeface fallback, ICU break-iterator and paint setup (5.5-55 ms per call measured
+   * on the emulator, concentrated in emoji/RTL rows); doing one layout per script on a background
+   * thread at install moves that cost before the snapshot replay.
+   */
+  @DoNotStrip
+  public void loomWarmText() {
+    final android.content.res.Resources res = mReactApplicationContext.getResources();
+    final float density = res.getDisplayMetrics().density;
+    final float fontScale = res.getConfiguration().fontScale;
+    final int width = Math.max(1, res.getDisplayMetrics().widthPixels);
+    Runnable warm = () -> {
+      final String[] samples = {
+        // Long Latin line: line breaking over many words.
+        "The quick brown fox jumps over the lazy dog while the second line keeps going to wrap",
+        // Emoji: the emoji font is a separate Typeface and is loaded on first use.
+        "\uD83D\uDE80\uD83C\uDF89\u2764\uFE0F \uD83C\uDF0D\u2705\uD83D\uDD25\uD83D\uDE00 text between emoji",
+        // RTL Hebrew + Latin: bidi resolution.
+        "\u05E9\u05DC\u05D5\u05DD \u05E2\u05D5\u05DC\u05DD shalom world \u05D8\u05E7\u05E1\u05D8",
+        // Arabic.
+        "\u0645\u0631\u062D\u0628\u0627 \u0628\u0627\u0644\u0639\u0627\u0644\u0645 arabic text",
+        // CJK, when the device has the fallback font.
+        "\u4F60\u597D\u4E16\u754C \u3053\u3093\u306B\u3061\u306F \uC548\uB155\uD558\uC138\uC694",
+      };
+      final float[] sizes = {12f * density * fontScale, 17f * density * fontScale};
+      for (float size : sizes) {
+        final android.text.TextPaint paint = new android.text.TextPaint();
+        paint.setTextSize(size);
+        paint.setTypeface(android.graphics.Typeface.DEFAULT);
+        for (String sample : samples) {
+          try {
+            android.text.StaticLayout.Builder.obtain(
+                    sample, 0, sample.length(), paint, width)
+                .setBreakStrategy(android.text.Layout.BREAK_STRATEGY_HIGH_QUALITY)
+                .setHyphenationFrequency(android.text.Layout.HYPHENATION_FREQUENCY_NONE)
+                .build();
+          } catch (Throwable ignored) {
+            // A device without a script's font: nothing to warm for it.
+          }
+        }
+      }
+    };
+    Thread thread = new Thread(warm, "loom-text-warmup");
+    thread.setDaemon(true);
+    thread.start();
+  }
+
+  @DoNotStrip
+  public String loomSnapshotConfig() {
+    return loomSnapshotConfigFor(mReactApplicationContext);
+  }
+
+  /**
+   * Loom: starts the first-screen snapshot's read and parse when the surface starts (the Activity's
+   * context carries the launch intent), before the runtime, TurboModules or the Fabric binding exist,
+   * so the replay finds it parsed.
+   */
+  public static void loomPrefetchSnapshot(android.content.Context context) {
+    try {
+      final String config = loomSnapshotConfigFor(context);
+      if (config != null) {
+        loomPrefetchSnapshotNative(config, loomMetaDataIntFor(context, "loom.snapshot", Integer.MIN_VALUE));
+      }
+    } catch (Throwable ignored) {
+      // The replay loads the snapshot itself.
+    }
+  }
+
+  @DoNotStrip
+  private static native void loomPrefetchSnapshotNative(String config, int manifestSnapshot);
+
+  @DoNotStrip
+  private static native void loomSnapshotClearAllNative();
+
+  @DoNotStrip
+  private static native void loomSnapshotSetVariantNative(String variant);
+
+  @DoNotStrip
+  private static native void loomSnapshotNoteBundleNative(String identity);
+
+  @DoNotStrip
+  private static native void loomMarkFirstFrameNative();
+
+  /** The store forgets its index after `LoomSnapshotEvents.clearAll` deleted the files. */
+  public static void loomSnapshotClearAll() {
+    try {
+      loomSnapshotClearAllNative();
+    } catch (UnsatisfiedLinkError ignored) {
+      // No native library yet: the next launch reads an empty directory.
+    }
+  }
+
+  /** `LoomSnapshotEvents.setVariant` after the native library loaded: the store persists it. */
+  public static void loomSnapshotSetVariant(String variant) {
+    try {
+      loomSnapshotSetVariantNative(variant);
+    } catch (UnsatisfiedLinkError ignored) {
+      // Before the library loads: the config at launch carries it.
+    }
+  }
+
+  /** The JS bundle about to load: a disabled route recorded under another bundle comes back. */
+  public static void loomNoteBundle(String identity) {
+    try {
+      loomSnapshotNoteBundleNative(identity);
+    } catch (UnsatisfiedLinkError ignored) {
+    }
+  }
+
+  /** The first replayed frame is drawn: the first-frame mark. */
+  public static void loomMarkFirstFrame() {
+    try {
+      loomMarkFirstFrameNative();
+    } catch (UnsatisfiedLinkError ignored) {
+    }
+  }
+
+  private static android.app.Activity loomActivityOf(android.content.Context context) {
+    while (context instanceof android.content.ContextWrapper) {
+      if (context instanceof android.app.Activity) {
+        return (android.app.Activity) context;
+      }
+      if (context instanceof ReactApplicationContext) {
+        return ((ReactApplicationContext) context).getCurrentActivity();
+      }
+      context = ((android.content.ContextWrapper) context).getBaseContext();
+    }
+    return context instanceof android.app.Activity ? (android.app.Activity) context : null;
+  }
+
+  private static String loomSnapshotConfigFor(android.content.Context mReactApplicationContext) {
+    try {
+      android.content.res.Resources res = mReactApplicationContext.getResources();
+      android.content.res.Configuration cfg = res.getConfiguration();
+      android.util.DisplayMetrics metrics = res.getDisplayMetrics();
+      String scheme =
+          (cfg.uiMode & android.content.res.Configuration.UI_MODE_NIGHT_MASK)
+                  == android.content.res.Configuration.UI_MODE_NIGHT_YES
+              ? "dark"
+              : "light";
+      String version;
+      String buildNumber;
+      try {
+        android.content.pm.PackageInfo info =
+            mReactApplicationContext
+                .getPackageManager()
+                .getPackageInfo(mReactApplicationContext.getPackageName(), 0);
+        version = info.versionName;
+        buildNumber =
+            String.valueOf(
+                android.os.Build.VERSION.SDK_INT >= 28 ? info.getLongVersionCode() : info.versionCode);
+      } catch (Exception e) {
+        version = "";
+        buildNumber = "";
+      }
+      String launchKey = "default";
+      try {
+        String explicit = LoomSnapshotEvents.getLaunchKey();
+        android.app.Activity activity = loomActivityOf(mReactApplicationContext);
+        if (explicit != null && !explicit.isEmpty()) {
+          launchKey = explicit;
+        } else if (activity != null
+            && activity.getIntent() != null
+            && activity.getIntent().getData() != null) {
+          launchKey = activity.getIntent().getData().toString();
+        }
+      } catch (Exception e) {
+        // "default" stands.
+      }
+      org.json.JSONObject out = new org.json.JSONObject();
+      out.put(
+          "directory",
+          mReactApplicationContext.getFilesDir().getAbsolutePath() + "/loom-snapshots");
+      out.put("appVersion", version == null ? "" : version);
+      out.put("buildNumber", buildNumber);
+      out.put("scheme", scheme);
+      out.put("ignoreSystemScheme", loomMetaDataIntFor(mReactApplicationContext, "loom.snapshotIgnoreSystemScheme", 0) != 0);
+      String variant = LoomSnapshotEvents.getVariant();
+      if (variant != null && !variant.isEmpty()) {
+        out.put("variant", variant);
+      }
+      LoomSnapshotEvents.setAssets(mReactApplicationContext.getAssets());
+      out.put("locale", java.util.Locale.getDefault().toLanguageTag());
+      out.put("fontScale", (double) cfg.fontScale);
+      // What JS reads as Platform.Version: libraries render differently per API level.
+      out.put("osVersion", String.valueOf(android.os.Build.VERSION.SDK_INT));
+      // The window, not the screen: split-screen and freeform windows change what the layout sees.
+      int widthPx = metrics.widthPixels;
+      int heightPx = metrics.heightPixels;
+      try {
+        android.app.Activity windowActivity = loomActivityOf(mReactApplicationContext);
+        if (windowActivity != null) {
+          android.graphics.Rect bounds =
+              androidx.window.layout.WindowMetricsCalculator.getOrCreate()
+                  .computeCurrentWindowMetrics(windowActivity)
+                  .getBounds();
+          if (bounds.width() > 0 && bounds.height() > 0) {
+            widthPx = bounds.width();
+            heightPx = bounds.height();
+          }
+        }
+      } catch (Throwable ignored) {
+        // The display metrics stand.
+      }
+      out.put("width", widthPx / (double) metrics.density);
+      out.put("height", heightPx / (double) metrics.density);
+      out.put("launchKey", launchKey);
+      return out.toString();
+    } catch (Exception e) {
+      return null;
+    }
   }
 
   @DoNotStrip
@@ -371,6 +594,19 @@ public class FabricUIManager
         phaseOffsets,
         requiresTagReplacement,
         (com.facebook.react.fabric.mounting.LoomPropsTable) propsTable);
+  }
+
+  /**
+   * Loom: typed props for mounted views, written now: an animation frame's paint or a native props
+   * write (one JNI call for all of them). Slot {@code i} of the table belongs to {@code tags[i]}.
+   */
+  @UiThread
+  @DoNotStrip
+  public void loomDirectUpdateProps(int[] tags, Object propsTable) {
+    UiThreadUtil.assertOnUiThread();
+    com.facebook.react.fabric.mounting.LoomPropsTable table =
+        (com.facebook.react.fabric.mounting.LoomPropsTable) propsTable;
+    mLoomViewApplier.updateViewProps(tags, table);
   }
 
   /** Fail-stops a Loom renderer surface after a commit has partially applied. */
@@ -2004,6 +2240,13 @@ public class FabricUIManager
     }
   }
 
+  // C++ Native Animated without the shared animation backend runs from this frame callback every
+  // frame; with the backend, the backend's choreographer drives it only while it animates.
+  private static boolean cxxAnimatedNeedsFrameDrive() {
+    return ReactNativeFeatureFlags.cxxNativeAnimatedEnabled()
+        && !ReactNativeFeatureFlags.useSharedAnimatedBackend();
+  }
+
   // Called from Binding.cpp
   @AnyThread
   public void onAllAnimationsComplete() {
@@ -2127,6 +2370,15 @@ public class FabricUIManager
     }
   }
 
+  // Loom trace sections for the DISPATCH_UI frame (loom.trace builds only).
+  private static void duiBegin(String name) {
+    if (BuildConfig.LOOM_TRACE_SECTIONS) android.os.Trace.beginSection(name);
+  }
+
+  private static void duiEnd() {
+    if (BuildConfig.LOOM_TRACE_SECTIONS) android.os.Trace.endSection();
+  }
+
   private class DispatchUIFrameCallback extends GuardedFrameCallback {
 
     private volatile boolean mIsMountingEnabled = true;
@@ -2197,6 +2449,7 @@ public class FabricUIManager
         return;
       }
 
+      duiBegin("dui.merge");
       // Drain pending React revision merges first so that animations,
       // preallocation, and mount items operate against the latest revision.
       if (ReactNativeFeatureFlags.enableFabricCommitBranchingMergeOnMainThread()) {
@@ -2209,16 +2462,22 @@ public class FabricUIManager
         }
       }
 
-      // Drive any animations from C++.
-      if ((mDriveCxxAnimations || ReactNativeFeatureFlags.cxxNativeAnimatedEnabled())
-          && mBinding != null) {
+      duiEnd();
+      duiBegin("dui.cxxAnimations");
+      // Drive any animations from C++. C++ Native Animated on the shared animation backend is
+      // ticked by the backend (driveAnimationBackend below), not here.
+      if ((mDriveCxxAnimations || cxxAnimatedNeedsFrameDrive()) && mBinding != null) {
         mBinding.driveCxxAnimations();
       }
 
+      duiEnd();
+      duiBegin("dui.preallocate");
       if (!ReactNativeFeatureFlags.disableViewPreallocationAndroid() && mBinding != null) {
         mBinding.drainPreallocateViewsQueue();
       }
 
+      duiEnd();
+      duiBegin("dui.animFastLane");
       // Loom animation fast lane: apply the animation props collected since the
       // last flush before this frame's mount dispatch, so a JS-driven or Native
       // Animated frame reaches the screen in the same vsync. This runs after the
@@ -2235,19 +2494,32 @@ public class FabricUIManager
         }
       }
 
+      duiEnd();
+      duiBegin("dui.mount");
       try {
         // First, execute as many pre mount items as we can within frameTimeNanos time.
         // If not all pre mount items were executed, following may happen:
         //   1. In case there are view commands or mount items in MountItemDispatcher: execute
         //   remaining pre mount items.
         //   2. In case there are no view commands or mount items, wait until next frame.
-        mMountItemDispatcher.dispatchPreMountItems(frameTimeNanos);
-        mMountItemDispatcher.tryDispatchMountItems();
+        duiBegin("dui.mount.preMount");
+        try {
+          mMountItemDispatcher.dispatchPreMountItems(frameTimeNanos);
+        } finally {
+          duiEnd();
+        }
+        duiBegin("dui.mount.tryDispatch");
+        try {
+          mMountItemDispatcher.tryDispatchMountItems();
+        } finally {
+          duiEnd();
+        }
       } catch (Exception ex) {
         FLog.e(TAG, "Exception thrown when executing UIFrameGuarded", ex);
         mIsMountingEnabled = false;
         throw ex;
       } finally {
+        duiEnd(); // dui.mount
         // Keep the Choreographer armed while items remain pending or a C++ animation driver
         // needs per-frame ticks from this callback (driveCxxAnimations and
         // driveAnimationBackend run here). Queueing new items re-arms it via
@@ -2257,15 +2529,17 @@ public class FabricUIManager
         if (!ReactNativeFeatureFlags.disableIdleMountItemFrameCallbackRearmAndroid()
             || mMountItemDispatcher.hasPendingItems()
             || mDriveCxxAnimations
-            || ReactNativeFeatureFlags.cxxNativeAnimatedEnabled()
+            || cxxAnimatedNeedsFrameDrive()
             || mAnimationBackendActive) {
           schedule();
         }
       }
 
+      duiBegin("dui.animBackend");
       if (mAnimationBackendActive && mBinding != null) {
         mBinding.driveAnimationBackend(frameTimeNanos);
       }
+      duiEnd();
 
       mSynchronousEvents.clear();
     }

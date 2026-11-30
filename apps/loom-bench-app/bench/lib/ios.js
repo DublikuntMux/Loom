@@ -8,6 +8,21 @@ const os = require('os');
 const path = require('path');
 const http = require('http');
 
+/** The arm's launch arguments: the JS renderer, the fold compiler, the llbench list. */
+function armArgs(request) {
+  const args = [];
+  if (request.jsRenderer) args.push('-LoomJsRenderer', request.jsRenderer);
+  args.push('-LoomJsFold', request.fold ? 'YES' : 'NO');
+  args.push('-LoomSnapshot', request.snapshot ? '1' : '0');
+  // A snapshot is keyed by the launch key, so each screen needs its own (the URL Android launches with).
+  const key = request.suite
+    ? `loombench://suite/${request.suite}${request.screen ? `?screen=${request.screen}` : ''}`
+    : request.screen ? `loombench://screen/${request.screen}` : null;
+  if (key) args.push('-LoomSnapshotLaunchKey', key);
+  if (request.listArm) args.push('-BenchListArm', request.listArm);
+  return args;
+}
+
 class IosDevice {
   constructor(device, {products, bundlePrefix = 'com.loombenchapp.bench', team, udid, ddRoot, simulator = false} = {}) {
     this.simulator = simulator;
@@ -85,7 +100,8 @@ class IosDevice {
   launchDriven(variant, request, {port, network, host, timeoutSec}) {
     this.buildUiTests();
     const env = {...process.env, TEST_RUNNER_BENCH_SERVER: `http://${host}:${port}`, TEST_RUNNER_BENCH_BUNDLE: this.bundle(variant),
-      TEST_RUNNER_BENCH_SUITE: request.suite, TEST_RUNNER_BENCH_NETWORK: network, TEST_RUNNER_BENCH_TIMEOUT: String(timeoutSec)};
+      TEST_RUNNER_BENCH_SUITE: request.suite, TEST_RUNNER_BENCH_NETWORK: network, TEST_RUNNER_BENCH_TIMEOUT: String(timeoutSec),
+      TEST_RUNNER_BENCH_ARGS: armArgs(request).join(' ')};
     const child = spawn('xcodebuild', ['test-without-building', '-xctestrun', this.testrun, '-destination', `id=${this.udid}`, '-only-testing:LoomBenchUITests/LoomBenchUITests/testRunSuite'], {env, stdio: ['ignore', 'pipe', 'pipe']});
     const session = {child, variant, lines: [], seen: 0, exited: false, selfDriven: true, port, launchState: 'COLD', totalTimeMs: NaN, output: ''};
     const onData = c => (session.output += c.toString());
@@ -95,9 +111,24 @@ class IosDevice {
     return session;
   }
 
+  // `--host usb`: the phone reaches the Mac over the CoreDevice USB tunnel instead of Wi-Fi. The tunnel's
+  // addresses change whenever it is reopened, so the Mac's end is looked up at each launch (the phone is
+  // `<prefix>::1`, the Mac `<prefix>::2`). The data server must also listen on IPv6 there (a proxy on `::`).
+  usbHost() {
+    const read = () => /tunnelIPAddress:\s*(\S+)::1\b/.exec(this.devicectl(30_000, 'device', 'info', 'details', '--device', this.device));
+    let m = read();
+    // An idle tunnel is closed; a command that needs it (the process list) opens it again.
+    if (!m) { this.devicectl(30_000, 'device', 'info', 'processes', '--device', this.device); m = read(); }
+    if (!m) throw new Error('no USB tunnel to the device');
+    return `[${m[1]}::2]`;
+  }
+
   launch(variant, request, {port, network, host, timeoutSec = 240}) {
     this.stopAll(request.allVariants);
-    if (request.suite && !request.suite.startsWith('tti')) {
+    if (host === 'usb' && !this.simulator) host = this.usbHost();
+    // BENCH_IOS_CONSOLE=1: a suite that only runs in-app controllers (no touches) needs no XCUITest driver; the app runs it
+    // from `-BenchSuite` and prints its marks to the console, as for tti.
+    if (request.suite && !request.suite.startsWith('tti') && process.env.BENCH_IOS_CONSOLE !== '1') {
       return this.launchDriven(variant, request, {port, network, host, timeoutSec});
     }
     const args = this.simulator
@@ -107,6 +138,7 @@ class IosDevice {
     if (request.screen) args.push('-BenchScreen', request.screen);
     if (request.suite) args.push('-BenchSuite', request.suite);
     if (request.noCache) args.push('-BenchNoCache', '1');
+    args.push(...armArgs(request));
     const child = spawn('xcrun', args, {stdio: ['ignore', 'pipe', 'pipe']});
     const session = {child, variant, lines: [], seen: 0, buffer: '', exited: false, launchState: 'COLD', totalTimeMs: NaN, pid: null};
     const onData = chunk => {

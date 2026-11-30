@@ -1,0 +1,16 @@
+{"suite": "signals-cost-parent", "valid": true, "variant": "loom-js", "metric": "frames.sc-leaf-idle.missed", "value": 0.0}
+{"suite": "signals-cost-parent", "valid": true, "variant": "loom-js", "metric": "cpu.sc-leaf-idle.mainMs", "value": 1.0}
+{"suite": "signals-cost-parent", "valid": true, "variant": "loom-js", "metric": "cpu.sc-leaf-idle.jsMs", "value": 7.0}
+{"suite": "signals-cost-parent", "valid": true, "variant": "loom-js", "metric": "cpu.sc-leaf-idle.totalMs", "value": 8.0}
+{"suite": "signals-cost-parent", "valid": true, "variant": "loom-js", "metric": "frames.sc-parent-react.missed", "value": 0.0}
+{"suite": "signals-cost-parent", "valid": true, "variant": "loom-js", "metric": "cpu.sc-parent-react.mainMs", "value": 94.0}
+{"suite": "signals-cost-parent", "valid": true, "variant": "loom-js", "metric": "cpu.sc-parent-react.jsMs", "value": 123.0}
+{"suite": "signals-cost-parent", "valid": true, "variant": "loom-js", "metric": "cpu.sc-parent-react.totalMs", "value": 267.0}
+{"suite": "signals-cost-parent", "valid": true, "variant": "loom-js", "metric": "frames.sc-parent-loom.missed", "value": 0.0}
+{"suite": "signals-cost-parent", "valid": true, "variant": "loom-js", "metric": "cpu.sc-parent-loom.mainMs", "value": 79.0}
+{"suite": "signals-cost-parent", "valid": true, "variant": "loom-js", "metric": "cpu.sc-parent-loom.jsMs", "value": 102.0}
+{"suite": "signals-cost-parent", "valid": true, "variant": "loom-js", "metric": "cpu.sc-parent-loom.totalMs", "value": 224.0}
+{"suite": "signals-cost-parent", "valid": true, "variant": "loom-js", "metric": "frames.sc-parent-native.missed", "value": 0.0}
+{"suite": "signals-cost-parent", "valid": true, "variant": "loom-js", "metric": "cpu.sc-parent-native.mainMs", "value": 88.0}
+{"suite": "signals-cost-parent", "valid": true, "variant": "loom-js", "metric": "cpu.sc-parent-native.jsMs", "value": 107.0}
+{"suite": "signals-cost-parent", "valid": true, "variant": "loom-js", "metric": "cpu.sc-parent-native.totalMs", "value": 255.0}

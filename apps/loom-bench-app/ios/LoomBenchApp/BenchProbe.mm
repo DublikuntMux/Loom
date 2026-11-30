@@ -19,9 +19,11 @@
 #import <UIKit/UIKit.h>
 #import <React/RCTBridgeModule.h>
 #import <objc/runtime.h>
+#import <objc/message.h>
 
 #include <algorithm>
 #include <mach/mach.h>
+#include <os/log.h>
 #include <malloc/malloc.h>
 #include <pthread.h>
 #include <sys/sysctl.h>
@@ -70,6 +72,28 @@ static double ProcessStartEpochMs()
 static double Since() { return NowEpochMs() - ProcessStartEpochMs(); }
 
 static NSMutableArray<NSString *> *gLines;
+static void BenchLine(NSString *line);
+
+/** Prototype adapter: react to Loom's first replayed frame (a real adapter hides its splash here). */
+static void LoomRegisterFirstFrame(void)
+{
+  [[NSNotificationCenter defaultCenter]
+      addObserverForName:@"LoomSnapshotFirstFrame"
+                  object:nil
+                   queue:NSOperationQueue.mainQueue
+              usingBlock:^(NSNotification *note) {
+                BenchLine(@"first_replayed_frame");
+                Class bootSplash = NSClassFromString(@"RNBootSplash");
+                SEL hideSelector = NSSelectorFromString(@"hideAndClearPromiseQueue");
+                if (bootSplash != Nil && [bootSplash respondsToSelector:hideSelector]) {
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Warc-performSelector-leaks"
+                  [bootSplash performSelector:hideSelector];
+#pragma clang diagnostic pop
+                }
+              }];
+}
+
 static void BenchLine(NSString *line)
 {
   @synchronized([NSProcessInfo processInfo]) {
@@ -78,27 +102,45 @@ static void BenchLine(NSString *line)
   }
   fprintf(stderr, "LoomBench %s\n", line.UTF8String);
   fflush(stderr);
+  // Also through the platform logger: glog redirects stderr once it starts, which cut these lines
+  // out of `simctl launch --console` a second into the launch.
+  os_log_with_type(OS_LOG_DEFAULT, OS_LOG_TYPE_DEFAULT, "LoomBench %{public}s", line.UTF8String);
 }
 
-static UIView *FindViewWithNativeID(UIView *root, NSString *nativeID)
+// The `bench-ready:<id>` views, by nativeID. The probe used to walk every window's whole view tree
+// before each Core Animation commit while armed (two selector lookups per view); the view is now
+// registered once, when RCTViewComponentView receives its nativeId, and looked up by id. Weak, so a
+// recycled or removed view drops out; main thread only (the setter and the run-loop observer).
+static NSMapTable<NSString *, UIView *> *gReadyViews;
+static IMP gOriginalSetNativeId;
+static SEL gNativeIdGetter;
+
+static void BenchSetNativeId(UIView *self, SEL _cmd, NSString *nativeId)
 {
-  for (SEL selector : {NSSelectorFromString(@"nativeId"), NSSelectorFromString(@"nativeID")}) {
-    if ([root respondsToSelector:selector]) {
-      id value = ((id (*)(id, SEL))[root methodForSelector:selector])(root, selector);
-      if ([value isKindOfClass:NSString.class] && [value isEqualToString:nativeID]) {
-        return root;
-      }
-    }
+  ((void (*)(id, SEL, NSString *))gOriginalSetNativeId)(self, _cmd, nativeId);
+  if ([nativeId hasPrefix:@"bench-ready:"]) {
+    [gReadyViews setObject:self forKey:nativeId];
   }
-  if ([root.accessibilityIdentifier isEqualToString:nativeID]) {
-    return root;
+}
+
+static void BenchWatchReadyViews(void)
+{
+  gReadyViews = [NSMapTable strongToWeakObjectsMapTable];
+  gNativeIdGetter = NSSelectorFromString(@"nativeId");
+  if (Method m = class_getInstanceMethod(NSClassFromString(@"RCTViewComponentView"), NSSelectorFromString(@"setNativeId:"))) {
+    gOriginalSetNativeId = method_setImplementation(m, (IMP)BenchSetNativeId);
   }
-  for (UIView *child in root.subviews) {
-    if (UIView *found = FindViewWithNativeID(child, nativeID)) {
-      return found;
-    }
+}
+
+/** The mounted view with this nativeID, or nil (it never mounted, was recycled, or changed id). */
+static UIView *FindReadyView(NSString *nativeID)
+{
+  UIView *view = [gReadyViews objectForKey:nativeID];
+  if (view == nil || ![view respondsToSelector:gNativeIdGetter]) {
+    return nil;
   }
-  return nil;
+  id current = ((id (*)(id, SEL))objc_msgSend)(view, gNativeIdGetter);
+  return [current isEqual:nativeID] ? view : nil;
 }
 
 // ---- CPU ------------------------------------------------------------------------------------
@@ -247,7 +289,14 @@ static double gDidFinishMs = 0;
     if (NSString *s = arg(@"-BenchSuite")) out[@"suite"] = s;
     out[@"server"] = arg(@"-BenchServer") ?: @"http://localhost:8099";
     out[@"network"] = arg(@"-BenchNetwork") ?: @"fast";
+    if (NSString *s = arg(@"-BenchListArm")) out[@"listArm"] = s;
     out[@"nocache"] = @([args containsObject:@"-BenchNoCache"]);
+    out[@"plainImages"] = @([args containsObject:@"-BenchPlainImages"]);
+    if (NSString *hold = arg(@"-BenchHoldMs")) out[@"holdMs"] = @(hold.intValue);
+    if (NSString *variant = arg(@"-BenchSnapshotVariant")) out[@"snapshotVariant"] = @(variant.intValue);
+    // Bench-only: how long a LoomShell keeps its placeholders after JS has hydrated (JS reads it).
+    out[@"noShell"] = @([args containsObject:@"-BenchNoShell"]);
+    if (NSString *shellHold = arg(@"-BenchShellHoldMs")) out[@"shellHoldMs"] = @(shellHold.intValue);
     out[@"variant"] = @LOOM_STR(LOOM_BENCH_VARIANT);
     out[@"jsOnMain"] = @(LOOM_BENCH_JS_ON_MAIN);
     out[@"loom"] = @(LOOM_BENCH_RENDERER);
@@ -257,8 +306,49 @@ static double gDidFinishMs = 0;
   return _config;
 }
 
+/** Bench-only: `-BenchShots 800,2500` writes the app window to Library/Caches/shot-<ms>.png at those times. */
+static void BenchScheduleShots(void)
+{
+  NSArray<NSString *> *args = NSProcessInfo.processInfo.arguments;
+  NSUInteger i = [args indexOfObject:@"-BenchShots"];
+  if (i == NSNotFound || i + 1 >= args.count) return;
+  for (NSString *part in [args[i + 1] componentsSeparatedByString:@","]) {
+    int ms = part.intValue;
+    if (ms <= 0) continue;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)ms * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+      UIWindow *window = nil;
+      for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+        if (![scene isKindOfClass:UIWindowScene.class]) continue;
+        for (UIWindow *candidate in ((UIWindowScene *)scene).windows) {
+          if (candidate.isKeyWindow || window == nil) window = candidate;
+        }
+      }
+      if (window == nil) return;
+      UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithBounds:window.bounds];
+      UIImage *image = [renderer imageWithActions:^(UIGraphicsImageRendererContext *context) {
+        [window drawViewHierarchyInRect:window.bounds afterScreenUpdates:NO];
+      }];
+      NSString *dir = NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, YES).firstObject;
+      NSString *path = [dir stringByAppendingPathComponent:[NSString stringWithFormat:@"shot-%d.png", ms]];
+      [UIImagePNGRepresentation(image) writeToFile:path atomically:YES];
+      // The view tree next to the picture (private `recursiveDescription`), to see what is mounted.
+      if ([window respondsToSelector:NSSelectorFromString(@"recursiveDescription")]) {
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Warc-performSelector-leaks"
+        NSString *tree = [window performSelector:NSSelectorFromString(@"recursiveDescription")];
+#pragma clang diagnostic pop
+        [tree writeToFile:[dir stringByAppendingPathComponent:[NSString stringWithFormat:@"shot-%d.txt", ms]]
+               atomically:YES encoding:NSUTF8StringEncoding error:nil];
+      }
+      BenchLine([NSString stringWithFormat:@"shot %d", ms]);
+    });
+  }
+}
+
 - (void)start
 {
+  BenchScheduleShots();
+  BenchWatchReadyViews();
   if (Method m = class_getInstanceMethod(UIApplication.class, @selector(sendEvent:))) {
     gOriginalSendEvent = method_setImplementation(m, (IMP)BenchSendEvent);
   }
@@ -274,6 +364,8 @@ static double gDidFinishMs = 0;
   _link = [CADisplayLink displayLinkWithTarget:self selector:@selector(tick:)];
   [_link addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
   NSDictionary *cfg = [self config];
+  LoomRegisterFirstFrame();
+  LoomRegisterFirstFrame();
   // Cold launches into a screen are armed from the very start.
   if (NSString *screen = cfg[@"screen"]) [self arm:screen];
   // ActivePrewarm: iOS started the process ahead of the user's launch; its timings are not a cold start.
@@ -299,18 +391,15 @@ static double gDidFinishMs = 0;
   }
   for (NSString *ident in ids) {
     NSString *wanted = [@"bench-ready:" stringByAppendingString:ident];
-    for (UIWindow *window in UIApplication.sharedApplication.windows) {
-      UIView *view = FindViewWithNativeID(window, wanted);
-      if (view != nil && view.window != nil && view.bounds.size.width > 0) {
-        @synchronized(self) {
-          [_armed removeObject:ident];
-          [_awaitingCommit addObject:ident];
-        }
-        double t = Since();
-        BenchLine([NSString stringWithFormat:@"content_in_window id=%@ t=%.1f", ident, t]);
-        BenchLine([NSString stringWithFormat:@"content_drawn id=%@ t=%.1f", ident, t]);
-        break;
+    UIView *view = FindReadyView(wanted);
+    if (view != nil && view.window != nil && view.bounds.size.width > 0) {
+      @synchronized(self) {
+        [_armed removeObject:ident];
+        [_awaitingCommit addObject:ident];
       }
+      double t = Since();
+      BenchLine([NSString stringWithFormat:@"content_in_window id=%@ t=%.1f", ident, t]);
+      BenchLine([NSString stringWithFormat:@"content_drawn id=%@ t=%.1f", ident, t]);
     }
   }
 }
@@ -329,6 +418,23 @@ static double gDidFinishMs = 0;
 
 - (void)tick:(CADisplayLink *)link
 {
+  // The native splash going away, whichever path hides it (the replay hook or JS): marked once, at the
+  // first frame that sees it hidden after it was visible. A cold-start measurement ends at the later of
+  // this and `content_appeared`: the splash covers whatever is mounted under it.
+  static bool splashSeen = false, splashMarked = false;
+  if (!splashMarked) {
+    Class bootSplash = NSClassFromString(@"RNBootSplash");
+    SEL visibleSelector = NSSelectorFromString(@"isLoadingViewVisible");
+    if (bootSplash != Nil && [bootSplash respondsToSelector:visibleSelector]) {
+      bool visible = ((bool (*)(Class, SEL))objc_msgSend)(bootSplash, visibleSelector);
+      if (visible) {
+        splashSeen = true;
+      } else if (splashSeen) {
+        splashMarked = true;
+        BenchLine([NSString stringWithFormat:@"mark splash_hidden id= t=%.1f", Since()]);
+      }
+    }
+  }
   if (_lastTick > 0) {
     double ms = (link.timestamp - _lastTick) * 1000.0;
     @synchronized(self) {

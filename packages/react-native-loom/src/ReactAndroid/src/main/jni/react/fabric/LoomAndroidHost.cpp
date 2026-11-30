@@ -7,6 +7,9 @@
 
 #include "LoomAndroidHost.h"
 
+#include <folly/json.h>
+#include <react/renderer/loom/core/LoomSnapshot.h>
+
 #if LOOM_RENDERER
 
 #include "FabricUIManagerBinding.h"
@@ -19,6 +22,7 @@
 #include <sys/system_properties.h>
 #include <unistd.h>
 #include <climits>
+#include <optional>
 #include <condition_variable>
 #include <cstdlib>
 #include <mutex>
@@ -57,7 +61,7 @@ bool loomReadProperty(const char* name, LoomSettingType type, int& out) {
     return false;
   }
   out = type == LoomSettingType::Bool
-      ? (value[0] == '1' || value[0] == 't' || value[0] == 'y' ? 1 : 0)
+      ? (value[0] == '1' || value[0] == 't' || value[0] == 'y' || value[0] == 'l' ? 1 : 0) // 'l' is "loom"
       : std::atoi(value);
   return true;
 }
@@ -230,6 +234,137 @@ void LoomAndroidHost::loadSettings(facebook::jni::alias_ref<jobject> javaUIManag
   }
   LoomSettings::setChangeListener(loomPushJankSettings);
   loomPushJankSettings(LoomSettingId::JankReporter, 0);
+
+  // First-screen snapshots: where to store them, the launch environment and the launch key. All
+  // from the Java side in one call; anything unreadable leaves the store unconfigured (a miss).
+  // `prefetchSnapshot` normally ran earlier; the store ignores a repeated preload for the same key.
+  try {
+    static auto snapshotConfig = javaUIManager->getClass()->getMethod<jstring()>("loomSnapshotConfig");
+    auto config = snapshotConfig(javaUIManager);
+    if (config != nullptr) {
+      // Bundled snapshots are looked up only when the app turned snapshots on.
+      applySnapshotConfig(config->toStdString(), LoomSettings::get(LoomSettingId::Snapshot) != 0);
+    }
+  } catch (...) {
+    // No store: every load is a miss and a launch is normal.
+  }
+}
+
+void LoomAndroidHost::applySnapshotConfig(const std::string& json, bool readBundled) {
+  const auto parsed = folly::parseJson(json);
+  auto& store = LoomSnapshotStore::shared();
+  if (const auto* directory = parsed.get_ptr("directory"); directory != nullptr && directory->isString()) {
+    store.setDirectory(directory->getString());
+  }
+  LoomSnapshotEnv env;
+  if (const auto* value = parsed.get_ptr("appVersion"); value != nullptr && value->isString()) {
+    env.appVersion = value->getString();
+  }
+  if (const auto* value = parsed.get_ptr("buildNumber"); value != nullptr && value->isString()) {
+    env.buildNumber = value->getString();
+  }
+  if (const auto* value = parsed.get_ptr("scheme"); value != nullptr && value->isString()) {
+    env.scheme = value->getString();
+  }
+  // An app that draws its own theme: one snapshot for light and dark. The manifest value arrives in
+  // the config; the debug property overrides it (as for every setting).
+  bool ignoreScheme = false;
+  if (const auto* value = parsed.get_ptr("ignoreSystemScheme"); value != nullptr && value->isBool()) {
+    ignoreScheme = value->getBool();
+  }
+  int property = 0;
+  if (loomReadProperty("debug.loom.snapshot_ignore_system_scheme", LoomSettingType::Bool, property)) {
+    ignoreScheme = property != 0;
+  }
+  if (ignoreScheme) {
+    env.scheme.clear();
+  }
+  if (const auto* value = parsed.get_ptr("locale"); value != nullptr && value->isString()) {
+    env.locale = value->getString();
+  }
+  if (const auto* value = parsed.get_ptr("fontScale"); value != nullptr && value->isNumber()) {
+    env.fontScale = static_cast<float>(value->asDouble());
+  }
+  if (const auto* value = parsed.get_ptr("osVersion"); value != nullptr && value->isString()) {
+    env.osVersion = value->getString();
+  }
+  if (const auto* value = parsed.get_ptr("width"); value != nullptr && value->isNumber()) {
+    env.width = static_cast<float>(value->asDouble());
+  }
+  if (const auto* value = parsed.get_ptr("height"); value != nullptr && value->isNumber()) {
+    env.height = static_cast<float>(value->asDouble());
+  }
+  store.setEnv(std::move(env));
+  if (const auto* value = parsed.get_ptr("variant"); value != nullptr && value->isString()) {
+    store.setVariant(value->getString()); // saved for the next launch too
+    store.setNativeVariant(value->getString());
+  }
+  if (readBundled) {
+    applyBundledSnapshots();
+  }
+  if (const auto* value = parsed.get_ptr("launchKey"); value != nullptr && value->isString()) {
+    store.setLaunchKey(value->getString());
+  }
+  // Read+parse off the critical path: the replay takes this instead of loading synchronously.
+  store.preload(store.launchKey());
+}
+
+// The snapshots the build ships live in the APK's assets (`loom-snapshots/`); the store selects one
+// and asks Java to read it, so the selection rules stay in one place (the store).
+void LoomAndroidHost::applyBundledSnapshots() {
+  try {
+    // Resolved here, on a Java-created thread: the store reads files from its own preload thread, and a
+    // plain native thread cannot find an app class by name.
+    static auto cls = facebook::jni::findClassStatic("com/facebook/react/fabric/LoomSnapshotEvents");
+    static auto method = cls->getStaticMethod<jstring(jstring)>("readBundledSnapshot");
+    const auto read = [](const std::string& file) -> std::optional<std::string> {
+      try {
+        facebook::jni::ThreadScope scope; // the preload runs on a plain thread
+        auto text = method(cls, facebook::jni::make_jstring(file).get());
+        if (text == nullptr) {
+          return std::nullopt;
+        }
+        return text->toStdString();
+      } catch (...) {
+        return std::nullopt;
+      }
+    };
+    if (const auto manifest = read("manifest.json")) {
+      LoomSnapshotStore::shared().setBundledManifest(*manifest, read);
+    }
+  } catch (...) {
+    // No bundled snapshots: a normal launch.
+  }
+}
+
+void LoomAndroidHost::prefetchSnapshot(const std::string& json, int manifestSnapshot) {
+  // Before any renderer or settings load: the setting's manifest and property overrides are read here
+  // the way `loadSettings` reads them, so a launch with snapshots off pays nothing.
+  bool enabled = manifestSnapshot != INT_MIN && manifestSnapshot != 0;
+  int property = 0;
+  if (loomReadProperty("debug.loom.snapshot", LoomSettingType::Bool, property)) {
+    enabled = property != 0;
+  }
+  if (!enabled) {
+    return;
+  }
+  try {
+    applySnapshotConfig(json, true);
+  } catch (...) {
+    // A launch without a prefetch loads normally.
+  }
+}
+
+void LoomAndroidHost::warmTextAtInstall(jni::alias_ref<jobject> javaUIManager) {
+  if (javaUIManager == nullptr) {
+    return;
+  }
+  try {
+    static auto warm = javaUIManager->getClass()->getMethod<void()>("loomWarmText");
+    warm(javaUIManager);
+  } catch (...) {
+    // An older Java side: no warm-up.
+  }
 }
 
 void LoomAndroidHost::warmUpTextPool() {
@@ -330,8 +465,12 @@ void LoomAndroidHost::failSurface(SurfaceId surfaceId, const std::string& reason
   LOOM_ANDROID_FORWARD(loomFailSurface(surfaceId, reason))
 }
 
-void LoomAndroidHost::updateViewProps(Tag tag, const folly::dynamic& props) {
-  LOOM_ANDROID_FORWARD(schedulerShouldSynchronouslyUpdateViewOnUIThread(tag, props))
+void LoomAndroidHost::updateViewProps(Tag tag, const LoomProps& props) {
+  LOOM_ANDROID_FORWARD(loomUpdateViewProps({{tag, props}}))
+}
+
+void LoomAndroidHost::updateViewPropsBatch(const std::vector<std::pair<Tag, LoomProps>>& updates) {
+  LOOM_ANDROID_FORWARD(loomUpdateViewProps(updates))
 }
 
 void LoomAndroidHost::registerEventTarget(

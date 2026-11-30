@@ -2,7 +2,7 @@ import React, {useEffect, useMemo} from 'react';
 import {Linking, StatusBar, StyleSheet} from 'react-native';
 import {NavigationContainer} from '@react-navigation/native';
 import {GestureHandlerRootView} from 'react-native-gesture-handler';
-import {SafeAreaProvider} from 'react-native-safe-area-context';
+import {SafeAreaProvider, initialWindowMetrics} from 'react-native-safe-area-context';
 import {KeyboardProvider} from 'react-native-keyboard-controller';
 import {QueryClientProvider} from '@tanstack/react-query';
 import {scheduleOnRN, scheduleOnUI} from 'react-native-worklets';
@@ -13,6 +13,8 @@ import {initialStateFor, goToScreen, navigationRef, SCREEN_TAB} from './src/nav/
 import {RootNavigator} from './src/nav';
 import {SheetsProvider} from './src/screens/sheets';
 import {Splash} from './src/Splash';
+import {useApp} from './src/store';
+import {LoomSnapshot} from 'react-native-loom';
 import {SUITES} from './src/suites/definitions';
 import {ThemeProvider, useTheme} from './src/theme';
 import {useSession} from './src/store';
@@ -66,9 +68,18 @@ function StatusBarTheme() {
 }
 
 export default function App() {
+  // A replayed screen is already on display (native snapshot): the JS splash must not cover it.
+  // On a miss or with snapshots off this is false and the splash behaves as before.
+  const hideSplash = useApp(s => s.hideSplash);
+  React.useEffect(() => {
+    if (LoomSnapshot.isReplayed()) {
+      hideSplash();
+    }
+  }, [hideSplash]);
   return (
     <GestureHandlerRootView style={styles.root}>
-      <SafeAreaProvider>
+      {/* initialMetrics: the provider renders its children on the first render instead of after the native insets event, so a replayed snapshot can hydrate through it. */}
+      <SafeAreaProvider initialMetrics={initialWindowMetrics}>
         <KeyboardProvider>
           <QueryClientProvider client={queryClient}>
             <ThemeProvider>

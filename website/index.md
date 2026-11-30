@@ -25,7 +25,17 @@ features:
   - title: Your choice of thread
     details: Run JavaScript on the main thread like a native app, or on its own thread so heavy JavaScript never blocks a frame. One setting, one build.
   - title: Faster startup
-    details: Ships a baseline profile for React Native's own code, cutting time to first content by about 70 ms on a mid-range Android phone.
+    details: Ships a baseline profile for React Native's own code, cutting time to first content by about 70 ms on a mid-range Android phone. Optional first-screen snapshots draw the last screen before JavaScript has loaded.
+    link: /guide/snapshots/
+  - title: Loom's own JS renderer
+    details: Run React on a renderer built for Loom. Nothing crosses to native while React renders, and each commit reaches native in one call instead of one call per element.
+    link: /guide/js-renderer/
+  - title: Loom state
+    details: Signals and stores you read like plain values. A value shown in a view updates that view without rendering anything; a value a component's logic reads renders only that component. Global state needs no library.
+    link: /guide/signals/
+  - title: LoomList
+    details: A list whose rows are recycled and bound to items in native code, so scrolling runs no JavaScript, with per-item state, grids, sections, sticky rows and drag to reorder.
+    link: /guide/loomlist/
   - title: Debug-time jank reports
     details: Debug builds tell you when something blocks the main thread, what it was, and where, with sampled JavaScript stacks mapped to your source.
   - title: Out of tree

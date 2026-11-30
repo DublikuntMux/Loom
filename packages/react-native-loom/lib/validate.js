@@ -54,7 +54,7 @@ function validateDetailed({upstreamDir, upstreamVersion, manifest = loadManifest
   for (const o of manifest.overrides) {
     const own = overridePath(o);
     known.add(own);
-    if (o.type !== 'delete' && !fs.existsSync(own)) {
+    if (o.type !== 'delete' && o.type !== 'test' && !o.devOnly && !fs.existsSync(own)) {
       errors.push(`${o.file}: override file missing`);
     }
     const up = path.join(upstreamDir, o.file);
@@ -97,10 +97,16 @@ function unlistedFiles(manifest = loadManifest(), known = new Set(manifest.overr
   const errors = [];
   for (const root of ['src', 'android-tests']) {
     for (const f of walk(path.join(__dirname, '..', root))) {
+      if (isTestFile(f)) continue; // dev-only, not shipped (package.json "files")
       if (!known.has(f)) errors.push(`${path.relative(path.join(__dirname, '..'), f)}: not listed in overrides.json`);
     }
   }
   return errors;
+}
+
+/** A test file under src/: Jest `__tests__` or a C++ `tests/` directory. Never published to npm. */
+function isTestFile(file) {
+  return /(^|[\\/])(__tests__|tests)[\\/]/.test(path.relative(path.join(__dirname, '..', 'src'), file));
 }
 
 /** Strict validation (Loom's CI, `loom validate`): every finding is an error. */

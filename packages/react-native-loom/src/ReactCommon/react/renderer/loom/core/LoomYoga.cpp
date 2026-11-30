@@ -114,13 +114,14 @@ void LoomRenderer::syncCompatNode(Node& node) {
                 node.tag,
                 surfaceId_,
                 node.instanceHandle,
-                node.props);
+                // The compatibility boundary: a Fabric descriptor parses `RawProps`.
+                node.props.toDynamic());
       cold.compat->propsGeneration = node.propsGeneration;
     } else if (cold.compat->propsGeneration != node.propsGeneration) {
       if (parsed != nullptr) {
         cold.compat->updateProps(std::move(parsed));
       } else {
-        cold.compat->updateProps(node.props);
+        cold.compat->updateProps(node.props.toDynamic());
       }
       cold.compat->propsGeneration = node.propsGeneration;
     }

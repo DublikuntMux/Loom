@@ -28,7 +28,19 @@ export type LaunchConfig = {
   network?: string;
   variant?: string;
   nocache?: boolean;
+  /** Render images with React Native's Image (plain props), so snapshots can carry them. */
+  plainImages?: boolean;
+  /** Bench-only: busy-wait this many ms at entry so the replayed native frame can be screenshotted. */
+  holdMs?: number;
+  /** Bench-only: a LoomShell stays not ready this long, so its replayed placeholders can be screenshotted. */
+  shellHoldMs?: number;
+  /** Bench-only: render the chats list without LoomShell, to compare a plain snapshot with a shell one. */
+  noShell?: boolean;
   freezePresence?: boolean;
+  /** Bench-only (4b): which list the llbench screens render, `loom` or `legend` (system property debug.loom.bench_list_arm). */
+  listArm?: string;
+  /** Bench-only (snapshot-check.sh): 1 changes one label of the notes screen so its snapshot no longer hydrates; 2 clears all snapshots. */
+  snapshotVariant?: number;
   round?: number;
   jsOnMain?: boolean;
   loom?: boolean;
@@ -82,6 +94,19 @@ export function log(line: string) {
     native.log(line);
   } else {
     console.log(line);
+  }
+}
+
+/** The Loom JS renderer's writer numbers and the native per-commit numbers (profiling builds only). */
+import {takePhases} from './phase';
+
+export function loomProfile(label: string) {
+  const g = globalThis as {__loomProfile?: () => {js: unknown; native: {totals?: Record<string, number[]>}}; nativeFabricUIManager?: {loomCommitStats?: () => {totals?: Record<string, number[]>}}};
+  // The Loom renderer's profile includes its writer numbers; on the Fabric arm only the native totals (commit passes) exist.
+  const profile = g.__loomProfile ? g.__loomProfile() : g.nativeFabricUIManager?.loomCommitStats ? {js: null, native: g.nativeFabricUIManager.loomCommitStats()} : null;
+  if (profile) {
+    // `totals` covers every commit since the last read: {field: [sum, max, count]}.
+    log(`[bench] loom-profile ${label} ${JSON.stringify({js: profile.js, totals: profile.native.totals, phases: takePhases()})}`);
   }
 }
 

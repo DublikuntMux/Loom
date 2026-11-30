@@ -79,8 +79,13 @@ void installLoomFabricBridge() {
       &LoomBinding::layoutAnimationFrame, std::memory_order_release);
 }
 
-void loomRecordAnimationProps(Tag tag, folly::dynamic props, bool viewApplied) {
+void loomRecordAnimationProps(Tag tag, LoomProps props, bool viewApplied) {
   LoomBinding::recordAnimationProps(tag, std::move(props), viewApplied);
+}
+
+void loomApplyPaintFrame(std::vector<std::pair<Tag, LoomProps>> frame) {
+  LoomBinding::applyPaintFrame(frame);
+  LoomBinding::recordPaintFrame(frame);
 }
 
 void loomFlushAnimationFrames() {
@@ -160,6 +165,16 @@ std::shared_ptr<const ShadowNode> LoomBinding::shadowNodeFromJs(
       ref->draft->componentName == nullptr) {
     return nullptr;
   }
+  {
+    // The node handed out last time, while nothing it was made from changed: no lookups.
+    std::lock_guard lock(ref->fabricNodeLock);
+    if (ref->fabricNode != nullptr && ref->surfaceToken != nullptr &&
+        ref->surfaceToken->active.load(std::memory_order_acquire) &&
+        ref->fabricNodeIdentity == ref->draft->identity &&
+        ref->fabricNodeCompatProps == ref->draft->compatProps.get()) {
+      return ref->fabricNode;
+    }
+  }
   std::shared_ptr<const ShadowNode> result;
   const bool surfaceLive = withSurfaceRenderer(
       ref->surfaceId,
@@ -219,9 +234,23 @@ std::shared_ptr<const ShadowNode> LoomBinding::handleShadowNode(
       props = cached;
     }
   }
+  if (surfaceLive) {
+    std::lock_guard lock(ref.fabricNodeLock);
+    if (ref.fabricNode != nullptr && &ref.fabricNode->getFamily() == family.get() &&
+        ref.fabricNode->getProps() == props) {
+      return ref.fabricNode;
+    }
+  }
   auto state = descriptor->createInitialState(props, family);
-  return descriptor->createShadowNode(
+  std::shared_ptr<const ShadowNode> node = descriptor->createShadowNode(
       ShadowNodeFragment{.props = props, .state = state}, family);
+  if (surfaceLive) {
+    std::lock_guard lock(ref.fabricNodeLock);
+    ref.fabricNode = node;
+    ref.fabricNodeIdentity = draft.identity;
+    ref.fabricNodeCompatProps = draft.compatProps.get();
+  }
+  return node;
 }
 
 std::shared_ptr<ShadowNode> LoomBinding::fabricNodeFromRenderer(
@@ -267,7 +296,8 @@ std::shared_ptr<ShadowNode> LoomBinding::fabricNodeFromRenderer(
         PropsParserContext context{surfaceId, compat_->contextContainer()};
         try {
           props = descriptor->cloneProps(
-              context, nullptr, RawProps(folly::dynamic(*info->props)));
+              // The compatibility boundary (cached by props generation below).
+              context, nullptr, RawProps(info->props->toDynamic()));
         } catch (const std::exception& error) {
           LOG(WARNING) << "Loom compat: cannot parse props of "
                        << *info->componentName << ": " << error.what();
@@ -364,6 +394,18 @@ bool LoomBinding::apiRead(
   if (liveRenderer == nullptr) {
     return false;
   }
+  if (synced) {
+    // A synced read sees the animated paint the views show: fold it in a job of the surface first.
+    bool ledger = false;
+    {
+      std::lock_guard state(stateMutex_);
+      const auto it = paintLedger_.find(surfaceId);
+      ledger = it != paintLedger_.end() && !it->second.empty();
+    }
+    if (auto token = ledger ? tokenFor(surfaceId) : nullptr) {
+      submitWorkerOperation(std::move(token), [] {}, nullptr, /*synchronous=*/false);
+    }
+  }
   const auto body = [&] {
     read(*liveRenderer, constraintsFor(surfaceId));
   };
@@ -373,7 +415,7 @@ bool LoomBinding::apiRead(
 void LoomBinding::apiUpdateProps(
     SurfaceId surfaceId,
     Tag tag,
-    folly::dynamic props) {
+    LoomProps props) {
   auto liveRenderer = findRenderer(surfaceId);
   if (liveRenderer == nullptr) {
     return;
@@ -537,7 +579,7 @@ std::optional<ShadowTreeCommitStatus> LoomBinding::commitOnDemandImpl(
 
   auto token = tokenFor(surfaceId);
   for (auto& [tag, props] : patches) {
-    stageNativeProps(tag, liveRenderer.identityOf(tag), token, std::move(props));
+    stageNativeProps(tag, liveRenderer.identityOf(tag), token, LoomProps::hoisted(props));
   }
   return ShadowTreeCommitStatus::Succeeded;
 }

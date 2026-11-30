@@ -38,6 +38,11 @@ class LoomSettingsHostObject : public jsi::HostObject {
     if (key == "renderer") {
       return jsi::String::createFromAscii(runtime, "loom");
     }
+    if (key == "jsRenderer") {
+      return jsi::String::createFromAscii(
+          runtime,
+          LoomSettings::get(LoomSettingId::JsRenderer) != 0 ? "loom" : "fabric");
+    }
     const auto id = LoomSettings::find(key.c_str());
     if (id == LoomSettingId::Count) {
       // Symbols and `then` probes from tooling are not settings; JS wrappers
@@ -56,8 +61,8 @@ class LoomSettingsHostObject : public jsi::HostObject {
       const jsi::PropNameID& name,
       const jsi::Value& value) override {
     const auto key = name.utf8(runtime);
-    if (key == "renderer") {
-      throwTypeError(runtime, "Loom: 'renderer' is read-only");
+    if (key == "renderer" || key == "jsRenderer" || key == "jsFold") {
+      throwTypeError(runtime, "Loom: '" + key + "' is read-only");
     }
     const auto id = LoomSettings::find(key.c_str());
     if (id == LoomSettingId::Count) {

@@ -16,10 +16,58 @@ import com.facebook.react.defaults.DefaultReactActivityDelegate
 
 class MainActivity : ReactActivity() {
 
+
   // Debug tooling (B3): dump every mounted view with the props React created it with.
   private val dumpReceiver = object : BroadcastReceiver() {
     override fun onReceive(context: Context?, intent: Intent?) {
       runOnUiThread { dumpViews(window.decorView, 0) }
+    }
+  }
+
+  // Hides the native splash when the replayed tree's first frame is on screen (Loom's
+  // LoomSnapshotEvents). Registered through reflection: stock React Native has no such class and the
+  // same bench source must compile for the stock and the Loom builds; stock simply never fires.
+  private fun registerFirstFrame() {
+    try {
+      val events = Class.forName("com.facebook.react.fabric.LoomSnapshotEvents")
+      val listenerType = Class.forName("com.facebook.react.fabric.LoomSnapshotEvents\$FirstFrameListener")
+      val listener = java.lang.reflect.Proxy.newProxyInstance(listenerType.classLoader, arrayOf(listenerType)) { proxy, method, args ->
+        when (method.name) {
+          "onFirstReplayedFrame" -> onFirstReplayedFrame()
+          "hashCode" -> return@newProxyInstance System.identityHashCode(proxy)
+          "equals" -> return@newProxyInstance proxy === args?.firstOrNull()
+          "toString" -> return@newProxyInstance "FirstFrameListener"
+        }
+        null
+      }
+      events.getMethod("addFirstFrameListener", listenerType).invoke(null, listener)
+    } catch (_: Throwable) {
+      // Stock React Native: no snapshot events.
+    }
+  }
+
+  private fun onFirstReplayedFrame() {
+    android.os.Trace.beginSection("lb.firstReplayedFrame")
+    android.os.Trace.endSection()
+    android.util.Log.i("LoomBench", "first_replayed_frame t=${System.currentTimeMillis()}")
+    BenchProbe.mark("splash_hidden", "")
+    // Hide the native splash HERE, at the replayed frame, without a fade: the replay is already
+    // on screen, so waiting for JS would cover it. Reflection + try/catch: Loom must not depend on
+    // a splash library or version; if the call is unavailable the JS hide still runs.
+    try {
+      val implClass = Class.forName("com.zoontek.rnbootsplash.RNBootSplashModuleImpl")
+      val instance = implClass.getDeclaredField("INSTANCE").get(null)
+      val context = reactHost.currentReactContext ?: return
+      val hide = implClass.getDeclaredMethod(
+          "hide",
+          com.facebook.react.bridge.ReactApplicationContext::class.java,
+          Boolean::class.javaPrimitiveType,
+          com.facebook.react.bridge.Promise::class.java,
+      )
+      val noop = com.facebook.react.bridge.Callback { _ -> }
+      hide.invoke(instance, context, false, com.facebook.react.bridge.PromiseImpl(noop, noop))
+    } catch (throwable: Throwable) {
+      android.util.Log.i("LoomBench", "native splash hide unavailable: ${throwable.javaClass.simpleName}")
     }
   }
 
@@ -89,16 +137,34 @@ class MainActivity : ReactActivity() {
       DefaultReactActivityDelegate(this, mainComponentName)
 
   override fun onCreate(savedInstanceState: Bundle?) {
+    android.os.Trace.beginSection("lb.activity.onCreate")
+    // Keep the native splash up until JS hides it (BootSplash.hide in the store's hideSplash, which
+    // runs at the same moment for a replayed screen and for a normal one).
+    com.zoontek.rnbootsplash.RNBootSplash.init(this, R.style.BootTheme)
     // The launch request (deep link or extras) must be known before JS reads its config.
     BenchProbe.intent = intent
     BenchProbe.variant = BuildConfig.BENCH_VARIANT
     BenchProbe.loom = BuildConfig.BENCH_LOOM
     BenchProbe.jsOnMain = BuildConfig.BENCH_JS_ON_MAIN
+    // One snapshot per bench screen: the runner passes `--es snapshotRoute <screen>`. Reflection, as
+    // stock React Native has no LoomSnapshotEvents.
+    intent?.getStringExtra("snapshotRoute")?.let { route ->
+      try {
+        Class.forName("com.facebook.react.fabric.LoomSnapshotEvents")
+            .getMethod("setLaunchKey", String::class.java)
+            .invoke(null, route)
+      } catch (_: Throwable) {
+      }
+    }
+    android.os.Trace.beginSection("lb.activity.super.onCreate")
     super.onCreate(savedInstanceState)
+    android.os.Trace.endSection()
     registerDumpReceiver()
+    registerFirstFrame()
     BenchProbe.attach(this)
     val hz = if (Build.VERSION.SDK_INT >= 30) display?.refreshRate else null
     BenchProbe.setRefreshRate(hz ?: 60f)
+    android.os.Trace.endSection()
   }
 
   override fun dispatchTouchEvent(event: MotionEvent): Boolean {

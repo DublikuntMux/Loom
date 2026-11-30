@@ -215,6 +215,98 @@ function View_withRef(
   return actualView;
 }
 
+/**
+ * Loom W1: the native props `View_withRef` hands to the host component, for the Loom JSX runtime to create
+ * the host element without this component's fiber. The same mapping as above, line for line. Returns null
+ * in development when `experimental_onSafeAreaInsetsChange` needs its warning wrapper.
+ */
+export function loomHostViewProps(props: {[string]: unknown}): ?{[string]: unknown} {
+  const resolvedProps: {[string]: unknown} = {};
+  for (const key in props) {
+    if (VIEW_OWN_PROPS[key] !== true) {
+      resolvedProps[key] = props[key];
+    }
+  }
+  if (__DEV__ && resolvedProps.experimental_onSafeAreaInsetsChange != null) {
+    return null;
+  }
+  const accessibilityState = props.accessibilityState;
+  const accessibilityValue = props.accessibilityValue;
+  const ariaBusy = props['aria-busy'];
+  const ariaChecked = props['aria-checked'];
+  const ariaDisabled = props['aria-disabled'];
+  const ariaExpanded = props['aria-expanded'];
+  const ariaHidden = props['aria-hidden'];
+  const ariaLabel = props['aria-label'];
+  const ariaLabelledBy = props['aria-labelledby'];
+  const ariaLive = props['aria-live'];
+  const ariaModal = props['aria-modal'];
+  const ariaSelected = props['aria-selected'];
+  const ariaValueMax = props['aria-valuemax'];
+  const ariaValueMin = props['aria-valuemin'];
+  const ariaValueNow = props['aria-valuenow'];
+  const ariaValueText = props['aria-valuetext'];
+  const id = props.id;
+  const tabIndex = props.tabIndex;
+
+  const parsedAriaLabelledBy = ariaLabelledBy?.split(/\s*,\s*/g);
+  if (parsedAriaLabelledBy !== undefined) {
+    resolvedProps.accessibilityLabelledBy = parsedAriaLabelledBy;
+  }
+  if (ariaLabel !== undefined) {
+    resolvedProps.accessibilityLabel = ariaLabel;
+  }
+  if (ariaLive !== undefined) {
+    resolvedProps.accessibilityLiveRegion = ariaLive === 'off' ? 'none' : ariaLive;
+  }
+  if (ariaModal !== undefined) {
+    resolvedProps.accessibilityViewIsModal = ariaModal;
+  }
+  if (ariaHidden !== undefined) {
+    resolvedProps.accessibilityElementsHidden = ariaHidden;
+    if (ariaHidden === true) {
+      resolvedProps.importantForAccessibility = 'no-hide-descendants';
+    }
+  }
+  if (id !== undefined) {
+    resolvedProps.nativeID = id;
+  }
+  if (tabIndex !== undefined) {
+    resolvedProps.focusable = !tabIndex;
+  }
+  if (
+    accessibilityState != null ||
+    ariaBusy != null ||
+    ariaChecked != null ||
+    ariaDisabled != null ||
+    ariaExpanded != null ||
+    ariaSelected != null
+  ) {
+    resolvedProps.accessibilityState = {
+      busy: ariaBusy ?? accessibilityState?.busy,
+      checked: ariaChecked ?? accessibilityState?.checked,
+      disabled: ariaDisabled ?? accessibilityState?.disabled,
+      expanded: ariaExpanded ?? accessibilityState?.expanded,
+      selected: ariaSelected ?? accessibilityState?.selected,
+    };
+  }
+  if (
+    accessibilityValue != null ||
+    ariaValueMax != null ||
+    ariaValueMin != null ||
+    ariaValueNow != null ||
+    ariaValueText != null
+  ) {
+    resolvedProps.accessibilityValue = {
+      max: ariaValueMax ?? accessibilityValue?.max,
+      min: ariaValueMin ?? accessibilityValue?.min,
+      now: ariaValueNow ?? accessibilityValue?.now,
+      text: ariaValueText ?? accessibilityValue?.text,
+    };
+  }
+  return resolvedProps;
+}
+
 const View: component(
   ref?: React.RefSetter<ViewInstance>,
   ...props: ViewProps

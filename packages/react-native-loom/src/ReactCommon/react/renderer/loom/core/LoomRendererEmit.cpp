@@ -116,7 +116,7 @@ void LoomRenderer::emitCreate(Node& node) {
       node.tag,
       !node.virtualNode && !node.layoutOnlyNode,
       node.componentName,
-      node.layoutOnlyNode ? LoomSharedProps() : node.props,
+      node.layoutOnlyNode ? LoomProps() : node.props,
       currentCompatProps(node)});
   node.hostCreated = true;
   node.hostLayoutable = !node.virtualNode && !node.layoutOnlyNode;
@@ -134,7 +134,7 @@ void LoomRenderer::emitUpdateProps(Node& node) {
   }
   const auto delta = propsDeltas_.find(node.tag);
   if (node.roleSendsPropDiffs && delta != propsDeltas_.end() &&
-      delta->second.isObject() && !delta->second.empty()) {
+      !delta->second.empty()) {
     pendingOperations_.append(DirectUpdatePropsOperation{
         node.tag, std::move(delta->second), currentCompatProps(node)});
     propsDeltas_.erase(delta);
@@ -353,7 +353,7 @@ void LoomRenderer::emitLayout(
       (!keepLastFrame && overflowInsets != node.mountedOverflowInsets);
   if (node.layoutOnlyNode) {
     if (frameChanged) {
-      const auto* wantsLayout = findProp(node.props, "onLayout");
+      const auto* wantsLayout = node.props.get(LoomKey::OnLayout);
       if (wantsLayout != nullptr && wantsLayout->isBool() &&
           wantsLayout->asBool()) {
         layoutEvents_.push_back(node.tag);
@@ -446,12 +446,34 @@ void LoomRenderer::emitLayout(
 
   // A node only reports a layout when it has one, which is what the `onLayout`
   // prop records on the JS side.
-  const auto* wantsLayout = findProp(node.props, "onLayout");
+  const auto* wantsLayout = node.props.get(LoomKey::OnLayout);
   // A view that is only being hidden has no new layout to report.
   if (frameChanged && !hiddenByAncestor && wantsLayout != nullptr &&
       wantsLayout->isBool() && wantsLayout->asBool()) {
     layoutEvents_.push_back(node.tag);
   }
+}
+
+void LoomRenderer::dispatchLayoutEvent(Tag tag) {
+  const auto* node = find(tag);
+  if (node == nullptr || node->yogaNode == nullptr || !operations_.dispatchEvent) {
+    return;
+  }
+  operations_.dispatchEvent(
+      surfaceId_,
+      tag,
+      // The shadow-tree path normalizes "layout" to "topLayout" on the way
+      // out, and that is the name the JS renderer matches on.
+      "topLayout",
+      folly::dynamic::object(
+          "layout",
+          folly::dynamic::object(
+              "x", static_cast<double>(YGNodeLayoutGetLeft(node->yogaNode)))(
+              "y", static_cast<double>(YGNodeLayoutGetTop(node->yogaNode)))(
+              "width", static_cast<double>(YGNodeLayoutGetWidth(node->yogaNode)))(
+              "height", static_cast<double>(YGNodeLayoutGetHeight(node->yogaNode)))),
+      RawEvent::Category::Unspecified,
+      false);
 }
 
 void LoomRenderer::emitLayoutEvents() {
@@ -461,32 +483,22 @@ void LoomRenderer::emitLayoutEvents() {
     if (!isSurfaceActive()) {
       break;
     }
-    const auto* node = find(tag);
-    if (node == nullptr || node->yogaNode == nullptr) {
-      continue;
-    }
-    if (operations_.dispatchEvent) {
-      operations_.dispatchEvent(
-          surfaceId_,
-          tag,
-          // The shadow-tree path normalizes "layout" to "topLayout" on the way
-          // out, and that is the name the JS renderer matches on.
-          "topLayout",
-          folly::dynamic::object(
-              "layout",
-              folly::dynamic::object(
-                  "x",
-                  static_cast<double>(YGNodeLayoutGetLeft(node->yogaNode)))(
-                  "y", static_cast<double>(YGNodeLayoutGetTop(node->yogaNode)))(
-                  "width",
-                  static_cast<double>(YGNodeLayoutGetWidth(node->yogaNode)))(
-                  "height",
-                  static_cast<double>(YGNodeLayoutGetHeight(node->yogaNode)))),
-          RawEvent::Category::Unspecified,
-          false);
-    }
+    dispatchLayoutEvent(tag);
   }
   layoutEvents_.clear();
+}
+
+void LoomRenderer::reportLayoutOfAdopted(Tag tag) {
+  // A replayed node was laid out (and its layout event dropped) before any JS handler existed; the
+  // JS node adopting it is mounted for the first time, so it gets the event a mounted node gets.
+  const auto* node = find(tag);
+  if (node == nullptr || !isSurfaceActive()) {
+    return;
+  }
+  const auto* wantsLayout = node->props.get(LoomKey::OnLayout);
+  if (wantsLayout != nullptr && wantsLayout->isBool() && wantsLayout->asBool()) {
+    dispatchLayoutEvent(tag);
+  }
 }
 
 void LoomRenderer::emitDelete(Tag tag) {

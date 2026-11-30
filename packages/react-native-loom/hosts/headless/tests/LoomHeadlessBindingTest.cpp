@@ -54,8 +54,7 @@ struct LoomBindingTestAccess {
     node->tag = tag;
     node->componentName =
         std::make_shared<const std::string>(std::move(componentName));
-    node->initialProps =
-        std::make_shared<const folly::dynamic>(std::move(props));
+    node->initialProps = LoomProps::hoisted(props);
     node->hasInitialProps = true;
     node->roles = LoomPlatformTraits::current().components.classify(
         *node->componentName);
@@ -65,7 +64,36 @@ struct LoomBindingTestAccess {
   /** The platform's tag-only native-props entry, with the lane writing the view itself. */
   static void recordNativeProps(Tag tag, folly::dynamic props) {
     LoomBinding::recordNativePropsImpl(
-        tag, std::move(props), /*knownPaint*/ false, /*viewApplied*/ false);
+        tag, LoomProps::hoisted(props), /*knownPaint*/ false, /*viewApplied*/ false);
+  }
+
+  /**
+   * What `loomSignalBind` and `loomSignalSet` do after JSI has converted their arguments: one worker
+   * job each, in order, on the surface's renderer.
+   */
+  static void signalBindAndSet(
+      LoomBinding& binding,
+      SurfaceId surfaceId,
+      Tag tag,
+      std::string key,
+      uint32_t signalId,
+      folly::dynamic value) {
+    binding.submitSignalJob(
+        surfaceId, [tag, key = std::move(key), signalId](LoomRenderer& renderer) {
+          renderer.bindSignal(tag, key, signalId);
+        });
+    signalSet(binding, surfaceId, signalId, std::move(value));
+  }
+
+  static void signalSet(
+      LoomBinding& binding,
+      SurfaceId surfaceId,
+      uint32_t signalId,
+      folly::dynamic value) {
+    binding.submitSignalJob(
+        surfaceId, [signalId, value = std::move(value)](LoomRenderer& renderer) {
+          renderer.setSignals(signalId, LoomValue::fromDynamic(value));
+        });
   }
 
   /** The binding's live scroll-offset read, as the renderer's DOM path calls it. */
@@ -162,6 +190,24 @@ class LoomHeadlessBindingTest : public ::testing::Test {
       }
     }
     return written;
+  }
+
+  /** Like `mountOneView`, but the View has a background, so it is a real native view (not flattened). */
+  void mountOneBackedView() {
+    using Access = LoomBindingTestAccess;
+    LoomBinding::setSurfaceConstraints(1, 200, 200, 200, 200, false, 0, 0);
+    const auto token = Access::tokenFor(*binding_, 1);
+    auto child = Access::draft(
+        1, token->generation, 11, 2, "View",
+        folly::dynamic::object("width", 100.0)("height", 50.0)(
+            "backgroundColor", "red")("collapsable", false));
+    child->children =
+        std::make_shared<std::vector<std::shared_ptr<Access::Draft>>>();
+    Access::publish(*binding_, 1, child, token->generation);
+    LoomBinding::synchronizeWorkerForUIManager(*uiManager_);
+    host_->drainUIQueue();
+    host_->takeBatches();
+    host_->takeViewProps();
   }
 
   /** Commits one View (tag 2) under surface 1's root and applies it on the (test) UI thread. */
@@ -306,7 +352,7 @@ TEST_F(LoomHeadlessBindingTest, ShowingAHiddenCloneWithAPaintPatchShowsIt) {
   shown->freezeFacts = {};
   auto patch = std::make_shared<Access::Patch>();
   patch->previous = visible->propsTail;
-  patch->props = folly::dynamic::object("backgroundColor", "blue");
+  patch->props = LoomProps::hoisted(folly::dynamic::object("backgroundColor", "blue"));
   shown->propsTail = patch;
   Access::publish(*binding_, 1, shown, token->generation);
   LoomBinding::synchronizeWorkerForUIManager(*uiManager_);
@@ -471,8 +517,82 @@ TEST_F(LoomHeadlessBindingTest, ReleasingASurfaceForgetsItsNodesAndOverlays) {
 
 // The library animation lane: nothing but Loom writes a library's bag to the view, and a paint-only
 // frame (no mount batch) still reports itself to onFrameApplied.
+// Native signals end to end: a signal write goes through the worker to the host, with no JS commit
+// (nothing here publishes a tree after the first mount). The JSI functions only convert their
+// arguments (`signalValueFromJs`) before submitting the same jobs; no JS runtime runs in this host.
+TEST_F(LoomHeadlessBindingTest, ASignalWriteOfAPaintKeyReachesTheViewWithoutLayout) {
+  using Access = LoomBindingTestAccess;
+  mountOneBackedView();
+  Access::signalBindAndSet(*binding_, 1, 2, "opacity", 31, 0.4);
+  LoomBinding::synchronizeWorkerForUIManager(*uiManager_);
+  host_->drainUIQueue();
+  bool opacity = false;
+  bool layoutOps = false;
+  for (const auto& recorded : host_->takeBatches()) {
+    for (const auto& operation : recorded.batch.operations) {
+      layoutOps = layoutOps || std::holds_alternative<DirectLayoutOperation>(operation);
+      if (const auto* update = std::get_if<DirectUpdatePropsOperation>(&operation);
+          update != nullptr && update->tag == 2 && update->props.contains(LoomKey::Opacity)) {
+        opacity = update->props.get(LoomKey::Opacity)->asDouble() == 0.4;
+      }
+    }
+  }
+  EXPECT_TRUE(opacity);
+  EXPECT_FALSE(layoutOps);
+  EXPECT_TRUE(host_->takeFailures().empty());
+}
+
+TEST_F(LoomHeadlessBindingTest, ASignalWriteOfALayoutKeyRelaysTheViewOut) {
+  using Access = LoomBindingTestAccess;
+  mountOneBackedView();
+  Access::signalBindAndSet(*binding_, 1, 2, "width", 32, 150.0);
+  LoomBinding::synchronizeWorkerForUIManager(*uiManager_);
+  host_->drainUIQueue();
+  float width = 0;
+  for (const auto& recorded : host_->takeBatches()) {
+    for (const auto& operation : recorded.batch.operations) {
+      if (const auto* layout = std::get_if<DirectLayoutOperation>(&operation);
+          layout != nullptr && layout->tag == 2) {
+        width = layout->width;
+      }
+    }
+  }
+  EXPECT_EQ(width, 150.0f);
+  EXPECT_TRUE(host_->takeFailures().empty());
+}
+
+TEST_F(LoomHeadlessBindingTest, ASignalWriteOfATextChildReachesTheParagraph) {
+  using Access = LoomBindingTestAccess;
+  LoomBinding::setSurfaceConstraints(1, 200, 200, 200, 200, false, 0, 0);
+  const auto token = Access::tokenFor(*binding_, 1);
+  auto paragraph = Access::draft(
+      1, token->generation, 11, 2, "Paragraph", folly::dynamic::object("width", 100.0));
+  auto raw = Access::draft(1, token->generation, 12, 3, "RawText", folly::dynamic::object());
+  raw->initialRawText = std::make_shared<const std::string>("old");
+  paragraph->children =
+      std::make_shared<std::vector<std::shared_ptr<Access::Draft>>>();
+  paragraph->children->push_back(raw);
+  Access::publish(*binding_, 1, paragraph, token->generation);
+  LoomBinding::synchronizeWorkerForUIManager(*uiManager_);
+  host_->drainUIQueue();
+  host_->takeTextStates();
+
+  Access::signalBindAndSet(*binding_, 1, 3, "text", 33, "new text");
+  LoomBinding::synchronizeWorkerForUIManager(*uiManager_);
+  host_->drainUIQueue();
+  std::string shown;
+  for (const auto& update : host_->takeTextStates()) {
+    shown.clear();
+    for (const auto& fragment : update.attributedString->getFragments()) {
+      shown += fragment.string;
+    }
+  }
+  EXPECT_EQ(shown, "new text");
+  EXPECT_TRUE(host_->takeFailures().empty());
+}
+
 TEST_F(LoomHeadlessBindingTest, LibraryAnimatedPaintReachesTheViewAndReportsAFrame) {
-  mountOneView();
+  mountOneBackedView();
   auto runtime = loom::Runtime::from(*contextContainer_);
   ASSERT_TRUE(runtime.has_value());
   int frames = 0;
@@ -494,6 +614,36 @@ TEST_F(LoomHeadlessBindingTest, LibraryAnimatedPaintReachesTheViewAndReportsAFra
   }
   EXPECT_TRUE(written);
   EXPECT_GE(frames, 1);
+}
+
+TEST_F(LoomHeadlessBindingTest, LibraryAnimatedFrameWritesInPlaceAndReachesTheView) {
+  mountOneBackedView();
+  auto runtime = loom::Runtime::from(*contextContainer_);
+  ASSERT_TRUE(runtime.has_value());
+  // A driver keeps one Props per view and writes the new value into it every frame.
+  std::vector<std::pair<Tag, loom::Props>> frame(1);
+  frame[0].first = 2;
+  frame[0].second.set(loom::Key::Opacity, 0.25);
+  const auto latestOpacity = [&]() {
+    double opacity = -1;
+    for (const auto& update : host_->takeViewProps()) {
+      if (update.tag == 2 && update.props.isObject() && update.props.count("opacity") != 0) {
+        opacity = update.props["opacity"].asDouble();
+      }
+    }
+    return opacity;
+  };
+  runtime->updateAnimatedFrame(1, frame);
+  host_->drainUIQueue();
+  EXPECT_NEAR(latestOpacity(), 0.25, 1e-9);
+
+  frame[0].second.mutableEntries()[0].value = 0.75;
+  runtime->updateAnimatedFrame(1, frame);
+  host_->drainUIQueue();
+  EXPECT_NEAR(latestOpacity(), 0.75, 1e-9);
+  // Loom kept its own copy of the values (the paint ledger): the driver's list is its alone again.
+  EXPECT_TRUE(frame[0].second.isUnique());
+  EXPECT_TRUE(host_->takeFailures().empty());
 }
 
 // A host that keeps live view state under its own lock (liveReadsOnAnyThread)
@@ -786,7 +936,7 @@ TEST_F(LoomHeadlessBindingTest, GridMountProbe) {
       auto next = clone(view);
       auto patch = std::make_shared<Access::Patch>();
       patch->previous = view->propsTail;
-      patch->props = folly::dynamic::object("width", 46.0);
+      patch->props = LoomProps::hoisted(folly::dynamic::object("width", 46.0));
       next->propsTail = patch;
       nextGrid->children->push_back(next);
     }
@@ -937,9 +1087,9 @@ TEST_F(LoomHeadlessBindingTest, UpdateCostProbe) {
         } else {
           auto patch = std::make_shared<Access::Patch>();
           patch->previous = views[at]->propsTail;
-          patch->props = kind == 1
+          patch->props = LoomProps::hoisted(kind == 1
               ? folly::dynamic::object("backgroundColor", 0xff112233 + round)
-              : folly::dynamic::object("width", 40.0 + round);
+              : folly::dynamic::object("width", 40.0 + round));
           view->propsTail = patch;
         }
         (*nextGrid->children)[at] = view;
@@ -1084,7 +1234,7 @@ TEST_F(LoomHeadlessBindingTest, GridLifecycleProbe) {
       auto next = clone(view);
       auto patch = std::make_shared<Access::Patch>();
       patch->previous = view->propsTail;
-      patch->props = folly::dynamic::object("width", 46.0);
+      patch->props = LoomProps::hoisted(folly::dynamic::object("width", 46.0));
       next->propsTail = patch;
       nextGrid->children->push_back(next);
     }

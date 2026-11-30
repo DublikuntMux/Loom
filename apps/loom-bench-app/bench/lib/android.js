@@ -67,11 +67,21 @@ class AndroidDevice {
   }
 
   /** Cold launch; returns a session to poll. `request` = {screen?, suite?}. */
-  launch(variant, request, {port, network}) {
+  launch(variant, request, {port, network, host}) {
     this.stopAll(request.allVariants);
-    this.adb(30_000, 'logcat', '-b', 'main', '-c');
-    const url = request.suite ? `loombench://suite/${request.suite}` : `loombench://screen/${request.screen}`;
-    const args = ['shell', 'am', 'start', '-S', '-W', '-a', 'android.intent.action.VIEW', '-d', `'${url}'`, '-n', `${this.pkg(variant)}/com.loombenchapp.MainActivity`, '--es', 'server', `http://localhost:${port}`, '--es', 'network', network];
+    // The JS renderer is read at app startup, so the property is set before the cold start.
+    if (request.jsRenderer) this.sh(`setprop debug.loom.js_renderer ${request.jsRenderer}`);
+    this.sh(`setprop debug.loom.js_fold ${request.fold ? 1 : 0}`);
+    this.sh(`setprop debug.loom.bench_list_arm ${request.listArm || 'none'}`);
+    this.sh(`setprop debug.loom.snapshot ${request.snapshot ? 1 : 0}`);
+    // The feed paginates from the network; a persisted query cache from an earlier run would serve it without requests.
+    if (request.suite === 'feed') this.trySh(`pm clear ${this.pkg(variant)}`);
+    this.adb(30_000, 'logcat', '-b', 'all', '-c');
+    // The screen rides in the URL too: a snapshot is keyed by the launch URL, so each screen needs its own.
+    const url = request.suite
+      ? `loombench://suite/${request.suite}${request.screen ? `?screen=${request.screen}` : ''}`
+      : `loombench://screen/${request.screen}`;
+    const args = ['shell', 'am', 'start', '-S', '-W', '-a', 'android.intent.action.VIEW', '-d', `'${url}'`, '-n', `${this.pkg(variant)}/com.loombenchapp.MainActivity`, '--es', 'server', `http://${host || 'localhost'}:${port}`, '--es', 'network', network];
     if (request.screen && request.suite) args.push('--es', 'screen', request.screen);
     if (request.noCache) args.push('--ez', 'nocache', 'true');
     const out = this.adb(90_000, ...args);
@@ -150,8 +160,10 @@ class AndroidDevice {
       }
       case 'fling':
         for (let i = 0; i < (need.count ?? 1); i++) {
-          const [y0, y1] = need.dir === 'up' ? [0.75, 0.25] : [0.25, 0.75];
-          this.sh(`input swipe ${w / 2} ${Math.round(h * y0)} ${w / 2} ${Math.round(h * y1)} 110`);
+          // `span` (share of the screen height) and `ms` make a faster fling: the default is half a screen in 110 ms.
+          const span = need.span ?? 0.5;
+          const [y0, y1] = need.dir === 'up' ? [0.5 + span / 2, 0.5 - span / 2] : [0.5 - span / 2, 0.5 + span / 2];
+          this.sh(`input swipe ${w / 2} ${Math.round(h * y0)} ${w / 2} ${Math.round(h * y1)} ${need.ms ?? 110}`);
           if (i < (need.count ?? 1) - 1) sleep(need.gapMs ?? 600);
         }
         break;

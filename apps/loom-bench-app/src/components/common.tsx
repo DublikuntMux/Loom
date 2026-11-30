@@ -1,11 +1,12 @@
 import React, {memo, useEffect, useRef} from 'react';
-import {Pressable, StyleSheet, Text, View, type StyleProp, type ViewStyle} from 'react-native';
+import {Image, Pressable, StyleSheet, Text, View, type StyleProp, type ViewStyle} from 'react-native';
 import {NativeNitroImage, useImage} from 'react-native-nitro-image';
 import Animated, {useAnimatedStyle, useSharedValue, withTiming} from 'react-native-reanimated';
 import {img} from '../config';
 import {useApp} from '../store';
 import {useTheme} from '../theme';
-import {log, mark} from '../bench/probe';
+import {launchConfig, log, mark} from '../bench/probe';
+import {captureSnapshot} from '../bench/snapshot';
 import {emit} from '../bench/events';
 
 /**
@@ -16,7 +17,16 @@ import {emit} from '../bench/events';
 export function ReadyMark({id}: {id: string}) {
   const ready = useApp(s => s.ready[id]);
   const splashHidden = useApp(s => s.splashHidden);
-  if (!ready || !splashHidden) {
+  const shown = !!ready && splashHidden;
+  // First-screen snapshots: the four TTI screens hand their records to native once, when the splash
+  // is gone and the content is laid out (this view is in the tree), not before: a capture taken in the
+  // effect that hides the splash would hold the splash. A no-op unless the snapshot setting is on.
+  useEffect(() => {
+    if (shown) {
+      captureSnapshot(id);
+    }
+  }, [shown, id]);
+  if (!shown) {
     return null;
   }
   return <View nativeID={`bench-ready:${id}`} collapsable={false} pointerEvents="none" style={styles.ready} />;
@@ -47,15 +57,22 @@ export function useScreenReady(id: string, cond: boolean) {
 export function useReadyAfter(id: string, needed: number, enabled = true): () => void {
   const count = useRef(0);
   const [ok, setOk] = React.useState(false);
+  const hideSplash = useApp(s => s.hideSplash);
   const hit = React.useCallback(() => {
     count.current++;
     if (count.current <= needed) {
       mark('ready_progress', `${id}:${count.current}/${needed}`);
+      if (count.current === 1) {
+        // The first row is laid out natively and its handlers are attached: the screen takes input, and
+        // the splash goes (images and the rest of the viewport fill in behind it, as in a real app).
+        mark('screen_interactive', id);
+        hideSplash();
+      }
     }
     if (count.current === needed) {
       setOk(true);
     }
-  }, [needed, id]);
+  }, [needed, id, hideSplash]);
   useScreenReady(id, ok && enabled);
   return hit;
 }
@@ -66,12 +83,14 @@ export const RemoteImage = memo(function RemoteImage({
   ratio = 1,
   style,
   onLoaded,
+  onLayout,
 }: {
   url: string;
   size: number;
   ratio?: number;
   style?: StyleProp<ViewStyle>;
   onLoaded?: () => void;
+  onLayout?: () => void;
 }) {
   const {colors} = useTheme();
   const source = {url: img(url, size, ratio)};
@@ -89,8 +108,12 @@ export const RemoteImage = memo(function RemoteImage({
     }
   }, [image, onLoaded]);
   return (
-    <View style={[{backgroundColor: colors.border}, style]}>
-      {image ? <NativeNitroImage image={image} style={StyleSheet.absoluteFill} /> : null}
+    <View style={[{backgroundColor: colors.border}, style]} onLayout={onLayout}>
+      {launchConfig.plainImages ? (
+        <Image source={{uri: source.url}} style={StyleSheet.absoluteFill} onLoad={onLoaded} />
+      ) : image ? (
+        <NativeNitroImage image={image} style={StyleSheet.absoluteFill} />
+      ) : null}
     </View>
   );
 });

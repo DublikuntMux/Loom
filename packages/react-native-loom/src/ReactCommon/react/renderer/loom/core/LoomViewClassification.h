@@ -8,6 +8,7 @@
 #pragma once
 
 #include <folly/dynamic.h>
+#include <react/renderer/loom/props/LoomProps.h>
 
 #include <react/renderer/components/view/ViewProps.h>
 
@@ -17,7 +18,10 @@ namespace facebook::react::loom_detail {
  * The props as `ViewShadowNode` sees them, parsed from Loom's merged prop map.
  * Exposed for the headless differential test against Fabric's own `ViewShadowNode`.
  */
-ViewProps parseViewProps(const folly::dynamic& props);
+ViewProps parseViewProps(const LoomProps& props);
+inline ViewProps parseViewProps(const folly::dynamic& props) {
+  return parseViewProps(LoomProps::fromDynamic(props));
+}
 
 /** `ViewShadowNode::initialize`'s FormsStackingContext, term for term. */
 bool formsStackingContext(const ViewProps& viewProps);
@@ -34,6 +38,9 @@ bool formsView(const ViewProps& viewProps);
  * nativeBackground, focusable, nextFocus*, …) are covered by the device view-count check, not by the
  * headless test.
  */
-bool isLayoutOnlyView(bool isBox, const folly::dynamic& props);
+bool isLayoutOnlyView(bool isBox, const LoomProps& props);
+inline bool isLayoutOnlyView(bool isBox, const folly::dynamic& props) {
+  return isLayoutOnlyView(isBox, LoomProps::fromDynamic(props));
+}
 
 } // namespace facebook::react::loom_detail

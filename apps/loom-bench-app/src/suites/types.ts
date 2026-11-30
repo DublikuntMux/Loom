@@ -22,7 +22,7 @@ export type Step = Base &
     | {action: 'goto'; target: string; params?: object}
     | {action: 'tap'; target: string; arm?: string}
     | {action: 'longPress'; target: string; arm?: string; ms?: number}
-    | {action: 'fling'; dir: 'up' | 'down'; count?: number; gapMs?: number}
+    | {action: 'fling'; dir: 'up' | 'down'; count?: number; gapMs?: number; span?: number; ms?: number}
     | {action: 'swipe'; dir: 'up' | 'down' | 'left' | 'right'; target?: string; ms?: number}
     | {action: 'type'; target?: string; text: string; delayMs?: number}
     | {action: 'key'; key: 'back' | 'delete' | 'enter'; count?: number; gapMs?: number}

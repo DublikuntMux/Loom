@@ -56,6 +56,9 @@ TEST(LoomWorkerTest, TransfersPacketAndResultInFIFOOrder) {
 }
 
 TEST(LoomWorkerTest, DoesNotAdvanceUntilMountIsAcknowledged) {
+  // Acknowledgment gating is the mode without computeAhead (which is on by default and computes the
+  // next job without waiting for the apply).
+  ScopedSetting setting(LoomSettingId::ComputeAhead, 0);
   std::promise<void> prepared;
   auto ready = prepared.get_future();
   LoomWorker worker([&] { prepared.set_value(); });
@@ -518,6 +521,71 @@ TEST(LoomWorkerTest, CommitAndForgetComputesAheadAndAppliesInOrderInOnePass) {
   ASSERT_EQ(mounted.size(), 3u);
   for (int index = 0; index != 3; ++index)
     EXPECT_EQ(mounted[index], index);
+}
+
+TEST(LoomWorkerTest, CommitAndForgetHandsAnEarlyEffectToTheUIThreadWhileTheFirstJobStillComputes) {
+  // Nothing earlier is waiting for the UI thread, so an early effect (a first screen's view
+  // creates) may run while the job is still computing instead of travelling with its result.
+  ScopedSetting setting(LoomSettingId::ComputeAhead, 1);
+  LoomWorker worker([] {});
+  const auto ui = std::this_thread::get_id();
+  std::vector<int> mounted;
+  std::atomic<bool> posted{false};
+  std::atomic<bool> release{false};
+  auto early = worker.early(std::function<void(int)>([&](int value) {
+    EXPECT_EQ(std::this_thread::get_id(), ui);
+    mounted.push_back(value);
+  }));
+  auto job = std::make_unique<LoomWorker::Job>();
+  job->compute = [&] {
+    early(1);
+    posted = true;
+    for (int attempt = 0; attempt != 400 && !release.load(); ++attempt)
+      std::this_thread::sleep_for(std::chrono::milliseconds(5));
+  };
+  worker.submit(std::move(job));
+  for (int attempt = 0; attempt != 400 && !posted.load(); ++attempt)
+    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+  ASSERT_TRUE(posted.load());
+  worker.drainEarly();
+  EXPECT_EQ(mounted, std::vector<int>{1}) << "the early effect did not reach the UI thread while the job computed";
+  release = true;
+  worker.synchronize();
+  EXPECT_EQ(mounted, std::vector<int>{1}) << "the effect ran twice";
+}
+
+TEST(LoomWorkerTest, CommitAndForgetKeepsAnEarlyEffectBehindAnEarlierResultThatIsStillWaiting) {
+  // An earlier job's result has not been applied, so a later job's early effect must not overtake it.
+  ScopedSetting setting(LoomSettingId::ComputeAhead, 1);
+  LoomWorker worker([] {});
+  std::vector<int> mounted;
+  std::atomic<int> computed{0};
+  auto effect = worker.defer(std::function<void(int)>([&](int value) { mounted.push_back(value); }));
+  auto early = worker.early(std::function<void(int)>([&](int value) { mounted.push_back(value); }));
+  auto first = std::make_unique<LoomWorker::Job>();
+  first->compute = [&computed, effect] {
+    effect(1);
+    ++computed;
+  };
+  worker.submit(std::move(first));
+  for (int attempt = 0; attempt != 400 && computed.load() != 1; ++attempt)
+    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+  ASSERT_EQ(computed.load(), 1);
+  auto second = std::make_unique<LoomWorker::Job>();
+  second->compute = [&computed, early] {
+    early(2);
+    ++computed;
+  };
+  worker.submit(std::move(second));
+  for (int attempt = 0; attempt != 400 && computed.load() != 2; ++attempt)
+    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+  ASSERT_EQ(computed.load(), 2);
+  worker.drainEarly();
+  EXPECT_TRUE(mounted.empty()) << "an early effect overtook an earlier job's result";
+  worker.synchronize();
+  ASSERT_EQ(mounted.size(), 2u);
+  EXPECT_EQ(mounted[0], 1);
+  EXPECT_EQ(mounted[1], 2);
 }
 
 TEST(LoomWorkerTest, CommitAndForgetRunsAnInlineJobOnTheCallingThreadWhileResultsAreUnapplied) {

@@ -1,3 +1,5 @@
+// Side-effect import, evaluated at startup: Metro inlines the other imports of this module (profiling builds only use it).
+import './bench/phase';
 import {useEffect} from 'react';
 import {launchConfig, log, mark} from './bench/probe';
 import {runSuite, runTti} from './suites/runner';
@@ -9,6 +11,10 @@ export function BenchHost({initial}: {initial: string}) {
   useEffect(() => {
     const spec = launchConfig.suite;
     mark('host_mounted', initial);
+    const g = globalThis as {nativeFabricUIManager?: {loomSettings?: {jsRenderer?: string; jsFold?: boolean; profileWorker?: boolean}; loomCommitStats?: () => unknown[]}; __loomProfile?: unknown; __LOOM_PROFILE?: unknown};
+    // Which JS renderer this run uses; `loomProfile` exists only when the Loom one runs in a profiling build.
+    log(`[bench] hermes ${JSON.stringify(Object.keys((globalThis as {HermesInternal?: object}).HermesInternal ?? {}))}`);
+    log(`[bench] js-renderer ${g.nativeFabricUIManager?.loomSettings?.jsRenderer ?? 'n/a'} jsFold=${String(g.nativeFabricUIManager?.loomSettings?.jsFold)} loomProfile=${typeof g.__loomProfile} profileMarker=${String(g.__LOOM_PROFILE)} profileWorker=${String(g.nativeFabricUIManager?.loomSettings?.profileWorker)} loomCommits=${g.nativeFabricUIManager?.loomCommitStats?.().length}`);
     (async () => {
       try {
         if (spec === 'prime') {

@@ -44,19 +44,14 @@ inline uint64_t childPairKey(Tag parent, Tag child) {
 }
 
 /**
- * The host-ready shape of a props payload: a flat object, with any nested
- * `style` hoisted into it. React already sends props in this shape, so the copy
- * is skipped whenever there is no `style` key.
+ * The host-ready shape of a props payload: typed and flat, with any nested `style` hoisted into it.
+ * A `style: null` stays as the reset marker `mergeProps` reads.
  */
-folly::dynamic hoistProps(const folly::dynamic& props);
+LoomProps hoistedProps(const folly::dynamic& props);
+LoomProps hoistedProps(jsi::Runtime& runtime, const jsi::Value& props);
 
-/** True when the payload has no nested `style`, so it is already host-ready. */
-inline bool isFlatProps(const folly::dynamic& props) {
-  return props.isObject() && props.count("style") == 0;
-}
-
-/** True when every key of the patch is `backgroundColor` or `opacity`. */
-bool isConservativePaintOnlyPatch(const folly::dynamic& patch);
+/** True when every key of the patch is one the paint-only lane takes. */
+bool isConservativePaintOnlyPatch(const LoomProps& patch);
 
 // Which components take only the changed keys on update (see `Node::roleSendsPropDiffs`).
 // Depends on the component name alone, so `createNode` evaluates it once and `mergeProps`
@@ -75,9 +70,8 @@ using loom::requireArguments;
 using loom::stringProp;
 using loom::internal::childPairKey;
 using loom::internal::componentSendsPropDiffs;
-using loom::internal::hoistProps;
+using loom::internal::hoistedProps;
 using loom::internal::isConservativePaintOnlyPatch;
-using loom::internal::isFlatProps;
 using loom::internal::kDisplayFlex;
 using loom::internal::kDisplayNone;
 using loom::internal::kLayoutDirectionLTR;

@@ -15,6 +15,23 @@ PODS:
   - hermes-engine (260318099.0.6):
     - hermes-engine/Pre-built (= 260318099.0.6)
   - hermes-engine/Pre-built (260318099.0.6)
+  - libavif/core (0.11.1)
+  - libavif/libdav1d (0.11.1):
+    - libavif/core
+    - libdav1d (>= 0.6.0)
+  - libdav1d (1.2.0)
+  - libwebp (1.6.0):
+    - libwebp/demux (= 1.6.0)
+    - libwebp/mux (= 1.6.0)
+    - libwebp/sharpyuv (= 1.6.0)
+    - libwebp/webp (= 1.6.0)
+  - libwebp/demux (1.6.0):
+    - libwebp/webp
+  - libwebp/mux (1.6.0):
+    - libwebp/demux
+  - libwebp/sharpyuv (1.6.0)
+  - libwebp/webp (1.6.0):
+    - libwebp/sharpyuv
   - LoomRuntimeConfig (1.0.0):
     - React-Core
   - lottie-ios (4.6.0)
@@ -2686,6 +2703,28 @@ PODS:
     - React-perflogger (= 0.89.0-rc.0)
     - ReactNativeDependencies
   - ReactNativeDependencies (0.89.0-rc.0)
+  - RNBootSplash (7.4.0):
+    - hermes-engine
+    - RCTRequired
+    - RCTTypeSafety
+    - React-bridging
+    - React-Core
+    - React-cxxstableapi
+    - React-debug
+    - React-Fabric
+    - React-featureflags
+    - React-graphics
+    - React-ImageManager
+    - React-jsi
+    - React-NativeModulesApple
+    - React-RCTFabric
+    - React-renderercss
+    - React-rendererdebug
+    - React-utils
+    - ReactCodegen
+    - ReactCommon/turbomodule/core
+    - ReactNativeDependencies
+    - Yoga
   - RNDateTimePicker (9.3.0):
     - hermes-engine
     - RCTRequired
@@ -2707,6 +2746,34 @@ PODS:
     - ReactCodegen
     - ReactCommon/turbomodule/core
     - ReactNativeDependencies
+    - Yoga
+  - RNFastImage (8.13.0):
+    - hermes-engine
+    - libavif/core (~> 0.11.1)
+    - libavif/libdav1d (~> 0.11.1)
+    - RCTRequired
+    - RCTTypeSafety
+    - React-bridging
+    - React-Core
+    - React-cxxstableapi
+    - React-debug
+    - React-Fabric
+    - React-featureflags
+    - React-graphics
+    - React-ImageManager
+    - React-jsi
+    - React-NativeModulesApple
+    - React-RCTFabric
+    - React-renderercss
+    - React-rendererdebug
+    - React-utils
+    - ReactCodegen
+    - ReactCommon/turbomodule/core
+    - ReactNativeDependencies
+    - SDWebImage (>= 5.19.1)
+    - SDWebImageAVIFCoder (~> 0.11.0)
+    - SDWebImageSVGCoder (~> 1.7.0)
+    - SDWebImageWebPCoder (~> 0.14)
     - Yoga
   - RNGestureHandler (3.5.0):
     - hermes-engine
@@ -2779,7 +2846,7 @@ PODS:
     - ReactCommon/turbomodule/core
     - ReactNativeDependencies
     - Yoga
-  - RNReanimated (4.7.1):
+  - RNReanimated (4.8.0):
     - hermes-engine
     - RCTRequired
     - RCTTypeSafety
@@ -2801,36 +2868,12 @@ PODS:
     - ReactCodegen
     - ReactCommon/turbomodule/core
     - ReactNativeDependencies
-    - RNReanimated/apple (= 4.7.1)
-    - RNReanimated/common (= 4.7.1)
-    - RNReanimated/view (= 4.7.1)
+    - RNReanimated/apple (= 4.8.0)
+    - RNReanimated/common (= 4.8.0)
+    - RNReanimated/view (= 4.8.0)
     - RNWorklets
     - Yoga
-  - RNReanimated/apple (4.7.1):
-    - hermes-engine
-    - RCTRequired
-    - RCTTypeSafety
-    - React-bridging
-    - React-Core
-    - React-cxxstableapi
-    - React-debug
-    - React-Fabric
-    - React-featureflags
-    - React-graphics
-    - React-hermes
-    - React-ImageManager
-    - React-jsi
-    - React-NativeModulesApple
-    - React-RCTFabric
-    - React-renderercss
-    - React-rendererdebug
-    - React-utils
-    - ReactCodegen
-    - ReactCommon/turbomodule/core
-    - ReactNativeDependencies
-    - RNWorklets
-    - Yoga
-  - RNReanimated/common (4.7.1):
+  - RNReanimated/apple (4.8.0):
     - hermes-engine
     - RCTRequired
     - RCTTypeSafety
@@ -2854,7 +2897,31 @@ PODS:
     - ReactNativeDependencies
     - RNWorklets
     - Yoga
-  - RNReanimated/view (4.7.1):
+  - RNReanimated/common (4.8.0):
+    - hermes-engine
+    - RCTRequired
+    - RCTTypeSafety
+    - React-bridging
+    - React-Core
+    - React-cxxstableapi
+    - React-debug
+    - React-Fabric
+    - React-featureflags
+    - React-graphics
+    - React-hermes
+    - React-ImageManager
+    - React-jsi
+    - React-NativeModulesApple
+    - React-RCTFabric
+    - React-renderercss
+    - React-rendererdebug
+    - React-utils
+    - ReactCodegen
+    - ReactCommon/turbomodule/core
+    - ReactNativeDependencies
+    - RNWorklets
+    - Yoga
+  - RNReanimated/view (4.8.0):
     - hermes-engine
     - RCTRequired
     - RCTTypeSafety
@@ -2970,7 +3037,7 @@ PODS:
     - ReactCommon/turbomodule/core
     - ReactNativeDependencies
     - Yoga
-  - RNWorklets (0.13.1):
+  - RNWorklets (0.14.0):
     - hermes-engine
     - RCTRequired
     - RCTTypeSafety
@@ -2992,10 +3059,10 @@ PODS:
     - ReactCodegen
     - ReactCommon/turbomodule/core
     - ReactNativeDependencies
-    - RNWorklets/apple (= 0.13.1)
-    - RNWorklets/common (= 0.13.1)
+    - RNWorklets/apple (= 0.14.0)
+    - RNWorklets/common (= 0.14.0)
     - Yoga
-  - RNWorklets/apple (0.13.1):
+  - RNWorklets/apple (0.14.0):
     - hermes-engine
     - RCTRequired
     - RCTTypeSafety
@@ -3018,7 +3085,7 @@ PODS:
     - ReactCommon/turbomodule/core
     - ReactNativeDependencies
     - Yoga
-  - RNWorklets/common (0.13.1):
+  - RNWorklets/common (0.14.0):
     - hermes-engine
     - RCTRequired
     - RCTTypeSafety
@@ -3044,6 +3111,14 @@ PODS:
   - SDWebImage (5.21.7):
     - SDWebImage/Core (= 5.21.7)
   - SDWebImage/Core (5.21.7)
+  - SDWebImageAVIFCoder (0.11.1):
+    - libavif/core (>= 0.11.0)
+    - SDWebImage (~> 5.10)
+  - SDWebImageSVGCoder (1.7.0):
+    - SDWebImage/Core (~> 5.6)
+  - SDWebImageWebPCoder (0.15.0):
+    - libwebp (~> 1.0)
+    - SDWebImage/Core (~> 5.17)
   - SocketRocket (0.7.1):
     - ReactNativeDependencies
   - SwiftUIIntrospect (1.3.0)
@@ -3149,7 +3224,9 @@ DEPENDENCIES:
   - ReactCodegen (from `build/generated/ios/ReactCodegen`)
   - ReactCommon/turbomodule/core (from `../node_modules/.loom/react-native/ReactCommon`)
   - ReactNativeDependencies (from `../node_modules/.loom/react-native/third-party-podspecs/ReactNativeDependencies.podspec`)
+  - RNBootSplash (from `../node_modules/react-native-bootsplash`)
   - "RNDateTimePicker (from `../node_modules/@react-native-community/datetimepicker`)"
+  - "RNFastImage (from `../node_modules/@d11/react-native-fast-image`)"
   - RNGestureHandler (from `../node_modules/react-native-gesture-handler`)
   - RNLoomReanimated (from `../node_modules/react-native-loom`)
   - RNNitroSQLite (from `../node_modules/react-native-nitro-sqlite`)
@@ -3163,9 +3240,15 @@ DEPENDENCIES:
 
 SPEC REPOS:
   trunk:
+    - libavif
+    - libdav1d
+    - libwebp
     - lottie-ios
     - MMKVCore
     - SDWebImage
+    - SDWebImageAVIFCoder
+    - SDWebImageSVGCoder
+    - SDWebImageWebPCoder
     - SwiftUIIntrospect
 
 EXTERNAL SOURCES:
@@ -3366,8 +3449,12 @@ EXTERNAL SOURCES:
     :path: "../node_modules/.loom/react-native/ReactCommon"
   ReactNativeDependencies:
     :podspec: "../node_modules/.loom/react-native/third-party-podspecs/ReactNativeDependencies.podspec"
+  RNBootSplash:
+    :path: "../node_modules/react-native-bootsplash"
   RNDateTimePicker:
     :path: "../node_modules/@react-native-community/datetimepicker"
+  RNFastImage:
+    :path: "../node_modules/@d11/react-native-fast-image"
   RNGestureHandler:
     :path: "../node_modules/react-native-gesture-handler"
   RNLoomReanimated:
@@ -3396,7 +3483,10 @@ SPEC CHECKSUMS:
   fmt: ba0886e864ebb21d14c98b2e12e164b8002f5b93
   glog: 3cf7cb46f743c4bc758ae3e6d9c15bd1b4cfd6d4
   hermes-engine: 5b0869a94cc9174579c1672c510427bbcc961d22
-  LoomRuntimeConfig: ad76bda580d76de0b747da74b561124126e25c7f
+  libavif: 84bbb62fb232c3018d6f1bab79beea87e35de7b7
+  libdav1d: 23581a4d8ec811ff171ed5e2e05cd27bad64c39f
+  libwebp: af5937a13536ef73f3784d69cc342b98961acf33
+  LoomRuntimeConfig: ec8a2cf1cfe3e989b6185f25fd6cc05e8cef6799
   lottie-ios: 8f959969761e9c45d70353667d00af0e5b9cadb3
   lottie-react-native: 51d08d965261ba85851449ba5dab7762c99b3e91
   MMKVCore: 3d16ce9f7d411e135020915fde98a056859a1efa
@@ -3420,7 +3510,7 @@ SPEC CHECKSUMS:
   React-debug: cca322f14267c7471bd17449fd0681c6fa87d6a3
   React-defaultsnativemodule: 21c4bb42baa9cd0c214bfc43fd9b30c052e6b3d0
   React-domnativemodule: 684652ad529f07c1647845ba844b64880c135d6c
-  React-Fabric: 5aaac17d22f63109f93c6a3f45d9a34d0769bd61
+  React-Fabric: 60c4e205beaf63252dcc2b534ce913054e4464cc
   React-FabricComponents: 57a9cf8e0d325c1969d2f3ee25166dedf9dc2dc3
   React-FabricImage: 63396dba45e0cb27c2a88e21068f3f4597fc1449
   React-featureflags: a69ac32359343facb4da4d55291941c4a7b58dc8
@@ -3488,19 +3578,24 @@ SPEC CHECKSUMS:
   ReactCodegen: 962c5e664bca1463716dcf0818521fbfce0f5148
   ReactCommon: 19d7db49f5169d22d858a46398cf941c6d18ffa2
   ReactNativeDependencies: fe439fc670258c9021396f9bc87dab9f7eb30653
+  RNBootSplash: f65c0cac3e18b3eee23dd84ecdea73d396d94e0a
   RNDateTimePicker: b86fad25c570c7e5e7637cbd56efa1d0efec84c5
+  RNFastImage: 388e5ca64f2cf565c0ea84f72c2b3b077a96bc74
   RNGestureHandler: b2b78a92744eaf4facc15a314d74823a9998a530
-  RNLoomReanimated: 86cfa14167de95f2e1b6e0a42a8f0b8ae73f7923
+  RNLoomReanimated: 00c0ea1847ac3ef47dbd791ba266d15240d9211e
   RNNitroSQLite: ba82831c2593dc975db711d5e6142b7075631e98
-  RNReanimated: cccb166029b671538d3670c947a0268b1657a55a
+  RNReanimated: 6a820b8afd14cc195958e3b12ae9b6880a1b054f
   RNScreens: ac3265c3eed4d26c815d5cac93541f4e1a453718
   RNSVG: ff39796255bbd4d34df055341766ca819cfee22d
-  RNWorklets: 96af0c106ddca3548f68fff147fce329dd64e5b4
+  RNWorklets: 37a982b9809376b73df90d0956624fbc5f3e75ec
   SDWebImage: e9fc87c1aab89a8ab1bbd74eba378c6f53be8abf
+  SDWebImageAVIFCoder: afe194a084e851f70228e4be35ef651df0fc5c57
+  SDWebImageSVGCoder: 15a300a97ec1c8ac958f009c02220ac0402e936c
+  SDWebImageWebPCoder: 0e06e365080397465cc73a7a9b472d8a3bd0f377
   SocketRocket: 37aec555668fb852ec12e3c0de59a86ca58f0871
   SwiftUIIntrospect: fee9aa07293ee280373a591e1824e8ddc869ba5d
   Yoga: 1dfb375407008cb091a2f6db0b9224b36f6a7826
 
-PODFILE CHECKSUM: 3ac6b2162c205572390e9cc0bd956610ce822970
+PODFILE CHECKSUM: d20c310307007e59338a3b57a80f1840fd076d3b
 
 COCOAPODS: 1.16.2

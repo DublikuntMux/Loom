@@ -28,6 +28,255 @@ export const SUITES: Record<string, Suite> = {
     ]),
   },
 
+  // Per-commit benchmarks (bench/commits.js): scripted from JS, one controller call per scenario.
+  'commits-legend': {
+    id: 'commits-legend',
+    description: 'Step-scroll a Legend List of realistic rows; every step recycles containers.',
+    start: 'commits',
+    steps: [{action: 'js', controller: 'commits', method: 'scroll', args: ['legend', 60, 300], name: 'legend-scroll', measure: {frames: true}}],
+  },
+  'commits-flat': {
+    id: 'commits-flat',
+    description: 'Step-scroll a FlatList of the same rows; every step mounts rows.',
+    start: 'commits',
+    steps: [{action: 'js', controller: 'commits', method: 'scroll', args: ['flat', 60, 300], name: 'flat-scroll', measure: {frames: true}}],
+  },
+  'commits-burst': {
+    id: 'commits-burst',
+    description: 'Update 100 rows at once, 40 times: a couple of props and a style change per row.',
+    start: 'commits',
+    steps: [{action: 'js', controller: 'commits', method: 'burst', args: [40], name: 'update-burst', measure: {frames: true}}],
+  },
+  'commits-burst-hold': {
+    id: 'commits-burst-hold',
+    description: 'commits-burst, leaving the final state on screen (for screenshots).',
+    start: 'commits',
+    steps: [{action: 'js', controller: 'commits', method: 'burst', args: [41, true], name: 'update-burst-hold'}, {action: 'wait', ms: 20000}],
+  },
+  'commits-heavy': {
+    id: 'commits-heavy',
+    description: 'Mount a large dashboard-like screen from nothing: the first mount is cold, the next ones warm.',
+    start: 'commits',
+    steps: [{action: 'js', controller: 'commits', method: 'heavy', args: [6], name: 'heavy-mount', measure: {frames: true}}],
+  },
+
+  // Loom signals versus React state for the same visible change (screens/signalsCost.tsx). The controller
+  // opens a native probe window around the writes of each (case, arm); the window's JS thread and UI
+  // thread CPU and frames are the numbers (bench/signals-cost.js reports them).
+  'signals-cost': {
+    id: 'signals-cost',
+    description: 'One write per frame for 150 frames: React state vs Loom signal (JS commit) vs native signal, per case.',
+    start: 'signals-cost',
+    steps: [
+      {action: 'js', controller: 'signalsCost', method: 'run', args: ['leaf', 'idle', 150], name: 'sc-leaf-idle'},
+      ...(['leaf', 'siblings50', 'list200', 'style', 'parent'] as const).flatMap<Step>(id =>
+        (['react', 'loom', 'native'] as const).map<Step>(arm => ({action: 'js', controller: 'signalsCost', method: 'run', args: [id, arm, 150], name: `sc-${id}-${arm}`})),
+      ),
+    ],
+  },
+
+  // Control for the leaf UI thread difference: Loom with and without extra JS thread load, around React.
+  'signals-cost-burn': {
+    id: 'signals-cost-burn',
+    description: 'leaf: loom, loomburn (loom + 3.5 ms of JS thread load), react, loom, loomburn.',
+    start: 'signals-cost',
+    steps: [
+      {action: 'js', controller: 'signalsCost', method: 'run', args: ['leaf', 'idle', 150], name: 'sc-leaf-idle'},
+      {action: 'js', controller: 'signalsCost', method: 'run', args: ['leaf', 'loom', 150], name: 'sc-leaf-loom'},
+      {action: 'js', controller: 'signalsCost', method: 'run', args: ['leaf', 'loomburn', 150], name: 'sc-leaf-loomburn'},
+      {action: 'js', controller: 'signalsCost', method: 'run', args: ['leaf', 'react', 150], name: 'sc-leaf-react'},
+      {action: 'js', controller: 'signalsCost', method: 'run', args: ['leaf', 'loom', 150, '2'], name: 'sc-leaf-loom2'},
+      {action: 'js', controller: 'signalsCost', method: 'run', args: ['leaf', 'loomburn', 150, '2'], name: 'sc-leaf-loomburn2'},
+    ],
+  },
+
+  // One case and arm for 600 frames, for an external profiler (simpleperf) to count instructions over: the
+  // controller mounts, then writes once per frame, so seconds 1.5 to 9 are all writes.
+  ...Object.fromEntries(
+    (['leaf', 'siblings50', 'list200'] as const).flatMap(id =>
+      (['react', 'loom', 'native'] as const).map(arm => [
+        `sc-instr-${id}-${arm}`,
+        {
+          id: `sc-instr-${id}-${arm}`,
+          description: `${id}, ${arm}: 600 frames of one write each, no measurement windows around other work.`,
+          start: 'signals-cost',
+          steps: [{action: 'js', controller: 'signalsCost', method: 'run', args: [id, arm, 600], name: `sc-${id}-${arm}`}],
+        },
+      ]),
+    ),
+  ),
+
+  // Retained heap per bound view after a full GC (the `[bench] sigcost` lines), without the timing runs.
+  'sc-heap': {
+    id: 'sc-heap',
+    description: 'leaf idle, then leaf and list200 for react and loom, 30 frames each: heap per bound view.',
+    start: 'signals-cost',
+    steps: [
+      {action: 'js', controller: 'signalsCost', method: 'run', args: ['leaf', 'idle', 30], name: 'sc-leaf-idle'},
+      ...(['leaf', 'list200'] as const).flatMap<Step>(id =>
+        (['react', 'loom'] as const).map<Step>(arm => ({action: 'js', controller: 'signalsCost', method: 'run', args: [id, arm, 30], name: `sc-${id}-${arm}`})),
+      ),
+      {action: 'js', controller: 'signalsCost', method: 'heapParts', name: 'sc-parts'},
+      // The same Loom leaf again: what the first one paid once (module initialisation) is not paid twice.
+      {action: 'js', controller: 'signalsCost', method: 'run', args: ['leaf', 'loom', 30, '2'], name: 'sc-leaf-loom2'},
+      {action: 'js', controller: 'signalsCost', method: 'run', args: ['leaf', 'react', 30, '2'], name: 'sc-leaf-react2'},
+    ],
+  },
+
+  // The parent case alone, for a re-run after a change that only touches how a tick that renders and writes is sent.
+  'signals-cost-parent': {
+    id: 'signals-cost-parent',
+    description: 'parent case only: react, loom, native.',
+    start: 'signals-cost',
+    steps: [
+      {action: 'js', controller: 'signalsCost', method: 'run', args: ['leaf', 'idle', 150], name: 'sc-leaf-idle'},
+      ...(['react', 'loom', 'native'] as const).map<Step>(arm => ({action: 'js', controller: 'signalsCost', method: 'run', args: [arm === 'react' ? 'parent' : 'parent', arm, 150], name: `sc-parent-${arm}`})),
+    ],
+  },
+
+  // The cases whose UI thread time needs a drift check: React and Loom back to back, A B A B (names carry the pass).
+  'signals-cost-ab': {
+    id: 'signals-cost-ab',
+    description: 'leaf and siblings50: react, loom, react, loom, one write per frame for 150 frames.',
+    start: 'signals-cost',
+    steps: [
+      {action: 'js', controller: 'signalsCost', method: 'run', args: ['leaf', 'idle', 150], name: 'sc-leaf-idle'},
+      ...(['leaf', 'siblings50'] as const).flatMap<Step>(id =>
+        (['react', 'loom', 'react', 'loom'] as const).map<Step>((arm, pass) => ({action: 'js', controller: 'signalsCost', method: 'run', args: [id, arm, 150, pass < 2 ? '' : '2'], name: `sc-${id}-${arm}${pass < 2 ? '' : '2'}`})),
+      ),
+    ],
+  },
+
+  // Synthetic per-commit scenarios (screens/commits.tsx): 1,000 cells, each step waits for the last
+  // cell (or measure), so a step time is the work itself; setup steps are unmeasured.
+
+  'synth-mount-view': {
+    id: 'synth-mount-view',
+    description: 'Mount 1,000 plain Views: cold, then two warm mounts.',
+    start: 'commits',
+    steps: [
+      {action: 'js', controller: 'commits', method: 'reset1k', name: 'reset-1'},
+      {action: 'js', controller: 'commits', method: 'mount1k', args: ['view'], name: 'mount1k-view-cold', measure: {frames: true}},
+      {action: 'js', controller: 'commits', method: 'reset1k', name: 'reset-2'},
+      {action: 'js', controller: 'commits', method: 'mount1k', args: ['view'], name: 'mount1k-view-warm1', measure: {frames: true}},
+      {action: 'js', controller: 'commits', method: 'reset1k', name: 'reset-3'},
+      {action: 'js', controller: 'commits', method: 'mount1k', args: ['view'], name: 'mount1k-view-warm2', measure: {frames: true}},
+    ],
+  },
+
+  'synth-mount-text': {
+    id: 'synth-mount-text',
+    description: 'Mount 1,000 Text nodes: cold, then two warm mounts.',
+    start: 'commits',
+    steps: [
+      {action: 'js', controller: 'commits', method: 'reset1k', name: 'reset-1'},
+      {action: 'js', controller: 'commits', method: 'mount1k', args: ['text'], name: 'mount1k-text-cold', measure: {frames: true}},
+      {action: 'js', controller: 'commits', method: 'reset1k', name: 'reset-2'},
+      {action: 'js', controller: 'commits', method: 'mount1k', args: ['text'], name: 'mount1k-text-warm1', measure: {frames: true}},
+      {action: 'js', controller: 'commits', method: 'reset1k', name: 'reset-3'},
+      {action: 'js', controller: 'commits', method: 'mount1k', args: ['text'], name: 'mount1k-text-warm2', measure: {frames: true}},
+    ],
+  },
+
+  'synth-update-props': {
+    id: 'synth-update-props',
+    description: 'Update the props of 1,000 Views (background and opacity), 20 steps.',
+    start: 'commits',
+    steps: [
+      {action: 'js', controller: 'commits', method: 'prepare1k', args: ['props'], name: 'prepare'},
+      {action: 'js', controller: 'commits', method: 'update1k', args: [20], name: 'update1k-props', measure: {frames: true}},
+      {action: 'js', controller: 'commits', method: 'reset1k', name: 'reset-1'},
+    ],
+  },
+
+  'synth-update-text': {
+    id: 'synth-update-text',
+    description: 'Update the unique text of 1,000 Text nodes, 20 steps.',
+    start: 'commits',
+    steps: [
+      {action: 'js', controller: 'commits', method: 'prepare1k', args: ['text-unique'], name: 'prepare'},
+      {action: 'js', controller: 'commits', method: 'update1k', args: [20], name: 'update1k-text-unique', measure: {frames: true}},
+      {action: 'js', controller: 'commits', method: 'reset1k', name: 'reset-1'},
+    ],
+  },
+
+  'synth-update-resize': {
+    id: 'synth-update-resize',
+    description: 'Change the width of 1,000 Text nodes (same text), 20 steps.',
+    start: 'commits',
+    steps: [
+      {action: 'js', controller: 'commits', method: 'prepare1k', args: ['resize'], name: 'prepare'},
+      {action: 'js', controller: 'commits', method: 'update1k', args: [20], name: 'update1k-resize', measure: {frames: true}},
+      {action: 'js', controller: 'commits', method: 'reset1k', name: 'reset-1'},
+    ],
+  },
+
+  'synth-measure-effect': {
+    id: 'synth-measure-effect',
+    description: 'Mount 50 cells that call measure() in a layout effect (the reader wait we traced).',
+    start: 'commits',
+    steps: [
+      {action: 'js', controller: 'commits', method: 'reset1k', name: 'reset-1'},
+      {action: 'js', controller: 'commits', method: 'measureEffect', args: [50], name: 'measure-effect', measure: {frames: true}},
+      {action: 'js', controller: 'commits', method: 'reset1k', name: 'reset-2'},
+    ],
+  },
+
+  // LoomList vs Legend List on heavy rows (bench/run.js variants list-loom, list-legend, list-stock). Frame, CPU and
+  // blank windows around each step. A fast fling is a quarter of a second over 70% of the screen; a normal one is the
+  // runner's default. The blank sampler (BenchProbe) reads the list with nativeID bench-list in every window.
+  'll-feed': {
+    id: 'll-feed',
+    description: 'Heavy feed posts: settle, normal flings, fast flings down and back up, a long continuous fling burst.',
+    start: 'll-feed',
+    steps: [
+      {action: 'wait', ms: 1500},
+      {action: 'repeat', times: 6, steps: [{action: 'fling', dir: 'up', until: {ms: 700}, measure: {frames: true}, name: 'fling-normal'}]},
+      {action: 'repeat', times: 6, steps: [{action: 'fling', dir: 'up', span: 0.7, ms: 60, until: {ms: 700}, measure: {frames: true}, name: 'fling-fast'}]},
+      {action: 'fling', dir: 'up', count: 14, gapMs: 120, span: 0.7, ms: 60, until: {ms: 1500}, measure: {frames: true}, name: 'burst-fast'},
+      {action: 'fling', dir: 'down', count: 14, gapMs: 120, span: 0.7, ms: 60, until: {ms: 1500}, measure: {frames: true}, name: 'burst-back'},
+    ],
+  },
+  'll-chat': {
+    id: 'll-chat',
+    description: 'Long chat opened at the newest message: scroll back through history with normal, fast and burst flings.',
+    start: 'll-chat',
+    steps: [
+      {action: 'wait', ms: 1500},
+      {action: 'repeat', times: 6, steps: [{action: 'fling', dir: 'down', until: {ms: 700}, measure: {frames: true}, name: 'fling-normal'}]},
+      {action: 'repeat', times: 6, steps: [{action: 'fling', dir: 'down', span: 0.7, ms: 60, until: {ms: 700}, measure: {frames: true}, name: 'fling-fast'}]},
+      {action: 'fling', dir: 'down', count: 14, gapMs: 120, span: 0.7, ms: 60, until: {ms: 1500}, measure: {frames: true}, name: 'burst-fast'},
+      {action: 'fling', dir: 'up', count: 14, gapMs: 120, span: 0.7, ms: 60, until: {ms: 1500}, measure: {frames: true}, name: 'burst-back'},
+    ],
+  },
+
+  // LoomList v2 with stateful rows (src/screens/llstate.tsx): item-scoped signals, a store mapped into the data,
+  // neighbour grouping. The same steps as ll-feed / ll-chat, so the numbers compare across the two.
+  'll-state-feed': {
+    id: 'll-state-feed',
+    description: 'Stateful feed posts (like, expand, follow from a store, day headers): flings, fast flings, bursts.',
+    start: 'll-state-feed',
+    steps: [
+      {action: 'wait', ms: 1500},
+      {action: 'repeat', times: 6, steps: [{action: 'fling', dir: 'up', until: {ms: 700}, measure: {frames: true}, name: 'fling-normal'}]},
+      {action: 'repeat', times: 6, steps: [{action: 'fling', dir: 'up', span: 0.7, ms: 60, until: {ms: 700}, measure: {frames: true}, name: 'fling-fast'}]},
+      {action: 'fling', dir: 'up', count: 14, gapMs: 120, span: 0.7, ms: 60, until: {ms: 1500}, measure: {frames: true}, name: 'burst-fast'},
+      {action: 'fling', dir: 'down', count: 14, gapMs: 120, span: 0.7, ms: 60, until: {ms: 1500}, measure: {frames: true}, name: 'burst-back'},
+    ],
+  },
+  'll-state-chat': {
+    id: 'll-state-chat',
+    description: 'Stateful chat (reactions per message, read receipts from a store, grouped runs) opened at the newest message.',
+    start: 'll-state-chat',
+    steps: [
+      {action: 'wait', ms: 1500},
+      {action: 'repeat', times: 6, steps: [{action: 'fling', dir: 'down', until: {ms: 700}, measure: {frames: true}, name: 'fling-normal'}]},
+      {action: 'repeat', times: 6, steps: [{action: 'fling', dir: 'down', span: 0.7, ms: 60, until: {ms: 700}, measure: {frames: true}, name: 'fling-fast'}]},
+      {action: 'fling', dir: 'down', count: 14, gapMs: 120, span: 0.7, ms: 60, until: {ms: 1500}, measure: {frames: true}, name: 'burst-fast'},
+      {action: 'fling', dir: 'up', count: 14, gapMs: 120, span: 0.7, ms: 60, until: {ms: 1500}, measure: {frames: true}, name: 'burst-back'},
+    ],
+  },
+
   feed: {
     id: 'feed',
     description: 'Scroll the feed: 5 flings, paginate 10 pages, jump to item 1,500 and back, pull-to-refresh.',
@@ -200,3 +449,42 @@ export const SUITES: Record<string, Suite> = {
 };
 
 export const SOAK_ORDER = ['feed', 'chat', 'search', 'shop', 'notes', 'editor', 'reader', 'sheets', 'dashboard', 'theme', 'stress'];
+
+SUITES['commits-textdiff'] = {
+  id: 'commits-textdiff',
+  description: 'Mounts the View/Text shapes of the W1 differential check and dumps the created host instances.',
+  start: 'commits',
+  steps: [{action: 'js', controller: 'commits', method: 'textdiff', name: 'textdiff'}],
+};
+
+// A repro of a crash in the shared core that does not depend on the JS renderer (both arms): a View
+// inside a Text that contains a Text, mounted and unmounted three times, aborts the app about half the time.
+SUITES['commits-textdiff-view-in-text'] = {
+  id: 'commits-textdiff-view-in-text',
+  description: 'Repro: Text > View > Text mounted three times (intermittent native crash on both JS renderers).',
+  start: 'commits',
+  steps: [1, 2, 3].map(n => ({action: 'js' as const, controller: 'commits', method: 'textdiff', args: [23, 24], name: `view-in-text-${n}`})),
+};
+
+// One shape of the differential scenario at a time (`commits-textdiff-<n>`), for diagnosing a mismatch.
+for (let n = 0; n < 54; n++) {
+  SUITES[`commits-textdiff-${n}`] = {
+    id: `commits-textdiff-${n}`,
+    description: `Differential shape ${n} alone.`,
+    start: 'commits',
+    steps: [{action: 'js', controller: 'commits', method: 'textdiff', args: [n, n + 1], name: 'textdiff'}],
+  };
+}
+
+// Inline views: a commit beside a paragraph must not re-measure that paragraph. The screen's
+// `unrelated-toggle` only changes the background of a non-text View, so the commit's profile line
+// (`LoomRendererProfile`) should report textMeasure(inPrepare)=0 on both JS renderers.
+SUITES['inline-unrelated-commit'] = {
+  id: 'inline-unrelated-commit',
+  description: 'Inline views steady, then a non-text sibling changes: the commit must measure no text.',
+  start: 'inline',
+  steps: [
+    {action: 'wait', ms: 1500, measure: {frames: true}, name: 'inline-steady'},
+    {action: 'tap', target: 'unrelated-toggle', until: {ms: 700}, measure: {frames: true}, name: 'unrelated-commit'},
+  ],
+};

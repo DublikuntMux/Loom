@@ -15,9 +15,54 @@ import {Shop, ProductScreen} from '../screens/shop';
 import {Search} from '../screens/search';
 import {Notes, Editor, Reader} from '../screens/notes';
 import {InlineViews} from '../screens/inline';
+import {SignalsScreen} from '../screens/signals';
 import {Sheets} from '../screens/sheets';
 import {Dashboard, Calendar} from '../screens/dashboard';
 import {Settings, Profile} from '../screens/settings';
+import {CommitsScreen} from '../screens/commits';
+import {SignalsCostScreen} from '../screens/signalsCost';
+import {ReactiveScreen} from '../screens/reactive';
+import {AnimatedCheckScreen} from '../screens/animatedCheck';
+import {AnimLayoutScreen, AnimPaintScreen} from '../screens/animStress';
+import {CommitHeavyScreen} from '../screens/commitHeavy';
+import {AnimReanimatedScreen} from '../screens/animReanimated';
+import {AnimLoomApiScreen} from '../screens/animLoomApi';
+import {TrackCostScreen} from '../screens/trackcost';
+import {LongList} from '../screens/longlist';
+import {LLBenchChat, LLBenchFeed} from '../screens/llbench';
+import {LLStateChat, LLStateFeed} from '../screens/llstate';
+import {
+  LoomList100K,
+  LoomListCarousels,
+  LoomListChat,
+  LoomListCheckChat,
+  LoomListGridFlash,
+  LoomListMasonryFlash,
+  LoomListChatFlash,
+  LoomListChatFlat,
+  LoomListChatLegend,
+  LoomListCheckFeed,
+  LoomListEmpty,
+  LoomListFeed,
+  LoomListFeedFlat,
+  LoomListFeedFlash,
+  LoomListFeedInitial,
+  LoomListFeedLegend,
+  LoomListFeedMixed,
+  LoomListGrid,
+  LoomListMasonry,
+  LoomListOne,
+  LoomListReorder,
+  LoomListSections,
+  LoomListSelfTest,
+  LoomListSnapItems,
+  LoomListSnapInterval,
+  LoomListSnapOffsets,
+  LoomListInset,
+  LoomListRefresh,
+  LoomListKeyboard,
+  LoomListKeyboardPersist,
+} from '../screens/loomlist';
 import {Media, Onboarding, OnboardingDetail, MapScreen, StressMount, StressTarget} from '../screens/media';
 
 function HeaderLeft() {
@@ -84,7 +129,7 @@ function makeStack(screens: [string, React.ComponentType<any>][]) {
 const FeedStack = makeStack([['home', Home], ['home-legend', HomeLegend], ['feed-detail', FeedDetail], ['search', Search], ['dashboard', Dashboard], ['media', Media]]);
 const ChatsStack = makeStack([['chats', Chats], ['chat-thread', ChatThread]]);
 const ShopStack = makeStack([['shop', Shop], ['product', ProductScreen]]);
-const NotesStack = makeStack([['notes', Notes], ['editor', Editor], ['reader', Reader], ['sheets', Sheets], ['inline', InlineViews]]);
+const NotesStack = makeStack([['notes', Notes], ['editor', Editor], ['reader', Reader], ['sheets', Sheets], ['inline', InlineViews], ['signals', SignalsScreen]]);
 const ProfileStack = makeStack([
   ['profile', Profile],
   ['settings', Settings],
@@ -93,6 +138,52 @@ const ProfileStack = makeStack([
   ['onboarding-detail', OnboardingDetail],
   ['map', MapScreen],
   ['stress-mount', StressMount],
+  ['commits', CommitsScreen],
+  ['signals-cost', SignalsCostScreen],
+  ['reactive', ReactiveScreen],
+  ['animated', AnimatedCheckScreen],
+  ['anim-paint', AnimPaintScreen],
+  ['anim-layout', AnimLayoutScreen],
+  ['commit-heavy', CommitHeavyScreen],
+  ['anim-reanimated', AnimReanimatedScreen],
+  ['anim-loom-api', AnimLoomApiScreen],
+  ['trackcost', TrackCostScreen],
+  ['ll-feed', LLBenchFeed],
+  ['ll-chat', LLBenchChat],
+  ['ll-state-feed', LLStateFeed],
+  ['ll-state-chat', LLStateChat],
+  ['longlist', LongList],
+  ['longlist-center', LongList],
+  ['loomlist-chat', LoomListChat],
+  ['loomlist-feed', LoomListFeed],
+  ['loomlist-feed-mixed', LoomListFeedMixed],
+  ['loomlist-feed-at', LoomListFeedInitial],
+  ['loomlist-grid', LoomListGrid],
+  ['loomlist-masonry', LoomListMasonry],
+  ['loomlist-sections', LoomListSections],
+  ['loomlist-reorder', LoomListReorder],
+  ['loomlist-carousels', LoomListCarousels],
+  ['loomlist-empty', LoomListEmpty],
+  ['loomlist-one', LoomListOne],
+  ['loomlist-100k', LoomList100K],
+  ['loomlist-selftest', LoomListSelfTest],
+  ['loomlist-snap-items', LoomListSnapItems],
+  ['loomlist-snap-interval', LoomListSnapInterval],
+  ['loomlist-snap-offsets', LoomListSnapOffsets],
+  ['loomlist-inset', LoomListInset],
+  ['loomlist-refresh', LoomListRefresh],
+  ['loomlist-keyboard', LoomListKeyboard],
+  ['loomlist-keyboard-persist', LoomListKeyboardPersist],
+  ['loomlist-feed-legend', LoomListFeedLegend],
+  ['loomlist-feed-flash', LoomListFeedFlash],
+  ['loomlist-feed-flat', LoomListFeedFlat],
+  ['loomlist-check-feed', LoomListCheckFeed],
+  ['loomlist-check-chat', LoomListCheckChat],
+  ['loomlist-chat-legend', LoomListChatLegend],
+  ['loomlist-chat-flash', LoomListChatFlash],
+  ['loomlist-chat-flat', LoomListChatFlat],
+  ['loomlist-grid-flash', LoomListGridFlash],
+  ['loomlist-masonry-flash', LoomListMasonryFlash],
   ['stress-target', StressTarget],
 ]);
 

@@ -336,6 +336,11 @@ internal class ReactInstance(
     }
   }
 
+  /** Loom: tells the snapshot store which bundle runs (it only re-enables disabled routes). */
+  private fun noteSnapshotBundle(identity: String) {
+    com.facebook.react.fabric.FabricUIManager.loomNoteBundle(identity)
+  }
+
   fun loadJSBundle(bundleLoader: JSBundleLoader) {
     Systrace.beginSection(Systrace.TRACE_TAG_REACT, "ReactInstance.loadJSBundle")
     bundleLoader.loadScript(
@@ -346,6 +351,12 @@ internal class ReactInstance(
               loadSynchronously: Boolean,
           ) {
             context.sourceURL = sourceURL
+            noteSnapshotBundle(
+                if (sourceURL.startsWith("http")) "dev:$sourceURL"
+                else {
+                  val file = java.io.File(fileName)
+                  "file:$fileName:${file.length()}:${file.lastModified()}"
+                })
             loadJSBundleFromFile(fileName, sourceURL)
           }
 
@@ -355,6 +366,7 @@ internal class ReactInstance(
               loadSynchronously: Boolean,
           ) {
             context.sourceURL = assetURL
+            noteSnapshotBundle("asset:$assetURL")
             loadJSBundleFromAssets(assetManager, assetURL)
           }
 

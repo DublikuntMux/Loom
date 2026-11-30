@@ -33,6 +33,8 @@
 #include <react/renderer/mounting/ShadowView.h>
 #include <react/renderer/loom/compat/LoomCompat.h>
 #include <react/renderer/loom/core/LoomNodeArena.h>
+#include <react/renderer/loom/core/LoomSignalTable.h>
+#include <react/renderer/loom/core/LoomSnapshot.h>
 #include <react/renderer/loom/mounting/LoomMountBatch.h>
 #include <react/renderer/loom/binding/LoomEventManager.h>
 #include <react/renderer/loom/host/LoomLiveReads.h>
@@ -150,6 +152,7 @@ enum class AnimatedPropClass {
  * than being folded blind.
  */
 AnimatedPropClass classifyAnimatedPropKey(const std::string& key);
+AnimatedPropClass classifyAnimatedPropKey(LoomPropKey key);
 
 /**
  * One animation frame's props, split by class. Keep this type distinct from
@@ -158,8 +161,8 @@ AnimatedPropClass classifyAnimatedPropKey(const std::string& key);
  * time, leaving the lane's dynamic objects null.
  */
 struct ClassifiedAnimatedProps {
-  folly::dynamic paint{folly::dynamic::object()};
-  folly::dynamic layout{folly::dynamic::object()};
+  LoomProps paint;
+  LoomProps layout;
   /**
    * True when any key of the payload is a text key. Such a payload has to go
    * through the normal commit path whole; the split is then unused.
@@ -175,7 +178,22 @@ struct ClassifiedAnimatedProps {
  * Splits an animated props payload into the three classes, hoisting a nested
  * `style` first so the classification sees the keys the host sees.
  */
-ClassifiedAnimatedProps classifyAnimatedProps(const folly::dynamic& props);
+ClassifiedAnimatedProps classifyAnimatedProps(const LoomProps& props);
+/** The map form (tests, tools): hoisted and typed once, then classified. */
+inline ClassifiedAnimatedProps classifyAnimatedProps(const folly::dynamic& props) {
+  return classifyAnimatedProps(LoomProps::hoisted(props));
+}
+
+/** Map-form patches, typed once (tests and tools; the hot paths build `LoomProps`). */
+inline std::vector<std::pair<Tag, LoomProps>> loomTypedPatches(
+    const std::vector<std::pair<Tag, folly::dynamic>>& patches) {
+  std::vector<std::pair<Tag, LoomProps>> typed;
+  typed.reserve(patches.size());
+  for (const auto& [tag, patch] : patches) {
+    typed.emplace_back(tag, LoomProps::hoisted(patch));
+  }
+  return typed;
+}
 
 /**
  * Hash for tag-keyed maps. The identity hash libc++ uses by default pairs with
@@ -382,7 +400,7 @@ class LoomRenderer final {
      * The size a library wants a node of this component to start with, asked when the node is created
      * (before its first layout). Null, or an empty result, means the style decides.
      */
-    std::function<std::optional<LoomMeasuredSize>(Tag, const std::string&, const folly::dynamic&)>
+    std::function<std::optional<LoomMeasuredSize>(Tag, const std::string&, const LoomProps&)>
         initialMeasuredSize;
     /** Invalidates a surface whose synchronous commit failed part-way through.
      */
@@ -418,7 +436,7 @@ class LoomRenderer final {
     std::function<TextAttributes(
         SurfaceId,
         const std::string& componentName,
-        const folly::dynamic& props,
+        const LoomProps& props,
         const TextAttributes& inherited,
         ParagraphAttributes* outParagraphAttributes)>
         parseTextAttributes;
@@ -486,7 +504,7 @@ class LoomRenderer final {
      * its host view (Fabric's UpdateState mutation).
      */
     std::function<void(SurfaceId, Tag, State::Shared)> updateComponentState;
-    std::function<void(SurfaceId, Tag, const folly::dynamic&, const Rect&)>
+    std::function<void(SurfaceId, Tag, const LoomProps&, const Rect&)>
         updateScrollContentBounds;
     /** `UIManager`-level host operations that need this renderer's tags only.
      */
@@ -548,14 +566,11 @@ class LoomRenderer final {
       const std::string& componentName,
       const folly::dynamic& props,
       InstanceHandle::Shared instanceHandle = nullptr);
-  /**
-   * The same, keeping a reference to `props` instead of a copy when they are
-   * already flat. Nobody may write `props` afterwards.
-   */
+  /** Typed props, already hoisted (no nested `style`). Shared, not copied. */
   void createNode(
       Tag tag,
       const std::string& componentName,
-      std::shared_ptr<const folly::dynamic> props,
+      LoomProps props,
       InstanceHandle::Shared instanceHandle = nullptr);
   void createRawTextNode(Tag tag, std::string text);
   void updateRawText(Tag tag, std::string text);
@@ -598,6 +613,8 @@ class LoomRenderer final {
   /** `propsPatch` is an attribute-payload diff, exactly as React produced it.
    */
   void cloneNodeWithNewProps(Tag tag, const folly::dynamic& propsPatch);
+  /** The typed form: `propsPatch` is hoisted (a `style` entry may only be the null reset). */
+  void cloneNodeWithNewProps(Tag tag, const LoomProps& propsPatch);
   /** Sets whether an offscreen boundary hides the node (see `offscreenHidden`). */
   void setOffscreenHidden(Tag tag, bool hidden);
   bool offscreenHidden(Tag tag) const;
@@ -607,6 +624,15 @@ class LoomRenderer final {
    */
   void setCompatProps(Tag tag, std::shared_ptr<const Props> props);
   void setChildren(Tag parentTag, const std::vector<Tag>& children);
+  /**
+   * Child-list edits for one React mutation each, used by the JS renderer's
+   * commit buffer. They do what `setChildren` does for the one child they touch
+   * and leave the rest of the list alone. `beforeTag` of 0 appends. A child
+   * that is under a parent now (this one or another) moves. False, with nothing
+   * changed, when a tag is unknown or `beforeTag` is not a child of the parent.
+   */
+  bool insertChildTag(Tag parentTag, Tag childTag, Tag beforeTag);
+  bool removeChildTag(Tag parentTag, Tag childTag);
   /**
    * The commit. `containerTag` is the surface's own tag and `children` is the
    * authoritative child list of the surface root, which React passes along.
@@ -627,7 +653,10 @@ class LoomRenderer final {
   /** Applies only a prevalidated paint-only prop commit, without layout walks.
    */
   bool tryCommitPaintOnlyProps(
-      const std::vector<std::pair<Tag, folly::dynamic>>& patches);
+      const std::vector<std::pair<Tag, LoomProps>>& patches);
+  bool tryCommitPaintOnlyProps(const std::vector<std::pair<Tag, folly::dynamic>>& patches) {
+    return tryCommitPaintOnlyProps(loomTypedPatches(patches));
+  }
   bool hasSameInstanceHandle(Tag tag, const InstanceHandle::Shared& handle)
       const;
 
@@ -641,7 +670,10 @@ class LoomRenderer final {
    * guarantees by running inside a job.
    */
   void foldPaintProps(
-      const std::vector<std::pair<Tag, folly::dynamic>>& patches);
+      const std::vector<std::pair<Tag, LoomProps>>& patches);
+  void foldPaintProps(const std::vector<std::pair<Tag, folly::dynamic>>& patches) {
+    foldPaintProps(loomTypedPatches(patches));
+  }
 
   /**
    * Applies one animation frame. The paint half is folded; the layout half goes
@@ -651,12 +683,17 @@ class LoomRenderer final {
    * operation.
    */
   void applyAnimationFrame(
+      const std::vector<std::pair<Tag, LoomProps>>& paintPatches,
+      const std::vector<std::pair<Tag, LoomProps>>& layoutPatches);
+  void applyAnimationFrame(
       const std::vector<std::pair<Tag, folly::dynamic>>& paintPatches,
-      const std::vector<std::pair<Tag, folly::dynamic>>& layoutPatches);
+      const std::vector<std::pair<Tag, folly::dynamic>>& layoutPatches) {
+    applyAnimationFrame(loomTypedPatches(paintPatches), loomTypedPatches(layoutPatches));
+  }
 
   /** The reserved layout-patch key that carries a measured size through the animation frame. */
   static constexpr const char* kMeasuredSizeKey = "__loomMeasuredSize";
-  static folly::dynamic measuredSizeToPatch(const LoomMeasuredSize& size);
+  static LoomProps measuredSizeToPatch(const LoomMeasuredSize& size);
 
   /**
    * Sets (or, with an empty size, clears) the node's measured size and schedules its layout. The next
@@ -695,6 +732,20 @@ class LoomRenderer final {
   std::pair<float, float> scrollContentSize(Tag tag) const;
   bool isPositioned(Tag tag) const;
   bool isCommitting() const;
+  /** LoomList: a node's laid-out size (its Yoga box), or false when it has none yet. */
+  bool layoutSizeOf(Tag tag, float& width, float& height) const;
+  /**
+   * LoomList (v2 plan 7.2): lays out one cell subtree on its own, at `crossSize` on the cross axis, and reads its
+   * size. The props patched since the last commit are synced into Yoga and its texts are rebuilt first, so the size
+   * is the one the next commit lays the cell out at. False when the subtree has not been through a commit yet.
+   */
+  bool layoutRow(Tag tag, float crossSize, bool horizontal, float& width, float& height);
+  /** LoomList: the node's `nativeID` prop, or empty. */
+  std::string nativeIdOf(Tag tag) const;
+  /** LoomList: a boolean prop (a handler prop is `true`, see LoomBuffer.js `writeEntry`). */
+  bool boolPropOf(Tag tag, const char* name) const;
+  /** LoomList: a direct event for the node's instance handle (`topLoomListEvent`). */
+  void emitEvent(Tag tag, const std::string& name, folly::dynamic payload);
 
   /** A frame in DIP: an origin relative to some ancestor, plus the own size. */
   struct Metrics {
@@ -775,6 +826,14 @@ class LoomRenderer final {
    * `tag` is unknown, has no frame of its own, or `ancestorTag` is not an
    * ancestor - the cases `measureLayout` reports as a failure.
    */
+  /**
+   * True when a scroll view, or another host view that places its children itself outside Yoga's
+   * layout (a native-stack header's items, a Modal, a pager, a drawer), sits between `tag` and the
+   * root. A view with no such ancestor is positioned by the layout alone, so a measure of it needs no
+   * UI thread read of its position; one inside them still asks the host where it really is.
+   */
+  bool hasNativelyPositionedAncestor(Tag tag) const;
+
   bool metricsRelativeTo(
       Tag tag,
       Tag ancestorTag,
@@ -798,7 +857,7 @@ class LoomRenderer final {
    */
   struct FabricNodeInfo {
     const std::string* componentName{nullptr};
-    const folly::dynamic* props{nullptr};
+    const LoomProps* props{nullptr};
     uint64_t propsGeneration{0};
     uint64_t identity{0};
     Tag parent{0};
@@ -813,6 +872,47 @@ class LoomRenderer final {
 
   /** Applies a props patch outside a commit, for `setNativeProps`. */
   void setNativeProps(Tag tag, const folly::dynamic& propsPatch);
+  void setNativeProps(Tag tag, const LoomProps& propsPatch);
+  /**
+   * Native signals: a host prop path whose value arrives from JS as `loomSignalSet`. The value is
+   * applied paint-only when the table's paths allow it, and through the normal props path and one
+   * commit when they do not. `unbindSignals` drops a deleted node's paths.
+   */
+  /**
+   * First-screen snapshots (see LoomSnapshot.h): the tree under `rootTag` as this renderer holds it,
+   * with parents before children and raw text leaves included. `jsType`/`propsHash` stay empty here:
+   * the binding fills them from the JS capture records by tag.
+   *
+   * A `<LoomShell>` region named in `shells` is exported as its root plus synthetic placeholders
+   * (bars where text was, boxes for images and unknown views): nothing inside the region is stored.
+   */
+  Snapshot exportSnapshot(Tag rootTag, const std::vector<SnapshotShell>& shells = {}) const;
+  /**
+   * Rebuilds a captured tree under `rootTag` with every tag moved by `tagOffset`, then commits once.
+   * Keeps the hydration mirror (same tree, `tag + tagOffset`) until JS takes it. The nodes get no
+   * instance handle, so an event on one is dropped (`LoomEventManager::dispatch`).
+   */
+  void replaySnapshot(const Snapshot& snapshot, Tag tagOffset, Tag rootTag);
+  /**
+   * `replaySnapshot` in two steps. The first builds the nodes and the hydration mirror, which is all JS needs
+   * to start hydrating; the second is the surface's first commit (layout and mount), which JS's own commits
+   * queue behind on the worker, so JS renders while it runs.
+   */
+  void buildSnapshotReplay(const Snapshot& snapshot, Tag tagOffset, Tag rootTag);
+  void completeSnapshotReplay();
+  /** The mirror of the last replayed snapshot, once; empty when nothing was replayed. */
+  std::optional<SnapshotMirror> takeHydrationMirror();
+  bool hasHydrationMirror() const {
+    return hydrationMirror_.has_value();
+  }
+  /** Replayed tags start here: even, far above anything the JS allocator hands out. */
+  static constexpr Tag kReplayTagOffset = 1000000000;
+
+  void bindSignal(Tag tag, const std::string& key, uint32_t signalId);
+  void unbindSignals(Tag tag);
+  void setSignals(uint32_t signalId, LoomValue value);
+  /** Several signals written in one tick: one patch per bound node and one native commit for all of them. */
+  void setSignalValues(std::vector<std::pair<uint32_t, LoomValue>> values);
   /** Stops this surface after host publication or reconciliation fails. */
   void abortCommit(const std::string& reason) noexcept;
   bool hasFailed() const;
@@ -879,7 +979,7 @@ class LoomRenderer final {
    * holds the keys themselves so a hash hit is verified, never trusted.
    */
   struct LayoutShape {
-    std::vector<std::pair<std::string, folly::dynamic>> entries;
+    std::vector<LoomPropEntry> entries;
     std::string componentName;
     bool hasOtherKeys{false};
     std::shared_ptr<const LayoutStyle> style;
@@ -917,7 +1017,13 @@ class LoomRenderer final {
      * that created the node when that version's props were already flat, and
      * copied on the first write (`LoomSharedProps`).
      */
-    LoomSharedProps props;
+    LoomProps props;
+    /**
+     * What React last wrote for the keys a non-React writer (an animation frame, a native prop
+     * write) has overwritten since: the key's value before that write, or null when React never
+     * set it. Null until the first such write. A snapshot exports these, not the animated values.
+     */
+    LoomProps reactBaseline;
     /**
      * Bumped whenever `props` changes. Two funnels mutate props — `mergeProps`
      * for a patch and `createNode` for the initial set — so this is a reliable
@@ -1420,7 +1526,6 @@ class LoomRenderer final {
   Tag parentOfAny(Tag tag) const;
   void detachRawTextFromParent(RawTextLeaf& leaf);
 
-
   /** A stable `const char*` view of a component name. */
   const char* internComponentName(const std::string& name) const;
   /** The same, as the interned string itself (stable for the renderer's life). */
@@ -1430,9 +1535,25 @@ class LoomRenderer final {
   /** A fragment's identity: the tag React gave it, and where it lives. */
   ShadowView shadowView(Tag tag) const;
 
-  void mergeProps(Node& node, const folly::dynamic& patch);
+  void mergeProps(Node& node, const LoomProps& patch);
+  /**
+   * True while a non-React writer (animation frame, native props) merges: `mergeProps` then keeps
+   * React's value of each key in `Node::reactBaseline`; any other write is React's and clears it.
+   */
+  bool nativeWrite_{false};
+  struct NativeWriteScope {
+    explicit NativeWriteScope(LoomRenderer& renderer)
+        : renderer_(renderer), previous_(renderer.nativeWrite_) {
+      renderer.nativeWrite_ = true;
+    }
+    ~NativeWriteScope() {
+      renderer_.nativeWrite_ = previous_;
+    }
+    LoomRenderer& renderer_;
+    bool previous_;
+  };
   /** Applies a props patch to a live node and re-derives everything from it. */
-  void patchProps(Node& node, const folly::dynamic& propsPatch);
+  void patchProps(Node& node, const LoomProps& propsPatch);
   void refreshStyle(Node& node);
   void applyYogaProps(Node& node);
 
@@ -1522,6 +1643,8 @@ class LoomRenderer final {
   }
 
   void syncYogaNode(Node& node);
+  /** `layoutRow`: syncs a prepared subtree's patched styles and texts into Yoga; false for an unprepared node. */
+  bool syncRowForLayout(Node& node);
   void syncYogaChildren(Node& node);
   /** Recomputes the retained tree's layout. Emits nothing. */
   void layoutTree();
@@ -1561,6 +1684,14 @@ class LoomRenderer final {
    * commit; virtualized lists size their render window from it.
    */
   void emitLayoutEvents();
+  /** Sends one `topLayout` event with the node's current Yoga frame. */
+  void dispatchLayoutEvent(Tag tag);
+
+ public:
+  /** Hydration: a replayed node taken over by JS reports its layout once, if it asks for `onLayout`. */
+  void reportLayoutOfAdopted(Tag tag);
+
+ private:
   bool isSurfaceActive() const;
   void failSurface(const std::string& reason) noexcept;
 
@@ -1634,7 +1765,7 @@ class LoomRenderer final {
    * the view with nothing that keeps it: it has to be flattened, which only the
    * full commit does. Rare (a fade ending at 1 on a view with nothing else).
    */
-  bool paintPatchMayFlatten(const Node& node, const folly::dynamic& patch) const;
+  bool paintPatchMayFlatten(const Node& node, const LoomProps& patch) const;
   /** [LoomPerf item 2] `refreshStyle` through the layout shape cache. */
   void refreshStyleCached(Node& node);
   static bool shapeValid(const Node& node) {
@@ -1661,6 +1792,13 @@ class LoomRenderer final {
   YGConfigRef strictYogaConfig_{nullptr};
   float pointScaleFactor_{1.0f};
   TagMap<std::unique_ptr<Node>> nodes_;
+  /** Host prop paths owned by JS signals (see `bindSignal`). */
+  LoomSignalTable signalTable_;
+  /** The last replayed tree, waiting for one `takeHydrationMirror` (S5). */
+  std::optional<SnapshotMirror> hydrationMirror_;
+  /** The replayed root and its children between `buildSnapshotReplay` and `completeSnapshotReplay`. */
+  Tag pendingReplayRoot_{0};
+  std::vector<Tag> pendingReplayChildren_;
   /**
    * Direct-mapped cache in front of `nodes_` for the non-const `find`: a commit
    * resolves the same few tags (a node, its parent, its children) over and
@@ -1822,7 +1960,7 @@ class LoomRenderer final {
    * patched since their last emit have an entry, so the delta is not a field
    * every node carries.
    */
-  TagMap<folly::dynamic> propsDeltas_;
+  TagMap<LoomProps> propsDeltas_;
   std::vector<RemovedMountedEdge> removedMountedEdges_;
   /**
    * `insertsCarryInitialLayout` only: the index in `pendingOperations_` of this

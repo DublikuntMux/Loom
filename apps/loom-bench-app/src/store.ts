@@ -1,6 +1,9 @@
 import {create} from 'zustand';
 import {createJSONStorage, persist} from 'zustand/middleware';
 import {createMMKV} from 'react-native-mmkv';
+import {LoomSnapshot} from 'react-native-loom';
+import {Platform} from 'react-native';
+import {mark} from './bench/probe';
 
 // MMKV is read synchronously before the first render (persisted session and settings), as in real
 // apps. Everything under `session` survives launches.
@@ -52,8 +55,11 @@ type Ready = {
   toast: (text: string) => void;
 };
 let toastId = 0;
-export const useApp = create<Ready>(set => ({
-  splashHidden: false,
+let replayMarked = false;
+export const useApp = create<Ready>((set, get) => ({
+  // A replayed screen is already on display: the JS splash must not render over it (and its first render
+  // must match the replayed tree, which has no splash).
+  splashHidden: LoomSnapshot.isReplayed(),
   ready: {},
   markReady: id => set(s => (s.ready[id] ? s : {ready: {...s.ready, [id]: true}})),
   unready: id =>
@@ -65,7 +71,31 @@ export const useApp = create<Ready>(set => ({
       delete ready[id];
       return {ready};
     }),
-  hideSplash: () => set({splashHidden: true}),
+  hideSplash: () => {
+    if (!replayMarked) {
+      // Once per launch, whichever path hid the splash (a replay starts with it hidden).
+      replayMarked = true;
+      mark('snapshot_replayed', LoomSnapshot.isReplayed() ? '1' : '0');
+    }
+    if (get().splashHidden) {
+      return; // a replay hid it natively, or the first laid-out row did; the screen's ready effect calls again
+    }
+    set({splashHidden: true});
+    // Android: the splash goes away here when no replay hid it (iOS marks it natively, on the frame it
+    // is gone). A replayed launch was marked by the native first-frame hook.
+    if (Platform.OS === 'android' && !LoomSnapshot.isReplayed()) {
+      mark('splash_hidden');
+    }
+    // The native splash (react-native-bootsplash) is kept up from launch; hide it here so both the
+    // replayed path and the normal path dismiss it at the same moment the JS splash goes away.
+    try {
+      // eslint-disable-next-line @typescript-eslint/no-var-requires
+      const BootSplash = require('react-native-bootsplash');
+      // Only the miss/OFF path reaches here without the native hide having run: a fade is fine
+      // there. On a replayed launch the native hook already hid the splash without one.
+      BootSplash?.hide?.({fade: true});
+    } catch {}
+  },
   selection: [],
   toggleSelect: id =>
     set(s => ({selection: s.selection.includes(id) ? s.selection.filter(x => x !== id) : [...s.selection, id]})),

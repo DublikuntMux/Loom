@@ -4,6 +4,7 @@
 // (finishCommitAfterLayout, flush), surface failure, and constraints.
 
 #include "LoomRendererShared.h"
+#include "../binding/LoomCommitProfile.h"
 
 #if LOOM_RENDERER
 namespace facebook::react {
@@ -82,9 +83,9 @@ void LoomRenderer::prepare(
   if (!node.roleFlagsValid) {
     refreshRoleFlags(node);
   }
-  // The children's layout-only decision reads this node's ChildrenFormStackingContext trait, so it
-  // has to be current before the walk descends.
-  refreshStackingRoles(node);
+  // The children's layout-only decision reads this node's ChildrenFormStackingContext trait
+  // (`roleCollapsableChildrenFalse`), which `refreshRoleFlags` has just made current. The stacking
+  // role is refreshed lazily by `hoistsChildrenUnder`.
   const bool text = node.roleIsText;
   const bool paragraph = node.roleIsParagraph;
   const bool textInput = node.roleIsTextInput;
@@ -213,8 +214,8 @@ void LoomRenderer::prepare(
   if (!node.hostOwned && !node.textRoot &&
       node.roleRequiresIntrinsicMeasurement &&
       !(node.compatNode() != nullptr && node.compatNode()->measurable()) &&
-      findProp(node.props, "width") == nullptr &&
-      findProp(node.props, "height") == nullptr &&
+      node.props.get(LoomKey::Width) == nullptr &&
+      node.props.get(LoomKey::Height) == nullptr &&
       !node.intrinsicMeasurementReported) {
     if (operations_.reportUnsupportedIntrinsicMeasurement) {
       operations_.reportUnsupportedIntrinsicMeasurement(
@@ -592,8 +593,12 @@ bool LoomRenderer::beginCommitLayout() {
 void LoomRenderer::calculateCommitLayout() {
   if (!commitPrepared_)
     return;
+  LOOM_TRACE("loomLayout.calc");
   try {
-    speculateTextMeasurements();
+    {
+      LOOM_TRACE("loomLayout.speculateText");
+      speculateTextMeasurements();
+    }
     layoutTree();
     workerLaidOutAt_ = LoomWorkerProfile::enabled()
         ? LoomWorkerProfile::Clock::now()

@@ -1,3 +1,6 @@
+import type * as React from 'react';
+import type {ViewProps} from 'react-native';
+
 /**
  * Loom's runtime settings. Read and write them while the app runs; a change
  * applies to work that starts afterwards (the next text draw, the next commit).
@@ -45,6 +48,16 @@ export interface LoomSettings {
 export interface LoomBuildInfo {
   /** 'loom' under the Loom renderer, 'fabric' under stock React Native. */
   readonly renderer: 'loom' | 'fabric';
+  /** The JS renderer React runs on: Loom's own, or React Native's `ReactFabric`. A startup setting (Android `debug.loom.js_renderer` or manifest `loom.jsRenderer`, iOS `LoomJsRenderer` or the `Loom` dictionary). */
+  readonly jsRenderer: 'loom' | 'fabric';
+  /** With the Loom JS renderer, host-only `View` / `Text` subtrees are folded into one block fiber. A startup setting (Android `debug.loom.js_fold` or manifest `loom.jsFold`, iOS `LoomJsFold`), read-only. */
+  readonly jsFold: boolean;
+  /** First-screen snapshots: capture a screen's native tree once and replay it before JS on the next launch of the same route. Android `debug.loom.snapshot`, iOS `LoomSnapshot`. Off by default. */
+  snapshot: boolean;
+  /** Snapshot diagnostics: one trace line per capture/replay/hydration step on the platform log. */
+  snapshotTrace: boolean;
+  /** Snapshots ignore the system light/dark scheme, so one file serves both (startup setting). */
+  snapshotIgnoreSystemScheme: boolean;
   /** JavaScript runs on the thread that owns native views (the app's `loom.js` startup setting is `main`). */
   readonly jsOnMainThread: boolean;
   /** Layout runs on a worker thread (LOOM_WORKER). */
@@ -54,3 +67,368 @@ export interface LoomBuildInfo {
 }
 
 export const Loom: LoomSettings & LoomBuildInfo;
+
+// ---------------------------------------------------------------------------------------------
+// Signals, hooks and components. Real implementations under the Loom renderer; plain-JS stand-ins
+// under stock React Native (see inert.js), so one import works everywhere.
+// ---------------------------------------------------------------------------------------------
+
+
+/**
+ * A signal: a value holder that is not React state. `value` reads and writes it; `peek()` reads without
+ * tracking; `subscribe` calls `listener` on every later change and returns the unsubscribe function.
+ *
+ * With the react-native-loom/babel plugin, every read is tracked where it happens: `.value` in a `View` or
+ * `Text` prop or text is a binding (the view updates, nothing renders), `.value` in a component's body
+ * renders the component again when it changes, and `.value` inside a computed value or an effect is a
+ * dependency. A signal is an object, never its value: `sig.toFixed()` does not compile, and using it as a
+ * primitive throws in development.
+ */
+export interface ReadonlySignal<T> {
+  readonly value: T;
+  peek(): T;
+  subscribe(listener: (value: T) => void): () => void;
+  /** The name shown in devtools. */
+  readonly name?: string;
+}
+
+/** A writable signal. */
+export interface Signal<T> extends ReadonlySignal<T> {
+  value: T;
+}
+
+/** A computed value: read-only, recomputed when a signal it read changes. */
+export type Computed<T> = ReadonlySignal<T>;
+
+export interface SignalOptions {
+  /** The name devtools show. Without one, development builds use the call site. */
+  name?: string;
+  /**
+   * Lets a binding skip the JS commit and write straight to the native view (paint, layout and text
+   * props). Needs the Loom renderer; ignored elsewhere.
+   */
+  native?: boolean;
+}
+
+/**
+ * A text child may also be a signal of a string or number. Write `<Text>{count.value}</Text>`: the plugin compiles it to
+ * the signal itself, bound. This keeps code written the older way (`<Text>{count}</Text>`) type-checking.
+ */
+declare module 'react' {
+  interface DO_NOT_USE_OR_YOU_WILL_BE_FIRED_EXPERIMENTAL_REACT_NODES {
+    loomSignal: ReadonlySignal<string | number>;
+  }
+}
+
+/** The marker every signal carries (`signal[IS_SIGNAL] === true`). */
+export const IS_SIGNAL: unique symbol;
+
+export function signal<T>(initial: T, options?: SignalOptions): Signal<T>;
+export function computed<T>(fn: () => T, options?: {name?: string}): Computed<T>;
+/** Runs `fn` now and whenever a signal it read changes. `fn` may return a cleanup. Returns the dispose function. */
+export function effect(fn: () => void | (() => void)): () => void;
+/** Writes inside `fn` notify once, when the outermost `batch` ends. Returns what `fn` returns. */
+export function batch<T>(fn: () => T): T;
+/** Runs `fn` without recording the signals it reads as dependencies. */
+export function untracked<T>(fn: () => T): T;
+export function isSignal(value: unknown): value is ReadonlySignal<unknown>;
+/** True once any signal was created. */
+export function isSignalsUsed(): boolean;
+
+/**
+ * A writable signal owned by this component, created on the first render and kept for its lifetime.
+ * Writing it renders only what reads it: a `View` or `Text` that shows `count.value` updates by itself,
+ * a component whose body reads `count.value` renders again.
+ */
+export function useLoomSignal<T>(
+  initial: T | (() => T),
+  options?: SignalOptions & {
+    /**
+     * In a LoomList row, whose state the signal is. `'item'` (the default): it belongs to the item and survives
+     * scrolling. `'cell'`: it belongs to the cell and starts over when the cell shows another item.
+     */
+    scope?: 'item' | 'cell';
+  },
+): Signal<T>;
+/** A computed value created once; `fn` always sees the latest closure. */
+export function useLoomComputed<T>(fn: () => T, options?: {name?: string}): Computed<T>;
+/** An effect with no dependency array: runs after commit and again when a signal it read changes. */
+export function useLoomEffect(fn: () => void | (() => void)): void;
+/** `useLoomEffect` before paint: after the commit's views are in place, before the frame is drawn. */
+export function useLoomLayoutEffect(fn: () => void | (() => void)): void;
+/** Runs once after the first commit; the cleanup `fn` returns runs on unmount. */
+export function useLoomMount(fn: () => void | (() => void)): void;
+
+// ---- stores --------------------------------------------------------------------------------------
+
+/** A snapshot of a store part: the same shape, read-only at every depth. */
+export type Snapshot<T> = T extends (...args: any[]) => any
+  ? T
+  : T extends ReadonlyArray<infer U>
+    ? ReadonlyArray<Snapshot<U>>
+    : T extends object
+      ? {readonly [K in keyof T]: Snapshot<T[K]>}
+      : T;
+
+export interface StoreOptions {
+  /** The name devtools show; fields are named by their path (`app.user.name`). The plugin adds it. */
+  name?: string;
+}
+
+/**
+ * A store: a proxy over `initial`, a plain object, with every field reactive. Read and write as on any object
+ * (`app.user.name = 'Bo'`, `app.user.avatar = url`, `delete app.user.avatar`, `app.todos.push(todo)`); a read
+ * subscribes to that one field, exactly where a `.value` read would (a binding, a render, a computed value, an
+ * effect). Nested plain objects and arrays are reactive too. Create it anywhere: at module scope it is global state.
+ */
+export function createStore<T extends object>(initial: T, options?: StoreOptions): T;
+/** @deprecated `store[key] = value` is tracked: write it as that. */
+export function setKey<T extends object, K extends keyof T>(store: T, key: K, value: T[K]): void;
+export function setKey(store: object, key: string | number, value: unknown): void;
+/** @deprecated `delete store[key]` (an object) or `splice` (an array) is tracked: write it as that. */
+export function deleteKey(store: object, key: string | number): void;
+/** A store owned by this component, created on the first render and kept for its lifetime. */
+export function useLoomStore<T extends object>(initial: T | (() => T), options?: StoreOptions): T;
+/** True for a store or a nested object or array of one. */
+export function isStore(value: unknown): boolean;
+/**
+ * A store part as an immutable copy, for code that compares by identity (a list's `data`, a memo'd row): its
+ * identity changes when anything inside it changes, and unchanged parts keep theirs. Any other value is returned
+ * as it is. The plugin passes a store part to a component imported from a package this way.
+ */
+export function snapshot<T>(value: T): Snapshot<T>;
+
+/** A component's props as signals: one `ReadonlySignal` per prop. */
+export type SignalProps<P> = {readonly [K in keyof P]-?: ReadonlySignal<P[K]>};
+
+/**
+ * A component whose body runs once. Its props arrive as signals, so an update is a signal write and
+ * reaches the host through bindings, never a render.
+ */
+export function loomComponent<P extends object>(
+  fn: (props: SignalProps<P>) => React.ReactElement | null,
+): React.ComponentType<P>;
+
+// ---- LoomList ------------------------------------------------------------------------------------
+
+/** What `renderItem` receives: the item, its index, and its neighbours (for separators and grouping). */
+export interface LoomListRenderInfo<T, S = unknown> {
+  item: T;
+  index: number;
+  previous: T | undefined;
+  next: T | undefined;
+  /** With `sections`: the section the item is in. */
+  section?: S;
+}
+
+export interface LoomListSection<T> {
+  data: ReadonlyArray<T>;
+  [key: string]: unknown;
+}
+
+export interface LoomListProps<T, S extends LoomListSection<T> = LoomListSection<T>> extends ViewProps {
+  data?: ReadonlyArray<T>;
+  /** Sections instead of `data`: each has its own `data`. */
+  sections?: ReadonlyArray<S>;
+  keyExtractor: (item: T, index: number) => string;
+  renderItem: (info: LoomListRenderInfo<T, S>) => React.ReactElement | null;
+  renderSectionHeader?: (info: {section: S}) => React.ReactElement | null;
+  renderSectionFooter?: (info: {section: S}) => React.ReactElement | null;
+  /** Rows of one type share cells: the root element `renderItem` returns may depend only on the type. */
+  getItemType?: (item: T, index: number) => string | number;
+  /** In a grid or masonry layout, `'full'` makes the item span every column. */
+  getItemSpan?: (item: T, index: number) => 'full' | 1;
+  isStickyItem?: (item: T, index: number) => boolean;
+  stickySectionHeaders?: boolean;
+  horizontal?: boolean;
+  /** The size used for rows not yet measured. Default 64. */
+  estimatedItemSize?: number;
+  /** Space between rows. */
+  itemGap?: number;
+  /** More than one column makes a grid (or a masonry layout with `masonry`). */
+  numColumns?: number;
+  masonry?: boolean;
+  columnGap?: number;
+  /** Only its padding is used. */
+  contentContainerStyle?: ViewProps['style'];
+  ListHeaderComponent?: React.ComponentType | React.ReactElement | null;
+  ListFooterComponent?: React.ComponentType | React.ReactElement | null;
+  ListEmptyComponent?: React.ComponentType | React.ReactElement | null;
+  initialScrollIndex?: number;
+  initialScrollKey?: string;
+  initialScrollAlign?: 'start' | 'center' | 'end';
+  initialScrollOffset?: number;
+  /** Accepted for compatibility with the list plan; it has no effect in this version. */
+  keepEdgesWarm?: boolean;
+  /** Content shorter than the list sits at its end (a chat). */
+  alignItemsAtEnd?: boolean;
+  /** Stay at the end when items are added there, while the user is within `threshold` (in viewports) of it. */
+  maintainScrollAtEnd?: boolean | {threshold?: number};
+  onStartReached?: (info: {distanceFromStart: number}) => void;
+  onStartReachedThreshold?: number;
+  onEndReached?: (info: {distanceFromEnd: number}) => void;
+  onEndReachedThreshold?: number;
+  onViewableItemsChanged?: (info: {
+    viewableItems: Array<{key: string; index: number; item: T; isViewable: boolean}>;
+    changed: Array<{key: string; index: number; item: T; isViewable: boolean}>;
+  }) => void;
+  /** The keys that came into view, batched once a scroll settles: for async work per item. */
+  onItemsShown?: (keys: string[]) => void;
+  /** Long-press and drag to reorder; `onReorder` reports the move, and `settleReorder` accepts or undoes it. */
+  reorderable?: boolean;
+  reorderScope?: 'list' | 'section';
+  onReorder?: (info: {key: string; fromIndex: number; toIndex: number; toSection?: string | null}) => void;
+  /** A RefreshControl: its `refreshing` and `onRefresh` drive the list's own pull to refresh. */
+  refreshControl?: React.ReactElement;
+  /** Anything that is not item data but changes what rows show: a change renders the cells again. */
+  extraData?: unknown;
+  /** Names the list so its measured average row size is remembered across mounts (a better first estimate). */
+  listId?: string;
+}
+
+export interface LoomListHandle {
+  scrollToIndex(params: {index: number; animated?: boolean; align?: 'start' | 'center' | 'end'; offset?: number}): void;
+  scrollToKey(params: {key: string; animated?: boolean; align?: 'start' | 'center' | 'end'; offset?: number}): void;
+  scrollToOffset(params: {offset: number; animated?: boolean}): void;
+  scrollToEnd(params?: {animated?: boolean}): void;
+  scrollToStart(params?: {animated?: boolean}): void;
+  /** The first visible row and how far into it the list is scrolled. */
+  getAnchor(): {key: string; index: number; offset: number} | null;
+  /** After `onReorder`: true keeps the move, false puts the row back. */
+  settleReorder(accepted: boolean): void;
+}
+
+/**
+ * A list whose scrolling runs no JavaScript: rows are recycled React cells that native binds to each item, from
+ * bindings the react-native-loom/babel plugin records. Needs the Loom renderer.
+ */
+export function LoomList<T, S extends LoomListSection<T> = LoomListSection<T>>(
+  props: LoomListProps<T, S> & React.RefAttributes<LoomListHandle>,
+): React.ReactElement | null;
+
+export interface LoomShellProps extends ViewProps {
+  /** Names the region in a snapshot. Default `'shell'`. */
+  id?: string;
+  /** While false the children are not mounted (a snapshot's placeholders stay up). Default true. */
+  ready?: boolean;
+  /** Placeholder color; defaults to a neutral gray that follows the color scheme. */
+  color?: string;
+}
+
+/** A region a snapshot stores as placeholders. A plain `View` where nothing is replayed. */
+export const LoomShell: React.ComponentType<LoomShellProps>;
+
+export interface LoomDevOverlayProps {
+  /** Distance from the bottom edge, in points. Default 90 (clears a tab bar). */
+  bottom?: number;
+}
+
+/**
+ * The in-app Loom devtools, for apps without the React Native DevTools panel: a pill that opens the
+ * Signals, Renders, Snapshots and Renderer tabs. Development builds only; in production it renders
+ * nothing and costs nothing. Render it once, near the root of the app.
+ */
+export const LoomDevOverlay: React.ComponentType<LoomDevOverlayProps>;
+
+/** One entry of the development event stream (`LoomDevtools.subscribe`). */
+export interface LoomDevtoolsEvent {
+  seq: number;
+  t: number;
+  type: string;
+  [field: string]: unknown;
+}
+
+/**
+ * The development event stream the DevTools panel and the overlay read: signal writes, bindings, hook
+ * re-renders, fold eligibility, commits and snapshot outcomes. `null` in production builds and under
+ * stock React Native.
+ */
+export interface LoomDevtoolsApi {
+  subscribe(listener: (event: LoomDevtoolsEvent) => void): () => void;
+  getEvents(): LoomDevtoolsEvent[];
+  clear(): void;
+  /** Keep the writer's stack with every signal write. */
+  setVerbose(verbose: boolean): void;
+  listSignals(): Array<{
+    id: number;
+    name: string;
+    kind: 'signal' | 'computed';
+    native: boolean;
+    value: string;
+    sources: string[];
+    observers: string[];
+    bindings: Array<{tag: number; path: string; mode: 'js' | 'native'; reason: string | null}>;
+  }>;
+  /** Highlights a bound native view in the React DevTools overlay. False when nothing could highlight it. */
+  highlight(tag: number): boolean;
+  nativeSnapshots(): unknown;
+  deleteSnapshot(route: string): void;
+  disableSnapshot(route: string): void;
+}
+
+export const LoomDevtools: LoomDevtoolsApi | null;
+
+export interface LoomSnapshotCaptureOptions {
+  /** Skip the capture: the screen shows private data. */
+  sensitive?: boolean;
+  /** Replay the snapshot only while it is younger than this many milliseconds. Default (and 0) is 24 hours. A bundled snapshot has no age limit. */
+  maxAgeMs?: number;
+}
+
+export interface LoomSnapshotStatus {
+  launchRoute: string | null;
+  lastLaunch: {launchKey: string; outcome: string; readMs: number; parseMs: number};
+  /** The app's variant key in effect ("" when none). */
+  variant: string;
+  /** How many snapshot files the build ships. */
+  bundled: number;
+  routes: Array<{
+    route: string;
+    /** True when the app disabled the route (`LoomSnapshot.disable`). */
+    disabled: boolean;
+    /** One entry per environment (scheme, variant, size, locale, font scale, app build), at most four. */
+    variants: Array<{
+      file: string;
+      mismatches: number;
+      disabled: boolean;
+      ageMs: number;
+      bytes?: number;
+      nodes?: number;
+      appVersion?: string;
+      buildNumber?: string;
+      scheme?: string;
+      variant?: string;
+      locale?: string;
+      width?: number;
+      height?: number;
+      fontScale?: number;
+      /** `Platform.Version` at capture: the iOS version, the Android API level. */
+      osVersion?: string;
+    }>;
+  }>;
+}
+
+export interface LoomSnapshotApi {
+  /** Captures the current screen under `routeKey`. Does nothing when snapshots are off. */
+  capture(routeKey: string, options?: LoomSnapshotCaptureOptions): void;
+  /** Forgets the route's snapshot now. */
+  disable(routeKey: string): void;
+  /** Deletes every stored snapshot (the next launch is a normal one and captures again). */
+  clearAll(): void;
+  /**
+   * Names the app's variant (a theme, a plan). Snapshots are kept per variant: the key is saved and
+   * applies to the next launch's replay, and a capture records the variant set when it runs.
+   * Keep the number of distinct keys small.
+   */
+  setVariant(key: string): void;
+  /** `clearAll` for a content change the app knows about; the reason shows in the snapshot trace. */
+  invalidate(reason: string): void;
+  /** What the store holds (routes, environment, last launch outcome); null when snapshots are unavailable. */
+  status(): LoomSnapshotStatus | null;
+  /** True while a replayed screen is being hydrated. */
+  isHydrating(): boolean;
+  /** True when this launch's first screen was replayed from a snapshot. Constant after the first render. */
+  isReplayed(): boolean;
+}
+
+export const LoomSnapshot: LoomSnapshotApi;

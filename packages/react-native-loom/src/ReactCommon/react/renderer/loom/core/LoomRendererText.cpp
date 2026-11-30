@@ -5,8 +5,10 @@
  * LICENSE file in the root directory of this source tree.
  */
 
+#include "LoomMarks.h"
 #include "LoomRenderer.h"
 #include "LoomRendererInternals.h"
+#include "../binding/LoomCommitProfile.h"
 
 #include <algorithm>
 #include <cmath>
@@ -416,6 +418,19 @@ bool LoomRenderer::measureAttachments(
   return true;
 }
 
+namespace {
+/** Constraint equality with unconstrained (NaN) sides equal to each other: Yoga passes YGUndefined. */
+bool sameConstraint(float left, float right) {
+  if (std::isnan(left) && std::isnan(right)) {
+    return true;
+  }
+  return left == right;
+}
+bool sameConstraints(const Size& left, const Size& right) {
+  return sameConstraint(left.width, right.width) && sameConstraint(left.height, right.height);
+}
+} // namespace
+
 LoomRenderer::TextMeasurement LoomRenderer::measureTextNode(
     const Node& node,
     const Size& minimumSize,
@@ -431,8 +446,8 @@ LoomRenderer::TextMeasurement LoomRenderer::measureTextNode(
   if (cacheableContent) {
     for (size_t index = 0; index < text.recentTextMeasurementCount_; ++index) {
       const auto& entry = text.recentTextMeasurements_[index];
-      if (entry.minimumSize == minimumSize &&
-          entry.maximumSize == maximumSize &&
+      if (sameConstraints(entry.minimumSize, minimumSize) &&
+          sameConstraints(entry.maximumSize, maximumSize) &&
           std::abs(entry.pointScaleFactor - pointScaleFactor_) <= 0.0001f) {
 #if LOOM_PROFILE
         ++profileTextMeasureCacheHits_;
@@ -476,6 +491,7 @@ LoomRenderer::TextMeasurement LoomRenderer::measureTextWithPlatform(
     const Node& node,
     const Size& minimumSize,
     const Size& maximumSize) const {
+  LOOM_TRACE("loomText.platform");
   const auto& text = node.textOrEmpty();
   TextMeasurement measurement;
   if (!operations_.prepareText && !operations_.measureText) {

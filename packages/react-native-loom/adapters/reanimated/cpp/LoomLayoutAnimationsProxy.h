@@ -62,7 +62,11 @@ class LoomLayoutAnimationsProxy : public LayoutAnimationsProxyCommon, public Loo
       ShadowViewMutationList mutations) const override;
 
   // LayoutAnimationsProxyCommon
+#if defined(LOOM_REANIMATED_GE_4_8)
+  std::optional<SurfaceId> endLayoutAnimation(int tag, bool shouldRemove) const override;
+#else
   std::optional<SurfaceId> endLayoutAnimation(int tag, bool shouldRemove) override;
+#endif
   void startSurface(
       const ShadowTree &shadowTree,
       std::weak_ptr<const MountingOverrideDelegate> mountingOverrideDelegate) override;
@@ -186,7 +190,17 @@ class LoomLayoutAnimationsProxy : public LayoutAnimationsProxyCommon, public Loo
     bool progress{false};
     /** Where it is going. */
     ReactRect targetFrame{};
+    /** Reanimated's withCallback of the transition, run when it ends (4.8.0+ keeps it apart from the animation). */
+    std::shared_ptr<Serializable> callback;
   };
+
+  /** What Reanimated holds for a shared transition: its animation and, from 4.8.0, its end callback. */
+  struct SharedConfig {
+    std::shared_ptr<Serializable> animation;
+    std::shared_ptr<Serializable> callback;
+  };
+  SharedConfig sharedTransitionConfigOf(Tag tag) const;
+  void runSharedTransitionCallback(const std::shared_ptr<Serializable> &callback, bool finished);
 
   /** Where a view was last on screen: its native origin and its layout origin then. */
   struct Seen {
@@ -228,7 +242,8 @@ class LoomLayoutAnimationsProxy : public LayoutAnimationsProxyCommon, public Loo
   void restoreTopScreen(LoomMountBatch &out);
   /** Creates a container that looks like `source` at `frame`; returns its tag. */
   Tag createContainer(Tag source, Tag target, const ReactRect &frame, bool progress, LoomMountBatch &out);
-  void removeContainer(Tag tag, LoomMountBatch &out);
+  /** `finished`: the transition arrived (true) or was cancelled (false): what its withCallback receives. */
+  void removeContainer(Tag tag, LoomMountBatch &out, bool finished = false);
   size_t containerIndex(Tag tag) const;
   /** Starts the commit-driven transitions from `before` to `after`. */
   void startSharedTransitions(

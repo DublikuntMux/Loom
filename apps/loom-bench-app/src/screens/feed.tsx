@@ -54,7 +54,7 @@ export function Home() {
   const headerHeight = useHeaderHeight();
   const {openPostSheet} = useSheets();
   const listRef = useRef<FlashListRef<Post>>(null);
-  const hit = useReadyAfter('home', READY_ROWS * 2, posts.length >= READY_ROWS);
+  const hit = useReadyAfter('home', READY_ROWS, posts.length >= READY_ROWS);
 
   useEffect(
     () =>
@@ -78,7 +78,6 @@ export function Home() {
         animateIn={index >= 20}
         onOpen={p => nav.navigate('feed-detail', {postId: p.id})}
         onLongPress={p => openPostSheet(p)}
-        onImageLoaded={index < READY_ROWS ? hit : undefined}
         onRowLayout={index < READY_ROWS ? hit : undefined}
       />
     ),
@@ -115,7 +114,7 @@ export function HomeLegend() {
   const nav = useNavigation<any>();
   const {openPostSheet} = useSheets();
   const listRef = useRef<LegendListRef>(null);
-  const hit = useReadyAfter('home-legend', READY_ROWS * 2, posts.length >= READY_ROWS);
+  const hit = useReadyAfter('home-legend', READY_ROWS, posts.length >= READY_ROWS);
   useEffect(
     () =>
       registerController('feed-legend', {
@@ -144,7 +143,6 @@ export function HomeLegend() {
             post={item}
             onOpen={p => nav.navigate('feed-detail', {postId: p.id})}
             onLongPress={p => openPostSheet(p)}
-            onImageLoaded={index < READY_ROWS ? hit : undefined}
             onRowLayout={index < READY_ROWS ? hit : undefined}
           />
         )}

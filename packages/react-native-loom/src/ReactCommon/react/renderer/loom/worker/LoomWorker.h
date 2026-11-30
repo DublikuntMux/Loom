@@ -5,6 +5,7 @@
 #pragma once
 #include "../host/LoomPlatformTraits.h"
 #include "LoomWorkerProfile.h"
+#include "../binding/LoomCommitProfile.h"
 
 #include <atomic>
 #include <chrono>
@@ -434,6 +435,7 @@ class LoomWorker final {
     auto* const previousBuilding = building_;
     building_ = result.get();
     try {
+      LOOM_TRACE("loom.worker.compute");
       ComputeScope scope(*this);
       if (!owned->active || owned->active())
         owned->compute();
@@ -522,6 +524,7 @@ class LoomWorker final {
             result->computedOnMain = true;
           }
           {
+            LOOM_TRACE("loom.worker.computeSync");
             ComputeScope scope(*this);
             job->compute();
           }
@@ -617,6 +620,7 @@ class LoomWorker final {
       awaitApplied();
       return;
     }
+    LOOM_TRACE("loomWait.synchronizeOnUI");
     if (applying_)
       return;
     for (;;) {
@@ -649,6 +653,7 @@ class LoomWorker final {
       return false;
     }
     using namespace std::chrono_literals;
+    LOOM_TRACE("loomWait.awaitComputed");
     std::unique_lock lock(mutex_);
     const auto target = submitted_;
     // Bounded like `awaitApplied`: a stuck worker is reported by the watchdog there, not here.
@@ -670,6 +675,7 @@ class LoomWorker final {
    * thread needs held. A watchdog logs and gives up rather than deadlocking.
    */
   void awaitApplied() {
+    LOOM_TRACE("loomWait.awaitApplied");
     using namespace std::chrono_literals;
     constexpr auto kSlice = 2000ms;
     constexpr int kMaxSlices = 3;
@@ -728,8 +734,11 @@ class LoomWorker final {
     auto deferred = deferShared(shared);
     return [this, shared, deferred = std::move(deferred)](Args... args) {
       // Early effects jump ahead of the results before them. In commit-and-forget mode several
-      // results can be waiting, so everything keeps to the order the jobs were computed in.
-      if (!building_ || onUIThread() || forget()) {
+      // results can be waiting, so everything keeps to the order the jobs were computed in:
+      // an early effect is handed over at once only when every earlier job's result has already
+      // been applied (nothing waits for the UI thread), which is the case for a first screen and
+      // after any idle moment; otherwise it travels with its job's result as before.
+      if (!building_ || onUIThread() || (forget() && !earlyMayOvertakeResults())) {
         deferred(std::forward<Args>(args)...);
         return;
       }
@@ -745,6 +754,17 @@ class LoomWorker final {
       }
       notify_();
     };
+  }
+
+  /**
+   * Commit and forget only: true when every job that finished computing before the running one has
+   * been applied, so an effect of the running job can reach the UI thread ahead of its result without
+   * overtaking an earlier result. Without commit and forget the worker waits for each apply, so
+   * nothing earlier is ever pending.
+   */
+  bool earlyMayOvertakeResults() {
+    std::lock_guard lock(mutex_);
+    return acknowledged_ == computed_;
   }
 
   /** UI only. Runs the early effects posted so far, in order. */

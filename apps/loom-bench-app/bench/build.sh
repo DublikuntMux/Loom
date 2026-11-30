@@ -13,6 +13,9 @@ set -e
 APP="$(cd "$(dirname "$0")/.." && pwd)"
 OUT="$(cd "$APP/../.." && pwd)/.local/bench/real-world"
 mkdir -p "$OUT"
+# The materialized tree is what Gradle/Metro build; a changed override file must reach it even when
+# the stamp still matches (cheap: sameFile skips unchanged files).
+(cd "$APP" && npx loom materialize --force >/dev/null)
 cd "$APP/android"
 ARCH=${ARCH:-arm64-v8a}
 COMMON="-PreactNativeArchitectures=$ARCH --console=plain $GRADLE_EXTRA"

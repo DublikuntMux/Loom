@@ -38,7 +38,7 @@ function parseLines(lines) {
       try { progress.push(JSON.parse(m[1])); } catch {}
     } else if (/^\[bench\] done/.test(line)) done = true;
     else if ((m = line.match(/^\[bench\] error (.*)/))) error = m[1];
-    else if ((m = line.match(/^(mark|arm|content_in_window|content_drawn|frame_committed|down|frames|cpu|mem|window_start|launched)\b(.*)/))) {
+    else if ((m = line.match(/^(mark|arm|content_in_window|content_drawn|frame_committed|list_attached|list_first_row|list_filled|down|frames|cpu|blank|mem|window_start|launched)\b(.*)/))) {
       const f = kv(m[2]);
       let kind = m[1];
       if (kind === 'mark') kind = f.name = m[2].trim().split(' ')[0];
@@ -56,8 +56,10 @@ function buildMetrics(parsed, extra = {}) {
     out.get(name).push(v);
   };
   const downs = [];
+  const frameCounts = {};
   const navStarts = {};
   const startMarks = {};
+  let hostMounted = -1;
   let lastResponse = -1; // the data server's replies carry real network jitter; the render after the last one does not
   for (const e of parsed.events) {
     if (e.kind === 'response') lastResponse = e.t;
@@ -69,8 +71,21 @@ function buildMetrics(parsed, extra = {}) {
       if (e.prewarm !== undefined) add('startup.prewarm', Number(e.prewarm));
       if (e.premain !== undefined) add('startup.pre_main', Number(e.premain));
       if (e.didfinish !== undefined) add('startup.did_finish_launching', Number(e.didfinish));
-    } else if (['js_module_eval_end', 'nav_ready', 'host_mounted', 'ui_runtime_ready', 'content_appeared'].includes(e.kind)) {
+    } else if (['list_attached', 'list_first_row', 'list_filled'].includes(e.kind)) {
+      // The list's own mount, from the native view tree: the list attached, its first row in the viewport, the viewport
+      // covered by rows. First of each per launch; the second metric is relative to the JS host mounting, so the app's
+      // own startup is out of it.
+      const name = e.kind.replace('list_', '');
+      if (!out.has(`list.${name}`)) {
+        add(`list.${name}`, e.t);
+        if (hostMounted >= 0) add(`list.${name}_after_host`, e.t - hostMounted);
+      }
+    } else if (e.kind === 'snapshot_replayed') {
+      // 1 when the launch replayed a first-screen snapshot, 0 when it rendered normally (a miss or snapshots off).
+      if (!out.has('startup.snapshot_replayed')) add('startup.snapshot_replayed', Number(e.id));
+    } else if (['js_module_eval_end', 'nav_ready', 'host_mounted', 'ui_runtime_ready', 'content_appeared', 'splash_hidden', 'screen_interactive'].includes(e.kind)) {
       if (!out.has(`startup.${e.kind}`)) add(`startup.${e.kind}`, e.t);
+      if (e.kind === 'host_mounted' && hostMounted < 0) hostMounted = e.t;
     } else if (e.kind === 'js_ready') {
       // JS's view of readiness is secondary: only the first one per id, for cold launches.
       if (!out.has(`js_ready.${e.id}`)) add(`js_ready.${e.id}`, e.t);
@@ -90,9 +105,18 @@ function buildMetrics(parsed, extra = {}) {
       for (const k of ['p50', 'p90', 'p99', 'max', 'over32', 'missed', 'n']) add(`frames.${n}.${k}`, Number(e[k]));
       // jank: share of frames over the budget, comparable across refresh rates
       if (Number(e.n) > 0) add(`frames.${n}.jankPct`, (Number(e.missed) / Number(e.n)) * 100);
+      // FPS over the window (frames the display actually drew per second) and the frame count for per-frame CPU
+      if (Number(e.windowMs) > 0) add(`frames.${n}.fps`, (Number(e.n) / Number(e.windowMs)) * 1000);
+      frameCounts[n] = Number(e.n);
     } else if (e.kind === 'cpu') {
       const n = stepName(e.label);
       for (const k of ['mainMs', 'jsMs', 'totalMs']) add(`cpu.${n}.${k}`, Number(e[k]));
+      // CPU per drawn frame (ms): the UI thread, the JS thread and the whole process
+      if (frameCounts[n] > 0) for (const k of ['mainMs', 'jsMs', 'totalMs']) add(`cpu.${n}.${k.replace('Ms', '')}PerFrame`, Number(e[k]) / frameCounts[n]);
+    } else if (e.kind === 'blank') {
+      const n = stepName(e.label);
+      for (const k of ['samples', 'blankFrames', 'maxPx', 'px_frames', 'meanPct']) add(`blank.${n}.${k}`, Number(e[k]));
+      if (Number(e.samples) > 0) add(`blank.${n}.blankFramePct`, (Number(e.blankFrames) / Number(e.samples)) * 100);
     } else if (e.kind === 'mem') {
       for (const k of ['pssKb', 'nativeKb', 'javaKb', 'footprintKb', 'heapKb']) if (e[k] !== undefined) add(`mem.${stepName(e.label)}.${k}`, Number(e[k]));
     }

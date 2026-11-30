@@ -4,6 +4,8 @@
  *
  *   node bench/run.js --platform android --device <serial> --variants stock,js,on \
  *        --suites tti:home,feed --network wifi --rounds 6
+ *   node bench/run.js --platform android --device <serial> --variants fabric-js,loom-js --suites tti:home --rounds 6
+ *        (the same Loom build, JS renderer `fabric` vs `loom`)
  *   node bench/run.js --platform ios --device <devicectl id> --host <Mac LAN ip> --products <dir> ...
  *
  * Flow (see README.md): attach to or start the local data server, set the network profile, install
@@ -90,6 +92,41 @@ function expandCases(suites) {
   return cases;
 }
 
+// JS-renderer arms: one Loom build (`js`), the JS renderer chosen at cold start (a system property on
+// Android, a launch argument on iOS). Both arms run the Loom native renderer; there is no stock arm here.
+// The `-prof` arms use the profiling build (`jsprof`), only to collect the profile counters, never for timings.
+const JS_RENDERER_ARMS = {
+  'fabric-js': {build: 'js', jsRenderer: 'fabric'},
+  'loom-js': {build: 'js', jsRenderer: 'loom'},
+  // LoomList benchmark arms (llbench screens): one build, the list is chosen by a launch setting.
+  'list-loom': {build: 'js', jsRenderer: 'loom', fold: true, listArm: 'loom'},
+  'list-legend': {build: 'js', jsRenderer: 'loom', fold: true, listArm: 'legend'},
+  'list-loom-keyed': {build: 'js', jsRenderer: 'loom', fold: true, listArm: 'loom-keyed'},
+  'list-loom-recycled': {build: 'js', jsRenderer: 'loom', fold: true, listArm: 'loom-recycled'},
+  'list-loom-generic': {build: 'js', jsRenderer: 'loom', fold: true, listArm: 'loom-generic'},
+  'list-loom-generic-react': {build: 'js', jsRenderer: 'loom', fold: true, listArm: 'loom-generic-react'},
+  'list-loom-mixed': {build: 'js', jsRenderer: 'loom', fold: true, listArm: 'loom-mixed'},
+  // LoomList v2: every type forced into values mode (cells render in JS while scrolling), and the stateful screens'
+  // row that reads a store with a hook (that type in values mode, the others bound).
+  'list-loom-values': {build: 'js', jsRenderer: 'loom', fold: true, listArm: 'loom-values'},
+  'list-loom-images': {build: 'js', jsRenderer: 'loom', fold: true, listArm: 'loom-images'},
+  'list-legend-images': {build: 'js', jsRenderer: 'loom', fold: true, listArm: 'legend-images'},
+  'list-loom-fastimage': {build: 'js', jsRenderer: 'loom', fold: true, listArm: 'loom-fastimage'},
+  'list-legend-fastimage': {build: 'js', jsRenderer: 'loom', fold: true, listArm: 'legend-fastimage'},
+  'list-loom-hookstore': {build: 'js', jsRenderer: 'loom', fold: true, listArm: 'loom-hookstore'},
+  // The real alternative for an app that does not use Loom: Legend List on stock React Native (Fabric).
+  'list-stock': {build: 'stock', listArm: 'legend'},
+  'list-stock-images': {build: 'stock', listArm: 'legend-images'},
+  'list-stock-fastimage': {build: 'stock', listArm: 'legend-fastimage'},
+  'loom-fold': {build: 'js', jsRenderer: 'loom', fold: true},
+  // First-screen snapshots on (the store keeps the capture between launches; the first launch of a case captures).
+  'loom-snap': {build: 'js', jsRenderer: 'loom', fold: true, snapshot: true},
+  'loom-fold-prof': {build: 'jsprof', jsRenderer: 'loom', fold: true},
+  'fabric-prof': {build: 'jsprof', jsRenderer: 'fabric'},
+  'loom-prof': {build: 'jsprof', jsRenderer: 'loom'},
+};
+const buildOf = variant => JS_RENDERER_ARMS[variant]?.build ?? variant;
+
 const LOOM_SETTINGS = {
   stock: {renderer: false, js: 'n/a', compileFromSource: false, computeAhead: 'n/a', presentFirst: 'n/a'},
   js: {renderer: true, js: 'background', compileFromSource: true, computeAhead: 'default', presentFirst: 'default'},
@@ -109,8 +146,8 @@ function gitInfo() {
 // Runs one case on one variant. Resolves {valid, reason, metrics, parsed}.
 async function runCase(dev, args, variant, c, ctx) {
   await server.reset(args.port, args.network);
-  const request = {...c, suite: c.suite.startsWith('tti') ? 'tti' : c.suite, allVariants: args.variants};
-  const session = dev.launch(variant, request, {port: args.port, network: args.network, host: args.host, timeoutSec: args.timeout});
+  const request = {...c, suite: c.suite.startsWith('tti') ? 'tti' : c.suite, allVariants: [...new Set(args.variants.map(buildOf))], jsRenderer: JS_RENDERER_ARMS[variant]?.jsRenderer, fold: JS_RENDERER_ARMS[variant]?.fold === true, listArm: JS_RENDERER_ARMS[variant]?.listArm, snapshot: JS_RENDERER_ARMS[variant]?.snapshot === true};
+  const session = dev.launch(buildOf(variant), request, {port: args.port, network: args.network, host: args.host, timeoutSec: args.timeout});
   const deadline = Date.now() + args.timeout * 1000;
   const handled = new Set();
   let parsed = parseLines([]);
@@ -156,6 +193,9 @@ async function runCase(dev, args, variant, c, ctx) {
     }
     dev.poll(session);
     parsed = parseLines(session.lines);
+    // The profiling build logs `loom-profile` lines; keep them beside the results.
+    const prof = session.lines.filter(l => l.includes('[bench] loom-profile') || l.includes('[bench] commits ') || l.includes('[bench] fibers ') || l.includes('[bench] w1stats ') || l.includes('[bench] sigcost ') || l.includes('[hostdump] '));
+    if (prof.length) fs.appendFileSync((args.out || 'profile') + '.profile.jsonl', JSON.stringify({variant, suite: c.suite, screen: c.screen ?? null, lines: prof}) + '\n');
   } finally {
     dev.stop(session);
   }
@@ -172,11 +212,12 @@ async function main() {
   console.log(srv.attached ? `attached to the data server on :${args.port}` : `started the data server on :${args.port}`);
   if (!(await server.healthy(args.port))) throw new Error('data server is not reachable');
   await server.setProfile(args.port, args.network);
-  if (args.platform === 'android') dev.reverse(args.port);
+  // `--host <Mac LAN ip>`: the device reaches the server over Wi-Fi instead of the adb reverse tunnel.
+  if (args.platform === 'android' && !args.host) dev.reverse(args.port);
   dev.prepare();
 
   if (!args.noInstall) {
-    for (const v of args.variants) {
+    for (const v of new Set(args.variants.map(buildOf))) {
       const artifact = args.platform === 'android' ? path.join(args.apkDir || OUT_DIR, `app-${v}.apk`) : v;
       console.log(`installing ${v}`);
       dev.installLikeStore(v, artifact);
@@ -224,7 +265,7 @@ async function main() {
         }
         const key = `${variant}/${c.suite}${c.screen ? ':' + c.screen : ''}`;
         if (!r.valid) invalid[key] = (invalid[key] || 0) + 1;
-        const base = {ts: new Date().toISOString(), round, variant, loom: LOOM_SETTINGS[variant] ?? null, suite: c.suite, screen: c.screen ?? null, order: order.join('>'), valid: r.valid, reason: r.reason ?? undefined, ...meta};
+        const base = {ts: new Date().toISOString(), round, variant, loom: {...(LOOM_SETTINGS[buildOf(variant)] ?? {}), jsRenderer: JS_RENDERER_ARMS[variant]?.jsRenderer ?? null}, suite: c.suite, screen: c.screen ?? null, order: order.join('>'), valid: r.valid, reason: r.reason ?? undefined, ...meta};
         const lines = r.metrics.length ? r.metrics : [{metric: 'run', value: r.valid ? 1 : 0, samples: []}];
         for (const m of lines) fs.appendFileSync(out, JSON.stringify({...base, metric: m.metric, value: m.value, samples: m.samples}) + '\n');
         const headline = r.metrics.find(m => /^tti\..*\.committed$/.test(m.metric));

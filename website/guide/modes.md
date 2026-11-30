@@ -13,17 +13,27 @@ loom.js=main
 
 ## The short version
 
-| | Main thread (`loom.js=main`) | Background JS thread (`loom.js=background`) |
-|---|---|---|
-| Tap to visible change | Same frame, like a native app (about 14-16 ms at 60 Hz) | Usually one frame later (about 18-23 ms) |
-| When JavaScript is slower than a frame | The frame waits: **jank** | Frames stay on time, content is late: **stale or blank content** |
-| What the screen shows | Always consistent with your state | Can trail your state by a frame or more |
-| Scrolling and native animations while JavaScript is busy | Pause with it | Keep running |
-| Large `startTransition` renders | Sliced around frames, never late | Run beside frames |
-| Large urgent renders, long handlers | Block frames until done | Never block frames |
-| `setState` vs `setNativeProps` | Same speed | `setNativeProps` is faster |
-| Native code calling React synchronously | Yes | No |
-| Closest to | A native app | React Native's default threading |
+|                                                          | Main thread (`loom.js=main`)                            | Background JS thread (`loom.js=background`)                      |
+| -------------------------------------------------------- | ------------------------------------------------------- | ---------------------------------------------------------------- |
+| Tap to visible change                                    | Same frame, like a native app | Usually one frame later                         |
+| When JavaScript is slower than a frame                   | The frame waits: **jank**                               | Frames stay on time, content is late: **stale or blank content** |
+| What the screen shows                                    | Always consistent with your state                       | Can trail your state by a frame or more                          |
+| Scrolling and native animations while JavaScript is busy | Pause with it                                           | Keep running                                                     |
+| Large `startTransition` renders                          | Sliced around frames, never late                        | Run beside frames                                                |
+| Large urgent renders, long handlers                      | Block frames until done                                 | Never block frames                                               |
+| `setState` vs `setNativeProps`                           | Same speed                                              | `setNativeProps` is faster                                       |
+| Native code calling React synchronously                  | Yes                                                     | No                                                               |
+| Closest to                                               | A native app                                            | React Native's default threading                                 |
+
+::: tip Think of a café
+**Main-thread mode** is a café where the barista also takes the orders. Your coffee is made the
+moment you ask, and nothing is ever out of sync. But while the barista works on a big order, the
+queue doesn't move. That's a dropped frame.
+
+**Background mode** has a cashier in front and a barista in the back. The queue always moves,
+because the cashier keeps smiling and taking orders. When the back is slow, though, people stand
+at the counter with an empty cup for a moment. That's stale or blank content.
+:::
 
 Neither mode makes slow JavaScript free. Main-thread mode shows it as **late frames**,
 background mode as **late content**. The rest of this page shows why, and how to keep
@@ -148,14 +158,18 @@ If work must run in the main JavaScript runtime, process it in chunks and give t
 back between them:
 
 ```ts
-async function processInChunks<T>(items: T[], work: (item: T) => void, budgetMs = 4) {
+async function processInChunks<T>(
+  items: T[],
+  work: (item: T) => void,
+  budgetMs = 4,
+) {
   let i = 0;
   while (i < items.length) {
     const start = performance.now();
     while (i < items.length && performance.now() - start < budgetMs) {
       work(items[i++]);
     }
-    await new Promise(resolve => setTimeout(resolve, 0)); // let a frame draw
+    await new Promise<void>(resolve => setTimeout(resolve, 0)); // let a frame draw
   }
 }
 ```

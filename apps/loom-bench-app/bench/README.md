@@ -13,9 +13,24 @@ committed).
 ## One-time setup
 
 ```sh
+# 1. The workspace root first: packages/react-native-loom resolves react-reconciler from here
+#    (lib/jsRenderer.js), and the monorepo install is what populates the root node_modules.
+yarn install --frozen-lockfile
+
+# 2. The app's own tree.
 cd apps/loom-bench-app
 npm install            # legacy-peer-deps is set in .npmrc (React Native 0.89.0-rc.0 peer ranges)
+
+# 3. Reset Watchman's crawl after the install/move: a stale crawl makes Metro report files that
+#    exist (e.g. react/cjs/react.production.js) as missing and the bundle task fails.
+watchman watch-del-all
+
+# 4. Materialize the Loom tree (build.sh and the Metro config do it too, but do it once explicitly).
+npx loom materialize
 ```
+
+After changing Loom sources (JS or C++): `npx loom materialize` again before building or before
+running the headless tests (they read `node_modules/.loom/react-native`).
 
 ## Variants
 
@@ -26,6 +41,24 @@ npm install            # legacy-peer-deps is set in .npmrc (React Native 0.89.0-
 | `on` | Loom renderer + worker, JS on the main thread |
 
 Extra variants (one setting changed) are not built unless asked.
+
+JS-renderer arms (both run the Loom native renderer, in the `js` build; the JS renderer is chosen at
+cold start, so no second build or install):
+
+| arm | what |
+|---|---|
+| `fabric-js` | the existing patched `ReactFabric` JS renderer on Loom (`jsRenderer=fabric`) |
+| `loom-js` | the new JS renderer (`jsRenderer=loom`: `loomCommit`) |
+
+```sh
+node apps/loom-bench-app/bench/run.js --platform android --device <adb serial> \
+  --variants fabric-js,loom-js --suites tti:home --rounds 6
+```
+
+The runner rotates the order each round (A B, B A, ...), sets `adb shell setprop debug.loom.js_renderer
+<fabric|loom>` before each cold start (iOS: the `-LoomJsRenderer` launch argument), and records the arm
+name in every result row. Build the `js` variant with the Loom JS renderer bundled (it ships in
+react-native-loom); the arms differ only by that setting.
 
 ## Build
 

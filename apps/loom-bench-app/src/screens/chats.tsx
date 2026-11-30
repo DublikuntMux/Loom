@@ -1,4 +1,5 @@
-import React, {memo, useCallback, useEffect, useMemo, useRef, useState} from 'react';
+import React, {memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
+import {LoomShell} from 'react-native-loom';
 import {FlatList, Pressable, StyleSheet, Text, TextInput, View} from 'react-native';
 import {useInfiniteQuery, useQuery} from '@tanstack/react-query';
 import {useNavigation, useRoute} from '@react-navigation/native';
@@ -10,12 +11,21 @@ import {api, type Chat, type Message, type Page} from '../api';
 import {Avatar, Body, Button, ErrorScreen, ReadyMark, Screen, Separator, Sub, Title, RemoteImage, timeAgo, useReadyAfter} from '../components/common';
 import {emit} from '../bench/events';
 import {registerController} from '../bench/bridge';
-import {launchConfig} from '../bench/probe';
+import {launchConfig, mark} from '../bench/probe';
 import {useApp} from '../store';
 import {useTheme} from '../theme';
 import {wsSend, wsSubscribe} from '../ws';
 
+// Bench: when the first JS-rendered row is committed (hydrated or mounted): the first JS content on screen.
+let firstRowMarked = false;
+
 const ChatRow = memo(function ChatRow({chat, online, onOpen, onArchive, onLayout}: {chat: Chat; online: boolean; onOpen: (c: Chat) => void; onArchive: (c: Chat) => void; onLayout?: () => void}) {
+  useLayoutEffect(() => {
+    if (!firstRowMarked) {
+      firstRowMarked = true;
+      mark('first_row', String(chat.id));
+    }
+  }, [chat.id]);
   const {colors} = useTheme();
   return (
     <ReanimatedSwipeable
@@ -53,12 +63,31 @@ const ChatRow = memo(function ChatRow({chat, online, onOpen, onArchive, onLayout
   );
 });
 
+// Defined once, outside the screen: a component type made inside render would remount the list.
+function ShellOrPlain({ready, children}: {ready: boolean; children: React.ReactNode}) {
+  return launchConfig.noShell ? (
+    <View style={{flex: 1}}>{children}</View>
+  ) : (
+    <LoomShell id="chats" ready={ready} style={{flex: 1}}>
+      {children}
+    </LoomShell>
+  );
+}
+
 export function Chats() {
   const nav = useNavigation<any>();
   const q = useQuery({queryKey: ['chats'], queryFn: () => api<Page<Chat>>('/chats?limit=80')});
   const [archived, setArchived] = useState<number[]>([]);
   const [presence, setPresence] = useState<Record<number, boolean>>({});
   const hit = useReadyAfter('chats', 8, !!q.data);
+  // Bench-only (-BenchShellHoldMs): keep the LoomShell not ready, so its placeholders stay on screen.
+  const [shellReady, setShellReady] = useState(!launchConfig.shellHoldMs);
+  useEffect(() => {
+    if (launchConfig.shellHoldMs) {
+      const t = setTimeout(() => setShellReady(true), launchConfig.shellHoldMs);
+      return () => clearTimeout(t);
+    }
+  }, []);
   const open = useCallback((c: Chat) => nav.navigate('chat-thread', {chatId: c.id}), [nav]);
   const archive = useCallback((c: Chat) => setArchived(a => [...a, c.id]), []);
 
@@ -81,6 +110,7 @@ export function Chats() {
   }
   return (
     <Screen>
+      <ShellOrPlain ready={shellReady}>
       <FlatList
         testID="chat-list"
         data={items}
@@ -91,6 +121,7 @@ export function Chats() {
         )}
         extraData={presence}
       />
+      </ShellOrPlain>
       <ReadyMark id="chats" />
     </Screen>
   );
@@ -137,7 +168,7 @@ export function ChatThread() {
   const q = useInfiniteQuery({
     queryKey: ['messages', chatId],
     initialPageParam: undefined as number | undefined,
-    queryFn: ({pageParam}) => api<{items: Message[]; nextBefore: number | null}>(`/chats/${chatId}/messages?limit=30${pageParam !== undefined ? `&before=${pageParam}` : ''}`),
+    queryFn: ({pageParam}) => api<{items: Message[]; nextBefore: number | null}>(`/chats/${chatId}/messages?limit=30${pageParam != null ? `&before=${pageParam}` : ''}`),
     getNextPageParam: last => last.nextBefore ?? undefined,
   });
   const history = useMemo(() => q.data?.pages.flatMap(p => p.items) ?? [], [q.data]);

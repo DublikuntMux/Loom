@@ -1,9 +1,16 @@
 #include "LoomExample.h"
 
 #include <jsi/jsi.h>
+#include <react/renderer/animationbackend/AnimationMutation.h>
+#include <react/renderer/uimanager/UIManager.h>
+#include <react/renderer/uimanager/UIManagerAnimationBackend.h>
+#include <react/renderer/uimanager/UIManagerBinding.h>
 #include <atomic>
+#include <cmath>
+#include <map>
 #include <memory>
 #include <optional>
+#include <vector>
 
 // Detect Loom: stock React Native has no LoomConfig.h, so the include is guarded; a Loom build defines
 // LOOM_RENDERER (and LOOM_API_VERSION). Everything Loom-specific is behind `LOOM_RENDERER`.
@@ -13,7 +20,7 @@
 
 #if defined(LOOM_RENDERER) && LOOM_RENDERER
 #include <react/loom/Loom.h>
-static_assert(LOOM_API_VERSION >= 2, "LoomExample needs Loom API 2");
+static_assert(LOOM_API_VERSION >= 3, "LoomExample needs Loom API 3");
 #else
 #include <react/renderer/core/LayoutableShadowNode.h>
 #include <react/renderer/core/PropsParserContext.h>
@@ -30,6 +37,26 @@ using namespace facebook::react;
 
 namespace {
 
+// animate(): each view moves 24 points right and back and fades between 0.3 and 1, ease-in-out, with
+// a period that depends on its index (the same motion as the bench app's anim-paint screen).
+struct Wave {
+  double opacity;
+  double translateX;
+};
+Wave waveAt(size_t index, double elapsedMs) {
+  const double duration = 600 + static_cast<double>(index % 7) * 90;
+  double phase = std::fmod(elapsedMs, 2 * duration) / duration;
+  const double t = phase < 1 ? phase : 2 - phase;
+  const double eased = t < 0.5 ? 2 * t * t : 1 - std::pow(-2 * t + 2, 2) / 2;
+  return {0.3 + 0.7 * eased, 24 * eased};
+}
+
+// The frame clock: React Native's animation backend calls `onFrame` once per frame on the UI thread.
+std::shared_ptr<UIManagerAnimationBackend> animationBackendOf(jsi::Runtime& rt) {
+  auto binding = UIManagerBinding::getBinding(rt);
+  return binding ? binding->getUIManager().unstable_getAnimationBackend().lock() : nullptr;
+}
+
 // ===================================================================================================
 // Loom: talk to the renderer through <react/loom/Loom.h>.
 // ===================================================================================================
@@ -40,6 +67,9 @@ class Backend {
   explicit Backend(loom::Runtime runtime) : runtime_(std::move(runtime)) {
     // onFrameApplied runs on the UI thread right after a frame's batch was applied.
     subscription_ = runtime_.onFrameApplied([this](const loom::FrameInfo&) { frames_.fetch_add(1); });
+  }
+  ~Backend() {
+    stopAnimating();
   }
 
   static std::unique_ptr<Backend> create(jsi::Runtime& rt) {
@@ -68,15 +98,15 @@ class Backend {
     return std::nullopt;
   }
 
-  // The animation lane: a typed prop bag, no folly::dynamic, written to the view without a commit.
+  // The animation lane: Loom's typed props, nothing converted, written to the view without a commit.
   bool setOpacity(Tag tag, double opacity) const {
     auto surfaceId = surfaceOf(tag);
     if (!surfaceId) {
       return false;
     }
-    loom::AnimatedPropBag bag;
-    bag.props.push_back(std::make_unique<AnimatedProp<Float>>(OPACITY, static_cast<Float>(opacity)));
-    runtime_.updateAnimatedProps(*surfaceId, tag, std::move(bag));
+    loom::Props props;
+    props.set(loom::Key::Opacity, opacity);
+    runtime_.updateAnimatedProps(*surfaceId, tag, std::move(props));
     return true;
   }
 
@@ -84,10 +114,83 @@ class Backend {
     return frames_.load();
   }
 
+  // An animation driven from C++: one typed `Props` per view, written in place every frame and sent as
+  // one frame per surface. Nothing is allocated per frame once it runs.
+  bool animate(jsi::Runtime& rt, const std::vector<Tag>& tags) {
+    stopAnimating();
+    auto backend = animationBackendOf(rt);
+    if (!backend) {
+      return false;
+    }
+    auto driver = std::make_shared<Driver>();
+    size_t index = 0;
+    for (const auto tag : tags) {
+      auto surfaceId = surfaceOf(tag);
+      if (!surfaceId) {
+        continue;
+      }
+      loom::Props props;
+      props.set(loom::Key::Opacity, 1.0);
+      auto* transform = new loom::PropTransform();
+      transform->operations.push_back(
+          {loom::PropTransform::Op::TranslateX, loom::PropTransform::Unit::Number, 0, 0});
+      props.set(loom::Key::Transform, loom::PropValue::adopt(transform));
+      driver->surfaces[*surfaceId].emplace_back(tag, std::move(props));
+      driver->indexes[*surfaceId].push_back(index++);
+    }
+    callback_ = backend->start([driver, runtime = runtime_](AnimationTimestamp timestamp) {
+      driver->onFrame(runtime, timestamp.count());
+      return AnimationMutations{};
+    });
+    backend_ = backend;
+    return true;
+  }
+
+  void stopAnimating() {
+    if (auto backend = backend_.lock()) {
+      backend->stop(callback_);
+    }
+    backend_.reset();
+  }
+
  private:
+  struct Driver {
+    std::map<SurfaceId, std::vector<std::pair<Tag, loom::Props>>> surfaces;
+    std::map<SurfaceId, std::vector<size_t>> indexes;
+    std::optional<double> startMs;
+
+    void onFrame(const loom::Runtime& runtime, double nowMs) {
+      if (!startMs) {
+        startMs = nowMs;
+      }
+      for (auto& [surfaceId, frame] : surfaces) {
+        const auto& order = indexes[surfaceId];
+        for (size_t i = 0; i < frame.size(); ++i) {
+          const auto wave = waveAt(order[i], nowMs - *startMs);
+          // The list is this driver's alone once the previous frame was applied: no copy.
+          for (auto& entry : frame[i].second.mutableEntries()) {
+            if (entry.key == loom::Key::Opacity) {
+              entry.value = wave.opacity;
+            } else if (auto* transform = entry.value.uniqueTransform()) {
+              transform->operations[0].value = wave.translateX;
+            } else {
+              auto* fresh = new loom::PropTransform();
+              fresh->operations.push_back(
+                  {loom::PropTransform::Op::TranslateX, loom::PropTransform::Unit::Number, 0, wave.translateX});
+              entry.value = loom::PropValue::adopt(fresh);
+            }
+          }
+        }
+        runtime.updateAnimatedFrame(surfaceId, frame);
+      }
+    }
+  };
+
   loom::Runtime runtime_;
   loom::Subscription subscription_;
   std::atomic<int> frames_{0};
+  std::weak_ptr<UIManagerAnimationBackend> backend_;
+  CallbackId callback_{0};
 };
 
 // ===================================================================================================
@@ -101,6 +204,7 @@ class Backend : public UIManagerMountHook {
     uiManager_->registerMountHook(*this);
   }
   ~Backend() override {
+    stopAnimating();
     uiManager_->unregisterMountHook(*this);
   }
 
@@ -159,6 +263,50 @@ class Backend : public UIManagerMountHook {
     return frames_.load();
   }
 
+  // The same animation through React Native's animation backend: typed animated props per view per
+  // frame, applied by the backend (needs React Native's shared animation backend).
+  bool animate(jsi::Runtime& rt, const std::vector<Tag>& tags) {
+    stopAnimating();
+    auto backend = animationBackendOf(rt);
+    if (!backend) {
+      return false;
+    }
+    auto views = std::make_shared<std::vector<std::pair<Tag, ShadowNodeFamily::Shared>>>();
+    for (const auto tag : tags) {
+      uiManager_->getShadowTreeRegistry().enumerate([&](const ShadowTree& tree, bool& stop) {
+        if (auto node = find(*tree.getCurrentRevision().rootShadowNode, tag)) {
+          views->emplace_back(tag, node->getFamilyShared());
+          stop = true;
+        }
+      });
+    }
+    auto startMs = std::make_shared<std::optional<double>>();
+    callback_ = backend->start([views, startMs](AnimationTimestamp timestamp) {
+      if (!*startMs) {
+        *startMs = timestamp.count();
+      }
+      AnimationMutations mutations;
+      for (size_t i = 0; i < views->size(); ++i) {
+        const auto wave = waveAt(i, timestamp.count() - **startMs);
+        AnimatedProps props;
+        props.props.push_back(std::make_unique<AnimatedProp<Float>>(OPACITY, static_cast<Float>(wave.opacity)));
+        props.props.push_back(
+            std::make_unique<AnimatedProp<Transform>>(TRANSFORM, Transform::Translate(wave.translateX, 0, 0)));
+        mutations.batch.push_back(AnimationMutation{(*views)[i].first, (*views)[i].second, std::move(props), false});
+      }
+      return mutations;
+    });
+    backend_ = backend;
+    return true;
+  }
+
+  void stopAnimating() {
+    if (auto backend = backend_.lock()) {
+      backend->stop(callback_);
+    }
+    backend_.reset();
+  }
+
  private:
   static const ShadowNode* find(const ShadowNode& from, Tag tag) {
     if (from.getTag() == tag) {
@@ -174,6 +322,8 @@ class Backend : public UIManagerMountHook {
 
   UIManager* uiManager_;
   std::atomic<int> frames_{0};
+  std::weak_ptr<UIManagerAnimationBackend> backend_;
+  CallbackId callback_{0};
 };
 
 #endif // LOOM_RENDERER
@@ -188,6 +338,8 @@ class LoomExampleModule : public TurboModule {
     methodMap_["measure"] = MethodMetadata{1, &LoomExampleModule::measure};
     methodMap_["setOpacity"] = MethodMetadata{2, &LoomExampleModule::setOpacity};
     methodMap_["frames"] = MethodMetadata{0, &LoomExampleModule::frames};
+    methodMap_["animate"] = MethodMetadata{1, &LoomExampleModule::animate};
+    methodMap_["stopAnimating"] = MethodMetadata{0, &LoomExampleModule::stopAnimating};
   }
 
  private:
@@ -226,6 +378,27 @@ class LoomExampleModule : public TurboModule {
   static jsi::Value frames(jsi::Runtime& rt, TurboModule& self, const jsi::Value*, size_t) {
     auto* backend = static_cast<LoomExampleModule&>(self).backend(rt);
     return jsi::Value(backend ? backend->frames() : 0);
+  }
+
+  static jsi::Value animate(jsi::Runtime& rt, TurboModule& self, const jsi::Value* args, size_t) {
+    auto* backend = static_cast<LoomExampleModule&>(self).backend(rt);
+    if (backend == nullptr) {
+      return jsi::Value(false);
+    }
+    auto array = args[0].asObject(rt).asArray(rt);
+    std::vector<Tag> tags;
+    tags.reserve(array.size(rt));
+    for (size_t i = 0; i < array.size(rt); ++i) {
+      tags.push_back(static_cast<Tag>(array.getValueAtIndex(rt, i).asNumber()));
+    }
+    return jsi::Value(backend->animate(rt, tags));
+  }
+
+  static jsi::Value stopAnimating(jsi::Runtime& rt, TurboModule& self, const jsi::Value*, size_t) {
+    if (auto* backend = static_cast<LoomExampleModule&>(self).backend(rt)) {
+      backend->stopAnimating();
+    }
+    return jsi::Value::undefined();
   }
 
   std::unique_ptr<Backend> backend_;

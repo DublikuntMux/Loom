@@ -1,0 +1,1175 @@
+/*
+ * Copyright (c) Meta Platforms, Inc. and affiliates.
+ *
+ * This source code is licensed under the MIT license found in the
+ * LICENSE file in the root directory of this source tree.
+ */
+
+package com.facebook.react.views.loomlist
+
+import android.animation.ValueAnimator
+import android.content.Context
+import android.os.Build
+import android.view.MotionEvent
+import android.view.VelocityTracker
+import android.view.View
+import android.view.ViewConfiguration
+import android.view.accessibility.AccessibilityNodeInfo
+import android.view.animation.DecelerateInterpolator
+import android.view.inputmethod.InputMethodManager
+import android.widget.EdgeEffect
+import android.widget.OverScroller
+import androidx.core.view.NestedScrollingChild3
+import androidx.core.view.NestedScrollingChildHelper
+import androidx.core.view.NestedScrollingParent3
+import androidx.core.view.ViewCompat
+import com.facebook.react.bridge.ReactContext
+import com.facebook.react.bridge.ReadableArray
+import com.facebook.react.uimanager.PixelUtil
+import com.facebook.react.uimanager.UIManagerHelper
+import com.facebook.react.views.scroll.ScrollEvent
+import com.facebook.react.views.scroll.ScrollEventType
+import com.facebook.react.views.view.ReactViewGroup
+import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.floor
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.round
+import kotlin.math.roundToInt
+
+/**
+ * LoomList's scroll host (plan 6.1). It is dumb on purpose: it turns touches and flings into a scroll position, publishes
+ * that to the list core on the worker, and applies what the core sends in a mount batch (the rows, laid out by the
+ * applier at their content positions, and the host props below).
+ *
+ * Scrolling is `View.scrollTo` on this view, so children are drawn translated and a frame costs O(1) here. A fling is
+ * applied by delta, as RecyclerView's ViewFlinger does, so an edge correction (`loomShift`) never disturbs it.
+ */
+internal class LoomListView(context: Context) : ReactViewGroup(context), NestedScrollingChild3, NestedScrollingParent3 {
+  var horizontal = false
+  var scrollEnabled = true
+  var showsIndicator = true
+  var bounces = true
+  var snapToInterval = 0f
+  var snapToItems = false
+  var scrollEventThrottle = 0
+  /** Snap offsets in reported (app-facing) dip; null or empty disables them (plan 6.4). */
+  private var snapToOffsets: FloatArray? = null
+  /** -1 disabled, 0 start, 1 centre, 2 end (RN's values). */
+  private var snapToAlignment = -1
+  private var pagingEnabled = false
+  private var decelerationRate = 0.998f
+  var keyboardDismissMode: String? = null
+  var keyboardShouldPersistTaps: String? = null
+
+  /** Content size on the main axis, dip (the core's estimate, exact once an edge is placed). */
+  private var contentDip = 0f
+  /** The map from the native offset to the reported one (plan 5.6): `x0` and `bias`, dip. */
+  private var mapX0 = 0.0
+  private var mapBias = 0.0
+  private var offsetSeq = -1
+  private var shiftSeq = -1
+  private var animateSeq = -1
+  /** The list's content is held (attached, not shown) until the core's first complete frame (plan 9.2). */
+  private var hold = true
+  fun setItemCount(value: Int) {
+    itemCount = value
+  }
+
+  fun setRefreshEnabled(value: Boolean) {
+    refreshEnabled = value
+    if (!value) {
+      refreshing = false
+      refreshPull = 0f
+    }
+    invalidate()
+  }
+
+  fun setRefreshing(value: Boolean) {
+    if (refreshing == value) {
+      return
+    }
+    refreshing = value
+    refreshPull = if (value) refreshThreshold else 0f
+    invalidate()
+  }
+
+  fun setRefreshTint(value: String?) {
+    refreshTint = value
+    invalidate()
+  }
+
+  /** A downward drag at the top is a pull, not an overscroll glow. */
+  private fun pullRefresh(amount: Float) {
+    if (horizontal) {
+      return
+    }
+    refreshPull = min(refreshMax, refreshPull + amount)
+    invalidate()
+  }
+
+  private fun animateRefreshTo(target: Float) {
+    refreshAnimator?.cancel()
+    refreshAnimator = ValueAnimator.ofFloat(refreshPull, target).apply {
+      duration = 180
+      interpolator = DecelerateInterpolator()
+      addUpdateListener {
+        refreshPull = it.animatedValue as Float
+        invalidate()
+      }
+      start()
+    }
+  }
+
+  /** Release of a pull: past the threshold the refresh starts; otherwise the indicator falls back. */
+  private fun endRefreshPull() {
+    if (!refreshEnabled || refreshPull <= 0f || horizontal) {
+      return
+    }
+    if (!refreshing && refreshPull >= refreshThreshold) {
+      refreshing = true
+      LoomListNative.publishRefresh(id)
+      animateRefreshTo(refreshThreshold)
+    } else if (!refreshing) {
+      animateRefreshTo(0f)
+    }
+  }
+
+  /** The core has set this view's scroll position at least once; before that its own position means nothing. */
+  private var coreOffsetApplied = false
+  // Pull-to-refresh (plan 6.4): enabled by the JS component when it has a refreshControl; the pull is a visual offset on
+  // top of the content, consumed only at the top and only for a drag (a fling, a nested scroll or a row drag never pull).
+  private var refreshEnabled = false
+  private var refreshing = false
+  private var refreshTint: String? = null
+  private var refreshPull = 0f
+  private var refreshAnimator: ValueAnimator? = null
+  private val refreshThreshold: Float
+  private val refreshMax: Float
+  private val refreshPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+    style = android.graphics.Paint.Style.STROKE
+    strokeCap = android.graphics.Paint.Cap.ROUND
+  }
+
+  private val density = PixelUtil.getDisplayMetricDensity()
+  private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
+  private val minFling = ViewConfiguration.get(context).scaledMinimumFlingVelocity.toFloat()
+  private val maxFling = ViewConfiguration.get(context).scaledMaximumFlingVelocity.toFloat()
+  private val scroller = OverScroller(context)
+  private var velocityTracker: VelocityTracker? = null
+  private var lastTouch = 0f
+  private var lastCross = 0f
+  private var startTouch = 0f
+  private var startCross = 0f
+  private var downTime = 0L
+  private var dragging = false
+  private var flinging = false
+  private var lastFlingPos = 0
+  private var lastVelocity = 0f
+  // The finger's real speed while dragging, px/s, not clamped to the platform fling maximum: a swipe that crosses a
+  // viewport in 60 ms is faster than that, and the prepare zone ahead of it has to be sized for what the finger does.
+  private var dragVelocity = 0f
+  private var lastDispatch = 0L
+  private var animator: ValueAnimator? = null
+  private val startGlow = EdgeEffect(context)
+  private val endGlow = EdgeEffect(context)
+  private val nested = NestedScrollingChildHelper(this)
+  private val nestedOffset = IntArray(2)
+  private val nestedConsumed = IntArray(2)
+
+  // Bench-only stale-frame check (LoomList `loomTestHooks`): the core publishes each bound row's placement and content
+  // version in the same batch as its edits; at draw time every child must sit at that placement and no visible row's
+  // content may change while it stays on screen (plan 9.1's invariant). Inert unless the prop is set.
+  private var rowChecks: HashMap<Int, Triple<Float, Int, Int>>? = null
+  private var lastVersions: HashMap<Int, Int> = HashMap()
+  private var lastScreen: HashMap<Int, Float> = HashMap()
+  private var checkFrames = 0
+  private var posMismatch = 0
+  private var staleContent = 0
+  /** Blank area of the last batch, dip: visible rows still waiting for a size. */
+  private var blankDip = 0f
+  /** Total rows (chrome and sections included): the list's CollectionInfo row count for screen readers. */
+  private var itemCount = 0
+  private var blankPxFrames = 0.0
+
+  // Sticky row (plan 18.4): translated here every frame, no worker round trip.
+  private var stickyTag = 0
+  private var stickyFlow = 0f
+  private var stickySize = 0f
+  private var stickyNext = -1f
+  /** The view currently pinned; it draws above its siblings (which may have been created after it). */
+  private var stickyView: View? = null
+
+  // Drag to reorder (plan 18.5).
+  var reorderable = false
+  private var dragView: View? = null
+  private var dragStartTranslation = 0f
+  private var dragTouchStart = 0f
+  private var longPressSent = false
+  private val longPress = Runnable {
+    if (reorderable && !dragging) {
+      beginReorder()
+    } else if (!dragging) {
+      longPressSent = true
+      LoomListNative.publishPress(id, pressX / density, pressY / density, true)
+    }
+  }
+  private var pressX = 0f
+  private var pressY = 0f
+  private var autoScroll = 0f
+
+  init {
+    alpha = 0f // held until the core releases it with loomHold = false
+    isHorizontalScrollBarEnabled = false
+    isVerticalScrollBarEnabled = false
+    nested.isNestedScrollingEnabled = true
+    clipChildren = true
+    refreshThreshold = 80f * density
+    refreshMax = 140f * density
+    refreshPaint.strokeWidth = 3f * density
+  }
+
+  // ---- Offsets
+
+  private fun scrollPos(): Int = if (horizontal) scrollX else scrollY
+
+  private fun viewportPx(): Int = if (horizontal) width else height
+
+  private fun contentPx(): Int = (contentDip * density).roundToInt()
+
+  private fun minScroll(): Int = 0
+
+  private fun maxScroll(): Int = max(0, contentPx() - viewportPx())
+
+  private fun setScroll(pos: Int) {
+    if (horizontal) scrollTo(pos, 0) else scrollTo(0, pos)
+  }
+
+  /** Moves by `delta` px, within the bounds. Returns the part that was not applied. */
+  private fun scrollByInternal(delta: Int): Int {
+    if (delta == 0) {
+      return 0
+    }
+    if (refreshEnabled && !horizontal && dragging && dragView == null && delta < 0 && scrollPos() <= minScroll()) {
+      pullRefresh(-delta.toFloat())
+      return 0
+    }
+    val current = scrollPos()
+    val target = (current + delta).coerceIn(minScroll(), maxScroll())
+    if (target != current) {
+      setScroll(target)
+      onScrolled()
+    }
+    return delta - (target - current)
+  }
+
+  private fun onScrolled() {
+    publishScroll((if (dragging) dragVelocity else lastVelocity) / density.toDouble())
+    applySticky()
+    emitScroll(ScrollEventType.SCROLL)
+  }
+
+  /**
+   * Publishes the position to the list core. Before the core has placed the first frame there is nothing to publish:
+   * the view's own position (0, or a restored one) is not where the list is, and publishing it would make the core
+   * abandon the staged initial jump. The first offset arrives in the batch that completes the first frame.
+   */
+  private fun publishScroll(velocity: Double) {
+    if (!coreOffsetApplied) return
+    LoomListNative.publish(id, scrollPos() / density.toDouble(), velocity)
+  }
+
+  private fun reported(): Double {
+    val x = scrollPos() / density.toDouble()
+    return if (x >= mapX0 || mapX0 <= 0.0) x + mapBias else x * (mapX0 + mapBias) / mapX0
+  }
+
+  private fun emitScroll(type: ScrollEventType) {
+    val now = System.currentTimeMillis()
+    if (type == ScrollEventType.SCROLL && scrollEventThrottle >= max(17, now - lastDispatch)) {
+      return
+    }
+    val reactContext = context as? ReactContext ?: return
+    val dispatcher = UIManagerHelper.getEventDispatcher(reactContext) ?: return
+    val surfaceId = UIManagerHelper.getSurfaceId(reactContext)
+    val offsetPx = (reported() * density).toFloat()
+    val v = lastVelocity
+    dispatcher.dispatchEvent(
+        ScrollEvent.obtain(
+            surfaceId,
+            id,
+            type,
+            if (horizontal) offsetPx else 0f,
+            if (horizontal) 0f else offsetPx,
+            if (horizontal) v else 0f,
+            if (horizontal) 0f else v,
+            if (horizontal) contentPx() else width,
+            if (horizontal) height else contentPx(),
+            width,
+            height))
+    if (type == ScrollEventType.SCROLL) {
+      lastDispatch = now
+    }
+  }
+
+  // ---- Host props (set in a mount batch, before the rows are laid out; both are drawn together)
+
+  fun setContentDip(value: Float) {
+    contentDip = value
+    // The scroll bar and the bounds follow the estimate; the position is not touched.
+    if (scrollPos() > maxScroll()) {
+      setScroll(maxScroll())
+    }
+    invalidate()
+  }
+
+  fun setMap(x0: Double, bias: Double) {
+    mapX0 = x0
+    mapBias = bias
+  }
+
+  // ---- Snapping (plan 6.4): computed here from the placed rows, as RN's own ScrollView does, so scrolling never runs
+  // JS and the fling lands on its target in one deceleration.
+
+  fun setSnapToOffsets(values: FloatArray?) {
+    snapToOffsets = values
+  }
+
+  fun setSnapToAlignment(value: String?) {
+    snapToAlignment =
+        when (value) {
+          "center" -> 1
+          "end" -> 2
+          "start" -> 0
+          else -> -1
+        }
+  }
+
+  fun setPagingEnabled(value: Boolean) {
+    pagingEnabled = value
+  }
+
+  fun setDecelerationRate(value: Float) {
+    decelerationRate = value
+    scroller.setFriction((1.0f - value).coerceIn(0.001f, 1.0f))
+  }
+
+  private fun nativeToReported(native: Double): Double =
+      if (native >= mapX0 || mapX0 <= 0.0) native + mapBias else native * (mapX0 + mapBias) / mapX0
+
+  private fun nativeForReported(reported: Double): Double {
+    val scale = if (mapX0 > 0) (mapX0 + mapBias) / mapX0 else 1.0
+    return if (mapX0 <= 0.0 || reported >= mapX0 + mapBias) reported - mapBias
+    else if (scale > 0) reported / scale else reported
+  }
+
+  /** Where a fling would land without snapping, px. The same friction as the real fling (RN predicts this way too). */
+  private fun projectFling(velocity: Int): Int {
+    val scratch = OverScroller(context)
+    scratch.setFriction((1.0f - decelerationRate).coerceIn(0.001f, 1.0f))
+    if (horizontal) {
+      scratch.fling(scrollPos(), 0, velocity, 0, 0, maxScroll(), 0, 0, viewportPx() / 2, 0)
+    } else {
+      scratch.fling(0, scrollPos(), 0, velocity, 0, 0, 0, maxScroll(), 0, viewportPx() / 2)
+    }
+    return if (horizontal) scratch.finalX else scratch.finalY
+  }
+
+  /**
+   * The target for a fling that ends at `projectedPx`, or null when no snapping applies. `snapToOffsets` and
+   * `snapToInterval` are app-facing reported dip; item snapping uses the placed rows' frames in px, exactly like RN's
+   * `flingAndSnap` (a `snapToAlignment` without an interval or offsets snaps to items, as it does in RN).
+   */
+  private fun snapTargetPx(projectedPx: Int, velocity: Int): Int? {
+    val vpPx = viewportPx()
+    val max = maxScroll()
+    val hasOffsets = snapToOffsets != null && snapToOffsets!!.isNotEmpty()
+    val itemsMode =
+        snapToItems || (snapToAlignment >= 0 && !hasOffsets && snapToInterval <= 0f && !pagingEnabled)
+    if (itemsMode) {
+      var smaller = 0
+      var larger = max
+      var smallerChild = max
+      var largerChild = 0
+      var sawChild = false
+      for (i in 0 until childCount) {
+        val child = getChildAt(i)
+        if (child.visibility != View.VISIBLE) continue
+        val start = if (horizontal) child.left else child.top
+        val size = if (horizontal) child.width else child.height
+        val aligned =
+            when (snapToAlignment) {
+              1 -> start - (vpPx - size) / 2
+              2 -> start - (vpPx - size)
+              else -> start
+            }
+        val item = aligned.coerceIn(0, max)
+        sawChild = true
+        if (item <= projectedPx && projectedPx - item < projectedPx - smaller) smaller = item
+        if (item >= projectedPx && item - projectedPx < larger - projectedPx) larger = item
+        smallerChild = minOf(smallerChild, item)
+        largerChild = maxOf(largerChild, item)
+      }
+      if (!sawChild) return null
+      smaller = maxOf(smaller, smallerChild)
+      larger = minOf(larger, largerChild)
+      val nearest = if (projectedPx - smaller < larger - projectedPx) smaller else larger
+      return when {
+        velocity > 0 -> larger
+        velocity < 0 -> smaller
+        else -> nearest
+      }.coerceIn(0, max)
+    }
+
+    val projectedReported = nativeToReported(projectedPx.toDouble() / density)
+    val minReported = nativeToReported(0.0)
+    val maxReported = nativeToReported(max.toDouble() / density)
+    fun toPx(reported: Double): Int = (nativeForReported(reported) * density).roundToInt().coerceIn(0, max)
+    val offsets = snapToOffsets
+    if (offsets != null && offsets.isNotEmpty()) {
+      var smaller = minReported
+      var larger = maxReported
+      for (offset in offsets) {
+        val value = offset.toDouble().coerceIn(minReported, maxReported)
+        if (value <= projectedReported && projectedReported - value < projectedReported - smaller) smaller = value
+        if (value >= projectedReported && value - projectedReported < larger - projectedReported) larger = value
+      }
+      val nearest = if (projectedReported - smaller < larger - projectedReported) smaller else larger
+      val chosen =
+          when {
+            velocity > 0 -> larger
+            velocity < 0 -> smaller
+            else -> nearest
+          }
+      return toPx(chosen)
+    }
+    val vp = vpPx.toDouble() / density
+    val interval =
+        when {
+          snapToInterval > 0f -> snapToInterval.toDouble()
+          pagingEnabled -> vp
+          else -> 0.0
+        }
+    if (interval <= 0) return null
+    // RN's interval+alignment formula: the interval's cell is aligned to the viewport's start, centre or end.
+    val alignmentOffset =
+        when (snapToAlignment) {
+          1 -> vp * 0.5 + interval * 0.5
+          2 -> vp
+          else -> 0.0
+        }
+    val fractional = (projectedReported + alignmentOffset) / interval
+    val snapIndex =
+        when {
+          velocity > 0 -> ceil(fractional)
+          velocity < 0 -> floor(fractional)
+          else -> round(fractional)
+        }
+    return toPx(snapIndex * interval - alignmentOffset)
+  }
+
+  private fun dismissKeyboard() {
+    val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager ?: return
+    imm.hideSoftInputFromWindow(windowToken, 0)
+  }
+
+  private fun dismissKeyboardForDrag() {
+    if (keyboardDismissMode == "on-drag" || keyboardDismissMode == "interactive") dismissKeyboard()
+  }
+
+  private fun dismissKeyboardForTap() {
+    val persist = keyboardShouldPersistTaps
+    if (persist == "always" || persist == "handled") return
+    dismissKeyboard()
+  }
+
+  /** A small drag that ends without a fling: settle onto the snap target with the host's own animation. */
+  private fun snapAfterDrag() {
+    val target = snapTargetPx(scrollPos(), 0) ?: return
+    if (abs(target - scrollPos()) < 1) return
+    animateTo(target)
+  }
+
+  /** A jump, or an edge correction that sets the offset (the core's `setOffset`). */
+  fun setOffsetCommand(offsetDip: Double, seq: Int) {
+    if (seq == offsetSeq) return
+    offsetSeq = seq
+    coreOffsetApplied = true
+    stopFling()
+    setScroll((offsetDip * density).roundToInt())
+    applySticky()
+    emitScroll(ScrollEventType.SCROLL)
+  }
+
+  /** An edge correction: the rows moved by the same delta in this batch, so this keeps them where they were. */
+  fun shiftCommand(deltaDip: Double, seq: Int) {
+    if (seq == shiftSeq) return
+    shiftSeq = seq
+    coreOffsetApplied = true
+    // Not clamped, not published: the core already knows. A fling in progress is unaffected (it runs by delta).
+    setScroll(scrollPos() + (deltaDip * density).roundToInt())
+    applySticky()
+  }
+
+  fun animateCommand(offsetDip: Double, seq: Int) {
+    if (seq == animateSeq) return
+    animateSeq = seq
+    animateTo((offsetDip * density).roundToInt())
+  }
+
+  fun setHold(value: Boolean) {
+    hold = value
+    // The list's content is held (attached, not shown) until the first frame is complete (plan 9.2).
+    alpha = if (value) 0f else 1f
+  }
+
+  fun setBlankDip(value: Float) {
+    blankDip = value
+  }
+
+  fun setRowChecks(values: ReadableArray?) {
+    android.util.Log.i("LoomListCheck", "setRowChecks ${values?.size() ?: "null"}")
+    if (values == null) {
+      rowChecks = null
+      return
+    }
+    val next = HashMap<Int, Triple<Float, Int, Int>>(values.size())
+    for (i in 0 until values.size()) {
+      val entry = values.getArray(i) ?: continue
+      if (entry.size() < 5) continue
+      next[entry.getInt(0)] = Triple((entry.getDouble(2) * density).toFloat(), entry.getInt(4), entry.getInt(1))
+    }
+    rowChecks = next
+  }
+
+  private fun logCheck() {
+    android.util.Log.i(
+        "LoomListCheck",
+        "frames=$checkFrames posMismatch=$posMismatch staleContent=$staleContent blankPxFrames=${blankPxFrames.toLong()}")
+  }
+
+  private fun checkRows() {
+    val checks = rowChecks ?: return
+    checkFrames++
+    blankPxFrames += blankDip * density
+    val viewport = viewportPx()
+    val pos = scrollPos()
+    val visibleNow = HashMap<Int, Int>()
+    val screenNow = HashMap<Int, Float>()
+    for (i in 0 until childCount) {
+      val child = getChildAt(i)
+      val check = checks[child.id] ?: continue
+      if (child.top + child.height > pos && child.top < pos + viewport) {
+        // Position and content are checked for visible rows only: the apply budget (plan 8.1) deliberately leaves a
+        // prepare-zone row at its previous placement until it is needed, which is not a stale frame.
+        if (kotlin.math.abs(child.top - check.first) > 2f) {
+          posMismatch++
+        }
+        visibleNow[child.id] = check.second
+        val screenTop = (child.top - pos).toFloat()
+        screenNow[child.id] = screenTop
+        val before = lastVersions[child.id]
+        val beforeScreen = lastScreen[child.id]
+        // Stale content: the row is still at the same place on screen, but its binding changed. A jump that moves
+        // every row at once (the tag reused somewhere else) is not a stale frame; the screen changed atomically.
+        if (before != null && before != check.second && beforeScreen != null &&
+            kotlin.math.abs(screenTop - beforeScreen) <= 2f) {
+          staleContent++
+        }
+      }
+    }
+    lastVersions = visibleNow
+    lastScreen = screenNow
+    if (checkFrames % 30 == 0) {
+      logCheck()
+    }
+  }
+
+  fun setSticky(values: DoubleArray?) {
+    if (values == null || values.size < 5 || values[0] == 0.0) {
+      resetSticky()
+      stickyTag = 0
+      return
+    }
+    if (stickyTag != values[1].toInt()) {
+      resetSticky()
+    }
+    stickyTag = values[1].toInt()
+    stickyFlow = (values[2] * density).toFloat()
+    stickySize = (values[3] * density).toFloat()
+    stickyNext = if (values[4] < 0) -1f else (values[4] * density).toFloat()
+    applySticky()
+  }
+
+  private fun resetSticky() {
+    stickyView?.let {
+      it.translationX = 0f
+      it.translationY = 0f
+      it.translationZ = 0f
+    }
+    stickyView = null
+  }
+
+  private fun applySticky() {
+    if (stickyTag == 0) return
+    val view = findViewById<View>(stickyTag) ?: return
+    if (stickyView !== view) {
+      resetSticky()
+      stickyView = view
+      // A pinned row sits at the viewport edge, over rows that were created after it (child order would hide it).
+      view.translationZ = 1f
+    }
+    val pos = scrollPos().toFloat()
+    var y = max(pos, stickyFlow)
+    if (stickyNext >= 0) {
+      y = min(y, stickyNext - stickySize)
+    }
+    val shift = y - stickyFlow
+    if (horizontal) view.translationX = shift else view.translationY = shift
+  }
+
+  // ---- Touch
+
+  override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+    when (ev.actionMasked) {
+      MotionEvent.ACTION_DOWN -> {
+        downTime = ev.eventTime
+        pressX = ev.x + scrollX
+        pressY = ev.y + scrollY
+        longPressSent = false
+        removeCallbacks(longPress)
+        postDelayed(longPress, ViewConfiguration.getLongPressTimeout().toLong())
+        startTouch = if (horizontal) ev.x else ev.y
+        startCross = if (horizontal) ev.y else ev.x
+      }
+      MotionEvent.ACTION_MOVE -> {
+        val moved = abs((if (horizontal) ev.x else ev.y) - startTouch)
+        if (moved > touchSlop) removeCallbacks(longPress)
+      }
+      MotionEvent.ACTION_UP -> {
+        removeCallbacks(longPress)
+        val moved = abs((if (horizontal) ev.x else ev.y) - startTouch)
+        if (!dragging && !longPressSent && moved <= touchSlop && dragView == null) {
+          // A tap: native rows have no JS responder, so the worker finds the pressable node under the point.
+          dismissKeyboardForTap()
+          LoomListNative.publishPress(id, pressX / density, pressY / density, false)
+        }
+      }
+      MotionEvent.ACTION_CANCEL -> removeCallbacks(longPress)
+    }
+    return super.dispatchTouchEvent(ev)
+  }
+
+  override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
+    if (!scrollEnabled) return false
+    when (ev.actionMasked) {
+      MotionEvent.ACTION_DOWN -> {
+        lastTouch = if (horizontal) ev.x else ev.y
+        lastCross = if (horizontal) ev.y else ev.x
+        if (flinging) {
+          stopFling()
+          dragging = true
+          parent?.requestDisallowInterceptTouchEvent(true)
+          return true
+        }
+        startNestedScroll(if (horizontal) ViewCompat.SCROLL_AXIS_HORIZONTAL else ViewCompat.SCROLL_AXIS_VERTICAL)
+      }
+      MotionEvent.ACTION_MOVE -> {
+        val main = abs((if (horizontal) ev.x else ev.y) - lastTouch)
+        val cross = abs((if (horizontal) ev.y else ev.x) - lastCross)
+        if (main > touchSlop && main > cross) {
+          // Direction lock: mostly along the list's axis is ours (plan 18.6).
+          dragging = true
+          // The drag starts here, before onTouchEvent sees a move: keyboardDismissMode has to fire from this path.
+          dismissKeyboardForDrag()
+          lastTouch = if (horizontal) ev.x else ev.y
+          parent?.requestDisallowInterceptTouchEvent(true)
+          emitScroll(ScrollEventType.BEGIN_DRAG)
+          return true
+        }
+      }
+    }
+    return dragging
+  }
+
+  override fun onTouchEvent(ev: MotionEvent): Boolean {
+    if (!scrollEnabled && dragView == null) return false
+    val tracker = velocityTracker ?: VelocityTracker.obtain().also { velocityTracker = it }
+    tracker.addMovement(ev)
+    when (ev.actionMasked) {
+      MotionEvent.ACTION_DOWN -> {
+        lastTouch = if (horizontal) ev.x else ev.y
+        return true
+      }
+      MotionEvent.ACTION_MOVE -> {
+        val position = if (horizontal) ev.x else ev.y
+        if (dragView != null) {
+          moveReorder(position)
+          return true
+        }
+        var delta = (lastTouch - position).roundToInt()
+        lastTouch = position
+        if (!dragging && abs(delta) > 0) {
+          dragging = true
+          dismissKeyboardForDrag()
+          emitScroll(ScrollEventType.BEGIN_DRAG)
+        }
+        if (dispatchNestedPreScroll(
+            if (horizontal) delta else 0, if (horizontal) 0 else delta, nestedConsumed, nestedOffset)) {
+          delta -= if (horizontal) nestedConsumed[0] else nestedConsumed[1]
+        }
+        tracker.computeCurrentVelocity(1000)
+        dragVelocity = -(if (horizontal) tracker.xVelocity else tracker.yVelocity)
+        lastVelocity = dragVelocity.coerceIn(-maxFling, maxFling)
+        val unapplied = scrollByInternal(delta)
+        if (unapplied != 0 && bounces) {
+          pullEdge(unapplied, ev)
+        }
+        return true
+      }
+      MotionEvent.ACTION_UP,
+      MotionEvent.ACTION_CANCEL -> {
+        if (dragView != null) {
+          endReorder(ev.actionMasked == MotionEvent.ACTION_CANCEL)
+          recycleTracker()
+          return true
+        }
+        tracker.computeCurrentVelocity(1000, maxFling)
+        val velocity = -(if (horizontal) tracker.xVelocity else tracker.yVelocity)
+        val wasDragging = dragging
+        dragging = false
+        recycleTracker()
+        startGlow.onRelease()
+        endGlow.onRelease()
+        stopNestedScroll()
+        val wasPulling = refreshPull > 0f
+        endRefreshPull()
+        if (wasDragging) {
+          emitScroll(ScrollEventType.END_DRAG)
+          if (wasPulling || ev.actionMasked == MotionEvent.ACTION_CANCEL) {
+            lastVelocity = 0f
+            publishScroll(0.0)
+          } else if (abs(velocity) > minFling) {
+            flingAndSnap(velocity.roundToInt())
+          } else {
+            lastVelocity = 0f
+            publishScroll(0.0)
+            snapAfterDrag()
+          }
+        }
+        return true
+      }
+    }
+    return true
+  }
+
+  private fun recycleTracker() {
+    velocityTracker?.recycle()
+    velocityTracker = null
+  }
+
+  private fun pullEdge(unapplied: Int, ev: MotionEvent) {
+    val fraction = abs(unapplied).toFloat() / max(1, viewportPx())
+    val atStart = scrollPos() <= minScroll() && unapplied < 0
+    val atEnd = scrollPos() >= maxScroll() && unapplied > 0
+    val cross = (if (horizontal) ev.y else ev.x) / max(1, if (horizontal) height else width)
+    if (atStart) startGlow.onPull(fraction, 1f - cross) else if (atEnd) endGlow.onPull(fraction, cross)
+    invalidate()
+  }
+
+  // ---- Fling by delta (plan 6.1)
+
+  /** A fling whose snapping lands on `target` in one deceleration; without a target it runs to its natural end. */
+  private fun flingAndSnap(velocity: Int) {
+    val projected = projectFling(velocity)
+    val target = snapTargetPx(projected, velocity)
+    if (target == null) {
+      fling(velocity)
+      return
+    }
+    // RN nudges the velocity toward the chosen target so the deceleration reaches it instead of the free-fling end.
+    val start = scrollPos()
+    val adjusted =
+        when {
+          target > start -> velocity + ((target - projected) * 10)
+          target < start -> velocity - ((projected - target) * 10)
+          else -> velocity
+        }
+    flingTo(if (adjusted != 0) adjusted else target - start, target)
+  }
+
+  private fun fling(velocity: Int) = flingTo(velocity, null)
+
+  private fun flingTo(velocity: Int, target: Int?) {
+    flinging = true
+    lastFlingPos = scrollPos()
+    lastVelocity = velocity.toFloat()
+    emitScroll(ScrollEventType.MOMENTUM_BEGIN)
+    val minMain = target ?: (Int.MIN_VALUE / 2)
+    val maxMain = target ?: (Int.MAX_VALUE / 2)
+    val over = if (target != null && (target == 0 || target == maxScroll())) viewportPx() / 2 else 0
+    if (horizontal) {
+      scroller.fling(lastFlingPos, 0, velocity, 0, minMain, maxMain, 0, 0, over, 0)
+    } else {
+      scroller.fling(0, lastFlingPos, 0, velocity, 0, 0, minMain, maxMain, 0, over)
+    }
+    postOnAnimation(flingStep)
+  }
+
+  private val flingStep = object : Runnable {
+    override fun run() {
+      if (!flinging) return
+      val more = scroller.computeScrollOffset()
+      val current = if (horizontal) scroller.currX else scroller.currY
+      val delta = current - lastFlingPos
+      lastFlingPos = current
+      lastVelocity = scroller.currVelocity * (if (delta < 0) -1 else 1)
+      val unapplied = scrollByInternal(delta)
+      if (unapplied != 0) {
+        if (unapplied < 0) startGlow.onAbsorb(abs(lastVelocity).roundToInt()) else endGlow.onAbsorb(abs(lastVelocity).roundToInt())
+        invalidate()
+        finishFling()
+        return
+      }
+      if (more) {
+        postOnAnimation(this)
+      } else {
+        finishFling()
+      }
+    }
+  }
+
+  private fun finishFling() {
+    if (!flinging) return
+    flinging = false
+    scroller.abortAnimation()
+    lastVelocity = 0f
+    publishScroll(0.0)
+    emitScroll(ScrollEventType.MOMENTUM_END)
+  }
+
+  private fun stopFling() {
+    animator?.cancel()
+    if (flinging) {
+      flinging = false
+      scroller.abortAnimation()
+      lastVelocity = 0f
+    }
+  }
+
+  fun animateTo(targetPx: Int) {
+    stopFling()
+    val clamped = targetPx.coerceIn(minScroll(), maxScroll())
+    val from = scrollPos()
+    animator = ValueAnimator.ofInt(from, clamped).apply {
+      duration = 260
+      interpolator = DecelerateInterpolator()
+      var last = from
+      addUpdateListener {
+        val value = it.animatedValue as Int
+        scrollByInternal(value - last)
+        last = value
+      }
+      start()
+    }
+  }
+
+  // ---- Reorder (plan 18.5): the lifted row follows the finger on this thread; the core is told the centre
+
+  private fun rowAt(x: Float, y: Float): View? {
+    val px = x + scrollX
+    val py = y + scrollY
+    for (i in childCount - 1 downTo 0) {
+      val child = getChildAt(i)
+      if (child.visibility == View.VISIBLE && px >= child.left && px <= child.right && py >= child.top && py <= child.bottom) {
+        return child
+      }
+    }
+    return null
+  }
+
+  private fun beginReorder() {
+    val view = rowAt(pressX - scrollX, pressY - scrollY) ?: return
+    dragView = view
+    dragStartTranslation = if (horizontal) view.translationX else view.translationY
+    dragTouchStart = if (horizontal) pressX else pressY
+    view.animate().scaleX(1.04f).scaleY(1.04f).setDuration(120).start()
+    view.elevation = 12f * density
+    parent?.requestDisallowInterceptTouchEvent(true)
+    LoomListNative.publishDrag(id, 1, view.id, 0.0)
+  }
+
+  private fun moveReorder(position: Float) {
+    val view = dragView ?: return
+    val finger = position + scrollPos()
+    val translation = finger - dragTouchStart
+    if (horizontal) view.translationX = translation else view.translationY = translation
+    val center = (if (horizontal) view.left + view.width / 2f else view.top + view.height / 2f) + translation
+    LoomListNative.publishDrag(id, 2, view.id, center / density.toDouble())
+    // Autoscroll near the edges, faster the closer the finger is to them.
+    val edge = viewportPx() * 0.15f
+    val local = position
+    autoScroll = when {
+      local < edge -> -(edge - local) / edge * 18f * density
+      local > viewportPx() - edge -> (local - (viewportPx() - edge)) / edge * 18f * density
+      else -> 0f
+    }
+    if (autoScroll != 0f) postOnAnimation(autoScrollStep)
+  }
+
+  private val autoScrollStep = object : Runnable {
+    override fun run() {
+      val view = dragView ?: return
+      if (autoScroll == 0f) return
+      val applied = autoScroll.roundToInt()
+      scrollByInternal(applied)
+      dragTouchStart -= 0f
+      if (horizontal) view.translationX += applied else view.translationY += applied
+      postOnAnimation(this)
+    }
+  }
+
+  private fun endReorder(cancelled: Boolean) {
+    val view = dragView ?: return
+    dragView = null
+    autoScroll = 0f
+    view.animate().scaleX(1f).scaleY(1f).translationX(0f).translationY(0f).setDuration(160).withEndAction {
+      view.elevation = 0f
+    }.start()
+    LoomListNative.publishDrag(id, if (cancelled) 4 else 3, view.id, 0.0)
+  }
+
+  // ---- Edge glow
+
+  // Hardware-accelerated rendering records the view through dispatchDraw, not draw(Canvas): the edge glow and the
+  // bench check have to live here or they never run.
+  override fun dispatchDraw(canvas: android.graphics.Canvas) {
+    super.dispatchDraw(canvas)
+    if (refreshEnabled && !horizontal && (refreshPull > 0f || refreshing)) {
+      val centerY = refreshPull * 0.6f
+      val radius = 9f * density
+      val progress = if (refreshing) 1f else (refreshPull / refreshThreshold).coerceIn(0f, 1f)
+      refreshPaint.color =
+          try {
+            android.graphics.Color.parseColor(refreshTint ?: "#888888")
+          } catch (error: IllegalArgumentException) {
+            android.graphics.Color.GRAY
+          }
+      val save = canvas.save()
+      canvas.translate(width / 2f, centerY)
+      canvas.drawArc(
+          -radius, -radius, radius, radius, -90f, 270f * progress, false, refreshPaint)
+      canvas.restoreToCount(save)
+      if (refreshing) invalidate()
+    }
+    if (rowChecks != null) checkRows()
+    if (!bounces) return
+    var invalidate = false
+    if (!startGlow.isFinished) {
+      val save = canvas.save()
+      startGlow.setSize(width, height)
+      canvas.translate(scrollX.toFloat(), scrollY.toFloat())
+      if (horizontal) {
+        canvas.rotate(-90f)
+        canvas.translate(-height.toFloat(), 0f)
+      }
+      invalidate = startGlow.draw(canvas) or invalidate
+      canvas.restoreToCount(save)
+    }
+    if (!endGlow.isFinished) {
+      val save = canvas.save()
+      endGlow.setSize(width, height)
+      canvas.translate(scrollX.toFloat(), scrollY.toFloat())
+      if (horizontal) {
+        canvas.translate(width.toFloat(), 0f)
+        canvas.rotate(90f)
+      } else {
+        canvas.translate(-width.toFloat(), height.toFloat())
+        canvas.rotate(180f, width.toFloat(), 0f)
+      }
+      invalidate = endGlow.draw(canvas) or invalidate
+      canvas.restoreToCount(save)
+    }
+    if (invalidate) postInvalidateOnAnimation()
+  }
+
+  // ---- Size and lifecycle
+
+  /** The per-frame apply budget: 4 ms at 60 Hz, scaled to this display (plan 8.1). */
+  private fun publishBudget() {
+    val hz = display?.refreshRate?.takeIf { it > 1f } ?: 60f
+    val budget = (4000f * 60f / hz).roundToInt().coerceIn(2000, 8000)
+    LoomListNative.publishBudget(id, budget)
+  }
+
+  override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+    super.onSizeChanged(w, h, oldw, oldh)
+    // The viewport changed: the core plans again around the same anchor (once it owns the position).
+    publishScroll(0.0)
+    publishBudget()
+  }
+
+  override fun onAttachedToWindow() {
+    super.onAttachedToWindow()
+    liveTags.add(id)
+    publishBudget()
+    publishScroll(0.0)
+  }
+
+  override fun onDetachedFromWindow() {
+    stopFling()
+    removeCallbacks(longPress)
+    liveTags.remove(id)
+    if (rowChecks != null) logCheck()
+    super.onDetachedFromWindow()
+  }
+
+  // ---- Accessibility: scroll actions move by a viewport (the rows are prepared by the core as it moves)
+
+  override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
+    super.onInitializeAccessibilityNodeInfo(info)
+    info.className = "android.widget.ScrollView"
+    info.isScrollable = scrollEnabled
+    if (scrollPos() > minScroll()) info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_BACKWARD)
+    if (scrollPos() < maxScroll()) info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_FORWARD)
+  }
+
+  override fun performAccessibilityAction(action: Int, arguments: android.os.Bundle?): Boolean {
+    when (action) {
+      AccessibilityNodeInfo.ACTION_SCROLL_FORWARD -> {
+        animateTo(scrollPos() + viewportPx() * 3 / 4)
+        return true
+      }
+      AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD -> {
+        animateTo(scrollPos() - viewportPx() * 3 / 4)
+        return true
+      }
+    }
+    return super.performAccessibilityAction(action, arguments)
+  }
+
+  override fun canScrollVertically(direction: Int): Boolean {
+    if (horizontal) return false
+    return if (direction < 0) scrollPos() > minScroll() else scrollPos() < maxScroll()
+  }
+
+  override fun canScrollHorizontally(direction: Int): Boolean {
+    if (!horizontal) return false
+    return if (direction < 0) scrollPos() > minScroll() else scrollPos() < maxScroll()
+  }
+
+  override fun computeVerticalScrollRange(): Int = if (showsIndicator) contentPx() else 0
+  override fun computeVerticalScrollOffset(): Int = reported().times(density).toInt()
+  override fun computeVerticalScrollExtent(): Int = height
+
+  // ---- NestedScrollingChild3
+
+  override fun setNestedScrollingEnabled(enabled: Boolean) = nested.setNestedScrollingEnabled(enabled)
+  override fun isNestedScrollingEnabled(): Boolean = nested.isNestedScrollingEnabled
+  override fun startNestedScroll(axes: Int): Boolean = nested.startNestedScroll(axes)
+  override fun stopNestedScroll() = nested.stopNestedScroll()
+  override fun hasNestedScrollingParent(): Boolean = nested.hasNestedScrollingParent()
+  override fun dispatchNestedScroll(dxConsumed: Int, dyConsumed: Int, dxUnconsumed: Int, dyUnconsumed: Int, offsetInWindow: IntArray?): Boolean =
+      nested.dispatchNestedScroll(dxConsumed, dyConsumed, dxUnconsumed, dyUnconsumed, offsetInWindow)
+  override fun dispatchNestedPreScroll(dx: Int, dy: Int, consumed: IntArray?, offsetInWindow: IntArray?): Boolean =
+      nested.dispatchNestedPreScroll(dx, dy, consumed, offsetInWindow)
+  override fun dispatchNestedFling(velocityX: Float, velocityY: Float, consumed: Boolean): Boolean =
+      nested.dispatchNestedFling(velocityX, velocityY, consumed)
+  override fun dispatchNestedPreFling(velocityX: Float, velocityY: Float): Boolean = nested.dispatchNestedPreFling(velocityX, velocityY)
+  override fun startNestedScroll(axes: Int, type: Int): Boolean = nested.startNestedScroll(axes, type)
+  override fun stopNestedScroll(type: Int) = nested.stopNestedScroll(type)
+  override fun hasNestedScrollingParent(type: Int): Boolean = nested.hasNestedScrollingParent(type)
+  override fun dispatchNestedScroll(dxConsumed: Int, dyConsumed: Int, dxUnconsumed: Int, dyUnconsumed: Int, offsetInWindow: IntArray?, type: Int): Boolean =
+      nested.dispatchNestedScroll(dxConsumed, dyConsumed, dxUnconsumed, dyUnconsumed, offsetInWindow, type)
+  override fun dispatchNestedScroll(dxConsumed: Int, dyConsumed: Int, dxUnconsumed: Int, dyUnconsumed: Int, offsetInWindow: IntArray?, type: Int, consumed: IntArray) =
+      nested.dispatchNestedScroll(dxConsumed, dyConsumed, dxUnconsumed, dyUnconsumed, offsetInWindow, type, consumed)
+  override fun dispatchNestedPreScroll(dx: Int, dy: Int, consumed: IntArray?, offsetInWindow: IntArray?, type: Int): Boolean =
+      nested.dispatchNestedPreScroll(dx, dy, consumed, offsetInWindow, type)
+
+  // ---- NestedScrollingParent3: a list inside a row scrolls the row's list only along the parent's axis
+  // (plan 18.6). An inner list's horizontal drag starts a horizontal nested scroll, which a vertical parent
+  // refuses; a vertical drag never starts one, so the outer list's normal interception takes it. This is the
+  // direction lock, expressed by the axes contract rather than by a gesture heuristic.
+
+  private val parentMainAxis: Int
+    get() = if (horizontal) ViewCompat.SCROLL_AXIS_HORIZONTAL else ViewCompat.SCROLL_AXIS_VERTICAL
+
+  override fun onStartNestedScroll(child: View, target: View, axes: Int, type: Int): Boolean =
+      (axes and parentMainAxis) != 0
+
+  override fun onNestedScrollAccepted(child: View, target: View, axes: Int, type: Int) {}
+
+  override fun onStopNestedScroll(target: View, type: Int) {}
+
+  private fun consumeNested(delta: Int, consumed: IntArray) {
+    if (delta == 0) {
+      return
+    }
+    val before = scrollPos()
+    scrollByInternal(delta)
+    consumed[if (horizontal) 0 else 1] += scrollPos() - before
+  }
+
+  override fun onNestedPreScroll(target: View, dx: Int, dy: Int, consumed: IntArray, type: Int) {
+    consumeNested(if (horizontal) dx else dy, consumed)
+  }
+
+  override fun onNestedScroll(
+      target: View,
+      dxConsumed: Int,
+      dyConsumed: Int,
+      dxUnconsumed: Int,
+      dyUnconsumed: Int,
+      type: Int,
+      consumed: IntArray,
+  ) {
+    consumeNested(if (horizontal) dxUnconsumed else dyUnconsumed, consumed)
+  }
+
+  override fun onNestedScroll(
+      target: View,
+      dxConsumed: Int,
+      dyConsumed: Int,
+      dxUnconsumed: Int,
+      dyUnconsumed: Int,
+      type: Int,
+  ) {
+    onNestedScroll(target, dxConsumed, dyConsumed, dxUnconsumed, dyUnconsumed, type, IntArray(2))
+  }
+
+  override fun onNestedFling(target: View, velocityX: Float, velocityY: Float, consumed: Boolean): Boolean = false
+
+  override fun onNestedPreFling(target: View, velocityX: Float, velocityY: Float): Boolean = false
+
+  // Un-typed variants (NestedScrollingParent).
+  override fun onStartNestedScroll(child: View, target: View, axes: Int): Boolean =
+      onStartNestedScroll(child, target, axes, ViewCompat.TYPE_TOUCH)
+
+  override fun onNestedScrollAccepted(child: View, target: View, axes: Int) {
+    onNestedScrollAccepted(child, target, axes, ViewCompat.TYPE_TOUCH)
+  }
+
+  override fun onStopNestedScroll(target: View) {
+    onStopNestedScroll(target, ViewCompat.TYPE_TOUCH)
+  }
+
+  override fun onNestedScroll(
+      target: View,
+      dxConsumed: Int,
+      dyConsumed: Int,
+      dxUnconsumed: Int,
+      dyUnconsumed: Int,
+  ) {
+    onNestedScroll(target, dxConsumed, dyConsumed, dxUnconsumed, dyUnconsumed, ViewCompat.TYPE_TOUCH, IntArray(2))
+  }
+
+  override fun onNestedPreScroll(target: View, dx: Int, dy: Int, consumed: IntArray) {
+    onNestedPreScroll(target, dx, dy, consumed, ViewCompat.TYPE_TOUCH)
+  }
+
+  companion object {
+    /** The lists mounted on this process: apply costs are published to each after a batch (plan 8.1). */
+    internal val liveTags: MutableSet<Int> = java.util.Collections.synchronizedSet(java.util.HashSet())
+  }
+}

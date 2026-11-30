@@ -11,17 +11,19 @@ require File.join(reanimated_root, "scripts", "reanimated_utils")
 # Reanimated's helper reads its flags file relative to its own package directory.
 feature_flags = "-DREANIMATED_FEATURE_FLAGS=\"#{Dir.chdir(reanimated_root) { ReanimatedUtils.get_static_feature_flags() }}\""
 loom_package = JSON.parse(File.read(File.join(__dir__, "package.json")))
+# Reanimated 4.8.0+ changed internal APIs the adapter uses (see the LOOM_REANIMATED_GE_4_8 blocks in the sources).
+version_flags = Gem::Version.new(reanimated_version) >= Gem::Version.new("4.8.0") ? " -DLOOM_REANIMATED_GE_4_8=1" : ""
 adapter = "adapters/reanimated"
 
 Pod::Spec.new do |s|
   s.name         = "RNLoomReanimated"
   s.version      = loom_package["version"]
   s.summary      = "Loom adapter for react-native-reanimated"
-  s.homepage     = "https://github.com/streetwriters/react-native-loom"
+  s.homepage     = "https://github.com/ammarahm-ed/Loom"
   s.license      = "MIT"
   s.author       = "Loom"
   s.platforms    = { :ios => "15.1" }
-  s.source       = { :git => "https://github.com/streetwriters/react-native-loom.git" }
+  s.source       = { :git => "https://github.com/ammarahm-ed/Loom.git" }
   s.source_files = "#{adapter}/cpp/*.{h,cpp}", "#{adapter}/patched/#{reanimated_version}/ReanimatedModuleProxy.cpp"
   s.dependency "RNReanimated"
   s.dependency "RNWorklets"
@@ -41,7 +43,7 @@ Pod::Spec.new do |s|
       "\"$(PODS_ROOT)/Headers/Public/React-hermes\"",
       "\"$(PODS_ROOT)/Headers/Public/hermes-engine\"",
     ].join(" "),
-    "OTHER_CFLAGS" => "$(inherited) -DREANIMATED_VERSION=#{reanimated_version} #{feature_flags}",
+    "OTHER_CFLAGS" => "$(inherited) -DREANIMATED_VERSION=#{reanimated_version}#{version_flags} #{feature_flags}",
   }
   install_modules_dependencies(s)
   s.dependency "React-jsi"

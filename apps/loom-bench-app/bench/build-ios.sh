@@ -10,6 +10,7 @@
 #   DEVELOPMENT_TEAM  signing team (required for a device build; not needed with SIMULATOR=1)
 #   SIMULATOR=1       build for the iOS simulator (no signing); products go to ios-sim-products
 #   DD_ROOT           DerivedData root (default <repo>/.local/bench/real-world/ios-dd)
+#   CONFIGURATION     Xcode configuration (default Release; Debug gives a development build for Metro and the devtools)
 #   CLEAN_DD=1        delete the variant's DerivedData after copying the app (saves ~11 GB each)
 #   SKIP_POD=1        reuse the Pods project of the previous run (same variant only)
 #   XCODE_ARGS        extra xcodebuild arguments (default CODE_SIGN_INJECT_BASE_ENTITLEMENTS=YES so
@@ -39,13 +40,13 @@ esac
 
 if [ -n "$SIMULATOR" ]; then
   DEST=${DEST:-generic/platform=iOS Simulator}
-  SDKDIR=Release-iphonesimulator
+  SDKDIR=${CONFIGURATION:-Release}-iphonesimulator
   PRODUCTS=$DD_ROOT/../ios-sim-products
   SIGN=(CODE_SIGNING_ALLOWED=NO)
 else
   : "${DEVELOPMENT_TEAM:?set DEVELOPMENT_TEAM (or SIMULATOR=1)}"
   DEST=${DEST:-generic/platform=iOS}
-  SDKDIR=Release-iphoneos
+  SDKDIR=${CONFIGURATION:-Release}-iphoneos
   PRODUCTS=$DD_ROOT/../ios-products
   SIGN=(DEVELOPMENT_TEAM="$DEVELOPMENT_TEAM" CODE_SIGN_STYLE=Automatic -allowProvisioningUpdates)
 fi
@@ -53,11 +54,41 @@ fi
 LOG=$DD_ROOT/build-$CONFIG.log
 cd "$APP" || exit 1
 if [ "$CONFIG" != stock ]; then
-  node ../../packages/react-native-loom/bin/loom.js materialize || exit 1
+  node ../../packages/react-native-loom/bin/loom.js materialize --force || exit 1
 fi
-if [ -n "$SKIP_POD" ]; then : > "$LOG"; else (cd ios && "${LOOM_ENV[@]}" pod install) > "$LOG" 2>&1; fi || { echo "pod install failed, see $LOG"; exit 1; }
+# `pod install` only when something that feeds the Pods project changed: the variant, the Loom
+# switches, the Podfile/lock, a podspec, or a source file a podspec's glob now matches (new and
+# removed files change the Pods project, so their names are part of the stamp). Otherwise it
+# regenerates the project and header maps and throws away Xcode's incremental build.
+# `SKIP_POD=1` skips it, `FORCE_POD=1` runs it regardless.
+POD_STAMP=ios/Pods/.loom-pod-stamp
+pod_stamp() {
+  {
+    echo "variant=$CONFIG"
+    printf 'env=%s\n' "${LOOM_ENV[@]}"
+    shasum ios/Podfile ios/Podfile.lock 2>/dev/null
+    find node_modules/.loom/react-native packages/react-native-loom -name '*.podspec' -not -path '*/node_modules/*' 2>/dev/null | LC_ALL=C sort | xargs shasum
+    find node_modules/.loom/react-native -maxdepth 2 -name '*.properties' 2>/dev/null | LC_ALL=C sort | xargs shasum
+    find node_modules/.loom/react-native packages/react-native-loom -type f \
+      \( -name '*.h' -o -name '*.hpp' -o -name '*.c' -o -name '*.cc' -o -name '*.cpp' -o -name '*.m' -o -name '*.mm' -o -name '*.swift' \) \
+      -not -path '*/node_modules/*' 2>/dev/null | LC_ALL=C sort
+  } | shasum | cut -d' ' -f1
+}
+WANT_STAMP=$(pod_stamp)
+PODS_INSTALLED=0
+if [ -n "$SKIP_POD" ]; then : > "$LOG"; PODS_INSTALLED=1; fi
+if [ -z "$SKIP_POD" ] && [ -z "$FORCE_POD" ] && [ -d ios/Pods/Pods.xcodeproj ] &&
+   [ -f "$POD_STAMP" ] && [ "$(cat "$POD_STAMP")" = "$WANT_STAMP" ]; then
+  echo "pod install skipped (inputs unchanged)"
+  : > "$LOG"
+  PODS_INSTALLED=1
+fi
+if [ $PODS_INSTALLED -eq 0 ]; then
+  (cd ios && "${LOOM_ENV[@]}" pod install) > "$LOG" 2>&1 || { echo "pod install failed, see $LOG"; exit 1; }
+  echo "$WANT_STAMP" > "$POD_STAMP"
+fi
 cd ios || exit 1
-xcodebuild -workspace LoomBenchApp.xcworkspace -scheme LoomBenchApp -configuration Release \
+xcodebuild -workspace LoomBenchApp.xcworkspace -scheme LoomBenchApp -configuration ${CONFIGURATION:-Release} \
   -destination "$DEST" -derivedDataPath "$DD_ROOT/dd-$CONFIG" \
   "${SIGN[@]}" \
   PRODUCT_BUNDLE_IDENTIFIER=com.loombenchapp.bench.$CONFIG \
@@ -73,4 +104,4 @@ rm -rf "$PRODUCTS/$CONFIG/LoomBenchApp.app"
 cp -R "$APP_PATH" "$PRODUCTS/$CONFIG/LoomBenchApp.app"
 echo "built $APP_PATH (copied to $PRODUCTS/$CONFIG)"
 # Each DerivedData is ~11 GB; CLEAN_DD=1 drops it once the app is copied out.
-[ -n "$CLEAN_DD" ] && rm -rf "$DD_ROOT/dd-$CONFIG"
+if [ -n "$CLEAN_DD" ]; then rm -rf "$DD_ROOT/dd-$CONFIG"; fi

@@ -225,7 +225,7 @@ class RendererGeometry final : public LoomLayoutAnimationGeometry {
     return info.has_value() ? info->componentName : nullptr;
   }
 
-  const folly::dynamic* propsOf(Tag tag) const override {
+  const LoomProps* propsOf(Tag tag) const override {
     if (!inCommit_) {
       return nullptr;
     }

@@ -9,7 +9,9 @@ import android.os.HandlerThread
 import android.os.Process
 import android.os.SystemClock
 import android.util.Log
+import android.view.Choreographer
 import android.view.FrameMetrics
+import android.view.ViewGroup
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewTreeObserver
@@ -34,6 +36,9 @@ import java.util.concurrent.ConcurrentHashMap
  *   frames label=.. n=.. p50=.. ..      frame statistics of a window
  *   cpu label=.. mainMs=.. jsMs=..      per-thread CPU time of a window (schedstat)
  *   mem label=.. pssKb=.. ..            memory sample
+ *   blank label=.. samples=.. blankFrames=.. maxPx=.. px_frames=.. meanPct=..
+ *                                       blank area of the list `nativeID=bench-list`, sampled each vsync
+ *                                       while a window is open (see BlankSampler)
  *
  * Display-callback "displayed" marks were misleading in the Notesnook work; draw and commit marks
  * were the reliable ones, so those are what is reported.
@@ -51,6 +56,7 @@ object BenchProbe {
   private val awaitingCommit = ConcurrentHashMap<String, Long>() // id -> drawn time (nanoTime)
   private var clockOffsetNs = 0L // nanoTime - uptime*1e6, to read FrameMetrics' monotonic stamps
   private var frameThread: HandlerThread? = null
+  private var rootView: View? = null
 
   fun since(): Long = SystemClock.uptimeMillis() - processStart
 
@@ -58,13 +64,45 @@ object BenchProbe {
     Log.i(TAG, text)
   }
 
-  fun mark(name: String, id: String) = line("mark $name id=$id t=${since()}")
+  @Volatile private var mounted = false
+
+  /**
+   * A launch that stalls (no `host_mounted` 15 s after the process started) logs every thread's stack under the tag
+   * LoomBenchHang, so a hang the runner reports as a timeout leaves its evidence in logcat.
+   */
+  fun watchStartup() {
+    Thread({
+      Thread.sleep(15_000)
+      if (!mounted) {
+        Log.w("LoomBenchHang", "no host_mounted after 15 s: thread stacks follow")
+        for ((thread, stack) in Thread.getAllStackTraces()) {
+          Log.w("LoomBenchHang", "thread ${thread.name} state=${thread.state}")
+          for (frame in stack.take(40)) Log.w("LoomBenchHang", "    at $frame")
+        }
+      }
+    }, "bench-startup-watch").apply { isDaemon = true }.start()
+  }
+
+  // Each JS/native mark is also a zero-length trace section, so it lines up with the other sections.
+  fun mark(name: String, id: String) {
+    if (name == "host_mounted") mounted = true
+    android.os.Trace.beginSection("lb.mark $name")
+    android.os.Trace.endSection()
+    line("mark $name id=$id t=${since()}")
+  }
 
   fun arm(id: String) {
     if (armed.add(id)) {
       line("arm id=$id t=${since()}")
     }
   }
+
+  private fun systemProperty(name: String): String =
+      try {
+        Class.forName("android.os.SystemProperties").getMethod("get", String::class.java, String::class.java).invoke(null, name, "") as String
+      } catch (e: Exception) {
+        ""
+      }
 
   /** The launch request: deep link (loombench://screen/<id>, loombench://suite/<id>) or extras. */
   fun config(): JSONObject {
@@ -85,8 +123,15 @@ object BenchProbe {
     out.put("server", i?.getStringExtra("server") ?: data?.getQueryParameter("server") ?: "http://localhost:8099")
     out.put("network", i?.getStringExtra("network") ?: data?.getQueryParameter("network") ?: "fast")
     out.put("nocache", i?.getBooleanExtra("nocache", false) ?: false)
+    out.put("plainImages", i?.getBooleanExtra("plainImages", false) ?: false)
+    out.put("holdMs", i?.getIntExtra("holdMs", 0) ?: 0)
+    out.put("snapshotVariant", i?.getIntExtra("snapshotVariant", 0) ?: 0)
+    // Bench-only, as on iOS: render the chats list without LoomShell / keep a LoomShell not ready.
+    out.put("noShell", i?.getBooleanExtra("noShell", false) ?: false)
+    out.put("shellHoldMs", i?.getIntExtra("shellHoldMs", 0) ?: 0)
     // The checker launches with this so presence is deterministic across arms.
     out.put("freezePresence", i?.getBooleanExtra("freezePresence", false) ?: false)
+    out.put("listArm", systemProperty("debug.loom.bench_list_arm"))
     out.put("variant", variant)
     out.put("jsOnMain", jsOnMain)
     out.put("loom", loom)
@@ -94,8 +139,38 @@ object BenchProbe {
     return out
   }
 
+  /**
+   * `--ei jsprofile <ms>` (with optional `--ei jsprofileDelay <ms>`, default 2000): samples the
+   * JavaScript stack with Hermes's sampling profiler for that window and writes a Chrome trace to
+   * the app's external files dir (`.../files/jsprofile.json`), which `adb pull` reads on a release
+   * build. Bench-only; does nothing without the extra. Summarize with bench/jsprofile-report.py.
+   */
+  private fun maybeProfileJs(activity: Activity) {
+    val durationMs = activity.intent.getIntExtra("jsprofile", 0)
+    if (durationMs <= 0) return
+    val delayMs = activity.intent.getIntExtra("jsprofileDelay", 2000).toLong()
+    val out = java.io.File(activity.getExternalFilesDir(null), "jsprofile.json")
+    val handler = android.os.Handler(android.os.Looper.getMainLooper())
+    handler.postDelayed(
+        {
+          com.facebook.hermes.instrumentation.HermesSamplingProfiler.enable()
+          Log.i(TAG, "jsprofile start")
+          handler.postDelayed(
+              {
+                com.facebook.hermes.instrumentation.HermesSamplingProfiler.disable()
+                com.facebook.hermes.instrumentation.HermesSamplingProfiler.dumpSampledTraceToFile(
+                    out.absolutePath)
+                Log.i(TAG, "jsprofile written ${out.absolutePath}")
+              },
+              durationMs.toLong())
+        },
+        delayMs)
+  }
+
   fun attach(activity: Activity) {
+    maybeProfileJs(activity)
     val root = activity.window.decorView
+    rootView = root
     clockOffsetNs = System.nanoTime() - SystemClock.uptimeMillis() * 1_000_000L
     root.viewTreeObserver.addOnPreDrawListener(
         object : ViewTreeObserver.OnPreDrawListener {
@@ -126,7 +201,32 @@ object BenchProbe {
 
   // ---- content marks -----------------------------------------------------------------------------
 
+  private var listAttached = false
+  private var listFirstRow = false
+  private var listFilled = false
+
+  /** The list's first mount: the first pre-draw with a row in the viewport, and the first with the viewport covered. */
+  private fun markListMount(root: View) {
+    val list = ReactFindViewUtil.findView(root, "bench-list") as? ViewGroup ?: return
+    if (!list.isAttachedToWindow) return
+    if (!listAttached) {
+      listAttached = true
+      line("list_attached t=${since()} h=${list.height}")
+    }
+    if (list.height <= 0) return
+    val blank = BlankSampler.blankPx(list)
+    if (!listFirstRow && blank < list.height) {
+      listFirstRow = true
+      line("list_first_row t=${since()}")
+    }
+    if (!listFilled && blank == 0) {
+      listFilled = true
+      line("list_filled t=${since()}")
+    }
+  }
+
   private fun onPreDraw(root: View) {
+    if (!listFilled) markListMount(root)
     if (armed.isEmpty()) {
       return
     }
@@ -159,11 +259,13 @@ object BenchProbe {
     var cpuBase: Map<Int, Long> = emptyMap()
     var startedAt = 0L
     var active = false
+    val blank = BlankStats()
 
     fun begin() {
       active = true
       startedAt = SystemClock.uptimeMillis()
       cpuBase = cpuSnapshot().first
+      BlankSampler.start()
       line("window_start label=$label t=${since()}")
     }
   }
@@ -198,12 +300,15 @@ object BenchProbe {
   }
 
   fun windowStart(label: String, onTouch: Boolean) {
+    // Zero-length marks bracket each measured window in the system trace (analysis of main-thread CPU).
+    android.os.Trace.beginSection("lb.window+ $label"); android.os.Trace.endSection()
     val w = Window(label, onTouch)
     synchronized(windows) { windows[label] = w }
     if (!onTouch) w.begin()
   }
 
   fun windowStop(label: String) {
+    android.os.Trace.beginSection("lb.window- $label"); android.os.Trace.endSection()
     val w = synchronized(windows) { windows.remove(label) } ?: return
     val d = w.durations.sorted()
     fun q(p: Double): Double = if (d.isEmpty()) 0.0 else d[((d.size - 1) * p).toInt()]
@@ -212,6 +317,8 @@ object BenchProbe {
         "frames label=$label n=${d.size} p50=${"%.1f".format(q(0.5))} p90=${"%.1f".format(q(0.9))} " +
             "p99=${"%.1f".format(q(0.99))} max=${"%.1f".format(d.lastOrNull() ?: 0.0)} over32=$over32 " +
             "missed=${w.missed} budget=${"%.2f".format(budgetMs)} windowMs=${SystemClock.uptimeMillis() - w.startedAt}")
+    BlankSampler.stop()
+    line(w.blank.summary(w.label))
     val (now, names) = cpuSnapshot()
     var main = 0L
     var js = 0L
@@ -247,5 +354,120 @@ object BenchProbe {
     line(
         "mem label=$label pssKb=${info.totalPss} nativeKb=${Debug.getNativeHeapAllocatedSize() / 1024} " +
             "javaKb=${(rt.totalMemory() - rt.freeMemory()) / 1024} t=${since()}")
+  }
+
+  /** What one window saw of the list's blank area (viewport pixels no visible, opaque row covers). */
+  class BlankStats {
+    var samples = 0
+    var blankFrames = 0
+    var maxPx = 0
+    var pxFrames = 0L
+    var pctSum = 0.0
+    var noList = 0
+    fun add(blankPx: Int, viewport: Int) {
+      samples++
+      if (blankPx > BLANK_FRAME_PX) blankFrames++
+      if (blankPx > maxPx) maxPx = blankPx
+      pxFrames += blankPx
+      pctSum += if (viewport > 0) 100.0 * blankPx / viewport else 0.0
+    }
+    fun summary(label: String): String =
+        "blank label=$label samples=$samples blankFrames=$blankFrames maxPx=$maxPx px_frames=$pxFrames " +
+            "meanPct=${"%.3f".format(if (samples > 0) pctSum / samples else 0.0)} noList=$noList"
+  }
+
+  const val BLANK_FRAME_PX = 4
+
+  /**
+   * Once per vsync while any window is open: finds the view with nativeID `bench-list` (a LoomList host or a
+   * ScrollView), takes the rows that are visible and opaque, and measures how much of the viewport they leave
+   * uncovered. The same code reads every list arm, so the number is comparable.
+   */
+  private object BlankSampler : Choreographer.FrameCallback {
+    private var running = false
+    private var cached: View? = null
+
+    fun start() {
+      if (running) return
+      running = true
+      Choreographer.getInstance().postFrameCallback(this)
+    }
+
+    fun stop() {
+      val anyActive = synchronized(windows) { windows.values.any { it.active } }
+      if (!anyActive) {
+        running = false
+        cached = null
+      }
+    }
+
+    override fun doFrame(frameTimeNanos: Long) {
+      if (!running) return
+      sample()
+      Choreographer.getInstance().postFrameCallback(this)
+    }
+
+    private fun sample() {
+      val root = rootView ?: return
+      var list = cached
+      if (list == null || !list.isAttachedToWindow) {
+        list = ReactFindViewUtil.findView(root, "bench-list")
+        cached = list
+      }
+      val stats = synchronized(windows) { windows.values.filter { it.active }.map { it.blank } }
+      if (stats.isEmpty()) return
+      if (list == null || list !is ViewGroup || list.height <= 0) {
+        for (st in stats) st.noList++
+        return
+      }
+      val blank = blankPx(list)
+      if (blank > 0) {
+        android.os.Trace.beginSection("lb.blank px=$blank")
+        android.os.Trace.endSection()
+      }
+      for (st in stats) st.add(if (blank > 0) blank else 0, list.height)
+    }
+
+    /** Viewport pixels of `list` that no visible opaque row covers. */
+    fun blankPx(list: ViewGroup): Int {
+      val viewportTop = list.scrollY
+      val viewportBottom = viewportTop + list.height
+      var content: ViewGroup = list
+      // A ScrollView keeps its rows in one content container; a LoomList host holds them itself.
+      if (list.javaClass.simpleName != "LoomListView" && list.childCount == 1 && list.getChildAt(0) is ViewGroup) {
+        content = list.getChildAt(0) as ViewGroup
+      }
+      val spans = ArrayList<IntArray>()
+      collectRows(content, content.height, spans, 0, 0)
+      spans.sortBy { it[0] }
+      var covered = 0
+      var cursor = viewportTop
+      for (span in spans) {
+        val from = maxOf(span[0], cursor)
+        val to = minOf(span[1], viewportBottom)
+        if (to > from) covered += to - from
+        cursor = maxOf(cursor, to)
+      }
+      return list.height - covered
+    }
+
+    // Rows are the visible, opaque children; a child that spans most of the container is a wrapper. `origin` is the
+    // group's top in the content's coordinates: a wrapper's children are placed relative to the wrapper.
+    private fun collectRows(group: ViewGroup, height: Int, out: ArrayList<IntArray>, depth: Int, origin: Int) {
+      for (i in 0 until group.childCount) {
+        val child = group.getChildAt(i)
+        if (child.visibility != View.VISIBLE || child.alpha < 0.05f || child.width <= 0 || child.height <= 0) continue
+        val top = origin + child.top + child.translationY.toInt()
+        if (depth < 2 && child is ViewGroup && height > 0 && child.height >= height * 0.8) {
+          // A wrapper spanning most of the container holds the rows. A single row can also be that tall (a media post is
+          // most of a viewport, a LoomList cell wraps its row): it covers its own area when it paints a background, so
+          // count it as well as its children.
+          if (child.background != null) out.add(intArrayOf(top, top + child.height))
+          collectRows(child, height, out, depth + 1, top)
+          continue
+        }
+        out.add(intArrayOf(top, top + child.height))
+      }
+    }
   }
 }

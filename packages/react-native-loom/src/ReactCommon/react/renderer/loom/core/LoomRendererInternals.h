@@ -8,6 +8,7 @@
 #include <folly/dynamic.h>
 #include <jsi/JSIDynamic.h>
 #include <jsi/jsi.h>
+#include <react/renderer/loom/props/LoomProps.h>
 
 #if LOOM_RENDERER
 namespace facebook::react {
@@ -52,6 +53,36 @@ inline const std::string& stringProp(
 inline std::optional<float> numberProp(
     const folly::dynamic& props,
     const char* name) {
+  const auto* value = findProp(props, name);
+  if (value == nullptr || !value->isNumber()) {
+    return std::nullopt;
+  }
+  return static_cast<float>(value->asDouble());
+}
+
+/** Typed props: by key id (no lookup), or by name for keys outside the fixed table. */
+inline const LoomValue* findProp(const LoomProps& props, LoomPropKey key) {
+  return props.get(key);
+}
+inline const LoomValue* findProp(const LoomProps& props, const char* name) {
+  return props.get(std::string_view(name));
+}
+inline const std::string& stringProp(const LoomProps& props, LoomPropKey key) {
+  return props.stringAt(key);
+}
+inline const std::string& stringProp(const LoomProps& props, const char* name) {
+  static const std::string empty;
+  const auto* value = findProp(props, name);
+  return value == nullptr ? empty : value->getString();
+}
+inline std::optional<float> numberProp(const LoomProps& props, LoomPropKey key) {
+  const auto* value = props.get(key);
+  if (value == nullptr || !value->isNumber()) {
+    return std::nullopt;
+  }
+  return static_cast<float>(value->asDouble());
+}
+inline std::optional<float> numberProp(const LoomProps& props, const char* name) {
   const auto* value = findProp(props, name);
   if (value == nullptr || !value->isNumber()) {
     return std::nullopt;

@@ -101,6 +101,8 @@ if (loomProperty("loom.worker") != null) {
 }
 val loomBuildCppTests = loomFlag("loom.cppTests")
 val loomProfile = loomFlag("loom.profile")
+// Only the Loom trace sections (ATrace, for Perfetto): not the diagnostics behind loom.profile.
+val loomTraceSections = loomFlag("loom.trace")
 val loomLeanRelease = loomFlag("loom.leanRelease")
 val loomReleaseProfiling = loomFlag("loom.releaseProfiling")
 if (loomLeanRelease && loomReleaseProfiling) {
@@ -120,6 +122,7 @@ val loomCmakeArguments =
         "-DLOOM_RENDERER=${loomCmakeSwitch(loomRenderer)}",
         "-DLOOM_WORKER=${loomCmakeSwitch(loomWorker)}",
         "-DLOOM_PROFILE=${loomCmakeSwitch(loomProfile)}",
+        "-DLOOM_TRACE_SECTIONS=${loomCmakeSwitch(loomTraceSections)}",
         "-DLOOM_LEAN_RELEASE=${loomCmakeSwitch(loomLeanRelease)}",
         "-DLOOM_RELEASE_PROFILING=${loomCmakeSwitch(loomReleaseProfiling)}",
         "-DLOOM_EXPORT_STUBS_DIR=$loomExportStubsDir",
@@ -410,7 +413,17 @@ val preparePrefab by
       // a loom.renderer=false build must send libraries down their Fabric branch.
       val rendererValue = if (loomRenderer) "1" else "0"
       inputs.property("loomRenderer", rendererValue)
+      // <react/renderer/loom/props/LoomProps.h> includes its key table (LoomPropKeys.def), which the
+      // headers-only copy leaves out: a library including <react/loom/Loom.h> needs it next to the header.
+      val loomPropsDir = project.file("../ReactCommon/react/renderer/loom/props")
+      val loomKeyTables = project.fileTree(loomPropsDir) { include("*.def") }
+      inputs.files(loomKeyTables)
       doLast {
+        loomKeyTables.files.forEach { table ->
+          table.copyTo(
+              File(prefabHeadersDir, "reactnative/react/renderer/loom/props/${table.name}"),
+              overwrite = true)
+        }
         val config = File(prefabHeadersDir, "reactnative/react/renderer/LoomConfig.h")
         val real = File(prefabHeadersDir, "reactnative/react/renderer/config/LoomConfig.h")
         listOf(config, real).filter { it.exists() }.forEach { header ->
@@ -713,6 +726,7 @@ android {
     buildConfigField("boolean", "LOOM_RENDERER", "$loomRenderer")
     buildConfigField("boolean", "LOOM_WORKER", "$loomWorker")
     buildConfigField("boolean", "LOOM_PROFILE", "$loomProfile")
+    buildConfigField("boolean", "LOOM_TRACE_SECTIONS", "$loomTraceSections")
     resValue("integer", "react_native_dev_server_port", reactNativeDevServerPort())
     resValue("string", "react_native_dev_server_ip", "localhost")
 

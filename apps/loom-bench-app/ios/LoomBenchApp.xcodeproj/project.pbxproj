@@ -9,6 +9,7 @@
 /* Begin PBXBuildFile section */
 		0C80B921A6F3F58F76C31292 /* libPods-LoomBenchApp.a in Frameworks */ = {isa = PBXBuildFile; fileRef = 5DCACB8F33CDC322A6C60F78 /* libPods-LoomBenchApp.a */; };
 		13B07FBF1A68108700A75B9A /* Images.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 13B07FB51A68108700A75B9A /* Images.xcassets */; };
+		3FDB061323EC4EEDA3182CBF /* Colors.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 53272C526E7A4D63AFEECCA9 /* Colors.xcassets */; };
 		40736DC1F0C202B8488F6E7B /* LoomBenchUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4ADF6F09C8B1F552BC0DA6EA /* LoomBenchUITests.swift */; };
 		4FFA890F00F925E5C7F5442E /* BenchProbe.mm in Sources */ = {isa = PBXBuildFile; fileRef = C786A1E7722F8ECB02A15B49 /* BenchProbe.mm */; };
 		761780ED2CA45674006654EE /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 761780EC2CA45674006654EE /* AppDelegate.swift */; };
@@ -16,6 +17,7 @@
 		8015B89355713F83A5A15882 /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = A849A4C4BF7B5AFC34D79713 /* Foundation.framework */; };
 		81AB9BB82411601600AC10FF /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 81AB9BB72411601600AC10FF /* LaunchScreen.storyboard */; };
 		C3D29AA158656502F44C30D9 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 13B07FB81A68108700A75B9A /* PrivacyInfo.xcprivacy */; };
+		D64EB8A98FF849678843ECF9 /* BootSplash.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = B541C56F359148C486A41660 /* BootSplash.storyboard */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -25,6 +27,7 @@
 		13B07FB81A68108700A75B9A /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.plist.xml; name = PrivacyInfo.xcprivacy; path = LoomBenchApp/PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		3B4392A12AC88292D35C810B /* Pods-LoomBenchApp.debug.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-LoomBenchApp.debug.xcconfig"; path = "Target Support Files/Pods-LoomBenchApp/Pods-LoomBenchApp.debug.xcconfig"; sourceTree = "<group>"; };
 		4ADF6F09C8B1F552BC0DA6EA /* LoomBenchUITests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = LoomBenchUITests.swift; sourceTree = "<group>"; };
+		53272C526E7A4D63AFEECCA9 /* Colors.xcassets */ = {isa = PBXFileReference; explicitFileType = undefined; fileEncoding = undefined; includeInIndex = 0; lastKnownFileType = folder.assetcatalog; name = Colors.xcassets; path = LoomBenchApp/Colors.xcassets; sourceTree = "<group>"; };
 		5709B34CF0A7D63546082F79 /* Pods-LoomBenchApp.release.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-LoomBenchApp.release.xcconfig"; path = "Target Support Files/Pods-LoomBenchApp/Pods-LoomBenchApp.release.xcconfig"; sourceTree = "<group>"; };
 		5DCACB8F33CDC322A6C60F78 /* libPods-LoomBenchApp.a */ = {isa = PBXFileReference; explicitFileType = archive.ar; includeInIndex = 0; path = "libPods-LoomBenchApp.a"; sourceTree = BUILT_PRODUCTS_DIR; };
 		761780EC2CA45674006654EE /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = AppDelegate.swift; path = LoomBenchApp/AppDelegate.swift; sourceTree = "<group>"; };
@@ -32,6 +35,7 @@
 		81AB9BB72411601600AC10FF /* LaunchScreen.storyboard */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = file.storyboard; name = LaunchScreen.storyboard; path = LoomBenchApp/LaunchScreen.storyboard; sourceTree = "<group>"; };
 		89C4BAA93B6F3E3C1CEB2F88 /* LoomBenchUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = LoomBenchUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		A849A4C4BF7B5AFC34D79713 /* Foundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Foundation.framework; path = Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS18.0.sdk/System/Library/Frameworks/Foundation.framework; sourceTree = DEVELOPER_DIR; };
+		B541C56F359148C486A41660 /* BootSplash.storyboard */ = {isa = PBXFileReference; explicitFileType = undefined; fileEncoding = undefined; includeInIndex = 0; lastKnownFileType = unknown; name = BootSplash.storyboard; path = LoomBenchApp/BootSplash.storyboard; sourceTree = "<group>"; };
 		C786A1E7722F8ECB02A15B49 /* BenchProbe.mm */ = {isa = PBXFileReference; includeInIndex = 1; path = LoomBenchApp/BenchProbe.mm; sourceTree = "<group>"; };
 		ED297162215061F000B7C4FE /* JavaScriptCore.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = JavaScriptCore.framework; path = System/Library/Frameworks/JavaScriptCore.framework; sourceTree = SDKROOT; };
 /* End PBXFileReference section */
@@ -66,6 +70,8 @@
 				81AB9BB72411601600AC10FF /* LaunchScreen.storyboard */,
 				13B07FB81A68108700A75B9A /* PrivacyInfo.xcprivacy */,
 				C786A1E7722F8ECB02A15B49 /* BenchProbe.mm */,
+				B541C56F359148C486A41660 /* BootSplash.storyboard */,
+				53272C526E7A4D63AFEECCA9 /* Colors.xcassets */,
 			);
 			name = LoomBenchApp;
 			sourceTree = "<group>";
@@ -218,6 +224,8 @@
 				81AB9BB82411601600AC10FF /* LaunchScreen.storyboard in Resources */,
 				13B07FBF1A68108700A75B9A /* Images.xcassets in Resources */,
 				C3D29AA158656502F44C30D9 /* PrivacyInfo.xcprivacy in Resources */,
+				D64EB8A98FF849678843ECF9 /* BootSplash.storyboard in Resources */,
+				3FDB061323EC4EEDA3182CBF /* Colors.xcassets in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -500,6 +508,7 @@
 					"-DRCT_REMOVE_LEGACY_ARCH=1",
 				);
 				PODFILE_DIR = "$(SRCROOT)";
+				REACT_NATIVE_PATH = "${PODS_ROOT}/../../node_modules/.loom/react-native";
 				SDKROOT = iphoneos;
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) DEBUG";
 				USE_HERMES = true;
@@ -578,6 +587,7 @@
 					"-DRCT_REMOVE_LEGACY_ARCH=1",
 				);
 				PODFILE_DIR = "$(SRCROOT)";
+				REACT_NATIVE_PATH = "${PODS_ROOT}/../../node_modules/.loom/react-native";
 				SDKROOT = iphoneos;
 				USE_HERMES = true;
 				VALIDATE_PRODUCT = YES;
