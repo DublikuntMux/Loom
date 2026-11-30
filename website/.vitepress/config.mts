@@ -1,4 +1,5 @@
 import {defineConfig} from 'vitepress';
+import {sourceLinks} from './sourceLinks.mts';
 
 // Served from https://ammarahm-ed.github.io/<repository>/ on GitHub Pages (docs.yml sets the base from the repository name); `/` for local dev and preview.
 const base = process.env.LOOM_DOCS_BASE ?? '/';
@@ -8,6 +9,7 @@ export default defineConfig({
   title: 'Loom',
   description: 'A faster renderer for React Native: instant updates, unchanged libraries, and JavaScript on the thread you choose.',
   cleanUrls: true,
+  markdown: {config: md => sourceLinks(md)},
   lastUpdated: true,
   head: [
     ['link', {rel: 'icon', type: 'image/png', href: `${base}favicon.png`}],
