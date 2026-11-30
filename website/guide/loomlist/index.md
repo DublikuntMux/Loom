@@ -69,7 +69,8 @@ JavaScript to write every card by hand. LoomList hands native a template ("the c
 
 JavaScript still runs, but only when something happens that needs it:
 - the data changes: the list sends the changed fields to native, and no row renders;
-- the user taps a row: that row renders once with the item it shows, then the handler runs;
+- the list comes to rest: each visible row whose cell now shows another item renders once, all in one
+  update, so its handlers and effects belong to the item on screen and a tap needs no render;
 - a row's own state changes, for example a like;
 - the pool needs another cell for a row type.
 

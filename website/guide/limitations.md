@@ -36,6 +36,9 @@ feature. Each item links to the page that explains it.
 - Reanimated layout animations need the adapter Loom builds, and another Reanimated version than the
   verified ones mounts layout animations without animating. Shared element transitions need
   Reanimated's static flag. See [Reanimated](/guide/reanimated).
+- `Animated` runs every animation natively, so `addListener` callbacks arrive asynchronously, as
+  with React Native's native driver. `__getValue()` reads the current value. See
+  [Animated](/guide/animated).
 
 ## Loom JS renderer
 
@@ -56,9 +59,8 @@ See [Differences from Fabric](/guide/js-renderer/differences).
   ([The compiler](/guide/signals/compiler#when-a-read-is-missed)).
 - The index is built when Metro starts: after an edit that makes Loom state reach a new component in
   another file, restart Metro (it tells you when).
-- A store notices a new key only through `setKey`, a removed one only through `deleteKey`, and a list
-  element written by index only through `setKey` or `splice` (development builds warn). A list is tracked
-  as a whole, not per element, and a store's root must be an object.
+- A store sees the changes made through it, not writes to the object it was created from. A list is
+  tracked as a whole, not per element, and a store's root must be an object.
 - Native signals take values native can represent. A function, a host object or a platform color
   uses the JavaScript binding ([Native updates](/guide/signals/native)).
 - Native signal sources (scroll offset, gesture, keyboard) and native computed expressions are not

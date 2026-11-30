@@ -55,26 +55,23 @@ Replacing an object (`app.user = {...}`) notifies everything that read through i
 
 ## Adding and removing keys
 
-A store's fields are the keys its objects have. Each field is a getter and a setter on the object
-itself, which is what makes reads cheap, and it is also why a brand-new key can't be noticed by a plain
-assignment. Add and remove keys explicitly:
+Add and remove keys as on any object. The store sees every change, whatever its syntax:
 
 ```tsx
-import {setKey, deleteKey} from 'react-native-loom';
-
-setKey(app.user, 'avatar', url);   // a new key, tracked from now on
-deleteKey(app.user, 'avatar');     // removed; whatever read app.user hears of it
+app.user.avatar = url;     // a new key
+delete app.user.avatar;    // removed
+app.tags[tag] = true;      // a computed key, new or not
 ```
 
-`setKey` on a key that already exists is the same as assigning it. A plain `app.user.avatar = url`
-for a key that doesn't exist yet adds an ordinary property that nothing tracks, and so does `delete`.
-Development builds catch both and warn with the call to use instead.
+A component that read `app.user.avatar` before it existed renders when it's added. One that lists
+the keys (`Object.keys(app.tags)`, a spread, a `for...in`, `'b' in app.tags`) renders when a key is
+added or removed.
 
-::: tip Think of doorbells
-Each field of a store has a doorbell, and a component that reads the field is listening for it.
-Writing `app.user.name` rings that one bell. But a bell has to be installed before anyone can
-listen, and a plain `app.user.avatar = url` on a brand-new key adds a door with no bell. `setKey`
-is how you add the door and its bell together.
+::: tip Think of a receptionist
+A store is a receptionist in front of your object. Every read and every write goes through the
+desk, so nothing slips past: a new key, a deleted one, an element written by index. The receptionist
+also keeps a list of who asked about what, and when something changes, calls only the people who
+asked about it.
 :::
 
 <LoomDiagram name="storefields" />
@@ -87,12 +84,13 @@ Change a list with its own methods. Each one notifies once:
 app.cart.items.push({id: 'a1', name: 'Tea', qty: 1});
 app.cart.items.splice(index, 1);
 app.cart.items.sort((a, b) => a.name.localeCompare(b.name));
-setKey(app.cart.items, 0, replacement);   // replace one element
+app.cart.items[0] = replacement;          // replace one element
+app.cart.items.length = 0;                // empty it
 ```
 
-Writing an element by index (`items[0] = x`) or setting `length` isn't noticed: use `setKey` or
-`splice`. Development builds warn when you do. The objects inside a list are reactive like any
-other, so `app.cart.items[0].qty += 1` updates exactly what read that quantity.
+A method like `push` or `sort` writes several elements, and runs as one change: whatever read the
+list updates once. The objects inside a list are reactive like any other, so
+`app.cart.items[0].qty += 1` updates exactly what read that quantity.
 
 A list is tracked as a whole. A component that maps over it renders again when the list changes
 (an item added, removed, moved or replaced), and each item's own fields are tracked separately:
@@ -109,8 +107,8 @@ function Cart() {
 }
 ```
 
-The same goes for an object's keys: `setKey` and `deleteKey` notify whatever read the object through
-its field, so `Object.keys(app.tags)` in a component's body stays current.
+The same goes for an object's keys: adding or removing one notifies whatever listed them, so
+`Object.keys(app.tags)` in a component's body stays current.
 
 ## Passing store data to other components
 
@@ -157,10 +155,11 @@ A store is a plain object; put a list inside it (`createStore({items: []})`), no
 objects and arrays inside it become reactive. Anything else (a `Date`, a `Map`, a class instance, a
 function) is stored as a value: reading and replacing it are tracked, its insides are not.
 
-`createStore` turns the object you give it into the store in place: its fields become getters and
-setters, so `Object.keys`, spreading and `JSON.stringify` still see ordinary fields. Keep using the
-object `createStore` returns. In development builds it is a proxy around your object that checks how
-you use it; in release builds it is the object itself.
+`createStore` returns a proxy over the object you give it. The object itself stays plain, and
+`Object.keys`, spreading and `JSON.stringify` see ordinary fields through the proxy. Keep using what
+`createStore` returns: a write to the original object goes around the store, and nothing hears of
+it. A nested object becomes a store part the first time it's read, so creating a store over a large
+object costs nothing up front.
 
 ## Stores or signals?
 
@@ -169,8 +168,8 @@ They work together and follow the same rules. Choose by shape:
   (`user.value = await fetchUser()`).
 - A **store** holds structure you change in place: fields, nested objects, lists you add to.
 
-Signals are the cheaper primitive, but not by much: a store field read is one getter call, a little
-more than a signal's `.value`. That is nothing for a screen that reads a few hundred fields per
+Signals are the cheaper primitive: a store field read goes through the proxy, a little more than a
+signal's `.value`. That is nothing for a screen that reads a few hundred fields per
 render. In a loop that reads the same field hundreds of thousands of times, copy it into a local
 variable first.
 

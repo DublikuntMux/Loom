@@ -58,9 +58,7 @@ There is no hook for reading a value: read `.value`, and the compiler decides wh
 
 | Export        | Signature                                                                                                  |
 | ------------- | ---------------------------------------------------------------------------------------------------------- |
-| `createStore` | `createStore<T extends object>(initial: T, options?: StoreOptions): T`. A plain object, every field reactive (getters and setters, in place) |
-| `setKey`      | `setKey(store, key, value): void`. Adds or replaces a key of a store object, or writes an element of a store array |
-| `deleteKey`   | `deleteKey(store, key): void`. Removes a key of a store object, or the element at an index of a store array |
+| `createStore` | `createStore<T extends object>(initial: T, options?: StoreOptions): T`. A proxy over a plain object: every field reactive, every change tracked (new keys, `delete`, index and `length` writes) |
 | `snapshot`    | `snapshot<T>(value: T): Snapshot<T>`. An immutable copy of a store part; any other value is returned as is  |
 | `isStore`     | `isStore(value: unknown): boolean`. True for a store or a nested part of one                               |
 

@@ -78,6 +78,22 @@ keeps scrolling and animation smooth and is the fastest for large updates. With 
 main thread, taps are answered soonest because a touch reaches JavaScript without crossing
 threads. With JavaScript on its own thread, the first frame already contains React content.
 
+### Animation frame cost
+
+60 views, each animating `opacity` and `translateX` without a pause, on the same phone. The figure is
+the median main-thread time spent on animation per frame (Android's `framestats` animation phase).
+JavaScript was on its own thread. Builds were alternated A B A B.
+
+| Driver                                             | Stock   | Loom        |
+| -------------------------------------------------- | ------- | ----------- |
+| C++ driver through `loom::Runtime::updateAnimatedFrame` | n/a     | **1.95 ms** |
+| `Animated`, native driver                          | 7.98 ms | **2.67 ms** |
+| Reanimated (`withTiming`)                          | 31.0 ms | **7.94 ms** |
+
+The C++ driver is the example library's `animate()` ([Supporting Loom](/guide/supporting-loom)).
+React Native without Loom has no animation backend for it to use, so it has no stock figure.
+Reanimated's figure includes its own worklets, which cost the same on both.
+
 ## Older flagship Android
 
 Sony SO-01M (Xperia 5): Snapdragon 855 (8 cores), 6 GB RAM, arm64-v8a, Android 11, 60 Hz (the

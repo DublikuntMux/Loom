@@ -51,7 +51,7 @@ export const jsRendererSpecs: Record<string, Spec> = {
       {id: 'b1', lane: 0, col: 0, title: 'item.title, item.likes + 1', sub: 'paths, choices, text, item signals'},
       {id: 'b2', lane: 0, col: 1, title: 'Programs', sub: 'evaluated in C++', tone: 'brand'},
       {id: 'b3', lane: 0, col: 2, title: 'Scroll', sub: 'no JavaScript', tone: 'green'},
-      {id: 'b4', lane: 0, col: 3, title: 'Tap', sub: 'one catch-up render, then the handler'},
+      {id: 'b4', lane: 0, col: 3, title: 'Rest', sub: 'visible rows render once; taps need none'},
       {id: 'v1', lane: 1, col: 0, title: 'Something it cannot follow', sub: 'an unknown call, a hook given the item'},
       {id: 'v2', lane: 1, col: 1, title: 'The reason', sub: 'logged once, and in devtools', tone: 'yellow'},
       {id: 'v3', lane: 1, col: 2, title: 'Scroll', sub: 'the cell renders with each item', tone: 'yellow'},

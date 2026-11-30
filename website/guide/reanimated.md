@@ -8,10 +8,12 @@ aside: false
 styles and shared values, `measure` and `scrollTo`, layout animations (`entering`, `exiting`,
 `layout`), and shared element transitions.
 
-|                         | Supported |
-| ----------------------- | --------- |
-| react-native-reanimated | 4.7.1     |
-| react-native-worklets   | 0.13.x    |
+| react-native-reanimated | react-native-worklets |
+| ----------------------- | --------------------- |
+| 4.7.1                   | 0.13.x                |
+| 4.8.0                   | 0.14.x                |
+
+Each Reanimated version needs its own worklets version, as Reanimated's own compatibility table says.
 
 ## Animations
 
@@ -21,6 +23,23 @@ to the view, and a layout prop (`width`, `top`, ...) is laid out by Loom and mou
 frame. Nothing is committed to a tree for an animation frame.
 
 <LoomDiagram name="animprops" />
+
+Reanimated hands each frame's styles over as JavaScript objects. Loom reads them straight into its
+typed props, with no `folly::dynamic` in between, and remembers each view's node between frames.
+Then the frame takes the same path as `Animated`'s: paint-only writes reach the views in one call
+to the platform.
+
+60 views animating `opacity` and `translateX` with `withTiming`, on a low-end Android phone
+(Infinix X6516), main-thread time spent on animation per frame:
+
+|                               | Stock   | Loom        |
+| ----------------------------- | ------- | ----------- |
+| Reanimated, per frame         | 31.0 ms | **7.94 ms** |
+
+About two thirds of Loom's time is Reanimated's own worklets, which run the same on both. Most of
+the rest is reading the style objects from JavaScript. Every read is a call into the JS engine, and
+Reanimated's worklet runtime takes a lock on each call, so the cost grows with the number of
+animated props, not the number of frames Loom paints.
 
 Until the frame is folded into the renderer's props, the lane keeps the paint values as a
 replayable overlay. Writes to a text node leave the lane and take the ordinary per-call path.
@@ -130,13 +149,14 @@ Without the flag, none of the shared transition code is compiled in.
 
 ## Android build note for React Native 0.89
 
-Reanimated 4.7.x supports React Native 0.86 to 0.88. On 0.89, its Android build compiles
+This applies to Reanimated 4.7.x, which supports React Native 0.86 to 0.88; Reanimated 4.8.0
+supports 0.87 to 0.89. On 0.89, the 4.7.x Android build compiles
 against React Native's generic graphics headers instead of the Android ones React Native itself
 is built with, and the two define colors with different sizes. The view props Reanimated reads
 then disagree with the ones React Native wrote for every field after the first color: layout
 animations only read `opacity` and are unaffected, but shared element transitions read box
 shadows and border radii from the wrong place. Loom's integration compiles Reanimated against
-the Android headers. This goes away when Reanimated builds against React Native 0.89.
+the Android headers. This goes away with Reanimated 4.8.0.
 
 ## What would make the adapter unnecessary
 

@@ -167,6 +167,7 @@ The full interface:
 | `applyBatch(surface, batch)`                                    | UI                                            | Applies one commit. The callee owns the batch. See below.                                                                                                                                                                              |
 | `failSurface(surface, reason)`                                  | UI                                            | A commit failed part-way and the core stopped the surface.                                                                                                                                                                             |
 | `updateViewProps(tag, props)`                                   | UI                                            | Applies flat changed props to a mounted view outside a batch: `setNativeProps` and animated paint.                                                                                                                                     |
+| `updateViewPropsBatch(updates)`                                 | UI                                            | The same for several views at once: an animation frame's paint. The default calls `updateViewProps` per view; override it if each call crosses a language boundary.                                                                     |
 | `registerEventTarget`, `unregisterEventTarget`                  | UI                                            | The JS instance handle for a node; retain it until unregistered.                                                                                                                                                                       |
 | `unregisterEventTargets(surface, tags)`                         | UI                                            | Every event target an unmount or a surface teardown releases, in one call. The default calls `unregisterEventTarget` per tag; override it if a release is work on another thread, so an unmount becomes one task instead of thousands. |
 | `dispatchEvent(...)`                                            | UI                                            | An event the core raised for a tag (layout events and similar); forward it to React's event dispatcher.                                                                                                                                |
@@ -179,6 +180,40 @@ The full interface:
 | `textServices()`                                                | once                                          | The text engine, or null (text then uses an estimate).                                                                                                                                                                                 |
 | `traits()`                                                      | once, in `registerIn`                         | See below.                                                                                                                                                                                                                             |
 
+## Props
+
+Every props payload a host receives, in a batch or in `updateViewProps`, is a `LoomProps`
+(`<react/renderer/loom/props/LoomProps.h>`): the props sorted by key id, shared and immutable. A key
+is a `LoomPropKey`, a number. The props React Native's own components use have fixed ids
+(`LoomKey::Opacity`, `LoomKey::Transform`, ...); any other name gets the next free id the first time
+it is seen.
+
+```cpp
+for (const auto& entry : props) {
+  switch (entry.key) {
+    case LoomKey::Opacity:
+      view.setAlpha(entry.value.asDouble());
+      break;
+    case LoomKey::Transform:
+      if (const auto* transform = entry.value.transform()) {
+        applyTransform(view, *transform); // parsed ops: translate, scale, rotate, ...
+      }
+      break;
+    default:
+      applyByName(view, LoomPropKeys::nameOf(entry.key), entry.value);
+  }
+}
+```
+
+A value is a `LoomValue`: null (a reset), bool, int, double, string, object, array, or a parsed
+transform. Copying one never copies its contents. A host that wants a map calls
+`props.toDynamic()` once at its boundary.
+
+::: tip Think of a pharmacy shelf
+A map is a pile of boxes you search by reading every label. `LoomProps` is a shelf where each
+medicine has a numbered slot: the host goes straight to slot 84 for opacity.
+:::
+
 ## The batch format
 
 `applyBatch` receives a `LoomMountBatch`: a vector of typed operations plus, in
@@ -190,6 +225,8 @@ the phases in this order:
    the whole prop set on create and the changed keys on update, with resets as explicit nulls;
    which components receive diffs is a trait. `parsedProps` is set only for components with their
    own `ComponentDescriptor`; a host that builds `Props` objects uses it instead of re-parsing.
+
+   Props are `LoomProps` ([Props](#props)), not maps.
 2. **Removes.** `DirectRemoveOperation` (parentTag, tag, index): detach, but keep the view alive
    until a delete.
 3. **Inserts.** `DirectInsertOperation` (parentTag, tag, index).

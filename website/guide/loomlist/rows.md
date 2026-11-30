@@ -94,10 +94,36 @@ State shared by many rows (the selected id, the signed-in user) belongs outside 
 
 ## Taps and other events
 
-A cell may show a different item than the one React last rendered it with. Before any event reaches a
-cell, LoomList checks, and if needed renders the cell once with the item it now shows, then delivers
-the event. So handlers, React state and item signals always see the item the user touched. The cost is
-one render per tap, never per scroll.
+While the list scrolls, native puts new items into cells and React renders nothing, so a cell may show
+a different item than the one React last rendered it with. When the list comes to rest, every visible
+row in that state renders once with the item it now shows, all in one React update. After that, the
+row's handlers, the values it computed, its hooks and its effects belong to the item on screen.
+
+```tsx
+function PostRow({item}: {item: Post}) {
+  useEffect(() => {
+    analytics.view(item.id);
+  }, [item.id]);
+  return (
+    <Pressable onPress={() => openPost(item.id)}>
+      <Text>{item.title}</Text>
+    </Pressable>
+  );
+}
+```
+
+A fling through a hundred posts runs none of this. When the list stops, each visible `PostRow` that
+shows a new post renders once: the effect runs for that post, and a tap opens it with no render of its
+own.
+
+That render writes nothing to the views: native already shows every value it would write. Its cost is
+the JavaScript of your row components, once per stop, never per frame of a scroll.
+
+::: tip Think of a scoreboard and the scorer's book
+The scoreboard changes the moment a point is scored; the scorer writes up the book in the break,
+before anyone asks to see it. Native is the scoreboard: the views show each item as it scrolls in.
+React is the book: it catches up with the rows on screen when the list stops, before a finger lands.
+:::
 
 A ref to a view inside a row points at the cell, whichever item it shows.
 

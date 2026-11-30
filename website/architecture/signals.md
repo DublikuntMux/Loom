@@ -228,38 +228,29 @@ owns the key again from that write.
 
 ## Stores
 
-`createStore(object)` makes the object reactive in place: each key becomes a getter and a setter on
-the object itself. Nested plain objects and arrays get the same treatment. Here is a field, trimmed
-from `defineField` in `LoomStore.js`:
+`createStore(object)` returns a proxy over the object; the object itself stays plain. Here is the
+read trap, trimmed from `objectHandler` in `LoomStore.js`:
 
 ```js
-Object.defineProperty(target, key, {
-  enumerable: true,
-  get() {
-    if (isTracking()) {
-      state.signal ??= signal(state.value);   // a field's signal exists only once something tracks it
-      state.signal.value;                      // link the reader
-    }
-    return state.value;
-  },
-  set(next) {
-    const value = adopt(next);                 // a plain object or array becomes reactive too
-    if (Object.is(value, state.value)) return;
-    state.value = value;
-    if (state.signal !== null) state.signal.value = value;
-  },
-});
+get(target, key) {
+  const value = target[key];
+  if (isTracking()) {
+    if (hasOwn.call(target, key)) trackField(meta, key, value);  // a field's signal, made on first tracked read
+    else if (!(key in target)) trackKeys(meta);                 // a key it does not have yet
+  }
+  return exposed(value);                                         // a nested object as its own proxy
+},
 ```
 
-- **A read nothing tracks** (a handler, an effect cleanup) is one getter call and allocates nothing.
-- **Shape changes go through explicit calls.** A getter can't see a new key or a deleted one, so
-  those go through `setKey` and `deleteKey`. The array methods (`push`, `splice`, ...) are
-  non-enumerable methods on each store array, and each runs inside one batch.
-- **A shape change notifies the readers above it.** Each object knows the fields that hold it (its
-  holders), and `notify` bumps those fields' signals without changing their values. So
-  `Object.keys(app.tags)` in a render stays current.
-- **Development builds hand out a proxy** around the same object. It forwards everything, and warns
-  once per place about a new key assigned directly, an index or `length` write, and `delete`.
+- **A read nothing tracks** (a handler, an effect cleanup) is one trap and allocates nothing.
+- **Nested parts are made lazily.** A plain object or array gets its proxy (and its `Meta`, on a
+  non-enumerable symbol) the first time it's read, so creating a store costs nothing per object.
+- **Every change goes through a trap.** `set` writes the field's signal, if something tracked it.
+  A new key, `delete`, `has` and `ownKeys` share one keys signal per object, so `Object.keys(app.tags)`
+  in a render updates when a key is added or removed.
+- **An array is tracked as a whole.** Any read subscribes to its contents signal and any write
+  notifies it. Its mutators (`push`, `splice`, ...) run on the proxy inside one batch, so a `push` of
+  three items notifies once.
   Release builds hand out the object itself.
 
 `snapshot(part)` returns an immutable copy that shares unchanged parts:

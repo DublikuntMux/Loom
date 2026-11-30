@@ -43,7 +43,7 @@ export const signalSpecs: Record<string, Spec> = {
   },
 
   storefields: {
-    title: 'A store is a plain object whose fields are getters and setters; a field gets a signal the first time something tracks it, and a write updates only what read that field. A library component gets an immutable snapshot instead.',
+    title: 'A store is a proxy over a plain object; a field gets a signal the first time something tracks it, and a write updates only what read that field. A library component gets an immutable snapshot instead.',
     lanes: ['Your code', 'The store', 'What updates'],
     cols: 4,
     nodes: [
@@ -51,7 +51,7 @@ export const signalSpecs: Record<string, Spec> = {
       {id: 'read', lane: 0, col: 1, title: '<Text>{app.user.name}</Text>', sub: 'a tracked read'},
       {id: 'write', lane: 0, col: 2, title: "app.user.name = 'Bo'", sub: 'a plain assignment'},
       {id: 'lib', lane: 0, col: 3, title: '<FlatList data={app.todos} />', sub: 'a library component'},
-      {id: 'proxy', lane: 1, col: 0, title: 'Getters and setters', sub: 'on the object itself, nested too', tone: 'brand'},
+      {id: 'proxy', lane: 1, col: 0, title: 'A proxy', sub: 'over your object; nested parts on first read', tone: 'brand'},
       {id: 'field', lane: 1, col: 1, title: 'Field signal', sub: 'made on the first tracked read', tone: 'brand'},
       {id: 'notify', lane: 1, col: 2, title: 'That field only', sub: 'other fields stay quiet', tone: 'brand'},
       {id: 'snap', lane: 1, col: 3, title: 'snapshot()', sub: 'new identity when anything inside changed', tone: 'yellow'},
