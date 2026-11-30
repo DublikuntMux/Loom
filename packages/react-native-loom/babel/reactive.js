@@ -1,384 +1,118 @@
 'use strict';
 
 /**
- * The `reactive` feature: signal and store reads need no hook. In a file that uses Loom state (it imports
- * react-native-loom or its alias react-native/Libraries/Loom, or a module that exports a signal or a store), the
- * compiler rewrites two kinds of read.
+ * The `reactive` feature: signal and store reads need no hook. Loom state is followed across the project (the flow
+ * index, babel/flow.js and babel/flowIndex.js): from a signal or store to every module that imports it, every
+ * component it is passed to as a prop, every context it is provided through, every hook that returns it. Wherever it
+ * is read, the compiler rewrites the read.
  *
  * 1. A read inside JSX, on a `View` or `Text` of react-native, becomes a binding: the view updates with no render.
  *      <Text>{count.value}</Text>                 ->  <Text>{count}</Text>               (a signal it can see)
  *      <Text>{item.value}</Text>                  ->  <Text>{_loomR.read(item)}</Text>    (the signal, or plain `.value`)
  *      <Text>{count.value * 2}</Text>             ->  <Text>{_loomR.derive(() => count.value * 2)}</Text>
  *      <View style={{opacity: fade.value}} />     ->  <View style={{opacity: fade}} />
- *      <Text>{app.user.name}</Text>               ->  <Text>{_loomR.derive(() => app.user.name)}</Text>  (a store)
+ *      <Text>{user.name}</Text>                   ->  <Text>{_loomR.derive(() => user.name)}</Text>  (a store, here a prop)
  *    `derive` evaluates once: an expression that read a signal is a computed value the host binds, one that read none
- *    is its plain value, so a `.value` that is not a signal's behaves exactly as written. Only the leaves of a literal
+ *    is its plain value, so a read the compiler is unsure of behaves exactly as written. Only the leaves of a literal
  *    style object or array are rewritten; a read that builds elements, picks a style object, or goes to another
- *    component is left to the render (2). A store part passed to a library component (one imported from a package,
+ *    component is left to the render (2). Loom state passed to a library component (one imported from a package,
  *    such as a FlatList's `data`) is passed as `_loomR.snapshot(part)`: an immutable copy whose identity changes when
- *    anything inside it changes, which is what such components compare. An app component gets the store itself.
+ *    anything inside it changes, which is what such components compare. An app component gets the state itself.
  *
- * 2. A component (a capitalised function with JSX) or a hook (`use*`) whose body still reads a signal or a store, or
- *    reads a member of something it was handed (a prop, a context value: it may be a store), gets one hook and a
- *    `finally`:
+ * 2. A component (a capitalised function with JSX, under any wrapper) or a hook (`use*`) whose render still reads Loom
+ *    state, or may (a prop of a component used as a value somewhere: callers the index cannot see), gets one hook and
+ *    a `finally`:
  *      function Profile() { const _t = _loomR.track(); try { ...body... } finally { _t.end(); } }
  *    Every signal read while the body runs subscribes the component, so a write renders it again, as React state
- *    would. Reads in handlers, effects and callbacks are not render reads and subscribe nothing.
+ *    would. A read in a helper it calls counts; a read in a handler, an effect or a callback does not.
  *
  * In development every rewrite is reported to the Loom devtools (`_loomR.report`, the Compiler tab), each with its
- * file:line, the code, and what it became, including the reads left to a render and why.
+ * file:line, the code, and what it became, including the reads left to a render, the components tracked and why.
  */
-const fs = require('fs');
 const nodePath = require('path');
+const fs = require('fs');
+const flow = require('./flow');
+const flowIndex = require('./flowIndex');
 
 const PACKAGE = 'react-native-loom';
-// The same API under its alias path (the renderer's own module): a file may import either.
-const SOURCES = new Set([PACKAGE, 'react-native/Libraries/Loom']);
-// Factory -> what the binding it initialises holds.
-const FACTORIES = {
-  signal: 'signal',
-  computed: 'signal',
-  useLoomSignal: 'signal',
-  useLoomComputed: 'signal',
-  createStore: 'store',
-  useLoomStore: 'store',
-};
-// Callbacks that do not run while the component renders: a read in them is not a render read.
-const NOT_RENDER_CALLBACKS = new Set([
-  'useEffect', 'useLayoutEffect', 'useInsertionEffect', 'useCallback', 'useImperativeHandle', 'useLoomEffect',
-  'useLoomLayoutEffect', 'useLoomMount', 'useLoomComputed', 'computed', 'effect', 'batch', 'untracked', 'setTimeout', 'setInterval',
-  'requestAnimationFrame', 'queueMicrotask',
-]);
-// Reanimated and worklets: their callbacks run on the UI runtime or when a shared value changes, never during the
-// render, and a shared value's `.value` is not Loom state.
-const WORKLET_CALLBACKS = new Set([
-  'useAnimatedStyle', 'useAnimatedProps', 'useDerivedValue', 'useAnimatedReaction', 'useAnimatedScrollHandler',
-  'useAnimatedGestureHandler', 'useFrameCallback', 'useWorkletCallback', 'runOnUI', 'runOnJS', 'scheduleOnUI',
-  'scheduleOnRN', 'withTiming', 'withSpring', 'withDecay', 'withDelay', 'withSequence', 'withRepeat',
-]);
-const SHARED_VALUE_FACTORIES = new Set(['useSharedValue', 'useDerivedValue', 'makeMutable', 'useScrollViewOffset', 'useScrollOffset']);
-const COMPONENT_WRAPPERS = new Set(['memo', 'forwardRef', 'loomComponent']);
-const HOSTS = new Set(['View', 'Text']);
-const SOURCE_EXTENSIONS = ['.tsx', '.ts', '.jsx', '.js'];
-const PLATFORMS = ['', '.native', '.ios', '.android'];
 const CODE_MAX = 80;
 
-// file -> {mtime, names: Map(name -> kind)}: what a module exports as signals and stores.
-const exportCache = new Map();
+const roots = new Map();
+const warnedStale = new Set();
+
+/** Without a project index (no Metro: a test, another bundler): the nearest package.json directory. */
+function packageRoot(filename) {
+  if (filename == null) {
+    return null;
+  }
+  let dir = nodePath.dirname(filename);
+  if (roots.has(dir)) {
+    return roots.get(dir);
+  }
+  const start = dir;
+  let found = null;
+  for (let depth = 0; depth < 20; depth++) {
+    if (fs.existsSync(nodePath.join(dir, 'package.json'))) {
+      found = dir;
+      break;
+    }
+    const parent = nodePath.dirname(dir);
+    if (parent === dir) {
+      break;
+    }
+    dir = parent;
+  }
+  roots.set(start, found);
+  return found;
+}
 
 module.exports = function reactiveFeature(api) {
   const t = api.types;
   const development = api.env() !== 'production';
-  const parser = require('@babel/parser');
-
-  // ---- what the file can see -------------------------------------------------------------------
-
-  function importedName(spec) {
-    return spec.imported.name || spec.imported.value;
-  }
-
-  /** `signal` / `store` for `const x = signal(...)` (or any factory) imported from react-native-loom in `ast`. */
-  function factoryKind(init, loomLocals) {
-    if (!t.isCallExpression(init) || !t.isIdentifier(init.callee)) {
-      return null;
-    }
-    const imported = loomLocals.get(init.callee.name);
-    return imported !== undefined && FACTORIES[imported] !== undefined ? FACTORIES[imported] : null;
-  }
-
-  function resolveModule(fromFile, request) {
-    const base = nodePath.resolve(nodePath.dirname(fromFile), request);
-    const candidates = [];
-    for (const ext of SOURCE_EXTENSIONS) {
-      for (const platform of PLATFORMS) {
-        candidates.push(base + platform + ext, nodePath.join(base, 'index' + platform + ext));
-      }
-    }
-    candidates.unshift(base);
-    for (const file of candidates) {
-      try {
-        if (fs.statSync(file).isFile()) {
-          return file;
-        }
-      } catch (error) {
-        // next candidate
-      }
-    }
-    return null;
-  }
-
-  /** The signals and stores a module exports (`export const app = createStore(...)`, `export {cart}`). */
-  function exportsOf(file) {
-    let mtime;
-    try {
-      mtime = fs.statSync(file).mtimeMs;
-    } catch (error) {
-      return new Map();
-    }
-    const cached = exportCache.get(file);
-    if (cached !== undefined && cached.mtime === mtime) {
-      return cached.names;
-    }
-    const names = new Map();
-    let ast = null;
-    try {
-      const source = fs.readFileSync(file, 'utf8');
-      if (source.indexOf(PACKAGE) !== -1 || source.indexOf('react-native/Libraries/Loom') !== -1) {
-        ast = parser.parse(source, {sourceType: 'module', plugins: /\.tsx?$/.test(file) ? ['jsx', 'typescript'] : ['jsx', 'flow']});
-      }
-    } catch (error) {
-      ast = null;
-    }
-    if (ast !== null) {
-      const loomLocals = new Map();
-      const locals = new Map();
-      for (const statement of ast.program.body) {
-        if (t.isImportDeclaration(statement) && SOURCES.has(statement.source.value)) {
-          for (const spec of statement.specifiers) {
-            if (t.isImportSpecifier(spec)) {
-              loomLocals.set(spec.local.name, importedName(spec));
-            }
-          }
-        }
-      }
-      const collect = (declaration, exported) => {
-        if (!t.isVariableDeclaration(declaration)) {
-          return;
-        }
-        for (const declarator of declaration.declarations) {
-          const kind = t.isIdentifier(declarator.id) ? factoryKind(declarator.init, loomLocals) : null;
-          if (kind !== null) {
-            locals.set(declarator.id.name, kind);
-            if (exported) {
-              names.set(declarator.id.name, kind);
-            }
-          }
-        }
-      };
-      for (const statement of ast.program.body) {
-        if (t.isExportNamedDeclaration(statement) && statement.declaration != null) {
-          collect(statement.declaration, true);
-        } else {
-          collect(statement, false);
-        }
-      }
-      for (const statement of ast.program.body) {
-        if (t.isExportNamedDeclaration(statement) && statement.declaration == null && statement.source == null) {
-          for (const spec of statement.specifiers) {
-            if (t.isExportSpecifier(spec) && locals.has(spec.local.name)) {
-              names.set(spec.exported.name || spec.exported.value, locals.get(spec.local.name));
-            }
-          }
-        }
-      }
-    }
-    exportCache.set(file, {mtime, names});
-    return names;
-  }
-
-  /** binding -> 'signal' | 'store' for every name in the file that holds one. Null when the file uses no Loom state. */
-  function knownBindings(program, filename) {
-    const known = new Map();
-    let usesLoom = false;
-    let importSource = PACKAGE;
-    const loomLocals = new Map();
-    for (const statement of program.get('body')) {
-      if (!statement.isImportDeclaration()) {
-        continue;
-      }
-      const source = statement.node.source.value;
-      if (SOURCES.has(source)) {
-        usesLoom = true;
-        importSource = source; // the helpers come from the path the file already uses
-        for (const spec of statement.node.specifiers) {
-          if (t.isImportSpecifier(spec)) {
-            loomLocals.set(spec.local.name, importedName(spec));
-          }
-        }
-        continue;
-      }
-      if (filename == null || source[0] !== '.') {
-        continue;
-      }
-      const file = resolveModule(filename, source);
-      const exported = file !== null ? exportsOf(file) : null;
-      if (exported === null || exported.size === 0) {
-        continue;
-      }
-      for (const spec of statement.node.specifiers) {
-        if (t.isImportSpecifier(spec) && exported.has(importedName(spec))) {
-          usesLoom = true;
-          const binding = program.scope.getBinding(spec.local.name);
-          if (binding !== undefined) {
-            known.set(binding, exported.get(importedName(spec)));
-          }
-        }
-      }
-    }
-    if (!usesLoom) {
-      return null;
-    }
-    known.importSource = importSource;
-    program.traverse({
-      VariableDeclarator(path) {
-        const id = path.node.id;
-        const init = path.node.init;
-        if (!t.isIdentifier(id) || !t.isCallExpression(init) || !t.isIdentifier(init.callee)) {
-          return;
-        }
-        const calleeBinding = path.scope.getBinding(init.callee.name);
-        if (calleeBinding === undefined || calleeBinding.kind !== 'module') {
-          return;
-        }
-        const imported = loomLocals.get(init.callee.name);
-        const kind = imported !== undefined ? FACTORIES[imported] : undefined;
-        if (kind !== undefined) {
-          const binding = path.scope.getBinding(id.name);
-          if (binding !== undefined && (binding.kind === 'const' || binding.kind === 'let' || binding.kind === 'var')) {
-            known.set(binding, kind);
-          }
-        }
-      },
-    });
-    return known;
-  }
 
   // ---- reads -------------------------------------------------------------------------------------
 
-  function isWriteTarget(path) {
-    const parent = path.parentPath;
-    return (
-      (parent.isAssignmentExpression() && parent.node.left === path.node) ||
-      (parent.isUpdateExpression() && parent.node.argument === path.node) ||
-      (parent.isUnaryExpression({operator: 'delete'}) && parent.node.argument === path.node)
-    );
+  function valueOf(ctx, path) {
+    return ctx.solver.value(ctx.model.refOf(path));
   }
 
-  function kindOf(ctx, path) {
-    if (!path.isIdentifier()) {
-      return null;
-    }
-    const binding = path.scope.getBinding(path.node.name);
-    return binding !== undefined && ctx.known.has(binding) ? ctx.known.get(binding) : null;
+  function isPropsObject(ref) {
+    return ref[0] === 'prop' && ref[3] === '*';
   }
 
-  function rootOf(path) {
-    let current = path;
-    while (current.isMemberExpression() || current.isOptionalMemberExpression()) {
-      current = current.get('object');
-    }
-    return current;
-  }
-
-  /** `x` holds a Reanimated shared value: a binding initialised by `useSharedValue(...)` and the like. */
-  function isSharedValue(path) {
-    if (!path.isIdentifier()) {
-      return false;
-    }
-    const binding = path.scope.getBinding(path.node.name);
-    const init = binding !== undefined && binding.path.isVariableDeclarator() ? binding.path.node.init : null;
-    return t.isCallExpression(init) && SHARED_VALUE_FACTORIES.has(calleeName({node: init}));
-  }
-
-  /** A read the compiler tracks: `x.value` (not a write, not a shared value), or any member read on a store. */
+  /** A read of Loom state: `x.value` on Loom state (or anything, in a file that imports Loom), a member of Loom state. */
   function isTrackedRead(ctx, path) {
-    if (!path.isMemberExpression() && !path.isOptionalMemberExpression()) {
+    if ((!path.isMemberExpression() && !path.isOptionalMemberExpression()) || flow.isWriteTarget(path) || flow.isUntrackedMethod(path)) {
       return false;
     }
-    if (isWriteTarget(path)) {
-      return false;
-    }
+    const object = path.get('object');
     if (!path.node.computed && t.isIdentifier(path.node.property, {name: 'value'})) {
-      return !isSharedValue(path.get('object'));
-    }
-    return kindOf(ctx, rootOf(path)) === 'store';
-  }
-
-  function calleeName(call) {
-    const callee = call.node.callee;
-    if (t.isIdentifier(callee)) {
-      return callee.name;
-    }
-    if (t.isMemberExpression(callee) && !callee.computed && t.isIdentifier(callee.property)) {
-      return callee.property.name;
-    }
-    return null;
-  }
-
-  /** A function that does not run while the component renders: a handler prop, an effect, a callback hook, a timer. */
-  function runsOutsideRender(fn) {
-    const parent = fn.parentPath;
-    if (parent.isJSXExpressionContainer() && parent.parentPath.isJSXAttribute()) {
-      const name = parent.parentPath.node.name.name;
-      return typeof name === 'string' && (/^on[A-Z]/.test(name) || name === 'ref');
-    }
-    if (parent.isCallExpression() && parent.node.callee !== fn.node) {
-      const name = calleeName(parent);
-      if (name !== null && (NOT_RENDER_CALLBACKS.has(name) || WORKLET_CALLBACKS.has(name) || name === 'derive')) {
-        return true;
+      if (flow.isSharedValue(object)) {
+        return false;
       }
+      return ctx.usesLoom || valueOf(ctx, object) > flow.NONE;
     }
-    // A worklet (`'worklet'` directive) runs on the UI runtime.
-    const body = fn.node.body;
-    return t.isBlockStatement(body) && body.directives.some(d => d.value.value === 'worklet');
+    const ref = ctx.model.refOf(object);
+    return !isPropsObject(ref) && ctx.solver.value(ref) > flow.NONE;
   }
 
-  /**
-   * A member read on something the component was handed (a prop, or a context value): it may be a store, which the
-   * compiler cannot see here. A component that reads one is tracked, so a store passed in props renders it on change;
-   * a plain prop costs the tracking hook and nothing else.
-   */
-  function isHandedRead(path) {
-    if ((!path.isMemberExpression() && !path.isOptionalMemberExpression()) || isWriteTarget(path)) {
-      return false;
-    }
-    const root = rootOf(path);
-    if (!root.isIdentifier()) {
-      return false;
-    }
-    const binding = root.scope.getBinding(root.node.name);
-    if (binding === undefined) {
-      return false;
-    }
-    if (binding.kind === 'param') {
-      return true;
-    }
-    const init = binding.path.isVariableDeclarator() ? binding.path.node.init : null;
-    return t.isCallExpression(init) && calleeName({node: init}) === 'useContext';
-  }
-
-  /** Whether `path` (or anything in it) reads a signal or a store. `everyFunction`: skip all nested functions. */
-  function reads(ctx, path, everyFunction, handed) {
-    const tracked = inner => isTrackedRead(ctx, inner) || (handed === true && isHandedRead(inner));
-    if (tracked(path)) {
+  /** Whether `path` (or anything in it) reads Loom state. `everyFunction`: skip all nested functions. */
+  function reads(ctx, path, everyFunction) {
+    if (isTrackedRead(ctx, path)) {
       return true;
     }
     let found = false;
     path.traverse({
       Function(inner) {
-        if (everyFunction || runsOutsideRender(inner)) {
+        if (everyFunction || flow.runsOutsideRender(inner)) {
           inner.skip();
         }
       },
       'MemberExpression|OptionalMemberExpression'(inner) {
-        if (!found && tracked(inner)) {
+        if (!found && isTrackedRead(ctx, inner)) {
           found = true;
           inner.stop();
         }
-      },
-    });
-    return found;
-  }
-
-  function containsJSX(path) {
-    if (path.isJSXElement() || path.isJSXFragment()) {
-      return true;
-    }
-    let found = false;
-    path.traverse({
-      'JSXElement|JSXFragment'(inner) {
-        found = true;
-        inner.stop();
       },
     });
     return found;
@@ -411,50 +145,20 @@ module.exports = function reactiveFeature(api) {
 
   // ---- 1. JSX reads on View / Text become bindings -----------------------------------------------
 
-  function hostOf(element) {
-    const name = element.node.openingElement.name;
-    if (!t.isJSXIdentifier(name)) {
-      return null;
-    }
-    const binding = element.scope.getBinding(name.name);
-    if (binding === undefined || binding.kind !== 'module' || !binding.path.isImportSpecifier()) {
-      return null;
-    }
-    const spec = binding.path;
-    const imported = importedName(spec.node);
-    if (SOURCES.has(spec.parent.source.value) && imported === 'LoomShell') {
-      return 'View'; // a View that passes its props through
-    }
-    if (spec.parent.source.value !== 'react-native') {
-      return null;
-    }
-    return HOSTS.has(imported) ? imported : null;
-  }
-
-  /** A component imported from a package (not this file, not a relative import): it compares props by identity. */
-  function isLibraryComponent(element) {
-    let name = element.node.openingElement.name;
-    while (t.isJSXMemberExpression(name)) {
-      name = name.object;
-    }
-    if (!t.isJSXIdentifier(name)) {
-      return false;
-    }
-    const binding = element.scope.getBinding(name.name);
-    if (binding === undefined || binding.kind !== 'module') {
-      return false;
-    }
-    const declaration = binding.path.parentPath;
-    return declaration.isImportDeclaration() && declaration.node.source.value[0] !== '.';
-  }
-
-  /** A store part read: a store, or a member chain on one, with no call in it. */
+  /** A store part read: Loom state, or a member chain on it, with no call in it. */
   function isStorePart(ctx, path) {
     let current = path;
     while (current.isMemberExpression() || current.isOptionalMemberExpression()) {
+      if (!current.node.computed && t.isIdentifier(current.node.property, {name: 'value'})) {
+        return false;
+      }
       current = current.get('object');
     }
-    return kindOf(ctx, current) === 'store';
+    if (!current.isIdentifier()) {
+      return false;
+    }
+    const ref = ctx.model.refOf(path);
+    return !isPropsObject(ref) && ctx.solver.value(ref) > flow.NONE;
   }
 
   function componentNameOf(element) {
@@ -475,7 +179,7 @@ module.exports = function reactiveFeature(api) {
       const object = path.get('object');
       if (!reads(ctx, object, true)) {
         report(ctx, 'bind', node);
-        if (kindOf(ctx, object) === 'signal') {
+        if (ctx.solver.kindOf(ctx.model.refOf(object)) === 'signal') {
           path.replaceWith(object.node);
         } else {
           path.replaceWith(t.callExpression(t.memberExpression(runtime(ctx), t.identifier('read')), [object.node]));
@@ -501,12 +205,12 @@ module.exports = function reactiveFeature(api) {
 
   function rewriteValue(ctx, path) {
     if (path.isFunction() || path.isJSXElement() || path.isJSXFragment() || !reads(ctx, path, true)) {
-      if (!path.isFunction() && !path.isJSXElement() && !path.isJSXFragment() && reads(ctx, path, false) && containsJSX(path)) {
+      if (!path.isFunction() && !path.isJSXElement() && !path.isJSXFragment() && reads(ctx, path, false) && flow.containsJSX(path)) {
         leaveToRender(ctx, path, 'it builds elements');
       }
       return;
     }
-    if (containsJSX(path)) {
+    if (flow.containsJSX(path)) {
       leaveToRender(ctx, path, 'it builds elements');
       return;
     }
@@ -552,7 +256,8 @@ module.exports = function reactiveFeature(api) {
   }
 
   function rewriteElement(ctx, element) {
-    const host = hostOf(element);
+    const host = ctx.model.hostOf(element);
+    const library = host === null && ctx.model.isLibraryElement(element);
     for (const attribute of element.get('openingElement.attributes')) {
       if (!attribute.isJSXAttribute()) {
         if (reads(ctx, attribute, true)) {
@@ -570,8 +275,8 @@ module.exports = function reactiveFeature(api) {
         continue;
       }
       if (host === null) {
-        if (isStorePart(ctx, expression) && isLibraryComponent(element)) {
-          report(ctx, 'snapshot', expression.node, {reason: 'a store part passed to <' + componentNameOf(element) + '>'});
+        if (library && isStorePart(ctx, expression)) {
+          report(ctx, 'snapshot', expression.node, {reason: 'Loom state passed to <' + componentNameOf(element) + '>'});
           expression.replaceWith(t.callExpression(t.memberExpression(runtime(ctx), t.identifier('snapshot')), [expression.node]));
           expression.skip();
         } else if (!expression.isFunction() && reads(ctx, expression, true)) {
@@ -595,37 +300,46 @@ module.exports = function reactiveFeature(api) {
     }
   }
 
-  // ---- 2. bodies that read Loom state re-render on it --------------------------------------------
+  // ---- 2. renders that read Loom state re-render on it -------------------------------------------
 
-  function functionName(fn) {
-    if (fn.node.id != null) {
-      return fn.node.id.name;
+  /** Whether the render of `fn` reads Loom state, and the read that says so (for the report). */
+  function renderDecision(ctx, fn) {
+    const found = ctx.model.collect(fn);
+    let best = flow.NONE;
+    let because = null;
+    const consider = (value, node, via) => {
+      if (value > best) {
+        best = value;
+        because = {node, via};
+      }
+    };
+    for (const read of found.reads) {
+      consider(ctx.solver.value(read.ref), read.node, 'read');
     }
-    let current = fn.parentPath;
-    while (current.isCallExpression() && COMPONENT_WRAPPERS.has(calleeName(current))) {
-      current = current.parentPath;
+    for (const read of found.weak) {
+      if (ctx.solver.value(read.ref) === flow.LOOM) {
+        consider(flow.LOOM, read.node, 'read');
+      }
     }
-    if (current.isVariableDeclarator() && t.isIdentifier(current.node.id)) {
-      return current.node.id.name;
+    for (const call of found.calls) {
+      if (best === flow.LOOM) {
+        break;
+      }
+      consider(ctx.solver.callValue(call.ref, call.args), call.node, 'call');
     }
-    if (current.isExportDefaultDeclaration()) {
-      return 'default';
-    }
-    return null;
+    return {value: best, because};
   }
 
-  function isComponentOrHook(fn, name) {
-    if (name === null || fn.parentPath.isClassBody() || fn.isClassMethod() || fn.isObjectMethod()) {
-      return false;
+  function reasonOf(ctx, decision) {
+    const code = decision.because !== null ? codeOf(ctx, decision.because.node) : '';
+    if (decision.value === flow.LOOM) {
+      return decision.because.via === 'call' ? 'calls ' + code + ', which reads Loom state' : 'reads Loom state: ' + code;
     }
-    if (/^use[A-Z0-9]/.test(name)) {
-      return true;
-    }
-    return (/^[A-Z]/.test(name) || name === 'default') && containsJSX(fn.get('body'));
+    return (decision.because.via === 'call' ? 'calls ' + code + ', which' : code) + ' may read Loom state (it comes from a caller the compiler cannot see)';
   }
 
-  function injectTracking(ctx, fn, name) {
-    report(ctx, 'track', fn.node, {component: name, code: name});
+  function injectTracking(ctx, fn, name, reason) {
+    report(ctx, 'track', fn.node, {component: name, code: name, reason});
     const tracker = fn.scope.generateUidIdentifier('loomTrack');
     const args = development ? [t.stringLiteral(name), t.stringLiteral(placeOf(ctx, fn.node))] : [];
     const begin = t.variableDeclaration('const', [
@@ -640,45 +354,114 @@ module.exports = function reactiveFeature(api) {
     );
   }
 
+  // ---- staleness in a running Metro ------------------------------------------------------------------
+
+  /**
+   * Development, with the project index: this file's fresh summary changed what flows into other files (a prop it
+   * passes, an export, what an exported helper reads). Those files were compiled against the index of this Metro
+   * start and are not compiled again until Metro restarts, so say so, once per file.
+   */
+  function checkStale(ctx, index, previous) {
+    if (warnedStale.has(ctx.filename)) {
+      return;
+    }
+    const targets = new Set();
+    for (const [key] of ctx.solver.table) {
+      const file = key.split('|')[1];
+      if (file !== ctx.filename && ctx.solver.nodeValue(key) > ctx.solver.heldValue(key)) {
+        targets.add(nodePath.relative(index.root, file));
+      }
+    }
+    if (previous != null) {
+      const before = flow.createSolver(file => (file === ctx.filename ? previous : ctx.summaryOf(file)), index.held);
+      const was = JSON.stringify(flowIndex.outgoingOf(ctx.filename, previous, before));
+      const now = JSON.stringify(flowIndex.outgoingOf(ctx.filename, ctx.model.summary, ctx.solver));
+      if (was !== now) {
+        targets.add('the files that import it');
+      }
+    }
+    if (targets.size > 0) {
+      warnedStale.add(ctx.filename);
+      console.warn(
+        'react-native-loom: ' + nodePath.relative(index.root, ctx.filename) + ' changed how Loom state reaches ' +
+          [...targets].join(', ') + '. Restart Metro to compile them again; until then they may not update on it.',
+      );
+    }
+  }
+
   // ---- the program -------------------------------------------------------------------------------
 
   return {
     programEnter(program, state) {
-      const filename = state.file.opts.filename;
-      const known = knownBindings(program, filename);
-      if (known === null) {
-        return;
+      const filename = state.file.opts.filename || null;
+      const code = state.file.code || '';
+      const mentionsLoom = code.indexOf(PACKAGE) !== -1 || code.indexOf('react-native/Libraries/Loom') !== -1;
+      if (filename !== null && filename.indexOf(nodePath.sep + 'node_modules' + nodePath.sep) !== -1 && !mentionsLoom) {
+        return; // a dependency gets only snapshots: plain values
       }
+      const dir = process.env.LOOM_FLOW_DIR;
+      const index = dir ? flowIndex.load(dir) : null;
+      const root = index !== null ? index.root : packageRoot(filename);
       const ctx = {
-        known,
+        filename,
         file: (filename || 'unknown').split('/').slice(-2).join('/'),
-        code: state.file.code,
+        code,
         entries: [],
         local: null,
         program,
+        model: null,
+        solver: null,
+        usesLoom: false,
+        summaryOf: null,
       };
+      ctx.model = flow.createModel(program, filename, {types: t, resolve: flow.resolverFor(root), ignore: () => ctx.local});
+      ctx.usesLoom = ctx.model.usesLoom;
+      ctx.summaryOf = file =>
+        file === filename ? ctx.model.summary : index !== null && index.summaries.has(file) ? index.summaries.get(file) : flowIndex.lazySummary(file, root);
+      ctx.solver = flow.createSolver(ctx.summaryOf, index !== null ? index.held : undefined);
+      if (filename !== null) {
+        ctx.solver.solve([filename]);
+      }
+      if (index !== null && filename !== null && filename.startsWith(index.root + nodePath.sep)) {
+        const previous = index.summaries.get(filename);
+        if (JSON.stringify(previous) !== JSON.stringify(ctx.model.summary)) {
+          flowIndex.recordUpdate(dir, filename, ctx.model.summary);
+          if (development && previous !== undefined) {
+            checkStale(ctx, index, previous);
+          }
+        }
+      }
+
       program.traverse({
         JSXElement(element) {
           rewriteElement(ctx, element);
         },
       });
+      ctx.solver.reset();
+      const untracked = [];
       program.traverse({
         Function(fn) {
-          const name = functionName(fn);
-          if (!isComponentOrHook(fn, name)) {
+          const info = ctx.model.fnInfo(fn);
+          if (info === null || info === undefined || (info.kind !== 'component' && info.kind !== 'hook')) {
             return;
           }
-          if (reads(ctx, fn.get('body'), false, true)) {
-            injectTracking(ctx, fn, name);
+          const decision = renderDecision(ctx, fn);
+          if (decision.value > flow.NONE) {
+            injectTracking(ctx, fn, info.name, reasonOf(ctx, decision));
+          } else if (development) {
+            untracked.push({fn: fn.node, name: info.name});
           }
         },
       });
       if (ctx.local === null) {
         return;
       }
+      for (const entry of untracked) {
+        report(ctx, 'untracked', entry.fn, {component: entry.name, code: entry.name, reason: 'its render reads no Loom state'});
+      }
       program.unshiftContainer(
         'body',
-        t.importDeclaration([t.importSpecifier(t.identifier(ctx.local), t.identifier('__loom'))], t.stringLiteral(known.importSource)),
+        t.importDeclaration([t.importSpecifier(t.identifier(ctx.local), t.identifier('__loom'))], t.stringLiteral(ctx.model.loomSource || PACKAGE)),
       );
       if (development && ctx.entries.length > 0) {
         program.pushContainer(

@@ -166,29 +166,42 @@ describe.each([['folded', true], ['unfolded', false]])('reactive reads (react-na
     expect(renders).toBe(1);
   });
 
-  it('a store passed in props renders the child that reads it, not the parent', () => {
-    const form = createStore({email: 'a@b.c'});
+  it('a store passed in props: the child binds what it shows, and renders on what its body reads', async () => {
+    const form = createStore({email: 'a@b.c', open: true});
     let parentRenders = 0;
     let childRenders = 0;
+    let gateRenders = 0;
     function Email({value}) {
       childRenders++;
-      return <Text>{value.email + '!'}</Text>;
+      return (
+        <View>
+          <Text>{value.email + '!'}</Text>
+        </View>
+      );
+    }
+    function Gate({value}) {
+      gateRenders++;
+      return value.open ? <View /> : null;
     }
     function Form() {
       parentRenders++;
       return (
         <View>
           <Email value={form} />
-          <View />
+          <Gate value={form} />
         </View>
       );
     }
     h.mount(<Form />);
+    h.clear();
+    form.email = 'x@y.z';
+    await flushBound();
+    expect(h.texts()).toEqual(['x@y.z!']);
+    expect([parentRenders, childRenders, gateRenders]).toEqual([1, 1, 1]);
     h.act(() => {
-      form.email = 'x@y.z';
+      form.open = false;
     });
-    expect(parentRenders).toBe(1);
-    expect(childRenders).toBe(2);
+    expect([parentRenders, childRenders, gateRenders]).toEqual([1, 1, 2]);
   });
 
   it('a `.value` that is not a signal is passed as written', () => {

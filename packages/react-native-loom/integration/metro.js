@@ -46,6 +46,24 @@ function babelPluginHash() {
   return hash.digest('hex').slice(0, 12);
 }
 
+/** The project's flow index, up to date: LOOM_FLOW_DIR for the transform workers. Null if it cannot be built. */
+function prepareFlowIndex(projectRoot) {
+  if (process.env.LOOM_SKIP_FLOW_INDEX === '1') {
+    return null;
+  }
+  try {
+    const prepared = require('../babel/flowIndex').prepare(path.resolve(projectRoot));
+    process.env.LOOM_FLOW_DIR = prepared.dir;
+    if (prepared.parsed > 0) {
+      console.log(`react-native-loom: indexed ${prepared.files} files for Loom state (${prepared.parsed} parsed) in ${prepared.ms} ms`);
+    }
+    return prepared;
+  } catch (error) {
+    console.warn('react-native-loom: the Loom state index could not be built, so only what each file shows is compiled: ' + error.message);
+    return null;
+  }
+}
+
 function withLoom(config, projectRoot) {
   warnIfPluginMissing(projectRoot);
   const {materialize, materializedDir} = require('../lib/materialize');
@@ -66,6 +84,9 @@ function withLoom(config, projectRoot) {
     JSON.parse(require('fs').readFileSync(path.join(appReactDir, 'package.json'), 'utf8')).version,
     appReactDir,
   );
+  // Where Loom state flows across the app (babel/flowIndex.js): built here, once, before any file is transformed.
+  // The transform workers inherit the variable and solve their own file against it.
+  const flowIndex = prepareFlowIndex(projectRoot);
   const upstream = config.resolver && config.resolver.resolveRequest;
   const serializer = config.serializer || {};
   const upstreamRunBeforeMainModule = serializer.getModulesRunBeforeMainModule;
@@ -75,7 +96,8 @@ function withLoom(config, projectRoot) {
     ...config,
     // Metro's transform cache keys on the Babel config, not on the plugins' sources: a new Loom compiler must not
     // reuse a module compiled by the old one (a row the old one could not mark stays a React row).
-    cacheVersion: [config.cacheVersion || '', 'loom-babel-' + babelPluginHash()].join(':'),
+    // The flow hash covers what one file's output can take from others: a changed flow compiles everything again.
+    cacheVersion: [config.cacheVersion || '', 'loom-babel-' + babelPluginHash(), flowIndex !== null ? 'loom-flow-' + flowIndex.hash : ''].join(':'),
     transformer: {
       ...transformer,
       getTransformOptions: withRendererRequiresKept(transformer.getTransformOptions, rendererDir),
