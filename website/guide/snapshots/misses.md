@@ -48,5 +48,23 @@ Common causes of a mismatch:
 Keep such values out of the first render, or put them inside a
 [LoomShell](/guide/snapshots/loomshell) region, where React does not match the content.
 
+A relative time is different on every launch, so it never matches the capture:
+
+```tsx
+// Mismatches: the text was "5m ago" when captured and is "2h ago" now
+function Stamp({at}: {at: number}) {
+  return <Text>{formatAgo(Date.now() - at)}</Text>;
+}
+```
+
+The same goes for a spinner on one launch and cached data on the next. Put such content in a
+shell: the snapshot stores placeholders for it, and React fills the region when it's ready:
+
+```tsx
+<LoomShell id="feed" ready={!loading} style={{flex: 1}}>
+  <FlatList data={posts} renderItem={renderPost} />
+</LoomShell>
+```
+
 A development build warns when a route is disabled after mismatches. Find which node differed in
 the [trace](/guide/snapshots/debugging).

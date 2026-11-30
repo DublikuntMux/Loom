@@ -20,12 +20,37 @@ that first launch matters.
    Use `--platform ios` for the booted simulator. Pull at more than one window size with
    `--sizes WxH,WxH` (Android). See [CLI](/reference/cli).
 
-3. Ship the directory:
-   - Expo: `["react-native-loom", {"snapshot": true, "snapshots": {"bundledDir": "loom-snapshots"}}]`.
-     Prebuild copies it into `android/app/src/main/assets/loom-snapshots` and into the iOS app
-     bundle as `loom-snapshots`.
-   - Android: copy it to `android/app/src/main/assets/loom-snapshots/`.
-   - iOS: add it to the app target as a folder reference named `loom-snapshots`.
+   The directory then holds one file per screen and environment, and a manifest:
+
+   ```text
+   loom-snapshots/
+     manifest.json
+     46a075b0.json
+   ```
+
+   ```json
+   {
+     "version": 1,
+     "files": [
+       {"file": "46a075b0.json", "route": "notes", "launchKey": "myapp://screen/notes",
+        "scheme": "dark", "locale": "en-US", "fontScale": 1, "width": 360, "height": 950,
+        "variant": "", "shell": false, "appVersion": "1.0", "buildNumber": "1", "bytes": 297793}
+     ]
+   }
+   ```
+
+3. Ship the directory.
+
+   With Expo, point the plugin at it. Prebuild copies it into
+   `android/app/src/main/assets/loom-snapshots` and into the iOS app bundle:
+
+   ```json
+   {"expo": {"plugins": [["react-native-loom", {"snapshot": true, "snapshots": {"bundledDir": "loom-snapshots"}}]]}}
+   ```
+
+   In a bare app:
+   - **Android:** copy it to `android/app/src/main/assets/loom-snapshots/`.
+   - **iOS:** add it to the app target as a folder reference named `loom-snapshots`.
 
 `pull` writes `osVersion` into each manifest entry. Libraries render differently per OS version
 (react-native-screens wraps each screen in a safe-area view on iOS 26 and later), so bundle one
@@ -47,7 +72,7 @@ runtime snapshot for the launch, and it matches loosely, because it was captured
 | Locale                                                                 | The language (`en` of `en-US`); the region is ignored           |
 | Font scale                                                             | Within 0.15                                                     |
 | Width                                                                  | Anything                                                        |
-| Height                                                                 | The captured height times two covers the launch window's height |
+| Height                                                                 | The captured height times two (with the default prune margin) covers the launch window's height |
 
 When several bundled files match, the one closest in size wins. A bundled file has no age limit and
 never needs the app version to match, since it ships with the build.
