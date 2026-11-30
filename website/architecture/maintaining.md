@@ -12,7 +12,7 @@ This page is for people changing Loom itself. To use Loom in an app, see
 
 ## Repository layout
 
-```
+```text
 package.json                     workspace root (workspaces: packages/*)
 packages/react-native-loom/      the published package
   overrides.json                 upstream {package, version} + one entry per file
@@ -26,7 +26,7 @@ apps/loom-test-app/              React Native test app wired through the integra
 apps/loom-bench-app/             product-style benchmark app and its runner (bench/)
 apps/loom-compat-app/            self-checking screens for third-party libraries
 packages/react-native-loom/plugin/         Expo config plugin (app.plugin.js)
-packages/react-native-loom/babel/   the Babel plugin (fold, signals, listBind)
+packages/react-native-loom/babel/   the Babel plugin (reactive, fold, signals, listBind)
 packages/react-native-loom/hosts/headless/ headless C++ host and the core's tests
 examples/rn-tester/              benchmark screens + NativeTextBenchmarkActivity patch
 brand/                           logo, lockups, social preview (generate.py)
@@ -35,9 +35,8 @@ website/                         this documentation site (VitePress)
 ```
 
 `apps/loom-test-app`, `apps/loom-bench-app` and `apps/loom-compat-app` are deliberately not workspace
-members: it keeps its own `node_modules`,
-which is what `loom materialize` and the integration helpers assume. Install it from its own
-directory (see its README).
+members. Each keeps its own `node_modules`, which is what `loom materialize` and the integration
+helpers assume. Install each from its own directory (see its README).
 
 ## Developing against a react-native checkout
 
@@ -52,13 +51,22 @@ node packages/react-native-loom/bin/loom.js validate
 
 ## Running the tests
 
-- `loom validate` checks the overrides against the installed `react-native`; `loom validate --listing`
-  checks only that every file under `src/` is listed.
-- The JavaScript renderer, signals and snapshot code have Jest tests in
-  `src/Libraries/Renderer/loom/__tests__`.
-- The core's C++ tests run on a desktop with the headless host (see
-  [Implementing a platform](/guide/platforms#building-the-core-on-a-desktop)).
-- Device benchmarks use `apps/loom-bench-app/bench/run.js`; see [Benchmarks](/benchmarks).
+```sh
+cd packages/react-native-loom
+node bin/loom.js validate --listing        # every file under src/ is listed (no react-native needed)
+yarn test:js                               # Jest: JS renderer, signals, stores, snapshots, LoomList
+yarn test:node                             # node:test: the Babel plugin, the CLI, the Expo plugin
+yarn test:cpp                              # the core's C++ tests, headless
+cd ../../website && npm run check-samples  # every TypeScript sample in the docs type-checks
+```
+
+- **Run Jest from `packages/react-native-loom`,** not the repository root, where the apps' copies of
+  React Native collide in Jest's module map.
+- **`loom validate`** without `--listing` also checks the overrides against the installed
+  `react-native`.
+- **The core's C++ tests** run on a desktop with the headless host
+  ([Implementing a platform](/guide/platforms#building-the-core-on-a-desktop)).
+- **Device benchmarks** use `apps/loom-bench-app/bench/run.js` ([Benchmarks](/benchmarks)).
 
 ## Licensing of the overrides
 
