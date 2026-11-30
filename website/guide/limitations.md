@@ -80,6 +80,7 @@ See [Differences from Fabric](/guide/js-renderer/differences).
 
 See [First-screen snapshots](/guide/snapshots/).
 
+- Snapshots need the Loom JS renderer; under ReactFabric nothing is captured.
 - Only a cold start's first surface replays. A warm start, a second surface and a dev reload are
   normal launches.
 - A replayed launch does not capture.

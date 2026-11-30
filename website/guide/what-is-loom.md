@@ -142,7 +142,7 @@ it.
 | [Loom's JS renderer](/guide/js-renderer/) | React talks to native through a renderer of Loom's own: nothing crosses while React renders, and each commit goes to native in one call | the `jsRenderer` setting |
 | [Loom state](/guide/signals/) | Signals and stores: a value read in a view updates that view with no render, a value read in a component's body renders only that component | the JS renderer and the Babel plugin |
 | [LoomList](/guide/loomlist/) | A list whose rows are recycled and bound to items in native code, so scrolling runs no JavaScript | the JS renderer and the Babel plugin |
-| [Snapshots](/guide/snapshots/) | The first screen is replayed from native code on the next launch, before JavaScript has loaded, and React adopts it | the `snapshot` setting |
+| [Snapshots](/guide/snapshots/) | The first screen is replayed from native code on the next launch, before JavaScript has loaded, and React adopts it | the JS renderer and the `snapshot` setting |
 
 Snapshots change the startup story. Without them, the first frame waits for the native app, the
 JavaScript bundle and React's first commit. With them, the main thread draws the replayed screen

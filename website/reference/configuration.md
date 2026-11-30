@@ -322,7 +322,7 @@ under the Fabric JS renderer. Read-only for JavaScript (`Loom.jsFold`). See
 
 First-screen snapshots: capture the native tree once a screen is ready and replay it before
 JavaScript runs on the next launch of the same route. With it off nothing in the snapshot path runs
-and a launch is unchanged. See [First-screen snapshots](/guide/snapshots/), [Setup](/guide/snapshots/setup) and the
+and a launch is unchanged. Needs `jsRenderer: 'loom'`: under ReactFabric, `capture` records nothing. See [First-screen snapshots](/guide/snapshots/), [Setup](/guide/snapshots/setup) and the
 [tuning properties](#snapshot-tuning) below.
 
 ### `snapshotTrace`

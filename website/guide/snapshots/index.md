@@ -9,7 +9,8 @@ natively and shows it before your JavaScript bundle has run. When React renders,
 already on screen instead of creating new ones, and the app carries on as if it had drawn them
 itself. Read this section if the launch screen is the one your users wait on.
 
-Snapshots are off by default. With the setting off, nothing in the snapshot path runs.
+Snapshots are off by default, and need the [Loom JS renderer](/guide/js-renderer/). With the
+setting off, nothing in the snapshot path runs.
 
 ## What the user sees
 
