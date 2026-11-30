@@ -25,6 +25,16 @@ loom.js=main
 | Native code calling React synchronously                  | Yes                                                     | No                                                               |
 | Closest to                                               | A native app                                            | React Native's default threading                                 |
 
+::: tip Think of a café
+**Main-thread mode** is a café where the barista also takes the orders. Your coffee is made the
+moment you ask, and nothing is ever out of sync. But while the barista works on a big order, the
+queue doesn't move. That's a dropped frame.
+
+**Background mode** has a cashier in front and a barista in the back. The queue always moves,
+because the cashier keeps smiling and taking orders. When the back is slow, though, people stand
+at the counter with an empty cup for a moment. That's stale or blank content.
+:::
+
 Neither mode makes slow JavaScript free. Main-thread mode shows it as **late frames**,
 background mode as **late content**. The rest of this page shows why, and how to keep
 JavaScript fast enough that neither happens.

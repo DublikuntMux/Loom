@@ -34,6 +34,37 @@ views (this text shows `item.title`, this view is hidden when `item.image` is em
 in the same cell. Scrolling picks a free cell, applies the next item's values and lays the row out,
 all off the JavaScript thread.
 
+For a row like this:
+
+```tsx
+function PostRow({post}: {post: Post}) {
+  return (
+    <View style={{opacity: post.read ? 0.6 : 1}}>
+      <Text>{post.title}</Text>
+      <Text>{post.likes} likes</Text>
+    </View>
+  );
+}
+```
+
+the plugin records three bindings, roughly:
+
+```text
+View.style.opacity  ←  item.read ? 0.6 : 1
+Text #1             ←  item.title
+Text #2             ←  item.likes + " likes"
+```
+
+When a cell scrolls in to show item 512, native evaluates those three lines for item 512 and
+writes the results to the cell's views. No JavaScript runs.
+
+::: tip Think of a theatre's name cards
+A theatre doesn't build a new seat for every guest. It keeps the seats and swaps the name card on
+each one. FlatList builds a new seat for each guest who arrives. FlashList keeps the seats but asks
+JavaScript to write every card by hand. LoomList hands native a template ("the card says
+`item.title`"), and native fills in the cards itself while the list scrolls.
+:::
+
 <LoomDiagram name="listcells" />
 
 JavaScript still runs, but only when something happens that needs it:

@@ -21,6 +21,30 @@ import {LoomShell} from 'react-native-loom';
 </LoomShell>;
 ```
 
+Here is what the first frame of a replayed launch looks like, plain and with a shell around the
+list:
+
+```text
+ Plain snapshot                      With <LoomShell> around the list
+┌───────────────────────────┐        ┌───────────────────────────┐
+│ Inbox                  ✎  │        │ Inbox                  ✎  │   ← real views in both
+├───────────────────────────┤        ├───────────────────────────┤
+│ (●) Ann                   │        │ (░) ▓▓▓▓▓▓                 │
+│     Lunch on Friday?      │        │     ▓▓▓▓▓▓▓▓▓▓▓▓▓          │   ← bars where text was,
+│ (●) Bo                    │        │ (░) ▓▓▓▓                   │     boxes where images were
+│     The build is green    │        │     ▓▓▓▓▓▓▓▓▓▓▓            │
+├───────────────────────────┤        ├───────────────────────────┤
+│ [ Write a message…      ] │        │ [ Write a message…      ] │
+└───────────────────────────┘        └───────────────────────────┘
+  last session's messages               no message ever touches disk
+```
+
+::: tip Think of a restaurant before opening
+A plain snapshot sets each table exactly as the last guest left it. A shell sets out clean plates
+and cutlery in the same places: the room looks ready, and nobody sees the last guest's dinner. The
+food (your data) arrives when the kitchen (React) has it.
+:::
+
 ## Props
 
 | Prop          | Default                                                 | Effect                                                                          |

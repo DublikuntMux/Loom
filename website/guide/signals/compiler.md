@@ -37,6 +37,15 @@ plugin follows it from there, across your whole app, wherever it goes:
   `useContext(AppContext)` a store.
 - **Hooks and helpers.** A hook that returns store data, and a helper that reads it or is given it.
 
+<LoomDiagram name="flowindex" />
+
+::: tip Think of a tracked parcel
+Loom state is a parcel with a tracking number. The compiler doesn't guess which houses might get one.
+It reads the delivery route from the depot (`signal`, `createStore`) through every hand-off (an
+export, a prop, a context, a hook's return value) to the door where it is opened (a read). Only the
+houses on a route get the special treatment.
+:::
+
 So a component is compiled and tracked exactly when its render reads something that really holds
 Loom state. A component that reads `user.name` from an ordinary object costs nothing, wherever it is.
 
@@ -50,7 +59,18 @@ which are plain values.
 
 A component that is passed around as a value in your own code, for example listed in an object
 (`const screens = {Home, Settings}`) or given to another component as a prop, has callers the plugin
-can't see. If such a component reads a field of one of its props, the plugin tracks it to be safe. A
+can't see. If such a component reads a field of one of its props, the plugin tracks it to be safe:
+
+```tsx
+export const screens = {Home, Settings};   // Home is now a value: who renders it, with what?
+
+function Home({route}: {route: {params: {title: string}}}) {
+  const {title} = route.params;              // a prop field read in the body: tracked, just in case
+  return <Text>{title}</Text>;
+}
+```
+
+If `route` never holds Loom state, the tracker costs one hook and never fires. A
 read the plugin can't place is never dropped silently: in development it is
 [reported](#when-a-read-is-missed).
 

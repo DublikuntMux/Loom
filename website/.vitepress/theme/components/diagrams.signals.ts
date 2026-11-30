@@ -1,6 +1,24 @@
 import type {Spec} from './layout';
 
 export const signalSpecs: Record<string, Spec> = {
+  flowindex: {
+    title: 'The compiler follows Loom state from where it is made to where it is read: through an export, a prop and into a child component in another file, which then binds or tracks that read.',
+    lanes: ['state.ts', 'Profile.tsx', 'Avatar.tsx'],
+    cols: 4,
+    nodes: [
+      {id: 'make', lane: 0, col: 0, title: "createStore({user})", sub: 'Loom state is made here', tone: 'brand'},
+      {id: 'exp', lane: 0, col: 1, title: 'export const app', sub: 'the export holds Loom state'},
+      {id: 'imp', lane: 1, col: 1, title: "import {app}", sub: 'so does the import'},
+      {id: 'pass', lane: 1, col: 2, title: '<Avatar user={app.user} />', sub: 'passed as a prop'},
+      {id: 'prop', lane: 2, col: 2, title: 'function Avatar({user})', sub: 'user holds Loom state', tone: 'yellow'},
+      {id: 'read', lane: 2, col: 3, title: '<Text>{user.name}</Text>', sub: 'bound: updates with no render', tone: 'green'},
+    ],
+    edges: [
+      {from: 'make', to: 'exp'}, {from: 'exp', to: 'imp'}, {from: 'imp', to: 'pass'},
+      {from: 'pass', to: 'prop'}, {from: 'prop', to: 'read'},
+    ],
+  },
+
   readsites: {
     title: 'Where a read happens decides what it costs: in a View or Text it is a binding, in a component body it renders that component, in a computed value or an effect it is a dependency, in a handler it is just a value.',
     lanes: ['You write', 'The compiler makes it', 'A write then'],

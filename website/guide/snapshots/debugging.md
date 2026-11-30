@@ -25,6 +25,32 @@ console:
 - adopted counts;
 - route and bundled disables.
 
+Read it with:
+
+```sh
+adb logcat -s Loom | grep LOOM_TRACE     # Android
+# iOS: Console.app, or the Xcode console, filtered on LOOM_TRACE
+```
+
+A launch that replayed and hydrated:
+
+```text
+LOOM_TRACE load hit load_ms=3 outcome=hit route=home
+LOOM_TRACE adopt ops applied=212
+LOOM_TRACE js stale mirror removed parent=1000000042 count=3
+```
+
+The file was there, React adopted 212 replayed views, and 3 views that the first render didn't
+produce were removed. A launch that didn't replay says why:
+
+```text
+LOOM_TRACE load miss load_ms=1 outcome=no-file-for-this-environment route=none
+LOOM_TRACE replay skipped surface=11 reason=not-first-surface
+```
+
+Here, no file matched this environment (say you switched to dark mode since the capture). The
+second line is a warm start, which never replays.
+
 ## Questions to ask
 
 | Symptom                              | Look at                                                                                                                     |

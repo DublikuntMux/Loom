@@ -27,6 +27,15 @@ function Counter() {
 `Counter` renders once. Each press changes `count`, and Loom updates that one text view. Nothing
 else runs.
 
+::: tip Think of a spreadsheet
+Type a new number into cell A1, and only the cells whose formulas use A1 change. Nobody reprints the
+sheet. A signal is that cell. Each `Text` or `View` that reads it is a formula, so a change reaches
+exactly those views and nothing else.
+
+React state works more like reprinting the page. The component that owns the state runs again,
+React compares what it printed with last time, and then fixes the differences.
+:::
+
 ## Why
 
 With React state, a change renders the component that owns the state, then every child that isn't
@@ -34,6 +43,8 @@ memoized. React compares the new elements with the old ones, and the commit writ
 That is the right amount of work when the structure of the screen changes. It is far too much when
 only a number in one text view changed, and that is most updates: counters, timers, progress, form
 input, selection, likes.
+
+<LoomDiagram name="signalvsstate" />
 
 With Loom state, a change follows the reads. Loom knows which views showed the value, so it updates
 those views and nothing else: no component renders and React compares nothing. When a component's

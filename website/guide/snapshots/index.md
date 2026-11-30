@@ -9,6 +9,13 @@ natively and shows it before your JavaScript bundle has run. When React renders,
 already on screen instead of creating new ones, and the app carries on as if it had drawn them
 itself. Read this section if the launch screen is the one your users wait on.
 
+::: tip Think of a stage set
+Before the actors arrive, the stagehands have already built the set exactly as it looked at the
+end of the last show, so the audience sees the room the moment the curtain goes up. When the
+actors walk on (React), they don't rebuild the furniture. They take their places in it, and change
+whatever is different tonight.
+:::
+
 Snapshots are off by default, and need the [Loom JS renderer](/guide/js-renderer/). With the
 setting off, nothing in the snapshot path runs.
 

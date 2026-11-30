@@ -32,6 +32,28 @@ JavaScript side:
 None of this is wrong; it is the cost of the design. It just isn't the cheapest way to tell native
 "these three props changed".
 
+::: tip Think of building a house
+ReactFabric is like a foreman who phones the supplier for every brick as soon as he thinks of it,
+and phones again whenever he changes his mind. The Loom JS renderer writes the whole order on one
+sheet and sends it once the plan is final, as one parcel.
+
+Each phone call is cheap, but a screen makes hundreds of them. On a slow phone, the calls cost more
+than the bricks.
+:::
+
+Here is roughly what crosses to native for one small update, a list row whose title changed:
+
+```text
+ReactFabric                                   Loom JS renderer
+─────────────────────────────────────────     ─────────────────────────────────────────
+render:  cloneNodeWithNewProps(text, {…})     render:  (nothing crosses to native)
+         cloneNode(row)          ← parent
+         cloneNode(list)         ← grandparent
+         … one clone per ancestor
+commit:  completeRoot(root, children)         commit:  loomCommit(buffer)
+native:  diff the old tree against the new    native:  TEXT tag=84 "New title"
+```
+
 <LoomDiagram name="fabricvsloom" />
 
 ## What the Loom JS renderer does instead
