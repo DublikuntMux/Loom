@@ -60,6 +60,13 @@ module.exports = function listBindFeature(api) {
     return file + ':' + (loc ? loc.start.line : 0);
   }
 
+  // React Native's own View and Text modules, as files inside the package import them (`import View from
+  // '../View/View'`, Pressable and the other built-in components) or as a library may (`react-native/Libraries/...`).
+  const HOST_MODULES = [
+    ['View', /(^|\/)Libraries\/Components\/View\/View(\.js)?$/],
+    ['Text', /(^|\/)Libraries\/Text\/Text(\.js)?$/],
+  ];
+
   /** `View` or `Text` of React Native: a host element whose props the compiler binds itself. */
   function hostKind(element) {
     const name = element.node.openingElement.name;
@@ -67,7 +74,27 @@ module.exports = function listBindFeature(api) {
       return null;
     }
     const imported = importedFrom(element, name.name, 'react-native');
-    return imported === 'View' || imported === 'Text' ? imported : null;
+    if (imported === 'View' || imported === 'Text') {
+      return imported;
+    }
+    const binding = element.scope.getBinding(name.name);
+    if (binding === undefined || binding.kind !== 'module' || !binding.path.isImportDefaultSpecifier()) {
+      return null;
+    }
+    let source = binding.path.parent.source.value;
+    if (source.startsWith('.')) {
+      const filename = element.hub && element.hub.file && element.hub.file.opts.filename;
+      if (!filename) {
+        return null;
+      }
+      source = nodePath.join(nodePath.dirname(filename), source);
+    }
+    for (const [kind, pattern] of HOST_MODULES) {
+      if (pattern.test(source)) {
+        return kind;
+      }
+    }
+    return null;
   }
 
   /** `<Fragment>` or `<React.Fragment>` from react: an element that may carry no props but `key` and `children`. */
@@ -1663,6 +1690,10 @@ module.exports = function listBindFeature(api) {
         add(scope.getBinding(props.rest), new Set(['*']));
       }
       const objectBinding = props.object !== null ? scope.getBinding(props.object) : undefined;
+      // The rest of the props (`function C({a, ...rest})`) is read like the props object: `rest.x` is the prop `x`, and
+      // `const {x, y: z} = rest` gives `x` and `z` one prop each. Only the whole object, passed or spread, is every prop.
+      const restBinding = props.rest !== null ? scope.getBinding(props.rest) : undefined;
+      const isPropsObject = binding => binding !== undefined && (binding === objectBinding || binding === restBinding);
       const propsIn = path => {
         const out = new Set();
         const check = inner => {
@@ -1673,7 +1704,7 @@ module.exports = function listBindFeature(api) {
           if (binding === undefined) {
             return;
           }
-          if (binding === objectBinding) {
+          if (isPropsObject(binding)) {
             const parent = inner.parentPath;
             if ((parent.isMemberExpression() || parent.isOptionalMemberExpression()) && parent.node.object === inner.node && !parent.node.computed) {
               out.add(parent.node.property.name);
@@ -1705,6 +1736,24 @@ module.exports = function listBindFeature(api) {
         VariableDeclarator(declarator) {
           const init = declarator.get('init');
           if (!init.node) {
+            return;
+          }
+          const id = declarator.get('id');
+          if (id.isObjectPattern() && init.isIdentifier() && isPropsObject(init.scope.getBinding(init.node.name))) {
+            // `const {x, y: z, ...more} = props`: `x` and `z` are one prop each; a default, a nested pattern or the
+            // rest stays every prop.
+            for (const property of id.get('properties')) {
+              const value = property.isObjectProperty() ? property.get('value') : null;
+              const key = property.isObjectProperty() && !property.node.computed ? property.node.key : null;
+              const keyName = key && (t.isIdentifier(key) ? key.name : t.isStringLiteral(key) ? key.value : null);
+              if (keyName != null && value.isIdentifier()) {
+                add(declarator.scope.getBinding(value.node.name), new Set([keyName]));
+              } else {
+                for (const name of Object.keys(property.getBindingIdentifiers())) {
+                  add(declarator.scope.getBinding(name), new Set(['*']));
+                }
+              }
+            }
             return;
           }
           for (const name of Object.keys(declarator.getBindingIdentifiers())) {
@@ -1885,8 +1934,11 @@ module.exports = function listBindFeature(api) {
         statics = t.objectExpression(properties);
       }
 
-      // Hooks: memo values are computed per item, effects do not run, any other hook's value is the cell's (checked at
-      // runtime: a hook given an item prop makes the type a values-mode type).
+      // Hooks: memo values are computed per item, effects do not run, any other hook's value is the cell's. Whether
+      // that holds is checked at runtime, per item: the getter computes the hook's arguments for the item and compares
+      // them with the ones the cell's render passed (`hv`); only arguments that differ make the type a values-mode
+      // type. A hook called with a spread argument cannot be compared argument by argument and keeps the static rule
+      // (any item prop that reaches it).
       const hookKinds = plan.hooks.map(call => {
         const name = hookName(call);
         if (name === 'useMemo' || name === 'useCallback') {
@@ -1899,13 +1951,19 @@ module.exports = function listBindFeature(api) {
         for (const argument of call.get('arguments')) {
           plan.propsIn(argument).forEach(prop => used.add(prop));
         }
-        return {kind: 'keep', name, props: [...used]};
+        const compared = call.node.arguments.every(argument => !t.isSpreadElement(argument));
+        return {kind: 'keep', name, props: compared ? [] : [...used], compared};
       });
       const hookInfo = hookKinds.map(kind => (kind.kind === 'keep' ? [kind.name, kind.props] : null));
 
       // Render side: each kept hook's value is recorded for the getter.
       plan.hooks.forEach((call, i) => {
         if (hookKinds[i].kind === 'keep') {
+          if (hookKinds[i].compared) {
+            call.node.arguments = call.node.arguments.map((argument, j) =>
+              t.callExpression(runtime('ka'), [t.cloneNode(lpH), t.numericLiteral(i), t.numericLiteral(j), argument]),
+            );
+          }
           call.replaceWith(t.callExpression(runtime('keep'), [t.cloneNode(lpH), t.numericLiteral(i), call.node]));
           call.skip();
         }
@@ -2028,6 +2086,9 @@ module.exports = function listBindFeature(api) {
           call.replaceWith(first != null ? t.callExpression(first, []) : t.identifier('undefined'));
         } else if (kind === 'useCallback') {
           call.replaceWith(first != null ? first : t.identifier('undefined'));
+        } else if (hookKinds[i] !== undefined && hookKinds[i].compared) {
+          // The cell's value, once the item's arguments are the ones the cell's render passed.
+          call.replaceWith(t.callExpression(runtime('hv'), [t.cloneNode(hParam), t.numericLiteral(i), t.arrayExpression(call.node.arguments)]));
         } else {
           call.replaceWith(t.memberExpression(t.cloneNode(hParam), t.numericLiteral(i), true));
         }

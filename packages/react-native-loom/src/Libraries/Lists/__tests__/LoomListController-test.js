@@ -115,6 +115,44 @@ export function Helper({item}) {
 function format(x) {
   return String(x);
 }
+// Shaped like React Native's Pressable: props as a rest object, destructured, a hook given one of them.
+function useRipple(config) {
+  return React.useMemo(() => (config ? {color: config.color} : null), [config]);
+}
+export function Press({ref: forwarded, ...props}) {
+  const {ripple, children, testID, ...restProps} = props;
+  const rippleConfig = useRipple(ripple);
+  const style = [restProps.style, rippleConfig ? {borderColor: rippleConfig.color} : null];
+  return <View testID={testID} style={style}>{children}</View>;
+}
+export function renderPress({item}) {
+  return <Press testID={'row-' + item.id}><Text>{item.title}</Text></Press>;
+}
+// Shaped like Pressable's press config: built from a prop's type and a handler, then given to a hook.
+function usePressConfig(config) {
+  return React.useMemo(() => ({onClick: config.onPress, flag: config.functionStyle}), [config]);
+}
+export function Tap({ref: forwarded, ...props}) {
+  const {style, onPress, children, ...restProps} = props;
+  const functionStyle = typeof style === 'function';
+  const config = React.useMemo(() => ({onPress, functionStyle}), [onPress, functionStyle]);
+  const handlers = usePressConfig(config);
+  return <View style={style} accessible={handlers.flag} {...restProps}>{children}</View>;
+}
+export function renderTap({item}) {
+  return <Tap style={{height: item.h}} onPress={() => String(item.id)}><Text>{item.title}</Text></Tap>;
+}
+// A hook given an item value that differs per item: its value would be one item's.
+function useDoubled(value) {
+  return React.useMemo(() => value * 2, [value]);
+}
+export function Count({item}) {
+  const doubled = useDoubled(item.likes);
+  return <View><Text>{String(doubled)}</Text></View>;
+}
+export function renderCount({item}) {
+  return <Count item={item} />;
+}
 export function renderRow({item, previous}) {
   return <Row item={item} previous={previous} />;
 }
@@ -355,6 +393,32 @@ describe('values mode', () => {
       expect(cell[6].b).toEqual([]);
     }
     info.mockRestore();
+  });
+
+  it('binds a row whose component reads its props as a rest object and gives a hook only another prop', () => {
+    const rows = evaluate(compile(SOURCE));
+    const LoomList = require('../LoomList');
+    const {controller} = mount(React.createElement(LoomList, {data: make(3), keyExtractor: item => item.id, renderItem: rows.renderPress}));
+    expect([...controller.valuesTypes.values()]).toEqual([]);
+  });
+
+  it('binds a row whose hook arguments are the same for every item, though built from item props and handlers', () => {
+    const rows = evaluate(compile(SOURCE));
+    const LoomList = require('../LoomList');
+    const {controller} = mount(React.createElement(LoomList, {data: make(4), keyExtractor: item => item.id, renderItem: rows.renderTap}));
+    controller.flushFields?.();
+    const LoomListHost = require('../../Renderer/loom/LoomListHost');
+    LoomListHost.flushLists({containerTag: 1});
+    expect([...controller.valuesTypes.values()]).toEqual([]);
+  });
+
+  it('puts a type in values mode when an item gives a hook other arguments than the cell', () => {
+    const rows = evaluate(compile(SOURCE));
+    const LoomList = require('../LoomList');
+    const {controller} = mount(React.createElement(LoomList, {data: make(4), keyExtractor: item => item.id, renderItem: rows.renderCount}));
+    const LoomListHost = require('../../Renderer/loom/LoomListHost');
+    LoomListHost.flushLists({containerTag: 1});
+    expect([...controller.valuesTypes.values()].join()).toMatch(/hook `useDoubled`/);
   });
 
   it('renders a values-mode cell again with the item native assigned it', () => {
