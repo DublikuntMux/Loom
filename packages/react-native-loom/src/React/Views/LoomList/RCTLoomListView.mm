@@ -44,7 +44,7 @@
   CGFloat _stickyNext;
   NSTimeInterval _lastDispatch;
   CFTimeInterval _lastScrollDispatch;
-  // A tap or long press is published to the core by point: native rows have no JS responder (plan 7.2, 18.5).
+  // A tap dismisses the keyboard (keyboardShouldPersistTaps); a long press starts a reorder. Rows press through React.
   UITapGestureRecognizer *_tap;
   UILongPressGestureRecognizer *_longPress;
   // Drag to reorder: the finger's main-axis content coordinate and the row's centre move together.
@@ -865,10 +865,9 @@
   if (gesture.state != UIGestureRecognizerStateEnded || _reorderActive) {
     return;
   }
+  // The row's Pressable handles the tap through React Native's touch dispatch; the list only dismisses the keyboard
+  // (keyboardShouldPersistTaps).
   [self dismissKeyboardForTap];
-  // Points in content coordinates: the core compares them with the row placements (LoomListController handlePress).
-  CGPoint point = [gesture locationInView:_scrollView];
-  LoomListPublishPress((int)self.reactTag.integerValue, point.x, point.y, 0);
 }
 
 - (void)handleLongPress:(UILongPressGestureRecognizer *)gesture
@@ -878,8 +877,6 @@
     case UIGestureRecognizerStateBegan:
       if (_reorderable) {
         [self beginReorderAtPoint:point];
-      } else {
-        LoomListPublishPress((int)self.reactTag.integerValue, point.x, point.y, 1);
       }
       break;
     case UIGestureRecognizerStateChanged:
