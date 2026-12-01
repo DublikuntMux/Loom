@@ -574,6 +574,13 @@ class LoomRenderer final {
       InstanceHandle::Shared instanceHandle = nullptr);
   void createRawTextNode(Tag tag, std::string text);
   void updateRawText(Tag tag, std::string text);
+  /**
+   * The animation backend's animated text (`AnimatedProps::text`): writes `text` to the first raw text
+   * child of `tag` and commits (the paragraph is measured again), as Fabric's backend does when it
+   * clones the node. React can replace a raw text, so it is looked up on every write. A node without
+   * one keeps its children.
+   */
+  void setAnimatedText(Tag tag, std::string text);
   /** Attaches the NativeDOM document-element handle before/at first commit. */
   void setInstanceHandle(Tag tag, InstanceHandle::Shared instanceHandle);
   /** Stable React host identity, distinct from a potentially reused tag. */

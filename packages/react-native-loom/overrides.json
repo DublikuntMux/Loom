@@ -2,9 +2,9 @@
   "upstream": {
     "package": "react-native",
     "minor": "0.89",
-    "version": "0.89.0-rc.0",
+    "version": "0.89.0-rc.4",
     "supported": [
-      "0.89.0-rc.0"
+      "0.89.0-rc.4"
     ]
   },
   "overrides": [
@@ -13,7 +13,7 @@
       "file": "index.js",
       "area": "js-renderer",
       "layer": "core",
-      "baseHash": "fd589b1e3fbceb1aeddd59b42f8460f12dd10b0c7c1f67147a148e985c428cf1"
+      "baseHash": "143e2ef90355a6a4cf3f7fca295f01e58d485b796b8265e65dbe60db43c54e2d"
     },
     {
       "type": "patch",
@@ -485,6 +485,13 @@
     },
     {
       "type": "patch",
+      "file": "React/Fabric/Mounting/ComponentViews/TextInput/RCTTextInputComponentView.mm",
+      "area": "text",
+      "layer": "ios",
+      "baseHash": "5a8eeeb7fc866af69e66cbd999cec1ec595b784464ca6a8b2cbae74656bff19c"
+    },
+    {
+      "type": "patch",
       "file": "React/Fabric/Mounting/ComponentViews/View/RCTViewComponentView.mm",
       "area": "views",
       "layer": "ios",
@@ -509,34 +516,27 @@
       "file": "React/Fabric/RCTScheduler.h",
       "area": "delegate-plumbing",
       "layer": "ios",
-      "baseHash": "bedbdacc19425eaebc65719a61caafdb34b564513a16c98154df6d2622c72ede"
+      "baseHash": "6b00d9e4b1931b9f22c6ba46caedf06667f4aabe01f17147b6fb18ac15eea081"
     },
     {
       "type": "patch",
       "file": "React/Fabric/RCTScheduler.mm",
       "area": "delegate-plumbing",
       "layer": "ios",
-      "baseHash": "0d1ede5f7e414798c83eef3b0a0f235a26eb60c023787e68397e067d9795814f"
+      "baseHash": "831e226c8dec2a1e5e4c596260261e166143d5c6c7f9fd2a8fc322d33d69436c"
     },
     {
       "type": "patch",
       "file": "React/Fabric/RCTSurfacePresenter.mm",
       "area": "mounting",
       "layer": "ios",
-      "baseHash": "0fa9e6c6d006b0744c35c02b49617e7abd96495246ca78cbfe79e9c06cdfb74b"
+      "baseHash": "69b6f8b9034390fc21f14f953f17a76ec22bdc32e54b65034cbea63f0a5baf38"
     },
     {
       "type": "platform",
       "file": "React/Fabric/RCTSurfacePresenter+Loom.h",
       "area": "snapshots",
       "layer": "ios"
-    },
-    {
-      "type": "patch",
-      "file": "React/Fabric/Mounting/ComponentViews/TextInput/RCTTextInputComponentView.mm",
-      "area": "text",
-      "layer": "ios",
-      "baseHash": "5a8eeeb7fc866af69e66cbd999cec1ec595b784464ca6a8b2cbae74656bff19c"
     },
     {
       "type": "patch",
@@ -683,14 +683,14 @@
       "file": "ReactAndroid/src/main/java/com/facebook/react/fabric/mounting/SurfaceMountingManager.kt",
       "area": "mounting",
       "layer": "android",
-      "baseHash": "4c8037f4e6ee4be9a00483c2120cd1d2abd76fe22370020459c86ac327449105"
+      "baseHash": "46c4fe81250935ae27880e7352fcdaffcdef99bb927d0aff4a0619d71f487db6"
     },
     {
       "type": "patch",
       "file": "ReactAndroid/src/main/java/com/facebook/react/internal/featureflags/ReactNativeFeatureFlagsDefaults.kt",
       "area": "fabric-compat",
       "layer": "android",
-      "baseHash": "a583fa3e10db1d1b87fa360aaba8e8097c82f254292f7b93be52f8a7d0c45dd5"
+      "baseHash": "df7413118d2249327041e4f8146923240c179e969a2e894f587d6086739409bb"
     },
     {
       "type": "patch",
@@ -819,7 +819,7 @@
       "file": "ReactAndroid/src/main/java/com/facebook/react/views/text/ReactTextView.java",
       "area": "text",
       "layer": "android",
-      "baseHash": "e9fe0f7dc450afe49c233ae848f510ff9cdf3221a8ed42ebb381ffd08c6d6ce9"
+      "baseHash": "ab756113ed80b22b6334f603bda1782950feb168afaa962932398452cde472ce"
     },
     {
       "type": "patch",
@@ -847,7 +847,7 @@
       "file": "ReactAndroid/src/main/java/com/facebook/react/views/text/TextLayoutManager.kt",
       "area": "text",
       "layer": "android",
-      "baseHash": "f0e8611d73999d305d59e3c93b41a60663c9b41d9b33f1c25c1a5030049ec2cc"
+      "baseHash": "cdeadb01db69b382c7cd66b5a50b708a023320c8e55f6a30bad9e8224e00c095"
     },
     {
       "type": "platform",
@@ -1017,7 +1017,7 @@
       "file": "ReactCommon/react/featureflags/ReactNativeFeatureFlagsDefaults.h",
       "area": "fabric-compat",
       "layer": "core",
-      "baseHash": "cf2c4801705fe1fa0ce44885fe749d9505d61371cd73b774836b19d8d378c679"
+      "baseHash": "906dcb9a0e7f2b533d584bdc55866032fb8899c0b7ac6ec22b1439e681e1e985"
     },
     {
       "type": "platform",
@@ -1099,13 +1099,13 @@
       "file": "ReactCommon/react/renderer/animated/NativeAnimatedNodesManager.h",
       "area": "animation",
       "layer": "core",
-      "baseHash": "abfc23b97ad9124f69dbd67b7af2fbcd411078fedadcdbafadb50f0739e7e9b2"
+      "baseHash": "9d108ae6f5d085313b11b2fcde28d77382303347be286ade1676949b43eda064"
     },
     {
       "type": "patch",
       "file": "ReactCommon/react/renderer/animationbackend/AnimatedProps.h",
       "area": "animation",
-      "baseHash": "35b8430dc6674c8695bd71ab5cc30c35696f1ddd96bed1e1ea7ee30e550c6801",
+      "baseHash": "af3ba92f0bd96b675a2649ea32e0b929b3d8c2bd4eebc26bd987c6c8fa56c359",
       "layer": "core"
     },
     {
@@ -1113,7 +1113,7 @@
       "file": "ReactCommon/react/renderer/animationbackend/AnimationBackend.cpp",
       "area": "fabric-compat",
       "layer": "core",
-      "baseHash": "78713f172fadcbda7a25d7e473f552525b036695c49603af80639e7faeb8c010"
+      "baseHash": "1481c3397f9bdd95ad69005fd03e1325fae1937d73d164509f4f534ac7d8c6f5"
     },
     {
       "type": "platform",
@@ -1856,14 +1856,14 @@
       "file": "ReactCommon/react/runtime/platform/ios/React-RuntimeApple.podspec",
       "area": "build",
       "layer": "ios",
-      "baseHash": "9ae3a0d4b92998e3a88a50348ac84b5b924929ccc69ced8f19f1358028767d37"
+      "baseHash": "4588cb23838bcd99fc54844cf2235ab13359bde2d3585f1a85d8d016f9437ec6"
     },
     {
       "type": "patch",
       "file": "ReactCommon/react/runtime/platform/ios/ReactCommon/RCTInstance.mm",
       "area": "misc",
       "layer": "ios",
-      "baseHash": "252353763a8c901b27e31c3f9f4d09e07ff07a4ba8e3e2dcc8ce4de1331be734"
+      "baseHash": "5c6652a1f47279c43d9a4d2c3f9590313194d23bb831e6c20577ee9d32d1bd7a"
     },
     {
       "type": "patch",
@@ -1904,7 +1904,7 @@
       "type": "patch",
       "file": "scripts/cocoapods/utils.rb",
       "area": "build",
-      "baseHash": "a7106212e0ef022ccb8c05eb2074e8bef0568445d867114a94475594a905b715",
+      "baseHash": "ef7c86605c337385604cebaabfccc553a6a8d5f975c06f4144d560db70f88b1d",
       "layer": "ios"
     },
     {
@@ -1920,7 +1920,7 @@
       "file": "scripts/react_native_pods.rb",
       "area": "build",
       "layer": "ios",
-      "baseHash": "74f07d035bdd213a724fa4f661c3da127471839e8f85f4d99a4ae0dd2dfe5dbe"
+      "baseHash": "a97bab0581dd9cc96a963cb29c12dc5498a07464645c65f98d77978282cb7738"
     },
     {
       "type": "patch",
@@ -1934,7 +1934,7 @@
       "file": "src/private/featureflags/ReactNativeFeatureFlags.js",
       "area": "animation",
       "layer": "core",
-      "baseHash": "a094c699f916d4589c53483514cd02cf24acc8d8186d6ed375427b2e2c7080ab"
+      "baseHash": "eb92b5f906b7c91d5ec46b5942652d9fc58ccb3fb49e581a9598c8102585c194"
     },
     {
       "type": "patch",

@@ -2775,6 +2775,53 @@ TEST(LoomRendererTest, TypedRawTextUpdateInvalidatesOnlyItsParagraph) {
   EXPECT_TRUE(deletedTags(batch).empty());
 }
 
+TEST(LoomRendererTest, AnimatedTextWritesTheFirstRawTextChildAndMeasuresAgain) {
+  folly::dynamic batch = folly::dynamic::array();
+  std::string mountedText;
+  auto operations = testOperations();
+  operations.applyBatch = [&batch](SurfaceId, LoomMountBatch next) {
+    batch = encodeForTest(next);
+  };
+  operations.updateState = [&mountedText](LoomTextStateUpdate update) {
+    mountedText.clear();
+    for (const auto& fragment : update.attributedString->getFragments()) {
+      mountedText += fragment.string;
+    }
+  };
+  LoomRenderer renderer(1, std::move(operations));
+  makeRoot(renderer);
+  // <Text>{count}<Text>{unit}</Text> left</Text>: the first raw text is the paragraph's own child.
+  renderer.createNode(2, "RCTText", sizedProps(200));
+  renderer.createRawTextNode(3, "1");
+  renderer.createNode(4, "RCTVirtualText", folly::dynamic::object());
+  renderer.createRawTextNode(5, " kg");
+  renderer.setChildren(4, {5});
+  renderer.createRawTextNode(6, " left");
+  renderer.setChildren(2, {3, 4, 6});
+  renderer.completeRoot(1, {2});
+  ASSERT_EQ(renderer.textContent(2), "1 kg left");
+
+  batch = folly::dynamic::array();
+  renderer.setAnimatedText(2, "42");
+  EXPECT_EQ(renderer.textContent(2), "42 kg left");
+  EXPECT_EQ(mountedText, "42 kg left");
+  EXPECT_TRUE(createdTags(batch).empty());
+  EXPECT_TRUE(deletedTags(batch).empty());
+
+  // The same text again commits nothing.
+  mountedText.clear();
+  renderer.setAnimatedText(2, "42");
+  EXPECT_TRUE(mountedText.empty());
+
+  // A nested span's first raw text child is its own.
+  renderer.setAnimatedText(4, " lb");
+  EXPECT_EQ(renderer.textContent(2), "42 lb left");
+
+  // A node with no raw text child keeps its children.
+  renderer.setAnimatedText(1, "x");
+  EXPECT_EQ(renderer.textContent(2), "42 lb left");
+}
+
 TEST(
     LoomRendererTest,
     ReusedRawTextTagChangesIdentityWithoutViewOperations) {

@@ -2381,6 +2381,7 @@ static char kLoomInputFrameSyncKey;
 #endif
   [self _stopAllSurfacesWithScheduler:scheduler];
   [self _releaseDirectRendererRuntimeHandles];
+  scheduler.delegate = nil;
 
   return YES;
 }

@@ -12,7 +12,7 @@ available. A one-command install (`npx react-native-loom init`) is coming.
 
 - Node.js 20 or newer.
 - Your app's `react-native` must be the React Native minor of your Loom release: Loom 0.89.x runs on
-  React Native 0.89.x only (the peer dependency is `>=0.89.0-rc.0 <0.90.0`). Support for a new
+  React Native 0.89.x only (the peer dependency is `>=0.89.0-rc.4 <0.90.0`). Support for a new
   React Native minor comes as a new Loom minor.
   - A React Native patch release that Loom has not verified yet still works, with a warning, as
     long as it did not change any file Loom replaces. If it did, `loom materialize` stops and asks

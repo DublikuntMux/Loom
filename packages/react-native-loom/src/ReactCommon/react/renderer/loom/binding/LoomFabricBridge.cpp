@@ -83,6 +83,10 @@ void loomRecordAnimationProps(Tag tag, LoomProps props, bool viewApplied) {
   LoomBinding::recordAnimationProps(tag, std::move(props), viewApplied);
 }
 
+void loomRecordAnimatedText(Tag tag, std::string text) {
+  LoomBinding::recordAnimatedText(tag, std::move(text));
+}
+
 void loomApplyPaintFrame(std::vector<std::pair<Tag, LoomProps>> frame) {
   LoomBinding::applyPaintFrame(frame);
   LoomBinding::recordPaintFrame(frame);

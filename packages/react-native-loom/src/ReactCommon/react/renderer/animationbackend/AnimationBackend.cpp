@@ -23,6 +23,8 @@ namespace facebook::react {
 #if LOOM_RENDERER
 /** Loom's renderer (LoomFabricBridge.cpp): records one view's animated props. */
 void loomRecordAnimationProps(Tag tag, LoomProps props, bool viewApplied);
+/** Loom's renderer: writes one view's animated text to its first raw text child (a job: it is measured). */
+void loomRecordAnimatedText(Tag tag, std::string text);
 /** Loom's renderer: writes a frame's paint to the views in one host call, and records it. */
 void loomApplyPaintFrame(std::vector<std::pair<Tag, LoomProps>> frame);
 /** Loom's renderer: folds the animation frame collected so far. */
@@ -36,6 +38,10 @@ static LoomProps loomPropsOf(AnimatedProps& animatedProps) {
 static inline Props::Shared cloneProps(
     AnimatedProps& animatedProps,
     const ShadowNode& shadowNode) {
+  if (!animatedProps.rawProps && animatedProps.props.empty()) {
+    return ShadowNodeFragment::propsPlaceholder();
+  }
+
   PropsParserContext propsParserContext{
       shadowNode.getSurfaceId(), *shadowNode.getContextContainer()};
   Props::Shared newProps;
@@ -73,6 +79,9 @@ static void mergeMutation(
   auto merged = loomPropsOf(existing.props);
   merged.merge(loomPropsOf(incoming.props));
   existing.props.loomProps = std::move(merged);
+  if (incoming.props.text) {
+    existing.props.text = std::move(incoming.props.text);
+  }
   existing.hasLayoutUpdates |= incoming.hasLayoutUpdates;
 #else
   auto& props = existing.props;
@@ -89,6 +98,9 @@ static void mergeMutation(
     }
   }
   props.loomProps.merge(incoming.props.loomProps);
+  if (incoming.props.text) {
+    props.text = std::move(incoming.props.text);
+  }
   existing.hasLayoutUpdates |= incoming.hasLayoutUpdates;
 #endif
 }
@@ -151,10 +163,14 @@ void AnimationBackend::applySurfaceUpdates(
   // batched call for the whole frame (typed values, no per-view round trip),
   // and Loom's animation lane only records it. A view with layout props goes
   // to the lane, which lays it out and writes its paint keys to the view.
+  // Animated text is measured: it goes to a job for the view's surface.
   {
     std::vector<std::pair<Tag, LoomProps>> paintFrame;
     for (auto& [surfaceId, updates] : surfaceUpdates) {
       for (auto& [tag, mutation] : updates) {
+        if (mutation.props.text) {
+          loomRecordAnimatedText(tag, std::move(*mutation.props.text));
+        }
         auto props = loomPropsOf(mutation.props);
         if (props.empty()) {
           continue;
@@ -181,7 +197,7 @@ void AnimationBackend::applySurfaceUpdates(
     SurfaceUpdates layoutUpdates;
     std::unordered_map<Tag, AnimatedProps> directProps;
     for (auto& [tag, mutation] : updates) {
-      if (mutation.hasLayoutUpdates) {
+      if (mutation.hasLayoutUpdates || mutation.props.text) {
         layoutUpdates.emplace(tag, std::move(mutation));
       } else {
         directProps.emplace(tag, std::move(mutation.props));
@@ -189,11 +205,14 @@ void AnimationBackend::applySurfaceUpdates(
     }
     if (!layoutUpdates.empty()) {
       // A platform may re-apply a view's earlier direct writes when mounting
-      // it, so committed views are written directly too.
+      // it, so committed views are written directly too. A mutation that only
+      // carries text has nothing to write directly.
       if (auto uiManager = uiManager_.lock()) {
         for (const auto& [tag, mutation] : layoutUpdates) {
-          uiManager->synchronouslyUpdateViewOnUIThread(
-              tag, animationbackend::packAnimatedProps(mutation.props));
+          auto props = animationbackend::packAnimatedProps(mutation.props);
+          if (!props.empty()) {
+            uiManager->synchronouslyUpdateViewOnUIThread(tag, props);
+          }
         }
       }
       commitUpdates(surfaceId, layoutUpdates);
@@ -224,6 +243,9 @@ void AnimationBackend::applyMutations(std::vector<AnimationMutations> batches) {
     for (auto& mutations : batches) {
       paintFrame.reserve(mutations.batch.size());
       for (auto& mutation : mutations.batch) {
+        if (mutation.props.text) {
+          loomRecordAnimatedText(mutation.tag, std::move(*mutation.props.text));
+        }
         auto props = loomPropsOf(mutation.props);
         if (props.empty()) {
           continue;
@@ -338,15 +360,20 @@ void AnimationBackend::commitUpdates(
                           const ShadowNode& shadowNode,
                           const ShadowNodeFragment& fragment) {
                         auto newProps = ShadowNodeFragment::propsPlaceholder();
+                        auto children = fragment.children;
                         if (surfaceFamilies.contains(
                                 shadowNode.getFamilyShared())) {
                           auto& animatedProps =
                               surfaceUpdates.at(shadowNode.getTag()).props;
                           newProps = cloneProps(animatedProps, shadowNode);
+                          if (animatedProps.text) {
+                            children = childrenWithText(
+                                shadowNode, fragment, *animatedProps.text);
+                          }
                         }
                         return shadowNode.clone(
                             {.props = newProps,
-                             .children = fragment.children,
+                             .children = children,
                              .state = shadowNode.getState()});
                       }));
             },

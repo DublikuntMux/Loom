@@ -77,6 +77,45 @@ void LoomBinding::recordAnimationProps(
   recordNativePropsImpl(tag, std::move(props), viewApplied, viewApplied);
 }
 
+void LoomBinding::recordAnimatedText(Tag tag, std::string text) {
+  // Tag only, like the platform's view writes: the binding that has the tag mounted takes it.
+  for (const auto& lifetime : bindingSnapshot()) {
+    std::shared_lock lock(lifetime->gate);
+    auto* binding = lifetime->binding;
+    if (binding != nullptr && binding->recordAnimatedTextHere(tag, text)) {
+      return;
+    }
+  }
+}
+
+bool LoomBinding::recordAnimatedTextHere(Tag tag, std::string& text) {
+  std::shared_ptr<SurfaceToken> token;
+  std::shared_ptr<LoomRenderer> renderer;
+  uint64_t identity = 0;
+  {
+    std::lock_guard state(stateMutex_);
+    const auto mounted = mounted_.find(tag);
+    if (mounted == mounted_.end() || !mounted->second.token->active) {
+      return false;
+    }
+    token = mounted->second.token;
+    identity = mounted->second.identity;
+    const auto owner = renderers_.find(token->surfaceId);
+    if (owner == renderers_.end()) {
+      return false;
+    }
+    renderer = owner->second;
+  }
+  // Text is measured: it takes a job (layout, then mount), never the synchronous paint lane.
+  submitWorkerOperation(
+      std::move(token), [renderer, tag, identity, text = std::move(text)]() mutable {
+        if (renderer->identityOf(tag) == identity) {
+          renderer->setAnimatedText(tag, std::move(text));
+        }
+      });
+  return true;
+}
+
 void LoomBinding::applyPaintFrame(std::vector<std::pair<Tag, LoomProps>> frame) {
   const auto bindings = bindingSnapshot();
   if (bindings.size() == 1) {

@@ -10,6 +10,7 @@
 #import <react/renderer/animationbackend/AnimatedProps.h>
 
 #import <QuartzCore/CADisplayLink.h>
+#import <React/RCTAssert.h>
 #import <cxxreact/TraceSection.h>
 #import <react/featureflags/ReactNativeFeatureFlags.h>
 #import <react/renderer/animations/LayoutAnimationDriver.h>
@@ -294,6 +295,12 @@ class RCTAnimationChoreographer : public AnimationChoreographer {
 #else
   (void)surfaceHandler;
 #endif
+}
+
+- (void)stopObservingLayoutAnimations
+{
+  RCTAssertMainQueue();
+  _uiRunLoopObserver.reset();
 }
 
 - (void)onAnimationStarted

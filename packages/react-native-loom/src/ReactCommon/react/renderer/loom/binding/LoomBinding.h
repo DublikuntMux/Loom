@@ -216,6 +216,12 @@ class LoomBinding final : public UIManagerBinding {
    */
   static void recordAnimationProps(Tag tag, LoomProps props, bool viewApplied);
   /**
+   * One view's animated text from the shared animation backend (`AnimatedProps::text`): written to its
+   * first raw text child by a job for its surface, which lays the paragraph out again and mounts it,
+   * as Fabric's backend commits it.
+   */
+  static void recordAnimatedText(Tag tag, std::string text);
+  /**
    * Writes an animation frame's paint to the views now, in one host call per binding (UI thread).
    * The lane records the same props with `viewApplied`.
    */
@@ -623,6 +629,8 @@ class LoomBinding final : public UIManagerBinding {
       std::unique_ptr<LoomWorker::Job>,
       /** Set when the job ran on the UI thread instead of being queued. */
       bool* ranSynchronously = nullptr);
+  /** `recordAnimatedText` for the binding that has `tag` mounted; false when it has not. */
+  bool recordAnimatedTextHere(Tag tag, std::string& text);
   void submitWorkerOperation(
       std::shared_ptr<SurfaceToken>,
       LoomWorker::Task,
