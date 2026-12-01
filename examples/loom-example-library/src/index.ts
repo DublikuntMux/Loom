@@ -9,6 +9,7 @@ interface Native {
   frames(): number;
   animate(tags: number[]): boolean;
   stopAnimating(): void;
+  animateText(tag: number, stepMs: number): boolean;
 }
 
 // A C++ TurboModule registered from native code (cpp/LoomExample.cpp): the same on Android and iOS.
@@ -42,7 +43,16 @@ export function animate(tags: number[]): boolean {
   return native ? native.animate(tags) : false;
 }
 
-/** Stops `animate`. */
+/**
+ * Counts up in a Text from C++ (one step every `stepMs`, growing from 1 to 4 digits) through React Native's
+ * animation backend (`AnimatedPropsBuilder::setText`), on both renderers. `tag` is the Text's
+ * `findNodeHandle(ref)`. False when the renderer offers no animation backend or the Text is not found.
+ */
+export function animateText(tag: number, stepMs = 100): boolean {
+  return native ? native.animateText(tag, stepMs) : false;
+}
+
+/** Stops `animate` and `animateText`. */
 export function stopAnimating(): void {
   native?.stopAnimating();
 }

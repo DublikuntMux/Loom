@@ -1,6 +1,7 @@
 #include "LoomExample.h"
 
 #include <jsi/jsi.h>
+#include <react/renderer/animationbackend/AnimatedPropsBuilder.h>
 #include <react/renderer/animationbackend/AnimationMutation.h>
 #include <react/renderer/uimanager/UIManager.h>
 #include <react/renderer/uimanager/UIManagerAnimationBackend.h>
@@ -10,6 +11,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <string>
 #include <vector>
 
 // Detect Loom: stock React Native has no LoomConfig.h, so the include is guarded; a Loom build defines
@@ -55,6 +57,33 @@ Wave waveAt(size_t index, double elapsedMs) {
 std::shared_ptr<UIManagerAnimationBackend> animationBackendOf(jsi::Runtime& rt) {
   auto binding = UIManagerBinding::getBinding(rt);
   return binding ? binding->getUIManager().unstable_getAnimationBackend().lock() : nullptr;
+}
+
+// animateText(): a counter written into a Text from C++ through React Native's animation backend
+// (`AnimatedPropsBuilder::setText`), one step every `stepMs`. The text grows from 1 digit to 4, so the
+// renderer must measure it again, not only redraw it. Returns the backend callback, or 0 without a backend.
+CallbackId startTextCounter(
+    const std::shared_ptr<UIManagerAnimationBackend>& backend,
+    Tag tag,
+    std::shared_ptr<const ShadowNodeFamily> family,
+    double stepMs) {
+  auto startMs = std::make_shared<std::optional<double>>();
+  auto shown = std::make_shared<long>(-1);
+  return backend->start([tag, family = std::move(family), stepMs, startMs, shown](AnimationTimestamp timestamp) {
+    if (!*startMs) {
+      *startMs = timestamp.count();
+    }
+    const long value = static_cast<long>((timestamp.count() - **startMs) / stepMs) % 2000;
+    AnimationMutations mutations;
+    if (value == *shown) {
+      return mutations;
+    }
+    *shown = value;
+    AnimatedPropsBuilder builder;
+    builder.setText("count " + std::to_string(value * value % 10000));
+    mutations.batch.push_back(AnimationMutation{tag, family, builder.get(), false});
+    return mutations;
+  });
 }
 
 // ===================================================================================================
@@ -151,6 +180,25 @@ class Backend {
       backend->stop(callback_);
     }
     backend_.reset();
+    if (auto backend = textBackend_.lock()) {
+      backend->stop(textCallback_);
+    }
+    textBackend_.reset();
+  }
+
+  // Animated text through React Native's animation backend. Loom has no shadow node family to give: it
+  // finds the view by tag.
+  bool animateText(jsi::Runtime& rt, Tag tag, double stepMs) {
+    auto backend = animationBackendOf(rt);
+    if (!backend) {
+      return false;
+    }
+    if (auto previous = textBackend_.lock()) {
+      previous->stop(textCallback_);
+    }
+    textCallback_ = startTextCounter(backend, tag, nullptr, stepMs);
+    textBackend_ = backend;
+    return true;
   }
 
  private:
@@ -191,6 +239,8 @@ class Backend {
   std::atomic<int> frames_{0};
   std::weak_ptr<UIManagerAnimationBackend> backend_;
   CallbackId callback_{0};
+  std::weak_ptr<UIManagerAnimationBackend> textBackend_;
+  CallbackId textCallback_{0};
 };
 
 // ===================================================================================================
@@ -305,6 +355,35 @@ class Backend : public UIManagerMountHook {
       backend->stop(callback_);
     }
     backend_.reset();
+    if (auto backend = textBackend_.lock()) {
+      backend->stop(textCallback_);
+    }
+    textBackend_.reset();
+  }
+
+  // Animated text through React Native's animation backend: the backend writes it into the Text's first
+  // raw text child and commits.
+  bool animateText(jsi::Runtime& rt, Tag tag, double stepMs) {
+    auto backend = animationBackendOf(rt);
+    if (!backend) {
+      return false;
+    }
+    std::shared_ptr<const ShadowNodeFamily> family;
+    uiManager_->getShadowTreeRegistry().enumerate([&](const ShadowTree& tree, bool& stop) {
+      if (auto node = find(*tree.getCurrentRevision().rootShadowNode, tag)) {
+        family = node->getFamilyShared();
+        stop = true;
+      }
+    });
+    if (!family) {
+      return false;
+    }
+    if (auto previous = textBackend_.lock()) {
+      previous->stop(textCallback_);
+    }
+    textCallback_ = startTextCounter(backend, tag, std::move(family), stepMs);
+    textBackend_ = backend;
+    return true;
   }
 
  private:
@@ -324,6 +403,8 @@ class Backend : public UIManagerMountHook {
   std::atomic<int> frames_{0};
   std::weak_ptr<UIManagerAnimationBackend> backend_;
   CallbackId callback_{0};
+  std::weak_ptr<UIManagerAnimationBackend> textBackend_;
+  CallbackId textCallback_{0};
 };
 
 #endif // LOOM_RENDERER
@@ -340,6 +421,7 @@ class LoomExampleModule : public TurboModule {
     methodMap_["frames"] = MethodMetadata{0, &LoomExampleModule::frames};
     methodMap_["animate"] = MethodMetadata{1, &LoomExampleModule::animate};
     methodMap_["stopAnimating"] = MethodMetadata{0, &LoomExampleModule::stopAnimating};
+    methodMap_["animateText"] = MethodMetadata{2, &LoomExampleModule::animateText};
   }
 
  private:
@@ -392,6 +474,12 @@ class LoomExampleModule : public TurboModule {
       tags.push_back(static_cast<Tag>(array.getValueAtIndex(rt, i).asNumber()));
     }
     return jsi::Value(backend->animate(rt, tags));
+  }
+
+  static jsi::Value animateText(jsi::Runtime& rt, TurboModule& self, const jsi::Value* args, size_t) {
+    auto* backend = static_cast<LoomExampleModule&>(self).backend(rt);
+    return jsi::Value(
+        backend != nullptr && backend->animateText(rt, static_cast<Tag>(args[0].asNumber()), args[1].asNumber()));
   }
 
   static jsi::Value stopAnimating(jsi::Runtime& rt, TurboModule& self, const jsi::Value*, size_t) {
