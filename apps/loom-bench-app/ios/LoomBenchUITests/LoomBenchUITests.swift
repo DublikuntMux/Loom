@@ -99,17 +99,25 @@ final class LoomBenchUITests: XCTestCase {
       let digits = rest.prefix { $0.isNumber || $0 == "." }
       return Double(digits) ?? -1
     }
+    // A row is a Pressable, which accessibility exposes as one element labelled with its texts, not as static texts.
+    func posts(_ app: XCUIApplication) -> XCUIElementQuery {
+      return app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", "Post "))
+    }
     func postText(_ app: XCUIApplication) -> XCUIElement {
-      return app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Post ")).firstMatch
+      return posts(app).firstMatch
     }
     func hittablePost(_ app: XCUIApplication) -> XCUIElement? {
-      return app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Post "))
-        .allElementsBoundByIndex.first(where: { $0.isHittable })
+      return posts(app).allElementsBoundByIndex.first(where: { $0.isHittable })
     }
 
-    // A jump inside the window: the rows of the new anchor are placed and the host shows them, not a blank hold.
+    // A jump inside the window: the rows of the new anchor are placed and the host shows them, not a blank hold. The
+    // screen runs its three jumps within 3.5 s, faster than a device answers queries, so the furthest offset is checked.
+    func maxOffset(_ label: String) -> Double {
+      guard let range = label.range(of: "max ") else { return -1 }
+      return Double(label[range.upperBound...].prefix { $0.isNumber || $0 == "." }) ?? -1
+    }
     var app = launch("loomlist-selftest")
-    XCTAssertTrue(statusWhere(app, { $0.contains("step 1") && offset($0) > 20000 }, 15), "selftest jump: \(status(app))")
+    XCTAssertTrue(statusWhere(app, { $0.contains("step 3") && maxOffset($0) > 20000 }, 15), "selftest jump: \(status(app))")
     XCTAssertTrue(postText(app).waitForExistence(timeout: 8), "selftest rows not visible after the jump")
     print("LOOMLIST selftest \(status(app))")
     app.terminate()
@@ -166,14 +174,16 @@ final class LoomBenchUITests: XCTestCase {
     _ = status(app)
     any(app, "ll-mid").tap()
     XCTAssertTrue(statusWhere(app, { offset($0) > 4_000_000 }, 15), "100k jump: \(status(app))")
-    XCTAssertTrue(app.staticTexts["Post 50000"].waitForExistence(timeout: 10), "100k rows not visible after the jump")
+    XCTAssertTrue(
+      posts(app).matching(NSPredicate(format: "label BEGINSWITH %@", "Post 50000")).firstMatch.waitForExistence(timeout: 10),
+      "100k rows not visible after the jump")
     print("LOOMLIST 100k \(status(app))")
     app.terminate()
 
     // A drag to reorder: long press a row, drag it down a few rows, drop; the app receives one reorder.
     app = launch("loomlist-reorder")
     _ = status(app)
-    let rows = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Post "))
+    let rows = posts(app)
     XCTAssertTrue(rows.firstMatch.waitForExistence(timeout: 10), "reorder rows missing")
     rows.element(boundBy: 0).press(forDuration: 0.9, thenDragTo: rows.element(boundBy: 3))
     XCTAssertTrue(statusWhere(app, { $0.contains("drops 1") }, 12), "reorder drop: \(status(app))")

@@ -266,24 +266,7 @@ static NSString *TShouldChange(id self, SEL c, NSString *text, NSRange range)
   if (!gInputAuto && !js) {
     InputLine([NSString stringWithFormat:@"key t=%lld", InputNowNs()]);
   }
-  long long t = InputNowNs(); // STAGE
-  NSString *r = ((NSString * (*)(id, SEL, NSString *, NSRange)) gOrigShouldChange)(self, c, text, range);
-  if (!js) InputLine([NSString stringWithFormat:@"stage should t=%lld end=%lld", t, InputNowNs()]); // STAGE
-  return r;
-}
-static IMP gOrigDidChange; // STAGE
-static void TDidChange(id self, SEL c) // STAGE
-{
-  long long t = InputNowNs();
-  ((void (*)(id, SEL))gOrigDidChange)(self, c);
-  InputLine([NSString stringWithFormat:@"stage didchange t=%lld end=%lld", t, InputNowNs()]);
-}
-static IMP gOrigUpdateState; // STAGE
-static void TUpdateState(id self, SEL c) // STAGE
-{
-  long long t = InputNowNs();
-  ((void (*)(id, SEL))gOrigUpdateState)(self, c);
-  InputLine([NSString stringWithFormat:@"stage updatestate t=%lld end=%lld", t, InputNowNs()]);
+  return ((NSString * (*)(id, SEL, NSString *, NSRange)) gOrigShouldChange)(self, c, text, range);
 }
 // `write` for each text JS writes into the input: its main-thread cost and whether it was written in place.
 static IMP gOrigSetAttributed, gOrigReplaceInPlace;
@@ -342,7 +325,8 @@ static void BenchSendEvent(id self, SEL _cmd, UIEvent *event)
   ((void (*)(id, SEL, UIEvent *))gOriginalSendEvent)(self, _cmd, event);
 }
 
-// STAGE: the native control's formatter, the same format as the JS screen, inside the edit.
+// The native baseline (`-LoomInputNative 1`): a plain UIKit field formatted inside its own edit, the same format as
+// the JS screen.
 @interface LoomNativeFormatter : NSObject
 @end
 @implementation LoomNativeFormatter
@@ -501,7 +485,7 @@ static void BenchScheduleShots(void)
       gInputAuto = YES;
       dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 6 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
         __block UIView<UITextInput> *field = nil;
-        if ([NSUserDefaults.standardUserDefaults boolForKey:@"LoomInputNative"]) { // STAGE: plain UIKit control
+        if ([NSUserDefaults.standardUserDefaults boolForKey:@"LoomInputNative"]) { // the native baseline: a plain UIKit field
           UITextField *native = [[UITextField alloc] initWithFrame:CGRectMake(24, 120, 320, 56)];
           native.keyboardType = UIKeyboardTypeNumberPad;
           native.font = [UIFont systemFontOfSize:32 weight:UIFontWeightSemibold];
@@ -521,6 +505,7 @@ static void BenchScheduleShots(void)
         if (field == nil) { InputLine(@"auto no field"); return; }
         [field becomeFirstResponder];
         // `-LoomInputAutoText a|b|\n`: the keys to feed, `|`-separated (`\n` is a newline); 12 x "5" by default.
+        // An IME's steps: `~かな` sets the marked (composing) text to かな, `!` commits it (unmarkText).
         NSString *spec = [NSUserDefaults.standardUserDefaults stringForKey:@"LoomInputAutoText"];
         NSArray<NSString *> *keys = spec.length ? [[spec stringByReplacingOccurrencesOfString:@"\\n" withString:@"\n"] componentsSeparatedByString:@"|"] : nil;
         const int count = keys ? (int)keys.count : 12;
@@ -528,13 +513,22 @@ static void BenchScheduleShots(void)
           NSString *key = keys ? keys[i] : @"5";
           const BOOL last = i == count - 1;
           dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)((1.5 + 0.5 * i) * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-            id keyboard = [NSClassFromString(@"UIKeyboardImpl") performSelector:NSSelectorFromString(@"activeInstance")];
-            const BOOL viaKeyboard = [keyboard respondsToSelector:NSSelectorFromString(@"addInputString:")];
-            InputLine([NSString stringWithFormat:@"key t=%lld via=%@", InputNowNs(), viaKeyboard ? @"keyboard" : @"insertText"]);
-            if (viaKeyboard) {
-              [keyboard performSelector:NSSelectorFromString(@"addInputString:") withObject:key];
+            if ([key hasPrefix:@"~"] && key.length > 1) {
+              NSString *marked = [key substringFromIndex:1];
+              InputLine([NSString stringWithFormat:@"key t=%lld via=marked [%@]", InputNowNs(), marked]);
+              [field setMarkedText:marked selectedRange:NSMakeRange(marked.length, 0)];
+            } else if ([key isEqualToString:@"!"]) {
+              InputLine([NSString stringWithFormat:@"key t=%lld via=unmark", InputNowNs()]);
+              [field unmarkText];
             } else {
-              [field insertText:key];
+              id keyboard = [NSClassFromString(@"UIKeyboardImpl") performSelector:NSSelectorFromString(@"activeInstance")];
+              const BOOL viaKeyboard = [keyboard respondsToSelector:NSSelectorFromString(@"addInputString:")];
+              InputLine([NSString stringWithFormat:@"key t=%lld via=%@", InputNowNs(), viaKeyboard ? @"keyboard" : @"insertText"]);
+              if (viaKeyboard) {
+                [keyboard performSelector:NSSelectorFromString(@"addInputString:") withObject:key];
+              } else {
+                [field insertText:key];
+              }
             }
             if (last) {
               dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_main_queue(), ^{
@@ -548,8 +542,6 @@ static void BenchScheduleShots(void)
     InputSwizzle("RCTTextInputComponentView", NSSelectorFromString(@"textInputShouldChangeText:inRange:"), (IMP)TShouldChange, &gOrigShouldChange);
     InputSwizzle("RCTTextInputComponentView", NSSelectorFromString(@"_setAttributedString:"), (IMP)TSetAttributed, &gOrigSetAttributed);
     InputSwizzle("RCTTextInputComponentView", NSSelectorFromString(@"_replaceTextInPlace:"), (IMP)TReplaceInPlace, &gOrigReplaceInPlace);
-    InputSwizzle("RCTTextInputComponentView", NSSelectorFromString(@"textInputDidChange"), (IMP)TDidChange, &gOrigDidChange); // STAGE
-    InputSwizzle("RCTTextInputComponentView", NSSelectorFromString(@"_updateState"), (IMP)TUpdateState, &gOrigUpdateState); // STAGE
     for (NSNotificationName name in @[ UITextFieldTextDidChangeNotification, UITextViewTextDidChangeNotification ]) {
       [[NSNotificationCenter defaultCenter] addObserverForName:name
                                                         object:nil

@@ -104,3 +104,27 @@ function InputUpperScreen({multiline}: {multiline: boolean}) {
 }
 export const InputUpperSingleScreen = () => <InputUpperScreen multiline={false} />;
 export const InputUpperMultilineScreen = () => <InputUpperScreen multiline />;
+
+// input-upper-state: the same upper-casing with React state, so stock React Native runs it too (IME composition
+// and in-place writes compared against stock).
+function InputUpperStateScreen({multiline}: {multiline: boolean}) {
+  const [text, setText] = useState('');
+  useScreenReady(multiline ? 'input-upper-state-multiline' : 'input-upper-state', true);
+  return (
+    <Screen style={styles.root}>
+      <TextInput
+        testID="input-format-field"
+        autoFocus
+        value={text}
+        onChangeText={t => setText(t.toUpperCase())}
+        autoCorrect={false}
+        spellCheck={false}
+        autoCapitalize="none"
+        multiline={multiline}
+        style={styles.field}
+      />
+    </Screen>
+  );
+}
+export const InputUpperStateSingleScreen = () => <InputUpperStateScreen multiline={false} />;
+export const InputUpperStateMultilineScreen = () => <InputUpperStateScreen multiline />;
