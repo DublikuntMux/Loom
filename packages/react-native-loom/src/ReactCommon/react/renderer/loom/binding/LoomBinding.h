@@ -45,6 +45,8 @@ struct Stats;
 
 namespace facebook::react {
 
+class RuntimeScheduler;
+
 /**
  * The `nativeFabricUIManager` JavaScript talks to when the direct UI-thread
  * renderer is enabled.
@@ -233,6 +235,38 @@ class LoomBinding final : public UIManagerBinding {
    * point between frames and cheap when nothing was written.
    */
   static void flushAnimationFrames();
+  /**
+   * Input frame sync (JavaScript on its own thread). The UI thread calls `noteInputSent` when it hands an
+   * urgent input event to JavaScript; a JS task queued right behind the event's task calls
+   * `noteInputHandled` with the same number, and how long JavaScript took, once the handlers and React's
+   * synchronous render are done. The frame callback then calls `waitForInputResponse`: it waits until
+   * that input is handled and every commit it made is applied, up to half of \p framePeriod after
+   * \p frameTime, so a 120 Hz display gets half the budget of a 60 Hz one. It does not wait while
+   * JavaScript's recent answers took longer than that budget (it would only miss and delay the frame),
+   * and resumes as soon as they fit again. Returns 0 nothing pending, 1 answered, 2 timed out, 3 skipped.
+   */
+  static uint64_t noteInputSent();
+  static void noteInputHandled(uint64_t sequence, std::chrono::nanoseconds took);
+  /**
+   * The platform's call when it has just handed urgent input to JavaScript (the event beat's task is
+   * queued): notes it and queues the task that marks it handled behind the event's task on \p scheduler.
+   */
+  static void inputSent(RuntimeScheduler* scheduler);
+  static int waitForInputResponse(
+      std::chrono::steady_clock::time_point frameTime,
+      std::chrono::nanoseconds framePeriod);
+  /**
+   * The same wait with an explicit \p deadline and \p budget (skipped while JavaScript's recent answers
+   * took longer than \p budget). For input answered inside the platform's own edit (iOS TextInput).
+   */
+  static int waitForInputResponseUntil(
+      std::chrono::steady_clock::time_point deadline,
+      std::chrono::nanoseconds budget);
+  /**
+   * UI thread: applies results as they are ready until nothing is left to compute or apply, or until
+   * \p deadline. For JavaScript that just ran on the UI thread (main-thread mode) answering input.
+   */
+  static void applyResultsUntil(std::chrono::steady_clock::time_point deadline);
 
   /**
    * Fabric compatibility layer: takes a native state update

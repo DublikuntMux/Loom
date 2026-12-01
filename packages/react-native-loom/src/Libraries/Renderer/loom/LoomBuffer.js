@@ -810,11 +810,6 @@ function commit(rootTag) {
   const defsBuffer = defs.buffer;
   const defsLength = defsLen;
   const opsLength = len;
-  if (globalThis.__ccRest != null) { // CCPROBE
-    const ops = []; for (let i = 0; i < Math.min(len, 400); i++) ops.push(buf[i]); // CCPROBE
-    console.log('[cc] commit ops=' + opsLength + ' defs=' + defsLength + ' side=' + side.length + ' head=' + ops.slice(0, 120).join(',')); // CCPROBE
-    console.log('[cc] side ' + JSON.stringify(side).slice(0, 1500)); // CCPROBE
-  } // CCPROBE
   defsLen = 0;
   len = 0;
   if (loomCommit === null) {

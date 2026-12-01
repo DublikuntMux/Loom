@@ -506,6 +506,7 @@ class LoomWorker final {
 
   /** UI only. Applies one computed job: its `applied` callback, then its effects, in order. */
   void applyOne(std::unique_ptr<Job> job, std::unique_ptr<Result> result) {
+    const auto applyStart = std::chrono::steady_clock::now();
     const bool wasApplying = applying_;
     const auto uiStart = job->profileId
         ? LoomWorkerProfile::Clock::now()
@@ -557,6 +558,9 @@ class LoomWorker final {
     }
     applying_ = wasApplying;
     recycleEffects(*result);
+    // A moving average (a quarter of each sample) of what applying a result costs, for
+    // `synchronizeUntil`: sampled on every apply, so one large mount fades within a few.
+    applyCost_ += (std::chrono::steady_clock::now() - applyStart - applyCost_) / 4;
 
     const auto uiEnd = job->profileId
         ? LoomWorkerProfile::Clock::now()
@@ -611,6 +615,45 @@ class LoomWorker final {
       }
       applyReady();
     }
+  }
+
+  /**
+   * UI only (input frame sync). Applies results as they arrive until \p done holds and the worker has
+   * nothing left to compute or apply, or until \p deadline. A result is only taken while there is time
+   * left to apply it: the wait ends early by what an apply has been costing (`applyCost_`, at most half
+   * of the time left), and a
+   * result that arrives later is left to the next frame's normal apply. Returns whether it finished
+   * in time. `notifyWaiters` wakes it when \p done may have changed.
+   */
+  template <typename Done>
+  bool synchronizeUntil(std::chrono::steady_clock::time_point deadline, Done&& done) {
+    if (!onUIThread() || applying_) {
+      return false;
+    }
+    for (;;) {
+      {
+        std::unique_lock lock(mutex_);
+        // Never more than half of the time left: one slow apply (a large mount) must not stop the waits.
+        const auto left = deadline - std::chrono::steady_clock::now();
+        const auto reserve = std::min<std::chrono::steady_clock::duration>(applyCost_, left / 2);
+        const bool woke = wake_.wait_until(lock, deadline - reserve, [&] {
+          return stopping_ || result_ || !ready_.empty() || (done() && !running_ && jobs_.empty());
+        });
+        if (!woke || stopping_) {
+          return false;
+        }
+        if (!result_ && ready_.empty()) {
+          return true;
+        }
+      }
+      applyReady();
+    }
+  }
+
+  /** Any thread: wakes a `synchronizeUntil` waiter so it re-checks its condition. */
+  void notifyWaiters() {
+    { std::lock_guard lock(mutex_); }
+    wake_.notify_all();
   }
 
   /** Drain worker results on the UI thread until prior work is acknowledged. */
@@ -984,6 +1027,7 @@ class LoomWorker final {
   bool running_{false};
   bool stopping_{false};
   bool applying_{false}; // UI only: every access is behind `onUIThread()`.
+  std::chrono::steady_clock::duration applyCost_{}; // UI only: what applying a result costs (`applyOne`).
   // Jobs accepted and jobs fully applied. Results are applied in submission
   // order, so `acknowledged_ >= n` means the first n jobs are on screen.
   uint64_t submitted_{0};

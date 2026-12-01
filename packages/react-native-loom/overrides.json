@@ -38,6 +38,27 @@
     },
     {
       "type": "patch",
+      "file": "Libraries/Components/Pressable/Pressable.js",
+      "area": "signals",
+      "baseHash": "af258af1c382f4e5ba450a2b53d20b330cbeaee427c3dbb71e8c88a1dca11a1f",
+      "layer": "core"
+    },
+    {
+      "type": "patch",
+      "file": "Libraries/Components/Switch/Switch.js",
+      "area": "signals",
+      "baseHash": "abf2284d7190bc7f262e720e32606d8c4a2afa2941c87368c45005fe43f1c89d",
+      "layer": "core"
+    },
+    {
+      "type": "patch",
+      "file": "Libraries/Components/TextInput/TextInput.js",
+      "area": "signals",
+      "baseHash": "92be0deff59c3716ebf88fc0b539a0370641aa04c8d24302d89c8b3193b8c599",
+      "layer": "core"
+    },
+    {
+      "type": "patch",
       "file": "Libraries/Components/View/View.js",
       "area": "js-renderer",
       "layer": "core",
@@ -509,6 +530,13 @@
       "file": "React/Fabric/RCTSurfacePresenter+Loom.h",
       "area": "snapshots",
       "layer": "ios"
+    },
+    {
+      "type": "patch",
+      "file": "React/Fabric/Mounting/ComponentViews/TextInput/RCTTextInputComponentView.mm",
+      "area": "text",
+      "layer": "ios",
+      "baseHash": "659cabe76ec5022a5b7040b30c353de18ee844e3580b6d4516b080734a372443"
     },
     {
       "type": "patch",
@@ -1910,10 +1938,31 @@
     },
     {
       "type": "patch",
+      "file": "src/private/renderer/events/ReactNativeResponder.js",
+      "area": "events",
+      "baseHash": "68d09ae425d630bebe21f900d373d899d4da4843b5ee54e8b3a3fc60992ae163",
+      "layer": "core"
+    },
+    {
+      "type": "patch",
       "file": "src/private/setup/setUpDefaultReactNativeEnvironment.js",
       "area": "runtime",
       "layer": "core",
       "baseHash": "ada7fdd487db30821082e115756be85e92cc1f095155355d06067422e2df0603"
+    },
+    {
+      "type": "patch",
+      "file": "src/private/webapis/dom/events/EventTarget.js",
+      "area": "events",
+      "baseHash": "9ef4ad5d04667a3e786de5008f3a3da76920215b16b6605549db4f3b206b0e53",
+      "layer": "core"
+    },
+    {
+      "type": "patch",
+      "file": "src/private/webapis/dom/nodes/ReactNativeElement.js",
+      "area": "events",
+      "baseHash": "828cc7370323aefb1a31ceabce1e1d1bbe0c8b119605941b538dfd760bbb21d8",
+      "layer": "core"
     }
   ]
 }

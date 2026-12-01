@@ -207,6 +207,131 @@ public class FabricUIManager
   private final Set<SynchronousEvent> mSynchronousEvents = new HashSet<>();
 
   /**
+   * Loom input frame sync (JavaScript on its own thread). Urgent input is handed to JavaScript at
+   * once, and the frame callback that follows waits for JavaScript to answer it, up to half a
+   * frame period after vsync (see {@link #mLoomFramePeriodNanos}), so the answer is drawn in that
+   * frame instead of the next one.
+   * The native side skips the wait while JavaScript answers slower than that budget, and keeps
+   * time to apply the answer before it. `setprop debug.loom.input_sync 0` turns it off.
+   */
+  private static final boolean sLoomInputSync =
+      !"0".equals(loomSystemProperty("debug.loom.input_sync", "1"));
+
+  /**
+   * The frame period the input wait budgets against. Phones change refresh rate on their own
+   * (adaptive 60/90/120 Hz, and Android can hold one app at 60 Hz while the panel runs at 120), so
+   * it comes from what this app's vsync actually is: on Android 13+ the frame timelines Choreographer
+   * hands a vsync callback (consecutive timelines are one vsync apart), sampled on each input;
+   * before that, and until a sample exists, the default display's refresh rate, kept current by a
+   * display listener (it reports a per-app frame rate override since Android 12).
+   */
+  private volatile long mLoomFramePeriodNanos = 16_666_667L;
+
+  private long mLoomVsyncPeriodNanos;
+  private long mLoomVsyncSampledAtNanos;
+  private @Nullable Object mLoomVsyncCallback;
+  private boolean mLoomVsyncPosted;
+
+  @androidx.annotation.RequiresApi(33)
+  private void loomSampleVsyncPeriod() {
+    if (mLoomVsyncPosted) {
+      return;
+    }
+    if (mLoomVsyncCallback == null) {
+      mLoomVsyncCallback =
+          (android.view.Choreographer.VsyncCallback)
+              data -> {
+                mLoomVsyncPosted = false;
+                android.view.Choreographer.FrameTimeline[] timelines = data.getFrameTimelines();
+                if (timelines.length >= 2) {
+                  long period =
+                      timelines[1].getExpectedPresentationTimeNanos()
+                          - timelines[0].getExpectedPresentationTimeNanos();
+                  if (period > 0) {
+                    mLoomVsyncPeriodNanos = period;
+                    mLoomVsyncSampledAtNanos = data.getFrameTimeNanos();
+                  }
+                }
+              };
+    }
+    mLoomVsyncPosted = true;
+    android.view.Choreographer.getInstance()
+        .postVsyncCallback((android.view.Choreographer.VsyncCallback) mLoomVsyncCallback);
+  }
+
+  /** The frame period: a vsync sample from the last second, else the display's refresh period. */
+  private long loomFramePeriodNanos(long frameTimeNanos) {
+    if (mLoomVsyncPeriodNanos > 0 && frameTimeNanos - mLoomVsyncSampledAtNanos < 1_000_000_000L) {
+      return mLoomVsyncPeriodNanos;
+    }
+    return mLoomFramePeriodNanos;
+  }
+
+  private @Nullable android.hardware.display.DisplayManager.DisplayListener mLoomDisplayListener;
+
+  private void loomWatchRefreshRate() {
+    final android.hardware.display.DisplayManager displays =
+        (android.hardware.display.DisplayManager)
+            mReactApplicationContext.getSystemService(Context.DISPLAY_SERVICE);
+    if (displays == null) {
+      return;
+    }
+    final Runnable read =
+        () -> {
+          android.view.Display display = displays.getDisplay(android.view.Display.DEFAULT_DISPLAY);
+          float rate = display != null ? display.getRefreshRate() : 0f;
+          if (rate >= 10f) {
+            mLoomFramePeriodNanos = (long) (1_000_000_000d / rate);
+          }
+        };
+    read.run();
+    mLoomDisplayListener =
+        new android.hardware.display.DisplayManager.DisplayListener() {
+          @Override
+          public void onDisplayAdded(int displayId) {}
+
+          @Override
+          public void onDisplayRemoved(int displayId) {}
+
+          @Override
+          public void onDisplayChanged(int displayId) {
+            if (displayId == android.view.Display.DEFAULT_DISPLAY) {
+              read.run();
+            }
+          }
+        };
+    displays.registerDisplayListener(
+        mLoomDisplayListener, new android.os.Handler(android.os.Looper.getMainLooper()));
+  }
+
+  private static String loomSystemProperty(String name, String fallback) {
+    try {
+      Object value =
+          Class.forName("android.os.SystemProperties")
+              .getMethod("get", String.class, String.class)
+              .invoke(null, name, fallback);
+      return value instanceof String ? (String) value : fallback;
+    } catch (Throwable ignored) {
+      return fallback;
+    }
+  }
+
+  /** TextInput's own events carry no category; for React they are discrete, as on the web. */
+  private static boolean isLoomTextInputEvent(String eventName) {
+    switch (eventName) {
+      case "topChange":
+      case "topKeyPress":
+      case "topTextInput":
+      case "topSelectionChange":
+      case "topSubmitEditing":
+      case "topEndEditing":
+        return true;
+      default:
+        return false;
+    }
+  }
+
+  /**
    * Queue of surface IDs that need their React revision merged. Drained during doFrame so that
    * synchronous events dispatched by the merge are processed in the same frame.
    */
@@ -274,6 +399,9 @@ public class FabricUIManager
 
     mViewManagerRegistry = viewManagerRegistry;
     mReactApplicationContext.registerComponentCallbacks(viewManagerRegistry);
+    if (sLoomInputSync) {
+      loomWatchRefreshRate();
+    }
   }
 
   /**
@@ -908,6 +1036,15 @@ public class FabricUIManager
     // away. Then stop the mDispatchUIFrameCallback false will cause the choreographer
     // callbacks to stop firing.
     mReactApplicationContext.removeLifecycleEventListener(this);
+    if (mLoomDisplayListener != null) {
+      android.hardware.display.DisplayManager displays =
+          (android.hardware.display.DisplayManager)
+              mReactApplicationContext.getSystemService(Context.DISPLAY_SERVICE);
+      if (displays != null) {
+        displays.unregisterDisplayListener(mLoomDisplayListener);
+      }
+      mLoomDisplayListener = null;
+    }
     onHostPause();
 
     if (mBinding != null) {
@@ -1883,6 +2020,12 @@ public class FabricUIManager
     }
     if (mBinding != null
         && mLoomViewApplier.isDirectSurface(directSurfaceId)) {
+      if (sLoomInputSync
+          && eventCategory == EventCategoryDef.UNSPECIFIED
+          && !LoomJavaScriptThread.isOnUIThread()
+          && isLoomTextInputEvent(eventName)) {
+        eventCategory = EventCategoryDef.DISCRETE;
+      }
       if (experimentalIsSynchronous) {
         UiThreadUtil.assertOnUiThread();
         boolean firstEventForFrame =
@@ -1925,6 +2068,14 @@ public class FabricUIManager
         // JavaScript on its own thread: hand the event to it now rather than on the next frame
         // callback. Ticking the beat only schedules work on the JS thread; nothing here waits.
         mBatchEventDispatchedListener.onBatchEventDispatched();
+        if (sLoomInputSync) {
+          // Input frame sync: note it, and make sure this frame's UI callback runs to wait for it.
+          mBinding.loomInputSent();
+          mDispatchUIFrameCallback.schedule();
+          if (android.os.Build.VERSION.SDK_INT >= 33) {
+            loomSampleVsyncPeriod();
+          }
+        }
       }
       return;
     }
@@ -2409,6 +2560,10 @@ public class FabricUIManager
         mBinding.driveAnimationBackend(frameTimeNanos);
       }
       duiEnd();
+
+      if (sLoomInputSync && mBinding != null) {
+        mBinding.loomWaitForInput(frameTimeNanos, loomFramePeriodNanos(frameTimeNanos));
+      }
 
       mSynchronousEvents.clear();
     }

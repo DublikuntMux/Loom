@@ -205,9 +205,129 @@ static CpuSnapshot ReadCpu()
 @implementation LoomWindow
 @end
 
+// Input frame sync probe (`-LoomInputProbe 1`), the iOS side of the Android MainActivity probe, same
+// lines (os_log, prefix LoomInput, times in ns of CACurrentMediaTime): `edit` when the focused text
+// field's text changes, `draw` after a Core Animation commit that carries a new text, `touch` for
+// touches on the view labelled tap-target, `tapdraw` after a commit that changes its pressed look.
+static BOOL gInputProbe;
+static BOOL gInputAuto; // `-LoomInputAuto 1`: keys are logged where they are fed
+static __weak UIView *gInputField; // a UITextField or a UITextView, both have `text`
+static NSString *gInputDrawn;
+static __weak UIView *gTapTarget;
+static int gTapDrawn = -1;
+static long long InputNowNs() { return (long long)(CACurrentMediaTime() * 1e9); }
+static NSMutableString *gInputLines;
+static void InputLine(NSString *line)
+{
+  // Kept in memory and written to Documents/loom-input.log off the main thread once a second.
+  @synchronized(gInputLines) {
+    [gInputLines appendString:line];
+    [gInputLines appendString:@"\n"];
+  }
+}
+static void InputFlushLoop()
+{
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+    NSString *all;
+    @synchronized(gInputLines) { all = [gInputLines copy]; }
+    NSString *dir = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
+    [all writeToFile:[dir stringByAppendingPathComponent:@"loom-input.log"] atomically:YES encoding:NSUTF8StringEncoding error:nil];
+    InputFlushLoop();
+  });
+}
+static UIView *InputTapTargetFor(UIView *view)
+{
+  for (UIView *v = view; v != nil; v = v.superview) {
+    if ([v.accessibilityLabel isEqualToString:@"tap-target"]) return v;
+  }
+  return nil;
+}
+static void InputAfterCommit()
+{
+  UIView *field = gInputField;
+  NSString *text = [(id)field text] ?: @"";
+  if (field != nil && ![text isEqualToString:gInputDrawn ?: @""]) {
+    gInputDrawn = [text copy];
+    InputLine([NSString stringWithFormat:@"draw t=%lld text=[%@]", InputNowNs(), gInputDrawn]);
+  }
+  if (UIView *tap = gTapTarget) {
+    int pressed = tap.layer.opacity < 0.99f ? 1 : 0;
+    if (pressed != gTapDrawn) {
+      gTapDrawn = pressed;
+      InputLine([NSString stringWithFormat:@"tapdraw t=%lld state=%@", InputNowNs(), pressed ? @"on" : @"off"]);
+    }
+  }
+}
+
+static IMP gOrigShouldChange;
+static NSString *TShouldChange(id self, SEL c, NSString *text, NSRange range)
+{
+  const BOOL js = [[self valueForKey:@"_comingFromJS"] boolValue];
+  if (!gInputAuto && !js) {
+    InputLine([NSString stringWithFormat:@"key t=%lld", InputNowNs()]);
+  }
+  long long t = InputNowNs(); // STAGE
+  NSString *r = ((NSString * (*)(id, SEL, NSString *, NSRange)) gOrigShouldChange)(self, c, text, range);
+  if (!js) InputLine([NSString stringWithFormat:@"stage should t=%lld end=%lld", t, InputNowNs()]); // STAGE
+  return r;
+}
+static IMP gOrigDidChange; // STAGE
+static void TDidChange(id self, SEL c) // STAGE
+{
+  long long t = InputNowNs();
+  ((void (*)(id, SEL))gOrigDidChange)(self, c);
+  InputLine([NSString stringWithFormat:@"stage didchange t=%lld end=%lld", t, InputNowNs()]);
+}
+static IMP gOrigUpdateState; // STAGE
+static void TUpdateState(id self, SEL c) // STAGE
+{
+  long long t = InputNowNs();
+  ((void (*)(id, SEL))gOrigUpdateState)(self, c);
+  InputLine([NSString stringWithFormat:@"stage updatestate t=%lld end=%lld", t, InputNowNs()]);
+}
+// `write` for each text JS writes into the input: its main-thread cost and whether it was written in place.
+static IMP gOrigSetAttributed, gOrigReplaceInPlace;
+static int gLastInPlace = -1;
+static double gLastReplaceMs;
+static BOOL TReplaceInPlace(id self, SEL c, NSAttributedString *s)
+{
+  // `-LoomInPlace 0`: measure the `attributedText` path instead.
+  static const BOOL off = [[NSUserDefaults.standardUserDefaults objectForKey:@"LoomInPlace"] isEqual:@"0"];
+  long long t = InputNowNs();
+  BOOL r = off ? NO : ((BOOL(*)(id, SEL, NSAttributedString *))gOrigReplaceInPlace)(self, c, s);
+  gLastReplaceMs = (InputNowNs() - t) / 1e6;
+  gLastInPlace = r;
+  return r;
+}
+static void TSetAttributed(id self, SEL c, NSAttributedString *s)
+{
+  gLastInPlace = -1;
+  long long t = InputNowNs();
+  ((void (*)(id, SEL, NSAttributedString *))gOrigSetAttributed)(self, c, s);
+  InputLine([NSString stringWithFormat:@"write t=%lld ms=%.2f inPlace=%d replace=%.2f", t, (InputNowNs() - t) / 1e6, gLastInPlace, gLastReplaceMs]);
+}
+static void InputSwizzle(const char *cls, SEL sel, IMP imp, IMP *orig)
+{
+  Method m = class_getInstanceMethod(objc_getClass(cls), sel);
+  if (m) *orig = method_setImplementation(m, imp);
+}
+
 static IMP gOriginalSendEvent;
 static void BenchSendEvent(id self, SEL _cmd, UIEvent *event)
 {
+  if (gInputProbe && event.type == UIEventTypeTouches) {
+    for (UITouch *touch in event.allTouches) {
+      if (touch.phase != UITouchPhaseBegan && touch.phase != UITouchPhaseEnded) continue;
+      UIView *tap = InputTapTargetFor(touch.view);
+      if (tap == nil) continue;
+      if (gTapTarget != tap) {
+        gTapTarget = tap;
+        gTapDrawn = tap.layer.opacity < 0.99f ? 1 : 0;
+      }
+      InputLine([NSString stringWithFormat:@"touch t=%lld action=%d", (long long)(touch.timestamp * 1e9),
+                                           touch.phase == UITouchPhaseBegan ? 0 : 1]);
+    }
+  }
   if (event.type == UIEventTypeTouches) {
     for (UITouch *touch in event.allTouches) {
       if (touch.phase == UITouchPhaseBegan) {
@@ -221,6 +341,23 @@ static void BenchSendEvent(id self, SEL _cmd, UIEvent *event)
   }
   ((void (*)(id, SEL, UIEvent *))gOriginalSendEvent)(self, _cmd, event);
 }
+
+// STAGE: the native control's formatter, the same format as the JS screen, inside the edit.
+@interface LoomNativeFormatter : NSObject
+@end
+@implementation LoomNativeFormatter
++ (void)changed:(UITextField *)field
+{
+  NSString *digits = [[field.text componentsSeparatedByCharactersInSet:NSCharacterSet.decimalDigitCharacterSet.invertedSet] componentsJoinedByString:@""];
+  NSMutableString *out = [NSMutableString new];
+  for (NSUInteger i = 0; i < digits.length; i++) {
+    if (i > 0 && (digits.length - i) % 3 == 0) [out appendString:@"."];
+    [out appendFormat:@"%C", [digits characterAtIndex:i]];
+  }
+  if (out.length) [out appendString:@" €"];
+  if (![field.text isEqualToString:out]) field.text = out;
+}
+@end
 
 @implementation LoomBenchProbe {
   NSMutableSet<NSString *> *_armed;
@@ -353,6 +490,77 @@ static void BenchScheduleShots(void)
     gOriginalSendEvent = method_setImplementation(m, (IMP)BenchSendEvent);
   }
   _budgetMs = 1000.0 / MAX(1, UIScreen.mainScreen.maximumFramesPerSecond);
+  gInputProbe = [NSUserDefaults.standardUserDefaults boolForKey:@"LoomInputProbe"];
+  if (gInputProbe) {
+    gInputLines = [NSMutableString new];
+    InputFlushLoop();
+    if ([NSUserDefaults.standardUserDefaults boolForKey:@"LoomInputAuto"]) {
+      // Types 12 digits into the first text input through the keyboard's own input path (UIKeyboardImpl, as a
+      // key tap does; `insertText:` on the view is an outside change to UIKit), no XCUITest (which turns
+      // accessibility on and drives keys through the automation server). `key` is logged as the key is fed.
+      gInputAuto = YES;
+      dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 6 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+        __block UIView<UITextInput> *field = nil;
+        if ([NSUserDefaults.standardUserDefaults boolForKey:@"LoomInputNative"]) { // STAGE: plain UIKit control
+          UITextField *native = [[UITextField alloc] initWithFrame:CGRectMake(24, 120, 320, 56)];
+          native.keyboardType = UIKeyboardTypeNumberPad;
+          native.font = [UIFont systemFontOfSize:32 weight:UIFontWeightSemibold];
+          native.backgroundColor = UIColor.whiteColor;
+          [native addTarget:[LoomNativeFormatter class] action:@selector(changed:) forControlEvents:UIControlEventEditingChanged];
+          [UIApplication.sharedApplication.windows.firstObject addSubview:native];
+          field = native;
+        }
+        __block void (^find)(UIView *) = ^(UIView *v) {
+          if (field == nil && ([v isKindOfClass:UITextField.class] || [v isKindOfClass:UITextView.class])) {
+            field = (UIView<UITextInput> *)v;
+          }
+          for (UIView *c in v.subviews) find(c);
+        };
+        if (field == nil) for (UIWindow *w in UIApplication.sharedApplication.windows) find(w);
+        find = nil;
+        if (field == nil) { InputLine(@"auto no field"); return; }
+        [field becomeFirstResponder];
+        // `-LoomInputAutoText a|b|\n`: the keys to feed, `|`-separated (`\n` is a newline); 12 x "5" by default.
+        NSString *spec = [NSUserDefaults.standardUserDefaults stringForKey:@"LoomInputAutoText"];
+        NSArray<NSString *> *keys = spec.length ? [[spec stringByReplacingOccurrencesOfString:@"\\n" withString:@"\n"] componentsSeparatedByString:@"|"] : nil;
+        const int count = keys ? (int)keys.count : 12;
+        for (int i = 0; i < count; i++) {
+          NSString *key = keys ? keys[i] : @"5";
+          const BOOL last = i == count - 1;
+          dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)((1.5 + 0.5 * i) * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            id keyboard = [NSClassFromString(@"UIKeyboardImpl") performSelector:NSSelectorFromString(@"activeInstance")];
+            const BOOL viaKeyboard = [keyboard respondsToSelector:NSSelectorFromString(@"addInputString:")];
+            InputLine([NSString stringWithFormat:@"key t=%lld via=%@", InputNowNs(), viaKeyboard ? @"keyboard" : @"insertText"]);
+            if (viaKeyboard) {
+              [keyboard performSelector:NSSelectorFromString(@"addInputString:") withObject:key];
+            } else {
+              [field insertText:key];
+            }
+            if (last) {
+              dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+                InputLine([NSString stringWithFormat:@"final text=[%@]", [(id)field text]]);
+              });
+            }
+          });
+        }
+      });
+    }
+    InputSwizzle("RCTTextInputComponentView", NSSelectorFromString(@"textInputShouldChangeText:inRange:"), (IMP)TShouldChange, &gOrigShouldChange);
+    InputSwizzle("RCTTextInputComponentView", NSSelectorFromString(@"_setAttributedString:"), (IMP)TSetAttributed, &gOrigSetAttributed);
+    InputSwizzle("RCTTextInputComponentView", NSSelectorFromString(@"_replaceTextInPlace:"), (IMP)TReplaceInPlace, &gOrigReplaceInPlace);
+    InputSwizzle("RCTTextInputComponentView", NSSelectorFromString(@"textInputDidChange"), (IMP)TDidChange, &gOrigDidChange); // STAGE
+    InputSwizzle("RCTTextInputComponentView", NSSelectorFromString(@"_updateState"), (IMP)TUpdateState, &gOrigUpdateState); // STAGE
+    for (NSNotificationName name in @[ UITextFieldTextDidChangeNotification, UITextViewTextDidChangeNotification ]) {
+      [[NSNotificationCenter defaultCenter] addObserverForName:name
+                                                        object:nil
+                                                         queue:nil
+                                                    usingBlock:^(NSNotification *note) {
+                                                      UIView *field = note.object;
+                                                      gInputField = field;
+                                                      InputLine([NSString stringWithFormat:@"edit t=%lld text=[%@]", InputNowNs(), [(id)field text] ?: @""]);
+                                                    }];
+    }
+  }
   __weak LoomBenchProbe *weakSelf = self;
   // Core Animation commits in its BeforeWaiting/Exit observer at order 2000000.
   _pre = CFRunLoopObserverCreateWithHandler(kCFAllocatorDefault, kCFRunLoopBeforeWaiting | kCFRunLoopExit, true, 1999999,
@@ -406,6 +614,7 @@ static void BenchScheduleShots(void)
 
 - (void)afterCommit
 {
+  if (gInputProbe) InputAfterCommit();
   NSArray<NSString *> *ids;
   @synchronized(self) {
     ids = _awaitingCommit.allObjects;
