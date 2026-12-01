@@ -153,6 +153,17 @@ export function Count({item}) {
 export function renderCount({item}) {
   return <Count item={item} />;
 }
+// A hook given item data whose value only a handler reads: it reaches no view.
+function useTracker(id) {
+  return React.useCallback(() => String(id), [id]);
+}
+export function Tracked({item}) {
+  const track = useTracker(item.id);
+  return <View style={{height: item.h}} onTouchEnd={() => track()}><Text>{item.title}</Text></View>;
+}
+export function renderTracked({item}) {
+  return <Tracked item={item} />;
+}
 export function renderRow({item, previous}) {
   return <Row item={item} previous={previous} />;
 }
@@ -383,9 +394,11 @@ describe('values mode', () => {
     const info = jest.spyOn(console, 'info').mockImplementation(() => {});
     global.__DEV__ = true;
     const {controller, LoomListHost} = mount(React.createElement(LoomList, {data: make(3), keyExtractor: item => item.id, renderItem: rows.renderHelper}));
+    // Checked per item as the fields are sent: an item gives useState another initial value than the cell's.
+    LoomListHost.flushLists({containerTag: 1});
     global.__DEV__ = false;
     expect(controller.valuesTypes.size).toBe(1);
-    expect([...controller.valuesTypes.values()][0]).toMatch(/passed to the hook `useState`/);
+    expect([...controller.valuesTypes.values()][0]).toMatch(/hook `useState`/);
     expect(info).toHaveBeenCalled();
     LoomListHost.flushLists({containerTag: 1});
     for (const cell of calls('cell')) {
@@ -409,6 +422,14 @@ describe('values mode', () => {
     controller.flushFields?.();
     const LoomListHost = require('../../Renderer/loom/LoomListHost');
     LoomListHost.flushLists({containerTag: 1});
+    expect([...controller.valuesTypes.values()]).toEqual([]);
+  });
+
+  it('binds a row whose hook is given item data but only a handler reads its value', () => {
+    const rows = evaluate(compile(SOURCE));
+    const LoomList = require('../LoomList');
+    const {controller} = mount(React.createElement(LoomList, {data: make(4), keyExtractor: item => item.id, renderItem: rows.renderTracked}));
+    require('../../Renderer/loom/LoomListHost').flushLists({containerTag: 1});
     expect([...controller.valuesTypes.values()]).toEqual([]);
   });
 
@@ -616,7 +637,8 @@ export function renderHooked({item}) {
     const rows = evaluate(compile(GETTERS));
     const LoomList = require('../LoomList');
     const {controller} = mount(React.createElement(LoomList, {data: make(3), keyExtractor: item => item.id, renderItem: rows.renderHooked}));
-    expect([...controller.valuesTypes.values()][0]).toMatch(/passed to the hook `useState`/);
+    require('../../Renderer/loom/LoomListHost').flushLists({containerTag: 1});
+    expect([...controller.valuesTypes.values()][0]).toMatch(/hook `useState`/);
   });
 });
 
