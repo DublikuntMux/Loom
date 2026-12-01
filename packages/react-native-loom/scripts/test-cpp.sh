@@ -32,5 +32,5 @@ cmake -S "$PKG/hosts/headless" -B "$BUILD" -G Ninja \
   -DCMAKE_BUILD_TYPE=Release \
   -DLOOM_REACT_NATIVE_DIR="$RN_DIR" \
   ${LOOM_USE_SYSTEM_DEPS:+-DLOOM_USE_SYSTEM_DEPS=$LOOM_USE_SYSTEM_DEPS}
-cmake --build "$BUILD" --target loom-core-tests loom-core-headless-tests
+cmake --build "$BUILD" --target loom-core-tests loom-core-headless-tests loom-list-tests
 ctest --test-dir "$BUILD" --output-on-failure
