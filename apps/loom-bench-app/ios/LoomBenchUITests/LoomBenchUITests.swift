@@ -325,6 +325,36 @@ final class LoomBenchUITests: XCTestCase {
     app.terminate()
   }
 
+  /// Input frame sync (local measurement, Android counterpart: /Volumes/Data/loom-tmp/input/run.sh): 12
+  /// keystrokes into the amount field, then 8 held taps on tap-target. The app's probe writes
+  /// Documents/loom-input.log. Env: BENCH_BUNDLE, INPUT_ROUTE (input-format | input-format-signal, -multiline),
+  /// INPUT_SYNC (1 | 0).
+  func testInputFormat() throws {
+    let env = ProcessInfo.processInfo.environment
+    let app = XCUIApplication(bundleIdentifier: env["BENCH_BUNDLE"] ?? "com.loombenchapp.bench.js")
+    app.launchArguments = [
+      "-BenchScreen", env["INPUT_ROUTE"] ?? "input-format-signal", "-LoomJsRenderer", "loom",
+      "-LoomInputProbe", "1", "-LoomInputSync", env["INPUT_SYNC"] ?? "1", "-LoomInPlace", env["INPUT_IN_PLACE"] ?? "1",
+    ]
+    app.launch()
+    // A UITextField, or a UITextView for the multiline routes.
+    let field = app.descendants(matching: .any).matching(identifier: "input-format-field").firstMatch
+    XCTAssertTrue(field.waitForExistence(timeout: 20), "amount field not found")
+    field.tap()
+    Thread.sleep(forTimeInterval: 1.5)
+    for _ in 0..<12 {
+      field.typeText("5")
+      Thread.sleep(forTimeInterval: 0.5)
+    }
+    let tap = app.descendants(matching: .any)["tap-target"].firstMatch
+    XCTAssertTrue(tap.waitForExistence(timeout: 5), "tap target not found")
+    for _ in 0..<8 {
+      tap.press(forDuration: 0.4)
+      Thread.sleep(forTimeInterval: 0.5)
+    }
+    Thread.sleep(forTimeInterval: 2.0)
+  }
+
   /// The signals demo screen: display-only state must not re-render, a render-body read must, and
   /// the loomComponent row body must run once. Values are printed as `SIGNALS ...` for the report.
   ///   TEST_RUNNER_BENCH_BUNDLE=com.loombenchapp.bench.js xcodebuild test -only-testing:LoomBenchUITests/LoomBenchUITests/testSignals
