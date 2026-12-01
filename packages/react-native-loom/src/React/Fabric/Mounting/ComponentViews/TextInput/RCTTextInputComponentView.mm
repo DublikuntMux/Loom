@@ -33,16 +33,25 @@ void RCTLoomAnswerTextInputNow(BOOL waitInEdit);
 
 // A single-line field owns its paragraph style (UIKit sets one from `textAlignment` on whatever text it holds,
 // also after `attributedText` is replaced), so it is not compared there. In a text view the paragraph style is
-// the text's own (line height, alignment) and is compared.
+// the text's own (line height, alignment) and is compared. React Native's event emitter key is never compared: it
+// names the component the text belongs to, not how the text looks, and a field drops it from the characters the
+// keyboard types (so the first keystroke into a field holding no JS-written text would otherwise never be plain).
 static NSDictionary<NSAttributedStringKey, id> *RCTLoomComparedAttributes(
     NSDictionary<NSAttributedStringKey, id> *attributes,
     BOOL singleLine)
 {
-  if (!singleLine || attributes[NSParagraphStyleAttributeName] == nil) {
+  BOOL dropParagraph = singleLine && attributes[NSParagraphStyleAttributeName] != nil;
+  BOOL dropEmitter = attributes[RCTAttributedStringEventEmitterKey] != nil;
+  if (!dropParagraph && !dropEmitter) {
     return attributes;
   }
   NSMutableDictionary<NSAttributedStringKey, id> *copy = [attributes mutableCopy];
-  [copy removeObjectForKey:NSParagraphStyleAttributeName];
+  if (dropParagraph) {
+    [copy removeObjectForKey:NSParagraphStyleAttributeName];
+  }
+  if (dropEmitter) {
+    [copy removeObjectForKey:RCTAttributedStringEventEmitterKey];
+  }
   return copy;
 }
 
