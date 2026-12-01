@@ -15,6 +15,8 @@
 //   frames label=.. n=.. p50=.. ..    CADisplayLink interval statistics of a window
 //   cpu label=.. mainMs=.. jsMs=..    per-thread-group CPU time of a window
 //   mem label=.. footprintKb=..       memory sample
+//   listscroll start|end|none ..      `-BenchListScroll 1`: the list benchmark's scripted scroll, from 1.5 s after
+//                                     the list's first window (frames and cpu lines follow with label=listscroll)
 #import <QuartzCore/QuartzCore.h>
 #import <UIKit/UIKit.h>
 #import <React/RCTBridgeModule.h>
@@ -193,6 +195,7 @@ static CpuSnapshot ReadCpu()
 - (void)windowStop:(NSString *)label;
 - (NSDictionary *)config;
 - (void)touchBegan;
+- (void)listShownFirstWindow;
 @end
 
 @interface LoomWindow : NSObject
@@ -343,6 +346,70 @@ static void BenchSendEvent(id self, SEL _cmd, UIEvent *event)
 }
 @end
 
+// The list benchmark's scroll (`-BenchListScroll 1`), the iOS counterpart of the Android runner's swipes: the screen's
+// main vertical scroll view is moved by the same script for every list (a display link sets its offset each frame,
+// which a list handles as any scroll: scroll events, windowing, recycling), inside a frames/cpu window.
+@interface LoomListScroller : NSObject
+@property(weak) UIScrollView *view;
+@property CADisplayLink *link;
+@property double startTime, lastTime;
+@property int segment;
+@property double direction;
+@property(copy) void (^done)(void);
+@end
+
+@implementation LoomListScroller
+// Points per second and seconds: a scroll, a faster one back, a slower one on.
+static const double kScrollScript[][2] = {{2400, 2.5}, {-3600, 1.5}, {1600, 2.0}};
+
+- (void)start
+{
+  UIScrollView *view = self.view;
+  const double max = view.contentSize.height + view.adjustedContentInset.bottom - view.bounds.size.height;
+  const double y = view.contentOffset.y;
+  // Toward the side with more room (a chat starts at its end).
+  self.direction = (max - y) >= (y + view.adjustedContentInset.top) ? 1 : -1;
+  self.segment = 0;
+  self.startTime = CACurrentMediaTime();
+  self.lastTime = self.startTime;
+  self.link = [CADisplayLink displayLinkWithTarget:self selector:@selector(tick:)];
+  [self.link addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
+}
+
+- (void)tick:(CADisplayLink *)link
+{
+  UIScrollView *view = self.view;
+  const double now = link.targetTimestamp;
+  const double dt = MAX(0, now - self.lastTime);
+  self.lastTime = now;
+  double elapsed = now - self.startTime;
+  int segment = 0;
+  for (; segment < 3; segment++) {
+    if (elapsed < kScrollScript[segment][1]) break;
+    elapsed -= kScrollScript[segment][1];
+  }
+  if (view == nil || segment >= 3) {
+    [self.link invalidate];
+    self.link = nil;
+    if (self.done) self.done();
+    return;
+  }
+  const double minY = -view.adjustedContentInset.top;
+  const double maxY = MAX(minY, view.contentSize.height + view.adjustedContentInset.bottom - view.bounds.size.height);
+  const double y = MIN(maxY, MAX(minY, view.contentOffset.y + self.direction * kScrollScript[segment][0] * dt));
+  view.contentOffset = CGPointMake(view.contentOffset.x, y);
+}
+@end
+
+static void FindVerticalScrollViews(UIView *view, NSMutableArray<UIScrollView *> *out)
+{
+  if ([view isKindOfClass:UIScrollView.class]) {
+    UIScrollView *scroll = (UIScrollView *)view;
+    if (scroll.contentSize.height > scroll.bounds.size.height + 1 && scroll.window != nil) [out addObject:scroll];
+  }
+  for (UIView *child in view.subviews) FindVerticalScrollViews(child, out);
+}
+
 @implementation LoomBenchProbe {
   NSMutableSet<NSString *> *_armed;
   NSMutableSet<NSString *> *_awaitingCommit;
@@ -411,6 +478,7 @@ static double gDidFinishMs = 0;
     out[@"server"] = arg(@"-BenchServer") ?: @"http://localhost:8099";
     out[@"network"] = arg(@"-BenchNetwork") ?: @"fast";
     if (NSString *s = arg(@"-BenchListArm")) out[@"listArm"] = s;
+    out[@"listScroll"] = @([arg(@"-BenchListScroll") isEqualToString:@"1"]);
     out[@"nocache"] = @([args containsObject:@"-BenchNoCache"]);
     out[@"plainImages"] = @([args containsObject:@"-BenchPlainImages"]);
     if (NSString *hold = arg(@"-BenchHoldMs")) out[@"holdMs"] = @(hold.intValue);
@@ -617,6 +685,50 @@ static void BenchScheduleShots(void)
   }
 }
 
+/** `-BenchListScroll 1`: the scripted scroll starts 1.5 s after the screen's list showed its first window. */
+- (void)listShownFirstWindow
+{
+  static BOOL started = NO;
+  if (started || ![[self config][@"listScroll"] boolValue]) {
+    return;
+  }
+  started = YES;
+  // The list screens are measured from here: stop looking for their ready view at every commit (a tree walk that
+  // would otherwise run for the whole scroll and land on the main thread being measured).
+  @synchronized(self) {
+    [_armed removeAllObjects];
+  }
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+    [self startListScroll];
+  });
+}
+
+- (void)startListScroll
+{
+  NSMutableArray<UIScrollView *> *found = [NSMutableArray new];
+  for (UIWindow *window in UIApplication.sharedApplication.windows) FindVerticalScrollViews(window, found);
+  UIScrollView *best = nil;
+  for (UIScrollView *scroll in found) {
+    if (best == nil || scroll.bounds.size.width * scroll.bounds.size.height > best.bounds.size.width * best.bounds.size.height) best = scroll;
+  }
+  if (best == nil) {
+    BenchLine(@"listscroll none");
+    return;
+  }
+  static LoomListScroller *scroller;
+  scroller = [LoomListScroller new];
+  scroller.view = best;
+  BenchLine([NSString stringWithFormat:@"listscroll start class=%@ t=%.1f", NSStringFromClass(best.class), Since()]);
+  [self windowStart:@"listscroll" onTouch:NO];
+  __weak LoomBenchProbe *weakSelf = self;
+  scroller.done = ^{
+    [weakSelf windowStop:@"listscroll"];
+    BenchLine([NSString stringWithFormat:@"listscroll end t=%.1f", Since()]);
+    scroller = nil;
+  };
+  [scroller start];
+}
+
 - (void)tick:(CADisplayLink *)link
 {
   // The native splash going away, whichever path hides it (the replay hook or JS): marked once, at the
@@ -739,6 +851,9 @@ RCT_EXPORT_BLOCKING_SYNCHRONOUS_METHOD(getLog)
 RCT_EXPORT_BLOCKING_SYNCHRONOUS_METHOD(mark : (NSString *)name id : (NSString *)ident)
 {
   BenchLine([NSString stringWithFormat:@"mark %@ id=%@ t=%.1f", name, ident, Since()]);
+  if ([name isEqualToString:@"list_first_window"]) {
+    [[LoomBenchProbe shared] listShownFirstWindow];
+  }
   return @YES;
 }
 
