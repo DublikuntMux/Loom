@@ -67,7 +67,7 @@ const SCENARIOS = {
   feed: {
     arms: ['loom', 'legend', 'flash', 'flat'],
     routes: {
-      loom: 'loomlist-feed',
+      loom: 'loomlist-feed-loom',
       legend: 'loomlist-feed-legend',
       flash: 'loomlist-feed-flash',
       flat: 'loomlist-feed-flat',
@@ -81,7 +81,7 @@ const SCENARIOS = {
   chat: {
     arms: ['loom', 'legend', 'flash', 'flat'],
     routes: {
-      loom: 'loomlist-chat',
+      loom: 'loomlist-chat-loom',
       legend: 'loomlist-chat-legend',
       flash: 'loomlist-chat-flash',
       flat: 'loomlist-chat-flat',
@@ -95,7 +95,7 @@ const SCENARIOS = {
   },
   grid: {
     arms: ['loom', 'flash'],
-    routes: {loom: 'loomlist-grid', flash: 'loomlist-grid-flash'},
+    routes: {loom: 'loomlist-grid-loom', flash: 'loomlist-grid-flash'},
     gestures: [
       ...Array.from({length: 8}, () => ['swipe', 360, 1400, 360, 300, 90]),
       ...Array.from({length: 8}, () => ['swipe', 360, 300, 360, 1400, 90]),
@@ -103,7 +103,7 @@ const SCENARIOS = {
   },
   masonry: {
     arms: ['loom', 'flash'],
-    routes: {loom: 'loomlist-masonry', flash: 'loomlist-masonry-flash'},
+    routes: {loom: 'loomlist-masonry-loom', flash: 'loomlist-masonry-flash'},
     gestures: [
       ...Array.from({length: 8}, () => ['swipe', 360, 1400, 360, 300, 90]),
       ...Array.from({length: 8}, () => ['swipe', 360, 300, 360, 1400, 90]),
