@@ -50,7 +50,7 @@ function Status({id, children}: {id: string; children: React.ReactNode}) {
 
 function FeedRow({item, onPress, onLongPress}: {item: Post; onPress: (id: string) => void; onLongPress: (id: string) => void}) {
   return (
-    <View
+    <Pressable
       testID={'row-' + item.id}
       onPress={() => onPress(item.id)}
       onLongPress={() => onLongPress(item.id)}
@@ -61,7 +61,7 @@ function FeedRow({item, onPress, onLongPress}: {item: Post; onPress: (id: string
       <Text style={styles.rowBody} numberOfLines={2}>
         {item.body}
       </Text>
-    </View>
+    </Pressable>
   );
 }
 
@@ -69,37 +69,37 @@ function FeedRow({item, onPress, onLongPress}: {item: Post; onPress: (id: string
 function HookFeedRow({item, onPress}: {item: Post; onPress: (id: string) => void}) {
   const [seen] = React.useState(0);
   return (
-    <View
+    <Pressable
       testID={'hook-row-' + item.id}
       onPress={() => onPress(item.id)}
       style={[styles.row, {height: item.height, backgroundColor: hue((item.hue + 40) % 360)}]}>
       <Text style={styles.rowTitle}>{item.title}</Text>
       <Text style={styles.rowBody}>{`hook row · state ${seen}`}</Text>
-    </View>
+    </Pressable>
   );
 }
 
 function MessageRow({item, onPress, onLongPress}: {item: any; onPress: (id: string) => void; onLongPress: (id: string) => void}) {
   return (
-    <View
+    <Pressable
       testID={'msg-' + item.id}
       onPress={() => onPress(item.id)}
       onLongPress={() => onLongPress(item.id)}
       style={[styles.message, {borderLeftColor: hue(item.hue)}]}>
       <Text style={styles.messageAuthor}>{item.author}</Text>
       <Text style={styles.messageBody}>{item.body}</Text>
-    </View>
+    </Pressable>
   );
 }
 
 function GridCell({item, onPress}: {item: Post; onPress: (id: string) => void}) {
   return (
-    <View
+    <Pressable
       testID={'cell-' + item.id}
       onPress={() => onPress(item.id)}
       style={[styles.gridCell, {height: item.height, backgroundColor: hue(item.hue)}]}>
       <Text style={styles.gridText}>{item.title}</Text>
-    </View>
+    </Pressable>
   );
 }
 
@@ -488,7 +488,7 @@ export function LoomList100K() {
 
 function ArmRow({item, onPress}: {item: Post; onPress: (id: string) => void}) {
   return (
-    <View
+    <Pressable
       testID={'arm-row-' + item.id}
       onPress={() => onPress(item.id)}
       style={[styles.row, {height: item.height, backgroundColor: hue(item.hue)}]}>
@@ -496,7 +496,7 @@ function ArmRow({item, onPress}: {item: Post; onPress: (id: string) => void}) {
       <Text style={styles.rowBody} numberOfLines={2}>
         {item.body}
       </Text>
-    </View>
+    </Pressable>
   );
 }
 
@@ -546,10 +546,10 @@ function ArmScreen({arm}: {arm: 'legend' | 'flash' | 'flat'}) {
 
 function ArmMessage({item, onPress}: {item: any; onPress: (id: string) => void}) {
   return (
-    <View testID={'arm-msg-' + item.id} onPress={() => onPress(item.id)} style={styles.message}>
+    <Pressable testID={'arm-msg-' + item.id} onPress={() => onPress(item.id)} style={styles.message}>
       <Text style={styles.messageAuthor}>{item.author}</Text>
       <Text style={styles.messageBody}>{item.body}</Text>
-    </View>
+    </Pressable>
   );
 }
 
@@ -818,7 +818,8 @@ export function LoomListSelfTest() {
   useScreenReady(route.name, true);
   const posts = useMemo(() => makePosts(1000), []);
   const listRef = useRef<any>(null);
-  const [state, setState] = useState({step: 0, offset: 0, events: 0, viewable: 0, anchor: '-'});
+  // `max` keeps the furthest offset seen, so a check that reads the status after the run still sees the jump to the end.
+  const [state, setState] = useState({step: 0, offset: 0, max: 0, events: 0, viewable: 0, anchor: '-'});
   const events = useRef(0);
   const viewables = useRef(0);
   useEffect(() => {
@@ -844,7 +845,7 @@ export function LoomListSelfTest() {
   return (
     <View style={styles.root}>
       <Status id="ll-status">
-        {`self step ${state.step} · offset ${Math.round(state.offset)} · scroll ${state.events} · viewable ${state.viewable} · anchor ${state.anchor}`}
+        {`self step ${state.step} · offset ${Math.round(state.offset)} · max ${Math.round(state.max)} · scroll ${state.events} · viewable ${state.viewable} · anchor ${state.anchor}`}
       </Status>
       <LoomListHost
         ref={listRef}
@@ -863,6 +864,7 @@ export function LoomListSelfTest() {
             ...previous,
             events: events.current,
             offset: event.nativeEvent.contentOffset.y,
+            max: Math.max(previous.max, event.nativeEvent.contentOffset.y),
             anchor: anchor != null ? `${anchor.key}@${String(anchor.index)}` : '-',
           }));
         }}

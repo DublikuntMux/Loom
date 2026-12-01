@@ -3,7 +3,7 @@
  * LoomList 4b: identical scripted scrolls over the list arms, measured from the device.
  *
  *   node bench/loomlist-bench.js --device <serial> [--out /Volumes/Data/loomlist-4b] \
- *        [--scenarios feed,chat,grid,masonry] [--rounds 2]
+ *        [--scenarios feed,chat,grid,masonry] [--rounds 2] [--pkg com.loombenchapp.js|com.loombenchapp.on]
  *
  * One run = cold launch into a screen, wait for the list's first window (the app's `list_first_window` mark, launch
  * relative), reset `gfxinfo`, run the scenario's gestures, then read `dumpsys gfxinfo ... framestats`, `dumpsys
@@ -11,8 +11,8 @@
  * frames / stale-frame counters on the check screens). Rounds alternate the arm order (A B A B bracketing heat).
  * Each run writes one JSONL line; the summary is printed and saved beside it.
  *
- * Metrics per run: first-window ms; frames; p50/p95/max frame ms; janky (flag) and slow (> 16.94 ms) counts; UI-thread
- * ms per second of scroll; PSS/Java/native memory; battery temperature; for the Loom arm the projection ms/item; for
+ * Metrics per run: first-window ms; frames, p50/p95/p99 frame ms, janky and slow-UI-thread counts (gfxinfo summary,
+ * the whole run); the worst frame and UI-thread ms per frame (framestats, the last 120 frames); PSS/Java/native memory; battery temperature; for the Loom arm the projection ms/item; for
  * the check run the blank px x frames and stale counters. The chat arms without a dynamic initial index (FlatList) are
  * scrolled to the end after mount, so their first-window time is not a mount metric (marked in the output).
  */
@@ -23,8 +23,6 @@ const {execFileSync} = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
 
-const PKG = 'com.loombenchapp.js';
-const FRAME_BUDGET_MS = 16.94; // 60 Hz with the scheduler's tolerance
 
 function parseArgs(argv) {
   const out = {
@@ -32,6 +30,8 @@ function parseArgs(argv) {
     out: '/Volumes/Data/loomlist-4b',
     scenarios: ['feed', 'chat', 'grid', 'masonry'],
     rounds: 2,
+    // The bench variant: com.loombenchapp.js (JS on its own thread) or com.loombenchapp.on (JS on the main thread).
+    pkg: 'com.loombenchapp.js',
   };
   for (let i = 2; i < argv.length; i++) {
     const key = argv[i];
@@ -40,12 +40,14 @@ function parseArgs(argv) {
     else if (key === '--out') out.out = value();
     else if (key === '--scenarios') out.scenarios = value().split(',');
     else if (key === '--rounds') out.rounds = Number(value());
+    else if (key === '--pkg') out.pkg = value();
     else throw new Error('unknown argument ' + key);
   }
   return out;
 }
 
 const args = parseArgs(process.argv);
+const PKG = args.pkg;
 fs.mkdirSync(args.out, {recursive: true});
 
 function adb(...cmd) {
@@ -163,18 +165,22 @@ function parseFrameStats(text) {
   const end = rest.indexOf('---PROFILEDATA---');
   const block = end >= 0 ? rest.slice(0, end) : rest;
   const lines = block.split('\n').map(line => line.trim()).filter(Boolean);
+  // Columns by name: Android versions add columns (FrameTimelineVsyncId, InputEventId, ...), so positions move.
+  const header = lines.find(line => line.startsWith('Flags,'));
+  if (header == null) return null;
+  const column = Object.fromEntries(header.split(',').map((name, index) => [name, index]));
+  const [FLAGS, INTENDED, QUEUED, COMPLETED] = ['Flags', 'IntendedVsync', 'SyncQueued', 'FrameCompleted'].map(name => column[name]);
+  if ([FLAGS, INTENDED, QUEUED, COMPLETED].some(index => index == null)) return null;
   const rows = [];
   for (const line of lines) {
-    const cells = line.split(',');
-    if (cells.length < 14 || cells[0] === 'Flags') continue;
-    const numbers = cells.map(Number);
-    if (numbers.some(value => !Number.isFinite(value))) continue;
-    // [0] Flags, [1] IntendedVsync, [2] Vsync, ... [9] SyncQueued, ... [12] SwapBuffers, [13] FrameCompleted
-    if (numbers[1] === 0 || numbers[13] === 0) continue;
+    if (line === header) continue;
+    const numbers = line.split(',').filter(cell => cell !== '').map(Number);
+    if (numbers.length <= COMPLETED || numbers.some(value => !Number.isFinite(value))) continue;
+    if (numbers[INTENDED] === 0 || numbers[COMPLETED] === 0) continue;
     rows.push({
-      flags: numbers[0],
-      frameMs: (numbers[13] - numbers[1]) / 1e6,
-      uiMs: (numbers[9] - numbers[1]) / 1e6,
+      flags: numbers[FLAGS],
+      frameMs: (numbers[COMPLETED] - numbers[INTENDED]) / 1e6,
+      uiMs: (numbers[QUEUED] - numbers[INTENDED]) / 1e6,
     });
   }
   if (rows.length === 0) return null;
@@ -187,8 +193,28 @@ function parseFrameStats(text) {
     p95: pick(0.95),
     max: values[values.length - 1],
     janky: rows.filter(row => row.flags !== 0).length,
-    slow: rows.filter(row => row.frameMs > FRAME_BUDGET_MS).length,
     uiMs: ui,
+  };
+}
+
+/**
+ * The gfxinfo summary covers every frame since the reset (framestats keeps only the last 120): total frames, janky
+ * frames (missed their deadline), the frame-time percentiles and the frames whose UI thread was slow.
+ */
+function parseFrameSummary(text) {
+  const number = pattern => {
+    const match = text.match(pattern);
+    return match ? Number(match[1]) : null;
+  };
+  const frames = number(/Total frames rendered:\s+(\d+)/);
+  if (frames == null) return null;
+  return {
+    frames,
+    janky: number(/Janky frames:\s+(\d+)/),
+    p50: number(/50th percentile:\s+(\d+)ms/),
+    p95: number(/95th percentile:\s+(\d+)ms/),
+    p99: number(/99th percentile:\s+(\d+)ms/),
+    slowUi: number(/Number Slow UI thread:\s+(\d+)/),
   };
 }
 
@@ -247,6 +273,7 @@ async function runOnce(scenarioName, arm, route, gestures) {
   shell(`dumpsys gfxinfo ${PKG} reset`);
   const gestureSeconds = gestureScript(gestures);
   await sleep(350);
+  const summary = parseFrameSummary(shell(`dumpsys gfxinfo ${PKG}`));
   const frames = parseFrameStats(shell(`dumpsys gfxinfo ${PKG} framestats`));
   const memory = parseMemory(shell(`dumpsys meminfo ${PKG}`));
   const logs = logcat();
@@ -256,18 +283,21 @@ async function runOnce(scenarioName, arm, route, gestures) {
     scenario: scenarioName,
     arm,
     route,
-    valid: frames != null,
+    valid: summary != null && frames != null,
     firstWindowMs: launchInfo.firstWindowMs,
     startMs: launchInfo.startMs,
     gestureSeconds,
     temperatureC: batteryTemperature(),
-    frames: frames ? frames.frames : null,
-    frameP50Ms: frames ? round(frames.p50) : null,
-    frameP95Ms: frames ? round(frames.p95) : null,
+    // Whole run (gfxinfo summary): frame counts and percentiles.
+    frames: summary ? summary.frames : null,
+    frameP50Ms: summary ? summary.p50 : null,
+    frameP95Ms: summary ? summary.p95 : null,
+    frameP99Ms: summary ? summary.p99 : null,
+    janky: summary ? summary.janky : null,
+    slowUi: summary ? summary.slowUi : null,
+    // The last 120 frames (framestats): the worst frame and the mean UI-thread time per frame.
     frameMaxMs: frames ? round(frames.max) : null,
-    janky: frames ? frames.janky : null,
-    slow: frames ? frames.slow : null,
-    uiMsPerSecond: frames ? round(frames.uiMs / gestureSeconds) : null,
+    uiMsPerFrame: frames ? round(frames.uiMs / frames.frames) : null,
     memory,
     projection: profile
       ? {items: profile.items, ms: profile.ms, chunks: profile.chunks, msPerItem: profile.items ? profile.ms / profile.items : null}
@@ -316,14 +346,14 @@ function summarize(rows) {
     groups.get(key).push(row);
   }
   const lines = [
-    '| scenario/arm | runs | first window ms | frames | p50 ms | p95 ms | max ms | slow | janky | UI ms/s | PSS KB |',
+    '| scenario/arm | runs | first window ms | frames | p50 ms | p95 ms | p99 ms | janky | slow UI | UI ms/frame | PSS KB |',
     '| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |',
   ];
   for (const [key, group] of groups) {
     const avg = (pick, select = row => row[pick]) => round(group.reduce((sum, row) => sum + (select(row) ?? 0), 0) / group.length);
     const firstWindow = group.filter(row => !row.note).map(row => row.firstWindowMs);
     lines.push(
-      `| ${key} | ${String(group.length)} | ${firstWindow.length ? round(firstWindow.reduce((a, b) => a + b, 0) / firstWindow.length) : '-'} | ${avg('frames')} | ${avg('frameP50Ms')} | ${avg('frameP95Ms')} | ${avg('frameMaxMs')} | ${avg('slow')} | ${avg('janky')} | ${avg('uiMsPerSecond')} | ${avg('memory.pssKb', row => row.memory.pssKb)} |`,
+      `| ${key} | ${String(group.length)} | ${firstWindow.length ? round(firstWindow.reduce((a, b) => a + b, 0) / firstWindow.length) : '-'} | ${avg('frames')} | ${avg('frameP50Ms')} | ${avg('frameP95Ms')} | ${avg('frameP99Ms')} | ${avg('janky')} | ${avg('slowUi')} | ${avg('uiMsPerFrame')} | ${avg('memory.pssKb', row => row.memory.pssKb)} |`,
     );
   }
   for (const row of rows) {
@@ -338,7 +368,7 @@ function summarize(rows) {
 
 (async () => {
   const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-  const jsonl = path.join(args.out, `loomlist-4b-${stamp}.jsonl`);
+  const jsonl = path.join(args.out, `loomlist-4b-${PKG.split(".").pop()}-${stamp}.jsonl`);
   const results = [];
   for (const scenarioName of args.scenarios) {
     const scenario = SCENARIOS[scenarioName];
@@ -348,7 +378,7 @@ function summarize(rows) {
         const row = await runOnce(scenarioName, arm, scenario.routes[arm], scenario.gestures);
         results.push(row);
         fs.appendFileSync(jsonl, JSON.stringify(row) + '\n');
-        console.log(`${row.valid ? 'ok ' : 'BAD'} ${scenarioName}/${arm} first=${row.firstWindowMs ?? '-'} frames=${row.frames ?? '-'} p95=${row.frameP95Ms ?? '-'} slow=${row.slow ?? '-'} ui/s=${row.uiMsPerSecond ?? '-'}`);
+        console.log(`${row.valid ? 'ok ' : 'BAD'} ${scenarioName}/${arm} first=${row.firstWindowMs ?? '-'} frames=${row.frames ?? '-'} p95=${row.frameP95Ms ?? '-'} janky=${row.janky ?? '-'} ui/frame=${row.uiMsPerFrame ?? '-'}`);
       }
     }
     if (scenario.check) {
@@ -361,8 +391,8 @@ function summarize(rows) {
     }
   }
   const table = summarize(results);
-  const markdown = path.join(args.out, `loomlist-4b-${stamp}.md`);
-  fs.writeFileSync(markdown, `# LoomList 4b ${stamp}\n\n${table}\n`);
+  const markdown = path.join(args.out, `loomlist-4b-${PKG.split(".").pop()}-${stamp}.md`);
+  fs.writeFileSync(markdown, `# LoomList 4b ${PKG} ${stamp}\n\n${table}\n`);
   console.log('\n' + table + '\n\nSaved ' + jsonl + ' and ' + markdown);
 })().catch(error => {
   console.error(error);
