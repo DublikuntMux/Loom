@@ -211,8 +211,8 @@ internal class LoomListView(context: Context) : ReactViewGroup(context), NestedS
     if (reorderable && !dragging) {
       beginReorder()
     } else if (!dragging) {
+      // A held touch is not a tap: it does not dismiss the keyboard. The row's Pressable handles the long press.
       longPressSent = true
-      LoomListNative.publishPress(id, pressX / density, pressY / density, true)
     }
   }
   private var pressX = 0f
@@ -651,9 +651,9 @@ internal class LoomListView(context: Context) : ReactViewGroup(context), NestedS
         removeCallbacks(longPress)
         val moved = abs((if (horizontal) ev.x else ev.y) - startTouch)
         if (!dragging && !longPressSent && moved <= touchSlop && dragView == null) {
-          // A tap: native rows have no JS responder, so the worker finds the pressable node under the point.
+          // A tap: the row's Pressable handles it through React Native's touch dispatch; the list only dismisses the
+          // keyboard (keyboardShouldPersistTaps).
           dismissKeyboardForTap()
-          LoomListNative.publishPress(id, pressX / density, pressY / density, false)
         }
       }
       MotionEvent.ACTION_CANCEL -> removeCallbacks(longPress)
