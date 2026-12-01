@@ -73,8 +73,6 @@ class ListInbox {
   /** Any thread. Stores the offset and queues one step when none is queued. */
   void publish(Tag tag, double offset, double velocity, bool touching);
   void publishDrag(Tag tag, int phase, uint64_t key, double center);
-  /** Kept for the hosts' tap path; cells are React views, so taps reach JS through the normal touch dispatch. */
-  void publishPress(Tag tag, float x, float y, bool longPress);
   /** A pull-to-refresh gesture completed on the host. */
   void publishRefresh(Tag tag);
   void publishCosts(Tag tag, float create, float patch, float attach);

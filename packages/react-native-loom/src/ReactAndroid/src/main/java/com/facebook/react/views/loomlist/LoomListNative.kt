@@ -21,9 +21,6 @@ internal object LoomListNative {
   /** Drag: phase 1 begin (with the row's view tag), 2 move (centre in content dip), 3 end, 4 cancel. */
   @JvmStatic external fun publishDrag(tag: Int, phase: Int, rowTag: Int, center: Double)
 
-  /** A tap or long press, at a point in content dip (the worker finds the pressable node, plan 7.2 item 3). */
-  @JvmStatic external fun publishPress(tag: Int, x: Float, y: Float, longPress: Boolean)
-
   /** A completed pull-to-refresh; the core emits the list's `refresh` event (plan 6.4). */
   @JvmStatic external fun publishRefresh(tag: Int)
 

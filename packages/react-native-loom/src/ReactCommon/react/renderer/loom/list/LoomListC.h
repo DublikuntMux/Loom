@@ -15,8 +15,6 @@ extern "C" {
 void LoomListPublish(int tag, double offset, double velocity, int touching);
 /** Drag: phase 1 begin (with the row's view tag), 2 move (centre in content points), 3 end, 4 cancel. */
 void LoomListPublishDrag(int tag, int phase, int rowTag, double center);
-/** A tap or long press at a point in content points. */
-void LoomListPublishPress(int tag, float x, float y, int longPress);
 /** The host's pull-to-refresh gesture completed. */
 void LoomListPublishRefresh(int tag);
 

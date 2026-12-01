@@ -97,10 +97,6 @@ void ListInbox::publishDrag(Tag tag, int phase, uint64_t key, double center) {
   }
 }
 
-void ListInbox::publishPress(Tag, float, float, bool) {
-  // Cells are React views: a tap reaches its handler through the normal touch dispatch (after the catch-up render).
-}
-
 void ListInbox::publishBudget(Tag tag, uint32_t microseconds) {
   if (const auto state = find(tag)) {
     state->budgetUs.store(microseconds, std::memory_order_relaxed);
