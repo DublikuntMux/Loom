@@ -560,6 +560,41 @@ TEST(LoomSnapshotTest, EventOnAReplayedNodeIsDropped) {
   SUCCEED();
 }
 
+TEST(LoomSnapshotTest, ATapOnAReplayedNodeWaitsForAdoptionAndADragDoesNot) {
+  const Tag tapped = 7 + LoomRenderer::kReplayTagOffset;
+  const Tag dragged = 8 + LoomRenderer::kReplayTagOffset;
+  const Tag cancelled = 9 + LoomRenderer::kReplayTagOffset;
+  LoomEventManager manager(nullptr);
+  const auto now = HighResTimeStamp::now();
+  auto touch = [&](Tag tag, const char* type, int ms) {
+    manager.dispatch(43, tag, type, folly::dynamic::object(), RawEvent::Category::Unspecified, false, now + HighResDuration::fromMilliseconds(ms));
+  };
+  // A tap: start, one small move, end 120 ms later. Kept until the node is adopted.
+  touch(tapped, "topTouchStart", 0);
+  touch(tapped, "topTouchMove", 40);
+  touch(tapped, "topTouchEnd", 120);
+  EXPECT_TRUE(LoomEventManager::hasPendingTap(43, tapped));
+  // A drag (many moves) and a cancelled touch are not taps.
+  touch(dragged, "topTouchStart", 0);
+  for (int i = 1; i <= 6; ++i) {
+    touch(dragged, "topTouchMove", i * 16);
+  }
+  touch(dragged, "topTouchEnd", 120);
+  EXPECT_FALSE(LoomEventManager::hasPendingTap(43, dragged));
+  touch(cancelled, "topTouchStart", 0);
+  touch(cancelled, "topTouchCancel", 30);
+  EXPECT_FALSE(LoomEventManager::hasPendingTap(43, cancelled));
+  // A held touch (a long press) is not a tap either.
+  touch(cancelled, "topTouchStart", 0);
+  touch(cancelled, "topTouchEnd", 900);
+  EXPECT_FALSE(LoomEventManager::hasPendingTap(43, cancelled));
+  // Touches never sit in the non-pointer queue.
+  EXPECT_EQ(LoomEventManager::deferredEventCount(43, tapped), 0u);
+  // The surface stops: the tap goes with it.
+  LoomEventManager::clearSurface(43);
+  EXPECT_FALSE(LoomEventManager::hasPendingTap(43, tapped));
+}
+
 TEST(LoomSnapshotTest, DeferredEventsAreDroppedWithTheirNodeAndSurface) {
   const Tag replayA = 5 + LoomRenderer::kReplayTagOffset;
   const Tag replayB = 6 + LoomRenderer::kReplayTagOffset;

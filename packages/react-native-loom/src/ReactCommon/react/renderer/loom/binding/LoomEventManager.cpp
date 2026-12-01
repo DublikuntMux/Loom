@@ -51,6 +51,7 @@ std::mutex LoomEventManager::pointerCaptureMutex_;
 std::unordered_map<uint64_t, std::vector<LoomEventManager::DeferredEvent>>
     LoomEventManager::deferred_;
 std::mutex LoomEventManager::deferredMutex_;
+std::unordered_map<uint64_t, LoomEventManager::PendingTap> LoomEventManager::taps_;
 
 uint64_t LoomEventManager::key(SurfaceId surfaceId, Tag tag) {
   return (static_cast<uint64_t>(static_cast<uint32_t>(surfaceId)) << 32) |
@@ -81,6 +82,16 @@ void LoomEventManager::registerTarget(
       pending = std::move(entry->second);
       deferred_.erase(entry);
     }
+    const auto tap = taps_.find(targetKey);
+    if (tap != taps_.end()) {
+      // A tap made on the snapshot: replayed after the node's other events, if it is recent enough to still mean it.
+      if (tap->second.complete && HighResTimeStamp::now() - tap->second.end <= HighResDuration::fromMilliseconds(3000)) {
+        for (auto& event : tap->second.events) {
+          pending.push_back(std::move(event));
+        }
+      }
+      taps_.erase(tap);
+    }
   }
   for (auto& event : pending) {
     if (LoomMarks::traceEnabled()) {
@@ -102,6 +113,37 @@ void LoomEventManager::registerTarget(
   }
 }
 
+bool LoomEventManager::hasPendingTap(SurfaceId surfaceId, Tag tag) {
+  std::lock_guard lock(deferredMutex_);
+  const auto tap = taps_.find(key(surfaceId, tag));
+  return tap != taps_.end() && tap->second.complete;
+}
+
+void LoomEventManager::parkTouch(uint64_t targetKey, DeferredEvent event) {
+  std::lock_guard lock(deferredMutex_);
+  if (event.type == "topTouchStart") {
+    PendingTap tap;
+    tap.start = event.timestamp;
+    tap.events.push_back(std::move(event));
+    taps_[targetKey] = std::move(tap);
+    return;
+  }
+  const auto found = taps_.find(targetKey);
+  if (found == taps_.end() || found->second.complete) {
+    return;
+  }
+  auto& tap = found->second;
+  if (event.type == "topTouchMove" && ++tap.moves <= 3) {
+    tap.events.push_back(std::move(event));
+  } else if (event.type == "topTouchEnd" && event.timestamp - tap.start <= HighResDuration::fromMilliseconds(500)) {
+    tap.end = event.timestamp;
+    tap.complete = true;
+    tap.events.push_back(std::move(event));
+  } else {
+    taps_.erase(found); // a drag, a long hold or a cancel: not a tap
+  }
+}
+
 size_t LoomEventManager::deferredEventCount(SurfaceId surfaceId, Tag tag) {
   std::lock_guard lock(deferredMutex_);
   const auto entry = deferred_.find(key(surfaceId, tag));
@@ -113,6 +155,10 @@ namespace {
 bool isPointerEvent(const std::string& type) {
   return type.rfind("topTouch", 0) == 0 || type.rfind("topPointer", 0) == 0 ||
       type.rfind("topMouse", 0) == 0;
+}
+
+bool isTouchEvent(const std::string& type) {
+  return type.rfind("topTouch", 0) == 0;
 }
 
 bool isReplayTag(Tag tag) {
@@ -176,7 +222,9 @@ bool LoomEventManager::parkReplayEmitted(const RawEvent& event) {
       return true;
     }
   }
-  if (!isPointerEvent(event.type)) {
+  if (isTouchEvent(event.type)) {
+    parkTouch(targetKey, DeferredEvent{event.type, folly::dynamic(), event.eventPayload, event.category, event.isUnique, event.eventStartTimeStamp, false});
+  } else if (!isPointerEvent(event.type)) {
     park(targetKey, DeferredEvent{event.type, folly::dynamic(), event.eventPayload, event.category, event.isUnique, event.eventStartTimeStamp, false});
     if (LoomMarks::traceEnabled()) {
       LoomMarks::trace("deferred event", "tag=" + std::to_string(tag) + " type=" + event.type);
@@ -212,6 +260,7 @@ void LoomEventManager::unregisterTarget(SurfaceId surfaceId, Tag tag) {
   {
     std::lock_guard lock(deferredMutex_);
     deferred_.erase(targetKey);
+    taps_.erase(targetKey);
   }
   std::lock_guard captureLock(pointerCaptureMutex_);
   for (auto iterator = pointerCaptureTargets_.begin();
@@ -231,6 +280,13 @@ void LoomEventManager::clearSurface(SurfaceId surfaceId) {
     for (auto it = deferred_.begin(); it != deferred_.end();) {
       if ((it->first & 0xffffffff00000000ULL) == prefix) {
         it = deferred_.erase(it);
+      } else {
+        ++it;
+      }
+    }
+    for (auto it = taps_.begin(); it != taps_.end();) {
+      if ((it->first & 0xffffffff00000000ULL) == prefix) {
+        it = taps_.erase(it);
       } else {
         ++it;
       }
@@ -322,7 +378,9 @@ void LoomEventManager::dispatch(
             targets_.size());
       }
 #endif
-      if (isReplayTag(tag) && !isPointerEvent(type)) {
+      if (isReplayTag(tag) && isTouchEvent(type)) {
+        parkTouch(key(surfaceId, tag), DeferredEvent{type, std::move(payload), nullptr, category, unique, eventTimestamp, synchronous});
+      } else if (isReplayTag(tag) && !isPointerEvent(type)) {
         park(
             key(surfaceId, tag),
             DeferredEvent{

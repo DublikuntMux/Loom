@@ -85,7 +85,7 @@ See [First-screen snapshots](/guide/snapshots/).
 - Only a cold start's first surface replays. A warm start, a second surface and a dev reload are
   normal launches.
 - A replayed launch does not capture.
-- Touches before React adopts the screen are dropped.
+- A tap on the snapshot before React adopts the screen runs once React has it (within 3 seconds); a drag, a long press or a pointer event before then is dropped.
 - The snapshot is pruned below the fold; React adds the rest after hydration.
 - A prop that JSON cannot carry (a native object, a shared value) is left out of the capture and
   written when React adopts the view. A native component that keeps state outside its props shows

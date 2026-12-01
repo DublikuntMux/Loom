@@ -68,6 +68,8 @@ class LoomEventManager final {
   };
   /** Test/diagnostic: how many events are waiting for (surface, tag). */
   static size_t deferredEventCount(SurfaceId, Tag);
+  /** Test/diagnostic: whether a complete tap on (surface, tag) waits to be replayed when it is adopted. */
+  static bool hasPendingTap(SurfaceId, Tag);
 
  private:
   static uint64_t key(SurfaceId, Tag);
@@ -79,6 +81,20 @@ class LoomEventManager final {
       bool unique,
       HighResTimeStamp);
   void park(uint64_t targetKey, DeferredEvent);
+  /**
+   * A touch on a replayed node before JS adopted it (a snapshot launch: the screen shows before React runs). Only a
+   * tap is kept: its sequence in order (start, at most 3 moves, end within 500 ms); a drag, a long hold or a cancel
+   * drops it. `registerTarget` replays a complete tap that ended at most 3 s before, so the press the user made on
+   * the snapshot runs once React has the screen (as React replays discrete events on the web).
+   */
+  static void parkTouch(uint64_t targetKey, DeferredEvent);
+  struct PendingTap {
+    std::vector<DeferredEvent> events;
+    HighResTimeStamp start;
+    HighResTimeStamp end;
+    int moves{0};
+    bool complete{false};
+  };
   EventDispatcher::Shared eventDispatcher_;
   EventDispatcher::Shared replayDispatcher_;
   std::mutex targetsMutex_;
@@ -86,6 +102,7 @@ class LoomEventManager final {
   static std::unordered_map<uint64_t, uint64_t> pointerCaptureTargets_;
   static std::mutex pointerCaptureMutex_;
   static std::unordered_map<uint64_t, std::vector<DeferredEvent>> deferred_;
+  static std::unordered_map<uint64_t, PendingTap> taps_;
   static std::mutex deferredMutex_;
 };
 
