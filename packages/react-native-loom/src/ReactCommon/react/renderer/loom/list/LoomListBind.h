@@ -79,8 +79,6 @@ struct Expr {
   std::vector<Expr> args;
   /** The program reads a field of the previous or next item (a neighbour's change rebinds this item). */
   bool readsNeighbour() const;
-  /** Adds the slots the program reads from the item itself (fields of source 0). */
-  void itemSlots(std::vector<uint32_t>& out) const;
 };
 
 /** One item's fields, by path slot (a slot JS has not sent is null). */

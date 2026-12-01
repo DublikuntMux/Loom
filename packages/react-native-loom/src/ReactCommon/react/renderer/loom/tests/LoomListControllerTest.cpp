@@ -374,31 +374,6 @@ TEST_F(LoomListControllerTest, ScrollingRecyclesCellsAndBindsNewItemsWithNoJs) {
   }
 }
 
-TEST_F(LoomListControllerTest, AnItemMissingASlotItsCellReadsWaitsForItInsteadOfShowingNull) {
-  // Items whose fields came before their cells read slot 1 (the text): only slot 0 (the height) was sent.
-  loom_commit::ListOp heights;
-  heights.code = loom_commit::Opcode::ListFields;
-  heights.tag = kList;
-  for (const auto key : keys(1, 20)) {
-    std::vector<std::pair<uint32_t, folly::dynamic>> values;
-    values.emplace_back(0, 100.0);
-    heights.fields.emplace_back(key, std::move(values));
-  }
-  std::vector<loom_commit::ListOp> ops = {config(), splice(0, 0, keys(1, 20)), templates(), std::move(heights)};
-  for (uint32_t slot = 0; slot < 8; ++slot) {
-    ops.push_back(addCell(slot, slot + 1));
-  }
-  process(std::move(ops));
-  // No item is bound with a null text: they wait, and native asks JS for their fields.
-  EXPECT_LT(controller().cellOf(1), 0);
-  EXPECT_GT(count("need"), 0);
-  // The text arrives: the items are bound with it.
-  process({fields(keys(1, 20))});
-  const int32_t slot = controller().cellOf(1);
-  ASSERT_GE(slot, 0);
-  EXPECT_EQ(textOf(slot), "item 1");
-}
-
 TEST_F(LoomListControllerTest, AFingerHeldStillOnTheListIsNotRestUntilItLifts) {
   std::vector<loom_commit::ListOp> ops = {config(), splice(0, 0, keys(1, 200)), templates(), fields(keys(1, 200))};
   for (uint32_t slot = 0; slot < 20; ++slot) {

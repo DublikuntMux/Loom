@@ -205,13 +205,6 @@ class ListController {
   std::vector<bool> programReadsNeighbour_;
   bool anyNeighbourReads_{false};
   std::unordered_map<Key, FieldRow> fields_;
-  /** Per item, which slots JS has sent (a slot never sent reads as null, which is not the item's value). */
-  std::unordered_map<Key, std::vector<bool>> fieldsSet_;
-  /** Per program, the item slots it reads; per item type, the union over its cells' bindings. */
-  std::vector<std::vector<uint32_t>> programSlots_;
-  std::unordered_map<uint32_t, std::vector<uint32_t>> typeSlots_;
-  /** Whether `key` has every slot its type's cells read (else native asks JS for its fields and does not bind it). */
-  bool hasSlotsFor(Key key, uint32_t type) const;
   std::unordered_map<Key, folly::dynamic> signals_;
   /** Rows whose fields or signals changed since the last step. */
   std::unordered_set<Key> changed_;
