@@ -142,7 +142,13 @@ void AnimationBackend::unpackMutations(
     std::unordered_map<SurfaceId, SurfaceUpdates>& surfaceUpdates,
     std::set<SurfaceId>& asyncFlushSurfaces) {
   for (auto& mutation : mutations.batch) {
+#if LOOM_RENDERER
+    // Loom applies by tag (tags are unique across surfaces) and has no shadow
+    // tree, so a library driving Loom has no family to give: one group.
+    auto& updates = surfaceUpdates[0];
+#else
     auto& updates = surfaceUpdates[mutation.family->getSurfaceId()];
+#endif
     const auto tag = mutation.tag;
     if (auto it = updates.find(tag); it != updates.end()) {
       mergeMutation(it->second, std::move(mutation));
