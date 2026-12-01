@@ -500,7 +500,7 @@ function ArmRow({item, onPress}: {item: Post; onPress: (id: string) => void}) {
   );
 }
 
-function ArmScreen({arm}: {arm: 'legend' | 'flash' | 'flat'}) {
+function ArmScreen({arm}: {arm: 'loom' | 'legend' | 'flash' | 'flat'}) {
   const route = useRoute();
   useScreenReady(route.name, true);
   const posts = useMemo(() => makePosts(1000), []);
@@ -511,7 +511,16 @@ function ArmScreen({arm}: {arm: 'legend' | 'flash' | 'flat'}) {
   return (
     <View style={styles.root}>
       <Status id="ll-status">{`${arm} · rows ${posts.length} · press ${press.count} · ${press.last}`}</Status>
-      {arm === 'legend' ? (
+      {arm === 'loom' ? (
+        <LoomListHost
+          style={styles.list}
+          data={posts}
+          keyExtractor={(item: any) => item.id}
+          renderItem={({item}: any) => <ArmRow item={item} onPress={onPress} />}
+          estimatedItemSize={96}
+          onViewableItemsChanged={viewability}
+        />
+      ) : arm === 'legend' ? (
         <LegendList
           style={styles.list}
           data={posts}
@@ -553,7 +562,7 @@ function ArmMessage({item, onPress}: {item: any; onPress: (id: string) => void})
   );
 }
 
-function ChatArmScreen({arm}: {arm: 'legend' | 'flash' | 'flat'}) {
+function ChatArmScreen({arm}: {arm: 'loom' | 'legend' | 'flash' | 'flat'}) {
   const route = useRoute();
   useScreenReady(route.name, true);
   const messages = useMemo(() => makeMessages(300), []);
@@ -571,7 +580,17 @@ function ChatArmScreen({arm}: {arm: 'legend' | 'flash' | 'flat'}) {
   return (
     <View style={styles.root}>
       <Status id="ll-status">{`chat ${arm} · rows ${messages.length} · press ${press.count}`}</Status>
-      {arm === 'legend' ? (
+      {arm === 'loom' ? (
+        <LoomListHost
+          style={styles.list}
+          data={messages}
+          keyExtractor={(item: any) => item.id}
+          renderItem={({item}: any) => <ArmMessage item={item} onPress={onPress} />}
+          estimatedItemSize={72}
+          initialScrollIndex={299}
+          onViewableItemsChanged={viewability}
+        />
+      ) : arm === 'legend' ? (
         <LegendList
           style={styles.list}
           data={messages}
@@ -606,6 +625,10 @@ function ChatArmScreen({arm}: {arm: 'legend' | 'flash' | 'flat'}) {
   );
 }
 
+// The LoomList arms of the list benchmarks: the same rows, status line and props as the other arms.
+export function LoomListChatLoom() {
+  return <ChatArmScreen arm="loom" />;
+}
 export function LoomListChatLegend() {
   return <ChatArmScreen arm="legend" />;
 }
@@ -616,7 +639,7 @@ export function LoomListChatFlat() {
   return <ChatArmScreen arm="flat" />;
 }
 
-function GridArmScreen({masonry}: {masonry?: boolean}) {
+function GridArmScreen({arm, masonry}: {arm: 'loom' | 'flash'; masonry?: boolean}) {
   const route = useRoute();
   useScreenReady(route.name, true);
   const posts = useMemo(() => makePosts(300), []);
@@ -624,30 +647,52 @@ function GridArmScreen({masonry}: {masonry?: boolean}) {
   const firstWindow = useFirstWindow(route.name);
   return (
     <View style={styles.root}>
-      <Status id="ll-status">{`${masonry ? 'masonry' : 'grid'} flash · rows ${posts.length} · press ${press.count}`}</Status>
-      <FlashList
-        style={styles.list}
-        data={posts}
-        numColumns={masonry ? 2 : 3}
-        masonry={masonry === true}
-        keyExtractor={item => item.id}
-        renderItem={({item}) => <GridCell item={item} onPress={onPress} />}
-        contentContainerStyle={{padding: 6}}
-        onViewableItemsChanged={({viewableItems}: any) => firstWindow(viewableItems.length)}
-      />
+      <Status id="ll-status">{`${masonry ? 'masonry' : 'grid'} ${arm} · rows ${posts.length} · press ${press.count}`}</Status>
+      {arm === 'loom' ? (
+        <LoomListHost
+          style={styles.list}
+          data={posts}
+          numColumns={masonry ? 2 : 3}
+          masonry={masonry === true}
+          keyExtractor={(item: any) => item.id}
+          renderItem={({item}: any) => <GridCell item={item} onPress={onPress} />}
+          contentContainerStyle={{padding: 6}}
+          onViewableItemsChanged={({viewableItems}: any) => firstWindow(viewableItems.length)}
+        />
+      ) : (
+        <FlashList
+          style={styles.list}
+          data={posts}
+          numColumns={masonry ? 2 : 3}
+          masonry={masonry === true}
+          keyExtractor={item => item.id}
+          renderItem={({item}) => <GridCell item={item} onPress={onPress} />}
+          contentContainerStyle={{padding: 6}}
+          onViewableItemsChanged={({viewableItems}: any) => firstWindow(viewableItems.length)}
+        />
+      )}
     </View>
   );
 }
 
+export function LoomListGridLoom() {
+  return <GridArmScreen arm="loom" />;
+}
+export function LoomListMasonryLoom() {
+  return <GridArmScreen arm="loom" masonry />;
+}
 export function LoomListGridFlash() {
-  return <GridArmScreen />;
+  return <GridArmScreen arm="flash" />;
 }
 export function LoomListMasonryFlash() {
-  return <GridArmScreen masonry />;
+  return <GridArmScreen arm="flash" masonry />;
 }
 
 export function LoomListFeedLegend() {
   return <ArmScreen arm="legend" />;
+}
+export function LoomListFeedLoom() {
+  return <ArmScreen arm="loom" />;
 }
 export function LoomListFeedFlash() {
   return <ArmScreen arm="flash" />;
