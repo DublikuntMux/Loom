@@ -100,9 +100,12 @@ test('what programs cannot express compiles to a props getter: helpers, control 
 
 test('a hook keeps the value the cell rendered; the getter says which props each hook is given, for the runtime check', () => {
   const out = compile(HEAD + "import {useContext} from 'react';\nexport function Row({item}) { const theme = useContext(Theme); const on = useStore(s => s.on[item.id]); return <View style={{opacity: format(on, theme)}} />; }");
-  assert.match(out, /const theme = _loomList\.keep\(_lpH, 0, useContext\(Theme\)\)/);
-  assert.match(out, /const theme = _h\[0\];/);
-  assert.match(out, /\[\["useContext", \[\]\], \["useStore", \["item"\]\]\]/);
+  assert.match(out, /const theme = _loomList\.keep\(_lpH, 0, useContext\(_loomList\.ka\(_lpH, 0, 0, Theme\)\)\)/);
+  // The getter checks each hook's arguments for the item against the cell's (`hv`); the selector, given directly, is
+  // compared by identity, so an item makes the type a values-mode type.
+  assert.match(out, /const theme = _loomList\.hv\(_h, 0, \[Theme\]\);/);
+  assert.match(out, /useStore\(_loomList\.ka\(_lpH, 1, 0, s => s\.on\[item\.id\]\)\)/);
+  assert.match(out, /\[\["useContext", \[\]\], \["useStore", \[\]\]\]/);
 });
 
 test('what neither programs nor a getter can follow gives the prop a reason', () => {

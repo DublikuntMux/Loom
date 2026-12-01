@@ -688,6 +688,78 @@ function keep(h: ?Array<any>, i: number, value: any): any {
   return value;
 }
 
+/** The render records each compared hook's arguments too (`h.a[i][j]`), for the getter to check per item (`hv`). */
+function ka(h: ?Array<any>, i: number, j: number, value: any): any {
+  if (h !== undefined && h !== null) {
+    const all = ((h: any).a ??= []);
+    (all[i] ??= [])[j] = value;
+  }
+  return value;
+}
+
+/** A hook whose arguments for an item differ from the cell's: its value would be one item's. */
+class HookArgumentDiffers extends Error {
+  hook: number;
+  constructor(hook: number) {
+    super('a hook argument differs for this item');
+    this.hook = hook;
+  }
+}
+
+/**
+ * Two hook arguments the hook cannot tell apart: the same value, or plain arrays and objects whose entries are (a few
+ * levels). A function given to the hook directly is compared by identity: it may be called while rendering (a store
+ * selector reading the item). Two functions inside an object or array are the same: they are handlers the hook keeps
+ * (Pressable's press config), and the catch-up render runs the row with its own item before any event reaches them.
+ */
+function sameArgument(a: any, b: any, depth: number): boolean {
+  if (a === b || (depth > 0 && typeof a === 'function' && typeof b === 'function')) {
+    return true;
+  }
+  if (a === null || b === null || typeof a !== 'object' || typeof b !== 'object' || depth >= 3) {
+    return a !== a && b !== b; // NaN
+  }
+  if (Array.isArray(a)) {
+    if (!Array.isArray(b) || a.length !== b.length) {
+      return false;
+    }
+    for (let i = 0; i < a.length; i++) {
+      if (!sameArgument(a[i], b[i], depth + 1)) {
+        return false;
+      }
+    }
+    return true;
+  }
+  const protoA = Object.getPrototypeOf(a);
+  const protoB = Object.getPrototypeOf(b);
+  if ((protoA !== Object.prototype && protoA !== null) || protoA !== protoB) {
+    return false; // a class instance is compared by identity
+  }
+  const keys = Object.keys(a);
+  if (keys.length !== Object.keys(b).length) {
+    return false;
+  }
+  for (let i = 0; i < keys.length; i++) {
+    if (!Object.prototype.hasOwnProperty.call(b, keys[i]) || !sameArgument(a[keys[i]], b[keys[i]], depth + 1)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/** The getter's stand-in for hook `i`: the cell's value, when `args` (the item's) are the cell's render's. */
+function hv(h: any, i: number, args: Array<any>): any {
+  const recorded = h != null && h.a != null ? h.a[i] : undefined;
+  if (recorded !== undefined) {
+    for (let j = 0; j < args.length; j++) {
+      if (!sameArgument(args[j], recorded[j], 0)) {
+        throw new HookArgumentDiffers(i);
+      }
+    }
+  }
+  return h != null ? h[i] : undefined;
+}
+
 /** Props a getter's site never binds: Loom's own, React's, refs. */
 const NOT_BOUND = new Set(['loomProps', 'loomBind', 'loomCell', 'key', 'ref', 'forwardedRef']);
 
@@ -733,7 +805,8 @@ function staticKey(statics: any): string {
  * One props getter of a cell's render: `fn(props, h)` runs the component's render without its hooks (their values are
  * `h`) and returns, per element site, the props that read the component's props (`{s0: {...}, s1: null}`, null for a
  * site not shown). Per item, the props are this render's with the item's values (`args`, its provenance) in place.
- * Undefined when the type is in values mode, or when a hook is given an item prop (its value would be one item's).
+ * Undefined when the type is in values mode, or when a hook called with a spread argument is given an item prop (its
+ * value would be one item's). Every other hook is checked per item by `hv`, from the arguments it is given.
  */
 function getter(parent: any, id: string, fn: (props: any, h: any) => any, statics: any, h: any, hooks: Array<any>): any {
   const cell = parent != null ? parent.cell : undefined;
@@ -758,6 +831,7 @@ function getter(parent: any, id: string, fn: (props: any, h: any) => any, static
   }
   const G = {
     cell,
+    hooks,
     list: cell.list,
     key: id + '|' + JSON.stringify(args) + '|' + staticKey(statics),
     fn,
@@ -779,7 +853,12 @@ function runGetter(G: any, props: any): any {
     const out = G.fn(props, G.h);
     return out == null ? null : out;
   } catch (error) {
-    G.cell.fail('a props getter threw: ' + (error != null && error.message != null ? error.message : String(error)));
+    if (error instanceof HookArgumentDiffers) {
+      const hook = G.hooks[error.hook];
+      G.cell.fail('an item gives the hook `' + (hook != null ? hook[0] : '?') + '` other arguments than the cell\'s render, so its value would be one item\'s (use useMemo, or a signal)');
+    } else {
+      G.cell.fail('a props getter threw: ' + (error != null && error.message != null ? error.message : String(error)));
+    }
     return null;
   }
 }
@@ -1089,6 +1168,8 @@ module.exports = {
   dyn,
   choice,
   keep,
+  ka,
+  hv,
   getter,
   renderedOut,
   gb,
