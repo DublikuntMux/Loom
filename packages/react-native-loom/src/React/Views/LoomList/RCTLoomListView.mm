@@ -34,6 +34,8 @@
   CFTimeInterval _lastTime;
   CGFloat _lastOffset;
   CGFloat _velocity;
+  /** A finger is dragging the scroll view: the list is not at rest, even while the finger is held still. */
+  BOOL _dragging;
   /** The core has set this scroll view's offset at least once; before that its own offset is not published. */
   BOOL _coreOffsetApplied;
   NSInteger _stickyTag;
@@ -809,12 +811,14 @@
 
 - (void)scrollViewWillBeginDragging:(UIScrollView *)scrollView
 {
+  _dragging = YES;
   [self stopMomentum];
   [self emitScroll:_onScrollBeginDrag];
 }
 
 - (void)scrollViewDidEndDragging:(UIScrollView *)scrollView willDecelerate:(BOOL)decelerate
 {
+  _dragging = NO;
   [self emitScroll:_onScrollEndDrag];
   if (!decelerate) {
     _velocity = 0;
@@ -844,7 +848,7 @@
   if (!_coreOffsetApplied) {
     return;
   }
-  LoomListPublish((int)self.reactTag.integerValue, [self mainOffset], velocity);
+  LoomListPublish((int)self.reactTag.integerValue, [self mainOffset], velocity, _dragging ? 1 : 0);
 }
 
 // The status-bar tap is a jump like any other: the core prepares the start before the offset moves (plan 9.1).

@@ -357,9 +357,9 @@ TEST_F(LoomListControllerTest, ScrollingRecyclesCellsAndBindsNewItemsWithNoJs) {
   events_.clear();
   // A fling down, one frame at a time: rows take recycled cells, bound natively from their fields.
   for (double offset = 150; offset <= 10000; offset += 150) {
-    loom_list::ListInbox::get().publish(kList, offset, 9000);
+    loom_list::ListInbox::get().publish(kList, offset, 9000, false);
   }
-  loom_list::ListInbox::get().publish(kList, 10000, 0);
+  loom_list::ListInbox::get().publish(kList, 10000, 0, false);
   const int32_t slot = controller().cellOf(101);
   ASSERT_GE(slot, 0);
   EXPECT_EQ(textOf(slot), "item 101");
@@ -372,6 +372,25 @@ TEST_F(LoomListControllerTest, ScrollingRecyclesCellsAndBindsNewItemsWithNoJs) {
       EXPECT_EQ(textOf(cell), "item " + std::to_string(key));
     }
   }
+}
+
+TEST_F(LoomListControllerTest, AFingerHeldStillOnTheListIsNotRestUntilItLifts) {
+  std::vector<loom_commit::ListOp> ops = {config(), splice(0, 0, keys(1, 200)), templates(), fields(keys(1, 200))};
+  for (uint32_t slot = 0; slot < 20; ++slot) {
+    ops.push_back(addCell(slot, slot + 1));
+  }
+  process(std::move(ops));
+  events_.clear();
+  // A drag that brings new rows into view, then the finger stops: zero velocity, but still down.
+  for (double offset = 100; offset <= 1500; offset += 100) {
+    loom_list::ListInbox::get().publish(kList, offset, 3000, true);
+  }
+  loom_list::ListInbox::get().publish(kList, 1500, 0, true);
+  EXPECT_GT(count("viewable"), 0);
+  EXPECT_EQ(count("shown"), 0); // the catch-up render waits for rest
+  // The finger lifts with no fling: now the list is at rest.
+  loom_list::ListInbox::get().publish(kList, 1500, 0, false);
+  EXPECT_EQ(count("shown"), 1);
 }
 
 TEST_F(LoomListControllerTest, AShortPoolAsksJsForCellsAndNeverLeavesAVisibleRowWithStaleContent) {
@@ -466,9 +485,9 @@ TEST_F(LoomListControllerTest, ACellSignalBelongsToTheCellAndStartsOverWhenItBin
   EXPECT_EQ(textOf(controller().cellOf(4)), "up"); // another cell: its own
   // Scrolled far away: the cell shows other items, each from the start.
   for (double offset = 150; offset <= 9000; offset += 150) {
-    loom_list::ListInbox::get().publish(kList, offset, 9000);
+    loom_list::ListInbox::get().publish(kList, offset, 9000, false);
   }
-  loom_list::ListInbox::get().publish(kList, 9000, 0);
+  loom_list::ListInbox::get().publish(kList, 9000, 0, false);
   ASSERT_EQ(controller().cellOf(3), -1);
   for (int32_t cell = 0; cell < 12; ++cell) {
     EXPECT_EQ(textOf(cell), "up") << cell;
