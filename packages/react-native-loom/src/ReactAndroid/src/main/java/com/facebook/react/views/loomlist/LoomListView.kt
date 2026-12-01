@@ -277,7 +277,7 @@ internal class LoomListView(context: Context) : ReactViewGroup(context), NestedS
    */
   private fun publishScroll(velocity: Double) {
     if (!coreOffsetApplied) return
-    LoomListNative.publish(id, scrollPos() / density.toDouble(), velocity)
+    LoomListNative.publish(id, scrollPos() / density.toDouble(), velocity, dragging)
   }
 
   private fun reported(): Double {

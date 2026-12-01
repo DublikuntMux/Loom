@@ -39,6 +39,8 @@ constexpr size_t kMaxCells = 1024;
 struct HostState {
   std::atomic<double> offset{0};
   std::atomic<double> velocity{0};
+  /** A finger is on the list (a drag in progress, moving or held still): the list is never at rest then. */
+  std::atomic<bool> touching{false};
   std::atomic<uint32_t> seq{0};
   /** A step is queued: the host does not queue another until it ran. */
   std::atomic<bool> queued{false};
@@ -69,7 +71,7 @@ class ListInbox {
   std::shared_ptr<HostState> add(Tag tag);
   void remove(Tag tag);
   /** Any thread. Stores the offset and queues one step when none is queued. */
-  void publish(Tag tag, double offset, double velocity);
+  void publish(Tag tag, double offset, double velocity, bool touching);
   void publishDrag(Tag tag, int phase, uint64_t key, double center);
   /** Kept for the hosts' tap path; cells are React views, so taps reach JS through the normal touch dispatch. */
   void publishPress(Tag tag, float x, float y, bool longPress);

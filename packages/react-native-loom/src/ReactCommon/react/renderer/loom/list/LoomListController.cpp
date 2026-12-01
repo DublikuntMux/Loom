@@ -59,13 +59,14 @@ std::shared_ptr<HostState> ListInbox::find(Tag tag) {
   return found == states_.end() ? nullptr : found->second;
 }
 
-void ListInbox::publish(Tag tag, double offset, double velocity) {
+void ListInbox::publish(Tag tag, double offset, double velocity, bool touching) {
   const auto state = find(tag);
   if (state == nullptr) {
     return;
   }
   state->offset.store(offset, std::memory_order_relaxed);
   state->velocity.store(velocity, std::memory_order_relaxed);
+  state->touching.store(touching, std::memory_order_relaxed);
   state->seq.fetch_add(1, std::memory_order_relaxed);
   if (!state->queued.exchange(true) && state->wake) {
     state->wake();
@@ -1147,8 +1148,10 @@ void ListController::emitEvents(LoomRenderer& renderer, const Frame& frame, doub
     }
     emit(folly::dynamic::object("type", "viewable")("entered", std::move(entered))("left", std::move(left)));
   }
-  if (!shownPending_.empty() && std::fabs(host_->velocity.load(std::memory_order_relaxed)) < 1.0) {
-    // `onItemsShown`: batched once the scroll settles, for the app's async work per item.
+  if (!shownPending_.empty() && !host_->touching.load(std::memory_order_relaxed) &&
+      std::fabs(host_->velocity.load(std::memory_order_relaxed)) < 1.0) {
+    // `onItemsShown`: batched once the scroll settles (no finger on the list, no momentum), for the app's async work
+    // per item. A finger held still mid-drag reads as zero velocity, so velocity alone is not rest.
     folly::dynamic keys = folly::dynamic::array();
     for (const Key key : shownPending_) {
       if (core_.indexOf(key) >= 0) {

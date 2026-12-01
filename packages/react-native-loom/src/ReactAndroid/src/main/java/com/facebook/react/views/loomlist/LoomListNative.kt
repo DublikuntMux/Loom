@@ -12,8 +12,11 @@ package com.facebook.react.views.loomlist
  * at most one worker step; none of them blocks or touches JS.
  */
 internal object LoomListNative {
-  /** The scroll offset (dip, the native offset in content coordinates) and the velocity (dip per second). */
-  @JvmStatic external fun publish(tag: Int, offset: Double, velocity: Double)
+  /**
+   * The scroll offset (dip, the native offset in content coordinates), the velocity (dip per second) and whether a
+   * finger is dragging the list (it is never at rest then, even when the finger is held still).
+   */
+  @JvmStatic external fun publish(tag: Int, offset: Double, velocity: Double, touching: Boolean)
 
   /** Drag: phase 1 begin (with the row's view tag), 2 move (centre in content dip), 3 end, 4 cancel. */
   @JvmStatic external fun publishDrag(tag: Int, phase: Int, rowTag: Int, center: Double)
