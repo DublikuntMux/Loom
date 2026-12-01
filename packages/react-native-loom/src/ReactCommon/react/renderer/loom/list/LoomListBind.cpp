@@ -321,15 +321,6 @@ bool Expr::readsNeighbour() const {
   return false;
 }
 
-void Expr::itemSlots(std::vector<uint32_t>& out) const {
-  if (op == Op::Field && src == 0) {
-    out.push_back(slot);
-  }
-  for (const auto& arg : args) {
-    arg.itemSlots(out);
-  }
-}
-
 Expr compileProgram(const folly::dynamic& program) {
   if (!program.isArray() || program.empty() || !program[0].isString()) {
     malformed("a program is not an array that starts with its op");
