@@ -13,14 +13,21 @@ IN=$(cd "$(dirname "${1:?usage: repack-js-ios.sh <in.app> <out.app>}")" && pwd)/
 OUT=$(cd "$(dirname "${2:?usage: repack-js-ios.sh <in.app> <out.app>}")" && pwd)/$(basename "$2")
 TMP=$(mktemp -d)
 cd "$APP"
-npx react-native bundle --platform ios --dev false --entry-file "${ENTRY:-index.js}" \
-  --bundle-output "$TMP/main.js" --minify false --reset-cache > "$TMP/bundle.log"
-node_modules/hermes-compiler/hermesc/osx-bin/hermesc -emit-binary -O -w -out "$TMP/main.jsbundle" "$TMP/main.js"
+# The bundle Xcode's "Bundle React Native code and images" phase would make: React Native's own
+# react-native-xcode.sh from the tree the app builds against (the materialized Loom tree, or the stock package for
+# the stock variant), with a Release configuration and the app's Pods (its hermesc). VARIANT=stock for the stock app.
+if [ "${VARIANT:-}" = "stock" ]; then RN=node_modules/react-native; export LOOM_BENCH_STOCK=1; else RN=node_modules/.loom/react-native; unset LOOM_BENCH_STOCK; fi
+mkdir -p "$TMP/dest"
+env CONFIGURATION=Release PLATFORM_NAME="$( [ -f "$IN/embedded.mobileprovision" ] && echo iphoneos || echo iphonesimulator )" \
+  CONFIGURATION_BUILD_DIR="$TMP" UNLOCALIZED_RESOURCES_FOLDER_PATH=dest PROJECT_DIR="$APP/ios" PODS_ROOT="$APP/ios/Pods" \
+  BUNDLE_COMMAND=bundle /bin/sh -c "\"$APP/$RN/scripts/xcode/with-environment.sh\" \"$APP/$RN/scripts/react-native-xcode.sh\"" > "$TMP/bundle.log" 2>&1 || { tail -20 "$TMP/bundle.log"; exit 1; }
+cp "$TMP/dest/main.jsbundle" "$TMP/main.jsbundle"
 if [ "$IN" != "$OUT" ]; then
   rm -rf "$OUT"
   cp -R "$IN" "$OUT"
 fi
 cp "$TMP/main.jsbundle" "$OUT/main.jsbundle"
+[ -d "$TMP/dest/assets" ] && cp -R "$TMP/dest/assets" "$OUT/"
 if [ -f "$OUT/embedded.mobileprovision" ]; then
   security cms -D -i "$OUT/embedded.mobileprovision" > "$TMP/prov.plist"
   SHA=$(python3 - "$TMP/prov.plist" <<'PY'

@@ -12,7 +12,7 @@
 #   DD_ROOT           DerivedData root (default <repo>/.local/bench/real-world/ios-dd)
 #   CONFIGURATION     Xcode configuration (default Release; Debug gives a development build for Metro and the devtools)
 #   CLEAN_DD=1        delete the variant's DerivedData after copying the app (saves ~11 GB each)
-#   SKIP_POD=1        reuse the Pods project of the previous run (same variant only)
+#   SKIP_POD=1        reuse the Pods project of the previous run (ignored when it was installed for another variant)
 #   XCODE_ARGS        extra xcodebuild arguments (default CODE_SIGN_INJECT_BASE_ENTITLEMENTS=YES so
 #                     Instruments can attach to the Release build)
 #
@@ -62,6 +62,9 @@ fi
 # regenerates the project and header maps and throws away Xcode's incremental build.
 # `SKIP_POD=1` skips it, `FORCE_POD=1` runs it regardless.
 POD_STAMP=ios/Pods/.loom-pod-stamp
+# The variant and Loom switches the Pods project was last installed for: `SKIP_POD` may only reuse a project of the
+# same variant (a `js` app linked against `stock` pods builds, but without the Loom renderer).
+POD_VARIANT=ios/Pods/.loom-pod-variant
 pod_stamp() {
   {
     echo "variant=$CONFIG"
@@ -76,16 +79,25 @@ pod_stamp() {
 }
 WANT_STAMP=$(pod_stamp)
 PODS_INSTALLED=0
-if [ -n "$SKIP_POD" ]; then : > "$LOG"; PODS_INSTALLED=1; fi
+WANT_VARIANT="$CONFIG ${LOOM_ENV[*]}"
+if [ -n "$SKIP_POD" ]; then
+  if [ "$(cat "$POD_VARIANT" 2>/dev/null)" != "$WANT_VARIANT" ]; then
+    echo "SKIP_POD ignored: the Pods project was installed for '$(cat "$POD_VARIANT" 2>/dev/null || echo unknown)', not '$WANT_VARIANT'"
+  else
+    : > "$LOG"; PODS_INSTALLED=1
+  fi
+fi
 if [ -z "$SKIP_POD" ] && [ -z "$FORCE_POD" ] && [ -d ios/Pods/Pods.xcodeproj ] &&
    [ -f "$POD_STAMP" ] && [ "$(cat "$POD_STAMP")" = "$WANT_STAMP" ]; then
   echo "pod install skipped (inputs unchanged)"
+  echo "$WANT_VARIANT" > "$POD_VARIANT"
   : > "$LOG"
   PODS_INSTALLED=1
 fi
 if [ $PODS_INSTALLED -eq 0 ]; then
   (cd ios && "${LOOM_ENV[@]}" pod install) > "$LOG" 2>&1 || { echo "pod install failed, see $LOG"; exit 1; }
   echo "$WANT_STAMP" > "$POD_STAMP"
+  echo "$WANT_VARIANT" > "$POD_VARIANT"
 fi
 cd ios || exit 1
 xcodebuild -workspace LoomBenchApp.xcworkspace -scheme LoomBenchApp -configuration ${CONFIGURATION:-Release} \
