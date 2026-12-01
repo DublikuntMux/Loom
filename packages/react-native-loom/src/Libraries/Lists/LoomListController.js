@@ -1226,6 +1226,21 @@ class LoomListController {
     }
     this.firstWindow = 0;
     this.dataChanged = false;
+    // The items the sent cells show now get every slot their bindings read, in this commit and ahead of the cells: a
+    // binding added here (a getter site that showed a new prop) must never read a slot its item lacks, which native
+    // would show as null until the slices reach that item. Only what native lacks is written.
+    if (cells.length > 0) {
+      const shown = [];
+      for (let i = 0; i < cells.length; i++) {
+        const id = this.cellKey(cells[i][0]);
+        if (id !== 0) {
+          shown.push(id);
+        }
+      }
+      if (shown.length > 0) {
+        this._writeFields(shown);
+      }
+    }
     this._scheduleFields();
     // Cells of a type that failed while its items' fields were written (a root choice): values mode, in this commit.
     // Cells queued then for another reason (a getter site showed a new prop) go with the next flush.

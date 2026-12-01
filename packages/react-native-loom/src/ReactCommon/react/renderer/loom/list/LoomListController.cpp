@@ -217,6 +217,7 @@ void ListController::splice(const ListOp& op) {
       continue; // moved, not deleted
     }
     fields_.erase(key);
+    fieldsSet_.erase(key);
     signals_.erase(key); // item signals are freed with their item (v2 plan 3.1)
     changed_.erase(key);
     needFields_.erase(key);
@@ -257,11 +258,14 @@ void ListController::splice(const ListOp& op) {
 void ListController::fields(ListOp& op) {
   for (auto& [key, values] : op.fields) {
     auto& stored = fields_[key];
+    auto& set = fieldsSet_[key];
     for (auto& [slot, value] : values) {
       if (slot >= stored.size()) {
         stored.resize(slot + 1);
+        set.resize(slot + 1, false);
       }
       stored[slot] = std::move(value);
+      set[slot] = true;
     }
     needFields_.erase(key);
     requestedFields_.erase(key);
@@ -279,6 +283,20 @@ void ListController::fields(ListOp& op) {
   dirty_ = true;
 }
 
+bool ListController::hasSlotsFor(Key key, uint32_t type) const {
+  const auto slots = typeSlots_.find(type);
+  if (slots == typeSlots_.end()) {
+    return true;
+  }
+  const auto set = fieldsSet_.find(key);
+  for (const uint32_t slot : slots->second) {
+    if (set == fieldsSet_.end() || slot >= set->second.size() || !set->second[slot]) {
+      return false;
+    }
+  }
+  return true;
+}
+
 void ListController::templates(const ListOp& op) {
   if (op.words.empty() || !op.payload.isArray()) {
     return;
@@ -287,6 +305,7 @@ void ListController::templates(const ListOp& op) {
   if (programs_.size() < first + op.payload.size()) {
     programs_.resize(first + op.payload.size());
     programReadsNeighbour_.resize(programs_.size(), false);
+    programSlots_.resize(programs_.size());
   }
   for (size_t i = 0; i < op.payload.size(); ++i) {
     try {
@@ -296,6 +315,8 @@ void ListController::templates(const ListOp& op) {
       programs_[first + i] = Expr{};
     }
     programReadsNeighbour_[first + i] = programs_[first + i].readsNeighbour();
+    programSlots_[first + i].clear();
+    programs_[first + i].itemSlots(programSlots_[first + i]);
     anyNeighbourReads_ = anyNeighbourReads_ || programReadsNeighbour_[first + i];
   }
 }
@@ -358,6 +379,18 @@ void ListController::cell(const ListOp& op) {
   // What the views show is what React wrote, which native does not know exactly (React may have rendered before the
   // item's fields arrived, or another item than the one native bound since): the next bind writes every binding.
   cell.bindings = std::move(bindings);
+  // The slots items of this type must have before native binds one into a cell (a new binding may read a slot that
+  // items sent earlier lack: they wait for it instead of showing null).
+  auto& typeSlots = typeSlots_[type];
+  for (const auto& binding : cell.bindings) {
+    if (binding.program < programSlots_.size()) {
+      for (const uint32_t slot : programSlots_[binding.program]) {
+        if (std::find(typeSlots.begin(), typeSlots.end(), slot) == typeSlots.end()) {
+          typeSlots.push_back(slot);
+        }
+      }
+    }
+  }
   if (fresh) {
     publishCellKey(slot, cell.key);
     free_[type].push_back(slot);
@@ -730,7 +763,7 @@ int32_t ListController::ensureCell(LoomRenderer& renderer, Key key, bool mustFil
     }
     releaseRow(renderer, key); // the item's type changed: it moves to a cell of its new type
   }
-  if (fields_.count(key) == 0) {
+  if (fields_.count(key) == 0 || !hasSlotsFor(key, record->type)) {
     if (requestedFields_.count(key) == 0) {
       needFields_.insert(key);
     }
