@@ -1546,9 +1546,15 @@ static char kLoomInputFrameSyncKey;
     }
     return *observedTransaction;
   };
+  // Only the observers the batch reaches: a scroll view re-clips its children (and adjusts for
+  // maintainVisibleContentPosition) after every transaction that mounted, which is a walk of its whole
+  // subtree; a batch that changed nothing inside it (a list binding rows every frame elsewhere on the
+  // screen) cannot change what it clips.
+  NSHashTable *touchedObservers = [self directObserversTouchedBy:batch surfaceId:surfaceId registry:registry];
   [self directNotifyTransactionObservers:surfaceId
                                   before:YES
-                             transaction:transactionForObservers];
+                             transaction:transactionForObservers
+                                    only:touchedObservers];
   auto updateImageState = [&](Tag tag, const folly::dynamic &rawProps) {
     [self directUpdateImageStateForTag:tag surfaceId:surfaceId rawProps:rawProps];
   };
@@ -1811,7 +1817,8 @@ static char kLoomInputFrameSyncKey;
   LoomTextSetApplyingAnimationFrame(false);
   [self directNotifyTransactionObservers:surfaceId
                                   before:NO
-                             transaction:transactionForObservers];
+                             transaction:transactionForObservers
+                                    only:touchedObservers];
   [_mountingManager.delegate mountingManager:_mountingManager didMountComponentsWithRootTag:surfaceId];
 }
 
@@ -1834,19 +1841,70 @@ static char kLoomInputFrameSyncKey;
   }
 }
 
+/**
+ * The transaction observers of the surface that contain a view the batch creates, updates, lays out,
+ * inserts into, removes from or deletes (an observer is told about a transaction that can change its
+ * subtree). Nil when the surface has none. Each view's ancestor chain is walked once per batch.
+ */
+- (NSHashTable *)directObserversTouchedBy:(const LoomMountBatch &)batch
+                                surfaceId:(SurfaceId)surfaceId
+                                 registry:(RCTComponentViewRegistry *)registry
+{
+  auto observers = _directTransactionObservers.find(surfaceId);
+  if (observers == _directTransactionObservers.end() || observers->second.empty()) {
+    return nil;
+  }
+  NSHashTable *candidates = [NSHashTable weakObjectsHashTable];
+  for (const auto &[tag, view] : observers->second) {
+    UIView *strongView = view;
+    if (strongView != nil) {
+      [candidates addObject:strongView];
+    }
+  }
+  NSHashTable *touched = [NSHashTable weakObjectsHashTable];
+  if (candidates.count == 0) {
+    return touched;
+  }
+  NSHashTable *visited = [NSHashTable weakObjectsHashTable];
+  auto walk = [&](Tag tag) {
+    for (UIView *view = [registry findComponentViewWithTag:tag]; view != nil && ![visited containsObject:view];
+         view = view.superview) {
+      [visited addObject:view];
+      if ([candidates containsObject:view]) {
+        [touched addObject:view];
+      }
+    }
+  };
+  for (const auto &operation : batch.operations) {
+    std::visit(
+        [&](const auto &op) {
+          walk(op.tag);
+          if constexpr (requires { op.parentTag; }) {
+            walk(op.parentTag);
+          }
+        },
+        operation);
+    if (touched.count == candidates.count) {
+      break;
+    }
+  }
+  return touched;
+}
+
 - (void)directNotifyTransactionObservers:(SurfaceId)surfaceId
                                   before:(BOOL)before
                              transaction:(const std::function<const MountingTransaction &()> &)transaction
+                                    only:(NSHashTable *)only
 {
   auto observers = _directTransactionObservers.find(surfaceId);
-  if (observers == _directTransactionObservers.end()) {
+  if (observers == _directTransactionObservers.end() || (only != nil && only.count == 0)) {
     return;
   }
   // Observers may mount or unmount views (and so change this map) while being notified.
   NSMutableArray<UIView<RCTMountingTransactionObserving> *> *views = [NSMutableArray new];
   for (const auto &[tag, view] : observers->second) {
     UIView<RCTComponentViewProtocol> *strongView = view;
-    if (strongView != nil) {
+    if (strongView != nil && (only == nil || [only containsObject:strongView])) {
       [views addObject:(UIView<RCTMountingTransactionObserving> *)strongView];
     }
   }
