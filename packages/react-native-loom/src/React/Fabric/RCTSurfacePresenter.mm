@@ -72,6 +72,9 @@
 #import <react/renderer/imagemanager/primitives.h>
 #if LOOM_RENDERER
 #import <react/renderer/loom/binding/LoomBinding.h>
+#import <react/renderer/runtimescheduler/LoomJavaScriptThread.h>
+#import <QuartzCore/QuartzCore.h>
+#import <objc/runtime.h>
 #import <react/renderer/loom/binding/LoomEventManager.h>
 #import <react/renderer/loom/core/LoomRenderer.h>
 #import <react/renderer/loom/core/LoomSnapshot.h>
@@ -732,6 +735,280 @@ extern "C" void LoomSnapshotNoteBundle(const char *identity)
 }
 
 @end
+
+#if LOOM_RENDERER
+namespace {
+/** The scheduler's event beat, with a way to hand its queued events to JavaScript right now. */
+class LoomAppleEventBeat final : public facebook::react::AppleEventBeat {
+ public:
+  using AppleEventBeat::AppleEventBeat;
+
+  /**
+   * Main thread. Flushes the queued events now instead of at the end of the run loop's turn. With
+   * \p synchronous the handlers run before this returns (main-thread mode: the runtime is this thread's);
+   * otherwise their task is queued on the JavaScript thread.
+   */
+  void flushNow(bool synchronous) const
+  {
+    if (synchronous) {
+      EventBeat::requestSynchronous();
+    }
+    induce();
+  }
+};
+
+/** Finds the scheduler's event beat once its factory made it; main thread only. */
+struct LoomEventBeatHandle {
+  std::shared_ptr<facebook::react::EventBeat::OwnerBox> ownerBox;
+  const LoomAppleEventBeat *beat{nullptr};
+};
+
+bool loomUrgentInput(const facebook::react::RawEvent &event)
+{
+  using Category = facebook::react::RawEvent::Category;
+  switch (event.category) {
+    case Category::Discrete:
+    case Category::ContinuousStart:
+    case Category::ContinuousEnd:
+      return true;
+    case Category::Unspecified:
+      // TextInput's own events carry no category; for React they are discrete, as on the web.
+      return event.type == "topChange" || event.type == "topKeyPress" || event.type == "topTextInput" ||
+          event.type == "topSelectionChange" || event.type == "topSubmitEditing" || event.type == "topEndEditing";
+    default:
+      return false;
+  }
+}
+} // namespace
+
+/**
+ * Input answered in the frame it arrives in, on iOS. Two parts:
+ *
+ * - From the edit (`RCTLoomAnswerTextInputNow`, both modes): a TextInput's change is handed to JavaScript
+ *   while UIKit is still processing the key, not at the end of the run loop's turn, so JavaScript answers
+ *   (a formatted value, a rejected character) while UIKit does the rest of the key's work, and the
+ *   before-commit wait below finds the answer ready. With JavaScript on the main thread the handlers simply
+ *   run there and then and their result is applied inside the edit. With JavaScript on its own thread the
+ *   main thread does not wait, unless the input's text cannot be written in place (styled text, an IME
+ *   composition): writing `attributedText` outside the edit resets the keyboard (30-60 ms), inside it is
+ *   cheap, so then it waits inside the edit for at most half a frame period, applying results meanwhile
+ *   (so JavaScript waiting on the main thread is served, not deadlocked), and not while JavaScript has been
+ *   answering slower.
+ *
+ * - Before the commit (JavaScript on its own thread): other urgent input (touches, discrete events) is
+ *   handed to JavaScript by the event beat at the end of the main run loop's turn; an observer right after
+ *   it and before Core Animation's commit waits for the answer, up to half a frame period after the frame's
+ *   vsync, so it is in this commit instead of the next. Same skip rule.
+ *
+ * The frame's vsync and period come from a display link: ProMotion displays change rate on their own, and
+ * `targetTimestamp - timestamp` is the actual frame duration (`duration` is the maximum rate's). The link
+ * runs only while input is arriving (it pauses a second after the last), so an idle app gets no per-frame
+ * wakeups. Before it has a tick, the turn's first input is the frame start and the budget is the screen's
+ * fastest rate's, the smaller one. `-LoomInputSync 0` turns all of it off.
+ */
+@interface RCTLoomInputFrameSync : NSObject
+- (instancetype)initWithDispatcher:(const facebook::react::EventDispatcher::Shared &)dispatcher
+                  runtimeScheduler:(std::weak_ptr<facebook::react::RuntimeScheduler>)runtimeScheduler
+                         eventBeat:(std::shared_ptr<LoomEventBeatHandle>)eventBeat;
+- (void)answerNow:(BOOL)waitInEdit;
+@end
+
+@interface RCTLoomInputFrameSyncTicker : NSObject
+@property (nonatomic, weak) RCTLoomInputFrameSync *owner;
+@end
+
+@interface RCTLoomInputFrameSync ()
+- (void)tick:(CADisplayLink *)link;
+@end
+
+@implementation RCTLoomInputFrameSyncTicker
+- (void)tick:(CADisplayLink *)link
+{
+  [_owner tick:link];
+}
+@end
+
+/** The live input sync (main thread); a TextInput reaches it through `RCTLoomAnswerTextInputNow`. */
+static __weak RCTLoomInputFrameSync *gLoomInputFrameSync;
+
+@implementation RCTLoomInputFrameSync {
+  std::weak_ptr<facebook::react::RuntimeScheduler> _runtimeScheduler;
+  std::shared_ptr<LoomEventBeatHandle> _eventBeat;
+  std::shared_ptr<const facebook::react::EventListener> _listener;
+  facebook::react::EventDispatcher::Weak _dispatcher;
+  BOOL _jsOnMainThread;
+  CFRunLoopObserverRef _observer;
+  CADisplayLink *_link;
+  CFTimeInterval _fastestPeriod;
+  CFTimeInterval _tickTimestamp; // the last tick's vsync, 0 when stale
+  CFTimeInterval _tickPeriod;
+  CFTimeInterval _lastInput;
+  CFTimeInterval _turnInput; // the first urgent input of this turn, 0 when none
+  BOOL _turnSent; // this turn's input was already handed to JavaScript (inside an edit)
+}
+
+- (instancetype)initWithDispatcher:(const facebook::react::EventDispatcher::Shared &)dispatcher
+                  runtimeScheduler:(std::weak_ptr<facebook::react::RuntimeScheduler>)runtimeScheduler
+                         eventBeat:(std::shared_ptr<LoomEventBeatHandle>)eventBeat
+{
+  if (self = [super init]) {
+    _runtimeScheduler = std::move(runtimeScheduler);
+    _eventBeat = std::move(eventBeat);
+    _dispatcher = dispatcher;
+    _jsOnMainThread = facebook::react::LoomJavaScriptThread::onUIThread();
+    NSInteger fastest = UIScreen.mainScreen.maximumFramesPerSecond;
+    _fastestPeriod = 1.0 / (fastest > 0 ? fastest : 60);
+    gLoomInputFrameSync = self;
+    if (!_jsOnMainThread) {
+      __weak RCTLoomInputFrameSync *weakSelf = self;
+      _listener = std::make_shared<const facebook::react::EventListener>(
+          [weakSelf](const facebook::react::RawEvent &event) {
+            if (loomUrgentInput(event) && [NSThread isMainThread]) {
+              [weakSelf noteInput];
+            }
+            return false;
+          });
+      dispatcher->addListener(_listener);
+      // After the event beat (order 0) hands the turn's events to JavaScript, before Core Animation's
+      // commit (order 2000000).
+      _observer = CFRunLoopObserverCreateWithHandler(
+          kCFAllocatorDefault, kCFRunLoopBeforeWaiting, true, 1000, ^(CFRunLoopObserverRef, CFRunLoopActivity) {
+            [weakSelf beforeCommit];
+          });
+      CFRunLoopAddObserver(CFRunLoopGetMain(), _observer, kCFRunLoopCommonModes);
+    }
+  }
+  return self;
+}
+
+- (void)dealloc
+{
+  if (_listener) {
+    if (auto dispatcher = _dispatcher.lock()) {
+      dispatcher->removeListener(_listener);
+    }
+  }
+  CFRunLoopObserverRef observer = _observer;
+  CADisplayLink *link = _link;
+  if (observer != nullptr || link != nil) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+      if (observer != nullptr) {
+        CFRunLoopObserverInvalidate(observer);
+        CFRelease(observer);
+      }
+      [link invalidate];
+    });
+  }
+}
+
+/** Main thread: an urgent input event was dispatched in this turn. */
+- (void)noteInput
+{
+  const CFTimeInterval now = CACurrentMediaTime();
+  if (_turnInput == 0) {
+    _turnInput = now;
+  }
+  _lastInput = now;
+  if (_link == nil) {
+    RCTLoomInputFrameSyncTicker *ticker = [RCTLoomInputFrameSyncTicker new];
+    ticker.owner = self;
+    _link = [CADisplayLink displayLinkWithTarget:ticker selector:@selector(tick:)];
+    [_link addToRunLoop:[NSRunLoop mainRunLoop] forMode:NSRunLoopCommonModes];
+  }
+  _link.paused = NO;
+}
+
+- (void)tick:(CADisplayLink *)link
+{
+  _tickTimestamp = link.timestamp;
+  _tickPeriod = link.targetTimestamp - link.timestamp;
+  if (_tickTimestamp - _lastInput > 1.0) {
+    link.paused = YES;
+    _tickTimestamp = 0;
+  }
+}
+
+/** The current frame's start (media time) and period, from the display link while it is fresh. */
+- (void)frameAt:(CFTimeInterval)now start:(CFTimeInterval *)start period:(CFTimeInterval *)period
+{
+  *period = _fastestPeriod;
+  *start = _turnInput > 0 ? _turnInput : now;
+  if (_tickTimestamp > 0 && _tickPeriod > 0 && now - _tickTimestamp < 0.5) {
+    *period = _tickPeriod;
+    *start = _tickTimestamp + std::floor((now - _tickTimestamp) / _tickPeriod) * _tickPeriod;
+  }
+}
+
+static std::chrono::steady_clock::time_point LoomSteadyFromMedia(CFTimeInterval mediaTime, CFTimeInterval now)
+{
+  return std::chrono::steady_clock::now() -
+      std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(now - mediaTime));
+}
+
+static std::chrono::nanoseconds LoomNanos(CFTimeInterval seconds)
+{
+  return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::duration<double>(seconds));
+}
+
+- (void)answerNow:(BOOL)waitInEdit
+{
+  auto owner = _eventBeat->ownerBox ? _eventBeat->ownerBox->owner.lock() : nullptr;
+  if (owner == nullptr || _eventBeat->beat == nullptr) {
+    return;
+  }
+  const CFTimeInterval now = CACurrentMediaTime();
+  if (_jsOnMainThread) {
+    // One thread: the handlers run now, then their commits are applied, all inside the edit.
+    _eventBeat->beat->flushNow(true);
+    facebook::react::LoomBinding::applyResultsUntil(LoomSteadyFromMedia(now + _fastestPeriod / 2, now));
+    return;
+  }
+  _eventBeat->beat->flushNow(false);
+  auto runtimeScheduler = _runtimeScheduler.lock();
+  facebook::react::LoomBinding::inputSent(runtimeScheduler.get());
+  _turnSent = YES;
+  if (!waitInEdit) {
+    return;
+  }
+  CFTimeInterval frameStart = 0;
+  CFTimeInterval period = 0;
+  [self frameAt:now start:&frameStart period:&period];
+  facebook::react::LoomBinding::waitForInputResponseUntil(
+      LoomSteadyFromMedia(now + period / 2, now), LoomNanos(period / 2));
+}
+
+- (void)beforeCommit
+{
+  const BOOL sent = _turnSent;
+  _turnSent = NO;
+  if (_turnInput == 0) {
+    return;
+  }
+  const CFTimeInterval now = CACurrentMediaTime();
+  CFTimeInterval frameStart = 0;
+  CFTimeInterval period = 0;
+  [self frameAt:now start:&frameStart period:&period];
+  _turnInput = 0;
+  if (!sent) {
+    auto runtimeScheduler = _runtimeScheduler.lock();
+    facebook::react::LoomBinding::inputSent(runtimeScheduler.get());
+  }
+  facebook::react::LoomBinding::waitForInputResponse(LoomSteadyFromMedia(frameStart, now), LoomNanos(period));
+}
+@end
+
+/**
+ * Loom: called by a TextInput inside UIKit's edit, right after it dispatched the change, to hand it to
+ * JavaScript now; `waitInEdit` when its answer cannot be written in place and is waited for inside the edit
+ * (see RCTLoomInputFrameSync). Main thread only.
+ */
+void RCTLoomAnswerTextInputNow(BOOL waitInEdit)
+{
+  [gLoomInputFrameSync answerNow:waitInEdit];
+}
+
+static char kLoomInputFrameSyncKey;
+#endif
 
 @implementation RCTSurfacePresenter {
   RCTMountingManager *_mountingManager; // Thread-safe.
@@ -2248,20 +2525,49 @@ extern "C" void LoomSnapshotNoteBundle(const char *identity)
   toolbox.bridgelessBindingsExecutor = _bridgelessBindingsExecutor;
 
   __weak RCTMountingManager *weakMountingManager = _mountingManager;
-  toolbox.eventBeatFactory = [runtimeScheduler, weakMountingManager](
-                                 std::shared_ptr<EventBeat::OwnerBox> ownerBox) -> std::unique_ptr<EventBeat> {
+#if LOOM_RENDERER
+  auto loomEventBeat = std::make_shared<LoomEventBeatHandle>();
+#endif
+  toolbox.eventBeatFactory = [runtimeScheduler,
+                              weakMountingManager
+#if LOOM_RENDERER
+                              ,
+                              loomEventBeat
+#endif
+  ](std::shared_ptr<EventBeat::OwnerBox> ownerBox) -> std::unique_ptr<EventBeat> {
     auto runLoopObserver =
         std::make_unique<const MainRunLoopObserver>(RunLoopObserver::Activity::BeforeWaiting, ownerBox->owner);
     auto windowLayerResolver = [weakMountingManager](Tag tag) -> CALayer * {
       RCTMountingManager *mountingManager = weakMountingManager;
       return [mountingManager.componentViewRegistry findComponentViewWithTag:tag].window.layer;
     };
+#if LOOM_RENDERER
+    loomEventBeat->ownerBox = ownerBox;
+    auto beat = std::make_unique<LoomAppleEventBeat>(
+        std::move(ownerBox), std::move(runLoopObserver), *runtimeScheduler, std::move(windowLayerResolver));
+    loomEventBeat->beat = beat.get();
+    return beat;
+#else
     return std::make_unique<AppleEventBeat>(
         std::move(ownerBox), std::move(runLoopObserver), *runtimeScheduler, std::move(windowLayerResolver));
+#endif
   };
 
   RCTScheduler *scheduler = [[RCTScheduler alloc] initWithToolbox:toolbox];
   scheduler.delegate = self;
+#if LOOM_RENDERER
+  // `-LoomInputSync 0` (a launch argument, or the user default) turns it off.
+  id inputSyncSetting = [NSUserDefaults.standardUserDefaults objectForKey:@"LoomInputSync"];
+  const BOOL inputSyncOff = inputSyncSetting != nil && ![inputSyncSetting boolValue];
+  if (runtimeScheduler && !inputSyncOff) {
+    // Lives and dies with the scheduler, whose event dispatcher and event beat it uses.
+    RCTLoomInputFrameSync *inputFrameSync =
+        [[RCTLoomInputFrameSync alloc] initWithDispatcher:scheduler.directRendererEventDispatcher
+                                         runtimeScheduler:runtimeScheduler
+                                                eventBeat:loomEventBeat];
+    objc_setAssociatedObject(scheduler, &kLoomInputFrameSyncKey, inputFrameSync, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  }
+#endif
 
   return scheduler;
 }

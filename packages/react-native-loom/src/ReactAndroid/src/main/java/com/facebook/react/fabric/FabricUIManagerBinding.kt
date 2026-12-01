@@ -89,6 +89,16 @@ internal class FabricUIManagerBinding : HybridClassBase() {
    */
   external fun flushDirectAnimationFrame()
 
+  /** Input frame sync: an urgent input event was handed to JavaScript just now. */
+  external fun loomInputSent()
+
+  /**
+   * Input frame sync: waits for JavaScript to answer pending input within this frame's budget (half
+   * of [framePeriodNanos] after [frameTimeNanos]). 0 nothing pending, 1 answered, 2 timed out,
+   * 3 skipped because JavaScript has been answering slower than the budget.
+   */
+  external fun loomWaitForInput(frameTimeNanos: Long, framePeriodNanos: Long): Int
+
   external fun driveCxxAnimations()
 
   external fun driveAnimationBackend(frameTimeNanos: Long)

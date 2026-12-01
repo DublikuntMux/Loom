@@ -199,6 +199,12 @@ class FabricUIManagerBinding : public jni::HybridClass<FabricUIManagerBinding>,
    */
   void flushDirectAnimationFrame();
 
+  /** Input frame sync: an urgent input event was handed to JavaScript just now. */
+  void loomInputSent();
+
+  /** Input frame sync: waits for JS to answer pending input within this frame's budget. */
+  jint loomWaitForInput(jlong frameTimeNanos, jlong framePeriodNanos);
+
   void setPixelDensity(float pointScaleFactor);
 
   void driveCxxAnimations();
@@ -272,6 +278,7 @@ class FabricUIManagerBinding : public jni::HybridClass<FabricUIManagerBinding>,
   bool enableFabricLogs_{false};
 
   std::shared_ptr<AndroidAnimationChoreographer> animationChoreographer_;
+  std::weak_ptr<RuntimeScheduler> loomRuntimeScheduler_;
 };
 
 } // namespace facebook::react

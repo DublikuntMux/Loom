@@ -67,7 +67,16 @@ jsi::Value LoomBinding::getDirectDOM(
   // create it, because a library read a bounding rect in a layout effect.
   const bool layoutReader = method == "getBoundingClientRect" || method == "getInnerSize" ||
       method == "getBorderWidth" || method == "getOffset";
-  const bool fastRead = layoutReader && worker_->computesAhead() && !worker_->onUIThread();
+  // The tree readers (parent, children, connectivity, document order and ids) read
+  // only the renderer's own tree, which every computed commit has already updated: the same wait as
+  // the layout readers. Event dispatch reads them on every touch (the responder's `isConnected`, a
+  // library's `contains`), and waiting for the mount there held a touch for as long as the UI thread
+  // took to apply the previous commit.
+  const bool treeReader = method == "getParentNode" || method == "getChildNodes" ||
+      method == "isConnected" || method == "compareDocumentPosition" ||
+      method == "getElementById";
+  const bool fastRead =
+      (layoutReader || treeReader) && worker_->computesAhead() && !worker_->onUIThread();
   const bool timeMeasure = LoomWorkerProfile::enabled() && measureMethod;
   const auto measureStart = timeMeasure ? LoomWorkerProfile::Clock::now() : LoomWorkerProfile::Clock::time_point{};
   std::shared_lock<std::shared_mutex> computedReadGate;
