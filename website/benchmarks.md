@@ -274,6 +274,64 @@ node apps/loom-bench-app/bench/run.js --platform android --device <adb serial> \
 node apps/loom-bench-app/bench/signals-cost.js <result file>.jsonl --md
 ```
 
+## LoomList against other lists
+
+The same scripted scroll over four screens, in LoomList, Legend List, FlashList and FlatList: a feed (1,000 posts of
+mixed heights), a chat (300 messages, starting at the end), a 3-column grid and a 2-column masonry (300 cells each;
+FlashList is the only other list with those layouts). Every list in a scenario renders the same screen: the same
+data, rows (a `Pressable`), status line and press handler, and no scroll handler. Each list gets only the props its
+own API needs (an estimated size, the initial index).
+
+Frames drawn counts the frames rendered during the same scroll, so more is smoother. Janky frames missed their
+deadline; p95 and p99 are frame times. Both cover the whole scroll. UI thread per frame is the mean over the last 120
+frames. Two runs per cell, the arm order reversed in the second; the tables show their mean.
+
+Device: Infinix X6516 (Android, armeabi-v7a, 60 Hz), release builds with the Loom JS renderer and folding, React
+Native 0.89.0-rc.4, 2026-12-01. Results:
+[`loomlist-infinix-js-2026-12-01.md`](https://github.com/ammarahm-ed/Loom/blob/main/apps/loom-bench-app/bench/results/loomlist-infinix-js-2026-12-01.md)
+and
+[`loomlist-infinix-on-2026-12-01.md`](https://github.com/ammarahm-ed/Loom/blob/main/apps/loom-bench-app/bench/results/loomlist-infinix-on-2026-12-01.md).
+
+### JavaScript on its own thread
+
+| Scenario | List | Frames drawn | Janky frames | p95 | p99 | UI thread per frame |
+| -------- | ---- | ------------ | ------------ | --- | --- | ------------------- |
+| Feed | LoomList | 267.5 | **22.5** | 30 ms | 37 ms | **6.4 ms** |
+| Feed | Legend List | 251 | 43 | 36 ms | 61 ms | 8.0 ms |
+| Feed | FlashList | 282 | 242.5 | 36 ms | 40 ms | 6.8 ms |
+| Feed | FlatList | 258.5 | 39.5 | 35 ms | 47 ms | 8.2 ms |
+| Chat | LoomList | 259 | **17** | 30.5 ms | 52.5 ms | **6.5 ms** |
+| Chat | Legend List | 236 | 83.5 | 47 ms | 69 ms | 10.5 ms |
+| Chat | FlashList | 295 | 60.5 | 33 ms | 38 ms | 7.4 ms |
+| Chat | FlatList | 168.5 | 50 | 46 ms | 55 ms | 14.8 ms |
+| Grid | LoomList | 253.5 | 16 | 30 ms | 51.5 ms | 7.1 ms |
+| Grid | FlashList | 268 | **5** | 25 ms | 36 ms | 6.9 ms |
+| Masonry | LoomList | 258 | **20** | 32 ms | 44 ms | 7.1 ms |
+| Masonry | FlashList | 290 | 231 | 36 ms | 38 ms | 6.9 ms |
+
+### JavaScript on the main thread
+
+| Scenario | List | Frames drawn | Janky frames | p95 | p99 | UI thread per frame |
+| -------- | ---- | ------------ | ------------ | --- | --- | ------------------- |
+| Feed | LoomList | 227 | 55 | 43 ms | 55 ms | **9.5 ms** |
+| Feed | Legend List | 95 | 53 | 125 ms | 250 ms | 31.2 ms |
+| Feed | FlashList | 101 | 65.5 | 109 ms | 133 ms | 29.3 ms |
+| Feed | FlatList | **238** | **42.5** | 38 ms | 75 ms | 9.8 ms |
+| Chat | LoomList | **217.5** | 61 | 46 ms | 59 ms | **11.6 ms** |
+| Chat | Legend List | 74 | 49 | 150 ms | 175 ms | 38.9 ms |
+| Chat | FlashList | 86 | 65 | 150 ms | 175 ms | 36.7 ms |
+| Chat | FlatList | 163 | **44.5** | 46.5 ms | 105 ms | 15.2 ms |
+| Grid | LoomList | **221.5** | 62 | 47 ms | 61 ms | **10.2 ms** |
+| Grid | FlashList | 90 | **57** | 133.5 ms | 150 ms | 33.3 ms |
+| Masonry | LoomList | **218** | 67 | 47 ms | 59 ms | **12.8 ms** |
+| Masonry | FlashList | 103.5 | **57** | 125 ms | 150 ms | 30.5 ms |
+
+With JavaScript on the main thread, Legend List and FlashList draw fewer than half the frames, so their janky
+count is low only because few frames were drawn at all. FlatList's chat starts at the top and scrolls to the end
+after mounting. LoomList's stale-frame check, run on its own check screens over the same scrolls, found no row drawn
+at a stale position or with stale content; it saw blank area of about 0.003% of the screen per frame with JavaScript
+on its own thread, and less with it on the main thread.
+
 ## Snapshots: first launch
 
 First-screen snapshots ([Snapshots](/guide/snapshots/)) replay the last captured screen from native
