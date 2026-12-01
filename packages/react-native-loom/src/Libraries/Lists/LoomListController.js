@@ -1486,8 +1486,6 @@ class LoomListController {
     }
     if (stale !== null) {
       const cells = stale;
-      const ccT0 = performance.now(); // CCPROBE
-      globalThis.__ccRest = true; // CCPROBE
       ListHost.setBoundUpdates(true);
       try {
         ListHost.flushSync(() => {
@@ -1498,10 +1496,6 @@ class LoomListController {
       } finally {
         ListHost.setBoundUpdates(false);
       }
-      globalThis.__ccRest = null; // CCPROBE
-      console.log('[cc] rest ms=' + (performance.now() - ccT0).toFixed(3) + ' cells=' + cells.length + ' viewable=' + this.viewable.size); // CCPROBE
-    } else { // CCPROBE
-      console.log('[cc] rest ms=0 cells=0 viewable=' + this.viewable.size); // CCPROBE
     }
   }
 

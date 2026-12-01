@@ -23,6 +23,7 @@ module.exports = {
     '/node_modules/react-native/(src|Libraries)/.*\\.js$': '<rootDir>/tests/helpers/rn-transform.js',
     '/src/Libraries/Lists/(__tests__/)?[^/]*\\.js$': '<rootDir>/tests/helpers/rn-transform.js',
     '/src/Libraries/Components/.*\\.js$': '<rootDir>/tests/helpers/rn-transform.js',
+    '/src/Libraries/ReactNative/.*\\.js$': '<rootDir>/tests/helpers/rn-transform.js',
     '/src/Libraries/Animated/.*\\.js$': '<rootDir>/tests/helpers/rn-transform.js',
     '/src/src/private/.*\\.js$': '<rootDir>/tests/helpers/rn-transform.js',
     '/__tests__/.*-test\\.jsx$': '<rootDir>/tests/helpers/fold-transform.js',

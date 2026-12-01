@@ -1,5 +1,7 @@
 'use strict';
 
+const SIGNAL_VALUE_PROPS = new Set(['value']);
+
 /**
  * Where Loom state flows, across the project. The `reactive` feature tracks a component when its render reads Loom
  * state, and Loom state comes only from Loom: a signal or store factory, a Loom hook. From there it can reach a
@@ -809,11 +811,15 @@ function createModel(program, file, options) {
         if (!isLibraryElement(opening.parentPath)) {
           return;
         }
+        const signalProps = signalPropsOf(opening);
         for (const attribute of opening.get('attributes')) {
           if (!attribute.isJSXAttribute() || !attribute.get('value').isJSXExpressionContainer()) {
             continue;
           }
           const name = attribute.node.name.name;
+          if (signalProps !== null && signalProps.has(name)) {
+            continue; // the component takes the signal itself and is not rendered for it
+          }
           const expression = attribute.get('value.expression');
           if (typeof name !== 'string' || /^on[A-Z]/.test(name) || name === 'ref' || name === 'key' || expression.isFunction() || expression.isJSXEmptyExpression()) {
             continue;
@@ -876,6 +882,28 @@ function createModel(program, file, options) {
       return 'View'; // a View that passes its props through
     }
     return source === 'react-native' && (imported === 'View' || imported === 'Text') ? imported : null;
+  }
+
+  /**
+   * The props of a react-native component other than `View` and `Text` that take a signal itself: the
+   * component's Loom override sends a write to native with no render (`TextInput` and `Switch` `value`).
+   * Null for any other element.
+   */
+  function signalPropsOf(element) {
+    const opening = element.isJSXOpeningElement() ? element : element.get('openingElement');
+    const name = opening.node.name;
+    if (name.type !== 'JSXIdentifier') {
+      return null;
+    }
+    const binding = opening.scope.getBinding(name.name);
+    if (binding === undefined || binding.kind !== 'module' || !binding.path.isImportSpecifier()) {
+      return null;
+    }
+    if (binding.path.parent.source.value !== 'react-native') {
+      return null;
+    }
+    const imported = binding.path.node.imported.name || binding.path.node.imported.value;
+    return imported === 'TextInput' || imported === 'Switch' ? SIGNAL_VALUE_PROPS : null;
   }
 
   /** An element of a component imported from a package (not the app, not Loom, not a bound View or Text). */
@@ -1081,6 +1109,7 @@ function createModel(program, file, options) {
     fnInfo: fn => fns.get(fn.node) || register(fn),
     isLibraryElement,
     hostOf,
+    signalPropsOf,
     loomImported,
   };
 }

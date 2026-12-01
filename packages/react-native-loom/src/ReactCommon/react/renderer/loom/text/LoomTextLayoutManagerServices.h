@@ -143,13 +143,29 @@ class LoomTextLayoutManagerServices : public LoomTextServices {
       ParagraphAttributes& outParagraphAttributes) override {
     auto attributes = inherited;
     const auto unifiedName = componentNameByReactViewName(componentName);
-    if (unifiedName != "Paragraph" && unifiedName != "Text") {
+    const bool textInput = unifiedName == "TextInput" || unifiedName == "AndroidTextInput";
+    if (unifiedName != "Paragraph" && unifiedName != "Text" && !textInput) {
       return attributes;
     }
     PropsParserContext context{surfaceId, *contextContainer_};
     // React Native's text props parser reads `RawProps`: the text boundary converts once per
     // changed text node (the result is cached by props generation, see `ParsedTextAttributes`).
     RawProps rawProps{props.toDynamic()};
+    if (textInput) {
+      // A TextInput's text is styled by its own props, on top of the defaults rather than inherited
+      // ones: `BaseTextInputProps::getEffectiveTextAttributes`, which Fabric measures it with. Without
+      // this it was measured in the default font and laid out too short for its own (drawn) font.
+      rawProps.parse(parser<ParagraphTextProps>());
+      ParagraphTextProps parsed{context, ParagraphTextProps{}, rawProps};
+      auto effective = TextAttributes::defaultTextAttributes();
+      effective.fontSizeMultiplier = inherited.fontSizeMultiplier;
+      effective.apply(parsed.textAttributes);
+      // As `getEffectiveTextAttributes`: these apply to the view, not the text.
+      effective.backgroundColor = clearColor();
+      effective.opacity = 1;
+      outParagraphAttributes = parsed.paragraphAttributes;
+      return effective;
+    }
     if (unifiedName == "Paragraph") {
       rawProps.parse(parser<ParagraphTextProps>());
       ParagraphTextProps parsed{context, ParagraphTextProps{}, rawProps};

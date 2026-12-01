@@ -2045,7 +2045,14 @@ requireArguments(rt, "setIsJSResponder", 3, count);
             const jsi::Value&,
             const jsi::Value* arguments,
             size_t count) -> jsi::Value {
-          worker_->synchronize();
+          // Document order is the renderer's own tree: wait for the compute of every submitted
+          // commit, not for the UI thread to mount it (as the NativeDOM tree readers do).
+          std::shared_lock<std::shared_mutex> computedReadGate;
+          if (worker_->computesAhead() && !worker_->onUIThread() && worker_->awaitComputed()) {
+            computedReadGate = worker_->readLock();
+          } else {
+            worker_->synchronize();
+          }
           requireArguments(rt, "compareDocumentPosition", 2, count);
           auto ref = nodeRef(rt, arguments[0]);
           auto otherRef = nodeRef(rt, arguments[1]);

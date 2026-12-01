@@ -64,15 +64,6 @@ function dispatchInBatch(handle, topLevelType, nativeEvent) {
   }
 }
 
-function ccStale(handle) { // CCPROBE
-  for (let node = handle; node != null; node = node.return) { // CCPROBE
-    const props = node.memoizedProps; // CCPROBE
-    if (props != null && props.loomCell !== undefined) { // CCPROBE
-      return props.loomCell.needsCatchUp() ? 1 : 0; // CCPROBE
-    } // CCPROBE
-  } // CCPROBE
-  return -1; // CCPROBE
-} // CCPROBE
 
 function createDispatch(reconciler) {
   return function dispatch(handle, topLevelType, payload, category) {
@@ -80,17 +71,12 @@ function createDispatch(reconciler) {
     // A deleted node has no state: the raw events still go out and nothing else runs.
     const target = handle != null && handle.stateNode != null ? handle : null;
     const nativeEvent = payload != null && typeof payload === 'object' ? payload : {};
-    const ccT0 = performance.now(); // CCPROBE
-    const ccCaught = topLevelType === 'topTouchStart' ? ccStale(target) : -1; // CCPROBE
     setCurrentUpdatePriority(CATEGORY_PRIORITY[category] || DefaultEventPriority);
     try {
       reconciler.batchedUpdates(() => dispatchInBatch(target, topLevelType, nativeEvent));
     } finally {
       setCurrentUpdatePriority(previousPriority);
     }
-    if (topLevelType === 'topTouchStart') { // CCPROBE
-      console.log('[cc] touchStart ms=' + (performance.now() - ccT0).toFixed(3) + ' staleCell=' + ccCaught); // CCPROBE
-    } // CCPROBE
   };
 }
 

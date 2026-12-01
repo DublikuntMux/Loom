@@ -278,3 +278,32 @@ test('Reanimated shared values are not Loom state: their .value reads and workle
   assert.doesNotMatch(out, /_loomR\.track/); // no render subscription
   assert.doesNotMatch(out, /_loomR\.read\(sv\)/);
 });
+
+test('TextInput and Switch of react-native take a signal for value; their other props are render reads', () => {
+  const out = compile(
+    "import {TextInput, Switch} from 'react-native';\nimport {signal} from 'react-native-loom';\n" +
+      'const amount = signal(""); const on = signal(false); const hint = signal("0");\n' +
+      'export function A() { return <><TextInput value={amount.value} placeholder={hint.value} onChangeText={t => (amount.value = t)} /><Switch value={on.value} /></>; }',
+  );
+  assert.match(out, /value: amount\b|value=\{amount\}/);
+  assert.match(out, /value: on\b|value=\{on\}/);
+  assert.match(out, /hint\.value/); // placeholder: left to the render
+  assert.match(out, /_loomR\.track/); // so the component subscribes for it
+});
+
+test('a TextInput whose only Loom read is its value does not subscribe the component', () => {
+  const out = compile(
+    "import {TextInput} from 'react-native';\nimport {signal} from 'react-native-loom';\n" +
+      'const amount = signal("");\nexport function A() { return <TextInput value={amount.value} onChangeText={t => (amount.value = t)} />; }',
+  );
+  assert.match(out, /value: amount\b|value=\{amount\}/);
+  assert.doesNotMatch(out, /_loomR\.track/);
+});
+
+test('value of a TextInput that is not react-native\'s stays a render read', () => {
+  const out = compile(
+    "import {TextInput} from 'some-ui-kit';\nimport {signal} from 'react-native-loom';\n" +
+      'const amount = signal("");\nexport function A() { return <TextInput value={amount.value} />; }',
+  );
+  assert.match(out, /amount\.value/);
+});

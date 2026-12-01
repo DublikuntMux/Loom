@@ -787,6 +787,7 @@ void FabricUIManagerBinding::installFabricUIManager(
         };
     contextContainer->insert(
         RuntimeSchedulerKey, std::weak_ptr<RuntimeScheduler>(runtimeScheduler));
+    loomRuntimeScheduler_ = runtimeScheduler;
   }
 
   EventBeat::Factory eventBeatFactory =
@@ -1640,6 +1641,24 @@ void FabricUIManagerBinding::flushDirectAnimationFrame() {
 #endif
 }
 
+void FabricUIManagerBinding::loomInputSent() {
+#if LOOM_RENDERER
+  LoomBinding::inputSent(loomRuntimeScheduler_.lock().get());
+#endif
+}
+
+jint FabricUIManagerBinding::loomWaitForInput(jlong frameTimeNanos, jlong framePeriodNanos) {
+#if LOOM_RENDERER
+  return static_cast<jint>(LoomBinding::waitForInputResponse(
+      std::chrono::steady_clock::time_point(std::chrono::nanoseconds(frameTimeNanos)),
+      std::chrono::nanoseconds(framePeriodNanos)));
+#else
+  (void)frameTimeNanos;
+  (void)framePeriodNanos;
+  return 0;
+#endif
+}
+
 #if LOOM_RENDERER
 namespace {
 void loomPrefetchSnapshotNative(
@@ -1697,6 +1716,8 @@ void FabricUIManagerBinding::registerNatives() {
       makeNativeMethod(
           "flushDirectAnimationFrame",
           FabricUIManagerBinding::flushDirectAnimationFrame),
+      makeNativeMethod("loomInputSent", FabricUIManagerBinding::loomInputSent),
+      makeNativeMethod("loomWaitForInput", FabricUIManagerBinding::loomWaitForInput),
       makeNativeMethod(
           "installFabricUIManager",
           FabricUIManagerBinding::installFabricUIManager),

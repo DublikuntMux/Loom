@@ -11,6 +11,8 @@
 
 #include "LoomBindingInternals.h"
 
+#include <react/renderer/runtimescheduler/RuntimeScheduler.h>
+
 #include <algorithm>
 
 #if LOOM_RENDERER
@@ -693,6 +695,85 @@ void LoomBinding::flushAnimationFrames() {
     std::shared_lock lock(lifetime->gate);
     if (auto* binding = lifetime->binding) {
       binding->flushOwnAnimationFrames();
+    }
+  }
+}
+
+namespace {
+std::atomic<uint64_t> inputSentCount{0};
+std::atomic<uint64_t> inputHandledCount{0};
+// How long JavaScript takes to answer input: a moving average (a quarter of each new sample), so one
+// slow answer does not stop the waits and a run of them does within two or three events.
+std::atomic<int64_t> inputAnswerNanos{0};
+} // namespace
+
+uint64_t LoomBinding::noteInputSent() {
+  return inputSentCount.fetch_add(1, std::memory_order_acq_rel) + 1;
+}
+
+void LoomBinding::noteInputHandled(uint64_t sequence, std::chrono::nanoseconds took) {
+  const int64_t average = inputAnswerNanos.load(std::memory_order_relaxed);
+  inputAnswerNanos.store(average + (took.count() - average) / 4, std::memory_order_relaxed);
+  uint64_t seen = inputHandledCount.load(std::memory_order_acquire);
+  while (seen < sequence &&
+         !inputHandledCount.compare_exchange_weak(seen, sequence, std::memory_order_acq_rel)) {
+  }
+  for (const auto& lifetime : bindingSnapshot()) {
+    std::shared_lock lock(lifetime->gate);
+    if (auto* binding = lifetime->binding) {
+      binding->worker_->notifyWaiters();
+    }
+  }
+}
+
+void LoomBinding::inputSent(RuntimeScheduler* scheduler) {
+  const auto sequence = noteInputSent();
+  if (scheduler == nullptr) {
+    noteInputHandled(sequence, std::chrono::nanoseconds(0));
+    return;
+  }
+  // Same priority as the event beat's task and queued after it, so it runs once the handlers, their
+  // microtasks and React's synchronous render and commit are done.
+  const auto sentAt = std::chrono::steady_clock::now();
+  scheduler->scheduleWork([sequence, sentAt](jsi::Runtime&) {
+    noteInputHandled(sequence, std::chrono::steady_clock::now() - sentAt);
+  });
+}
+
+int LoomBinding::waitForInputResponse(
+    std::chrono::steady_clock::time_point frameTime,
+    std::chrono::nanoseconds framePeriod) {
+  const auto budget = framePeriod / 2;
+  return waitForInputResponseUntil(frameTime + budget, budget);
+}
+
+int LoomBinding::waitForInputResponseUntil(
+    std::chrono::steady_clock::time_point deadline,
+    std::chrono::nanoseconds budget) {
+  const uint64_t target = inputSentCount.load(std::memory_order_acquire);
+  if (inputHandledCount.load(std::memory_order_acquire) >= target) {
+    return 0;
+  }
+  if (std::chrono::nanoseconds(inputAnswerNanos.load(std::memory_order_relaxed)) > budget) {
+    return 3;
+  }
+  bool handled = true;
+  for (const auto& lifetime : bindingSnapshot()) {
+    std::shared_lock lock(lifetime->gate);
+    if (auto* binding = lifetime->binding) {
+      handled = binding->worker_->synchronizeUntil(deadline, [target] {
+        return inputHandledCount.load(std::memory_order_acquire) >= target;
+      }) && handled;
+    }
+  }
+  return handled ? 1 : 2;
+}
+
+void LoomBinding::applyResultsUntil(std::chrono::steady_clock::time_point deadline) {
+  for (const auto& lifetime : bindingSnapshot()) {
+    std::shared_lock lock(lifetime->gate);
+    if (auto* binding = lifetime->binding) {
+      binding->worker_->synchronizeUntil(deadline, [] { return true; });
     }
   }
 }
