@@ -303,7 +303,7 @@ module.exports = function listBindFeature(api) {
     const name = functionName(fn);
     const rootChoiceFree = name === null || !/^[A-Z]/.test(name); // a row function chooses its root by item type
     const verdicts = new Map(); // prop -> true | reason
-    const hookProps = new Set(); // props passed to a hook: a verdict, never a reason for a getter
+    const hookProps = new Set(); // props passed to a hook with a spread argument: a verdict, never a reason for a getter
     const lpId = scope.generateUidIdentifier('lp');
     // Helpers inlined at compile time (`avatarUri(item.id)`): their parameters stand for the call's argument programs.
     const inlineEnvs = [];
@@ -1181,10 +1181,13 @@ module.exports = function listBindFeature(api) {
             return;
           }
           if (hook !== null && /^use[A-Z0-9]/.test(hook)) {
-            if (!isSignalRef) {
-              // A verdict, not a reason for a getter: a getter could not bind it either (the hook's value is the cell's).
-              // It matters only when a parent gives this prop item data (a ref never is).
-              propsOfRef(ref).forEach(prop => hookProps.add(prop));
+            if (!isSignalRef && !resultOnlyInFunctions(parent)) {
+              // The hook's value may be shown: a getter keeps the cell's value and checks per item that the hook is
+              // given the same arguments (`hv`). A spread argument cannot be compared, so that stays a verdict (it
+              // matters only when a parent gives this prop item data).
+              if (parent.node.arguments.some(argument => t.isSpreadElement(argument))) {
+                propsOfRef(ref).forEach(prop => hookProps.add(prop));
+              }
               fail(propsOfRef(ref), 'it is passed to the hook `' + hook + '` at ' + where(parent));
             }
             return;
@@ -1947,6 +1950,11 @@ module.exports = function listBindFeature(api) {
         if (FREE_CALLBACK_HOOKS.has(name) || name === 'useDebugValue') {
           return {kind: 'none', name};
         }
+        if (resultOnlyInFunctions(call)) {
+          // Its value reaches no view: unused, or read only inside handlers and effects (the catch-up render runs the
+          // row with its own item before an event, and effects run in the cell's render). Item arguments are free.
+          return {kind: 'keep', name, props: [], compared: false};
+        }
         const used = new Set();
         for (const argument of call.get('arguments')) {
           plan.propsIn(argument).forEach(prop => used.add(prop));
@@ -2065,6 +2073,35 @@ module.exports = function listBindFeature(api) {
       const loc = fn.node.loc;
       const file = nodePath.basename(state.file.opts.filename || 'unknown');
       return file + ':' + (loc ? loc.start.line + ':' + loc.start.column : String(ctx.sites++));
+    }
+
+    /**
+     * Whether a hook's value is never read by the render itself: the call is a statement of its own, or every
+     * variable it is stored in (`const x = useX()`, `const {a, b} = useX()`) is read only inside functions the
+     * component defines (handlers, effect bodies, callbacks).
+     */
+    function resultOnlyInFunctions(call) {
+      const parent = call.parentPath;
+      if (parent.isExpressionStatement()) {
+        return true;
+      }
+      if (!parent.isVariableDeclarator() || call.key !== 'init') {
+        return false;
+      }
+      const names = Object.keys(parent.getBindingIdentifiers());
+      for (const name of names) {
+        const binding = parent.scope.getBinding(name);
+        if (binding === undefined || binding.constantViolations.length > 0) {
+          return false;
+        }
+        for (const ref of binding.referencePaths) {
+          const owner = ref.getFunctionParent();
+          if (owner === null || owner === fn) {
+            return false; // read while rendering
+          }
+        }
+      }
+      return true;
     }
 
     function transformGetter(getterPath, plan, hookKinds, hParam) {
