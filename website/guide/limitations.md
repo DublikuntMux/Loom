@@ -74,7 +74,6 @@ See [Differences from Fabric](/guide/js-renderer/differences).
   lists.
 - `registerListAdapter` and `registerListProcessor`, which bind library components in rows, are
   exported but not documented yet.
-- There are no committed LoomList benchmark results yet.
 
 ## First-screen snapshots
 
