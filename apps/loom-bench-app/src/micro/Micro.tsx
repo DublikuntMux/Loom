@@ -8,7 +8,7 @@
 import React, {useEffect, useLayoutEffect, useState} from 'react';
 import {StyleSheet, Text, View} from 'react-native';
 import {batch, useLoomSignal} from 'react-native-loom';
-import {launchConfig, log} from '../bench/probe';
+import {launchConfig, log, windowStart, windowStop} from '../bench/probe';
 
 const now = (): number => (globalThis as unknown as {performance: {now(): number}}).performance.now();
 
@@ -235,6 +235,8 @@ export function Micro() {
               while (now() < until) {}
             }
             log(`[micro] begin ${label}`);
+            // Per-thread CPU of the phase (the native probe's window): the UI thread's mount work on iOS.
+            windowStart(label);
             let jsMs: number;
             if (phase === 'write') {
               const start = now();
@@ -245,6 +247,7 @@ export function Micro() {
             }
             // The worker and the UI thread finish on their own time: wait before closing the phase.
             await sleep(phase === 'mount' ? 700 : 350);
+            windowStop(label);
             const profile = takeProfile();
             log(`[micro] js ${label} ${JSON.stringify({rows: c.rows, jsMs, profile})}`);
             log(`[micro] end ${label}`);
