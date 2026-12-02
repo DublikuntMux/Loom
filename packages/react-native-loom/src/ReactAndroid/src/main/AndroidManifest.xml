@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest
+    xmlns:android="http://schemas.android.com/apk/res/android"
+    android:versionCode="1"
+    >
+
+  <!-- This is necessary to inform the linter about our min API version. The linter walk the tree
+   up from the file to lint until it find an AndroidManifest with a minSdkVersion. This is then used
+   as the min SDK to lint the file.-->
+  <uses-sdk
+      android:minSdkVersion="24"
+      android:targetSdkVersion="37"
+      />
+
+  <!-- Loom: loads React Native's native libraries off the main thread before Application.onCreate. -->
+  <application>
+    <provider
+        android:name="com.facebook.react.runtime.LoomNativePreload"
+        android:authorities="${applicationId}.loom-native-preload"
+        android:exported="false"
+        android:initOrder="1000"
+        />
+  </application>
+
+</manifest>
