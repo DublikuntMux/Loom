@@ -59,6 +59,14 @@ std::shared_ptr<HostState> ListInbox::find(Tag tag) {
   return found == states_.end() ? nullptr : found->second;
 }
 
+std::optional<double> ListInbox::offsetOf(Tag tag) {
+  const auto state = find(tag);
+  if (state == nullptr) {
+    return std::nullopt;
+  }
+  return state->offset.load(std::memory_order_relaxed);
+}
+
 void ListInbox::publish(Tag tag, double offset, double velocity, bool touching) {
   const auto state = find(tag);
   if (state == nullptr) {

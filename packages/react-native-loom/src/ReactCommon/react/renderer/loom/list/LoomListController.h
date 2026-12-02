@@ -78,6 +78,8 @@ class ListInbox {
   void publishRefresh(Tag tag);
   void publishCosts(Tag tag, float create, float patch, float attach);
   void publishBudget(Tag tag, uint32_t microseconds);
+  /** Any thread: the list's scroll offset in its content coordinates, or nullopt for an unknown list. */
+  std::optional<double> offsetOf(Tag tag);
   /** JS thread: the key the cell in `slot` shows now (0 for none or an unknown list). */
   uint64_t cellKey(Tag tag, uint32_t slot);
 
