@@ -98,6 +98,8 @@ inline void release(T* object) {
 } // namespace loom_props_detail
 
 /** A parsed transform: the ops in order, with their units, ready for a matrix or a View setter. */
+struct LoomArray;
+
 struct LoomTransform : loom_props_detail::RefCounted {
   enum class Op : uint8_t {
     Perspective,
@@ -137,6 +139,8 @@ struct LoomTransform : loom_props_detail::RefCounted {
   static LoomTransform* parse(const folly::dynamic& array);
   /** The same, from a JS array (no `folly::dynamic` in between). */
   static LoomTransform* parse(jsi::Runtime& runtime, const jsi::Array& array);
+  /** The same, from a value held as an array (a signal's or a list binding's). */
+  static LoomTransform* parse(const LoomArray& array);
   folly::dynamic toDynamic() const;
 };
 

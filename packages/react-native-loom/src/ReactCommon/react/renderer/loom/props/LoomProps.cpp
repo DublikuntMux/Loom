@@ -428,6 +428,49 @@ LoomTransform* LoomTransform::parse(const folly::dynamic& array) {
   return transform.release();
 }
 
+LoomTransform* LoomTransform::parse(const LoomArray& array) {
+  auto transform = std::make_unique<LoomTransform>();
+  transform->operations.reserve(array.items.size());
+  for (const auto& item : array.items) {
+    const auto* object = item.object();
+    if (object == nullptr || object->items.size() != 1) {
+      return nullptr;
+    }
+    const auto& [name, value] = object->items.front();
+    Op op;
+    if (!opFromName(name, op)) {
+      return nullptr;
+    }
+    Operation operation{op, Unit::Number, 0, 0};
+    if (op == Op::Matrix) {
+      const auto* elements = value.array();
+      if (elements == nullptr || elements->items.size() != 16) {
+        return nullptr;
+      }
+      std::vector<double> matrix;
+      matrix.reserve(16);
+      for (const auto& element : elements->items) {
+        if (!element.isNumber()) {
+          return nullptr;
+        }
+        matrix.push_back(element.asDouble());
+      }
+      operation.matrix = static_cast<uint16_t>(transform->matrices.size());
+      transform->matrices.push_back(std::move(matrix));
+    } else if (value.isNumber()) {
+      operation.value = value.asDouble();
+    } else if (value.isString()) {
+      if (!operationFromString(value.getString(), operation)) {
+        return nullptr;
+      }
+    } else {
+      return nullptr;
+    }
+    transform->operations.push_back(operation);
+  }
+  return transform.release();
+}
+
 LoomTransform* LoomTransform::parse(jsi::Runtime& runtime, const jsi::Array& array) {
   const auto size = array.size(runtime);
   auto transform = std::make_unique<LoomTransform>();

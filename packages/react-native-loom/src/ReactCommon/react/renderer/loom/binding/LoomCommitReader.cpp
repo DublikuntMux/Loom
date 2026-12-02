@@ -581,7 +581,7 @@ void listFields(Reader& r) {
     const auto key = static_cast<uint64_t>(r.next());
     const auto n = static_cast<size_t>(r.nextInteger());
     r.need(n * 3);
-    auto& values = op.fields.emplace_back(key, std::vector<std::pair<uint32_t, folly::dynamic>>{}).second;
+    auto& values = op.fields.emplace_back(key, std::vector<std::pair<uint32_t, LoomValue>>{}).second;
     values.reserve(n);
     for (size_t j = 0; j < n; j++) {
       const auto slot = static_cast<uint32_t>(r.nextInteger());
@@ -594,9 +594,11 @@ void listFields(Reader& r) {
         case FieldKind::Boolean:
           values.emplace_back(slot, word != 0);
           break;
-        case FieldKind::Side:
-          values.emplace_back(slot, sideDynamic(r, word));
+        case FieldKind::Side: {
+          auto value = r.sideValue(word);
+          values.emplace_back(slot, value.isUndefined() ? LoomValue() : LoomValue::fromJsi(r.runtime, std::move(value)));
           break;
+        }
         default:
           values.emplace_back(slot, nullptr);
           break;

@@ -335,7 +335,7 @@ void ListController::cell(const ListOp& op) {
   } else if (cell.tag != tag) {
     // React remounted the cell's root: the old views are gone.
     cell.tag = tag;
-    cell.placement = nullptr;
+    cell.placed = {};
     unpreparedCells_ = true;
   }
   cell.values = values;
@@ -352,6 +352,7 @@ void ListController::cell(const ListOp& op) {
       binding.target = static_cast<Tag>(entry[0].asDouble());
       binding.text = entry[1].asDouble() == 1;
       binding.key = entry[2].isString() ? entry[2].getString() : std::string();
+      binding.propKey = binding.text || binding.key.empty() ? LoomPropKey{0} : LoomPropKeys::idOf(binding.key);
       binding.program = static_cast<uint32_t>(entry[3].asDouble());
       binding.layout = binding.text || isLayoutKey(binding.key);
       bindings.push_back(std::move(binding));
@@ -373,13 +374,48 @@ void ListController::cell(const ListOp& op) {
   dirty_ = true;
 }
 
+namespace {
+/** `object` (an object value or null) with `id` set to `value`, or removed when there is none: a new object, since
+ * values are shared. */
+LoomValue withMember(const LoomValue& object, const std::string& id, std::optional<LoomValue> value) {
+  auto* out = new LoomObject();
+  if (const auto* before = object.object()) {
+    out->items = before->items;
+  }
+  auto found = std::find_if(out->items.begin(), out->items.end(), [&](const auto& item) { return item.first == id; });
+  if (!value) {
+    if (found != out->items.end()) {
+      out->items.erase(found);
+    }
+  } else if (found != out->items.end()) {
+    found->second = std::move(*value);
+  } else {
+    out->items.emplace_back(id, std::move(*value));
+  }
+  return LoomValue::adopt(out);
+}
+
+/** A transform value held parsed, as the renderer's props hold it (`LoomProps::hoisted`); as it is when it has an op
+ * the parsed form does not represent. */
+LoomValue transformOf(const LoomValue& value) {
+  const auto* array = value.array();
+  auto* transform = array != nullptr ? LoomTransform::parse(*array) : nullptr;
+  return transform != nullptr ? LoomValue::adopt(transform) : value;
+}
+
+/** A prop key resolved once. */
+LoomPropKey keyOf(std::string_view name) {
+  return LoomPropKeys::idOf(name);
+}
+} // namespace
+
 // `[key]` and `[id, value, deleted]`.
 void ListController::signal(const ListOp& op) {
   if (op.words.empty() || !op.payload.isArray() || op.payload.size() < 2) {
     return;
   }
   const auto key = static_cast<Key>(op.words[0]);
-  const std::string id = op.payload[0].isString() ? op.payload[0].getString() : jsToString(op.payload[0]);
+  const std::string id = op.payload[0].isString() ? op.payload[0].getString() : jsToString(LoomValue::fromDynamic(op.payload[0]));
   if (op.payload.size() > 3 && op.payload[3].isNumber()) {
     // A cell-scoped signal (`[id, value, deleted, slot]`): written only while the cell shows the item it was written
     // for; a cell that moved on started over.
@@ -387,24 +423,14 @@ void ListController::signal(const ListOp& op) {
     if (slot >= cells_.size() || !cells_[slot].live || cells_[slot].key != key) {
       return;
     }
-    auto& cellValues = cells_[slot].signals;
-    if (!cellValues.isObject()) {
-      cellValues = folly::dynamic::object();
-    }
-    cellValues[id] = op.payload[1];
+    cells_[slot].signals = withMember(cells_[slot].signals, id, LoomValue::fromDynamic(op.payload[1]));
     changed_.insert(key);
     dirty_ = true;
     return;
   }
   auto& values = signals_[key];
-  if (!values.isObject()) {
-    values = folly::dynamic::object();
-  }
-  if (op.payload.size() > 2 && op.payload[2].isBool() && op.payload[2].getBool()) {
-    values.erase(id);
-  } else {
-    values[id] = op.payload[1];
-  }
+  const bool deleted = op.payload.size() > 2 && op.payload[2].isBool() && op.payload[2].getBool();
+  values = withMember(values, id, deleted ? std::optional<LoomValue>() : LoomValue::fromDynamic(op.payload[1]));
   changed_.insert(key);
   dirty_ = true;
 }
@@ -602,7 +628,7 @@ bool ListController::bindCell(LoomRenderer& renderer, uint32_t slot, Key key) {
   Cell& cell = cells_[slot];
   bool layoutChanged = cell.key != key;
   if (layoutChanged) {
-    cell.signals = nullptr; // cell-scoped state starts over for the new item (v2 plan 3.1)
+    cell.signals = LoomValue(); // cell-scoped state starts over for the new item (v2 plan 3.1)
   }
   cell.key = key;
   publishCellKey(slot, key);
@@ -611,7 +637,7 @@ bool ListController::bindCell(LoomRenderer& renderer, uint32_t slot, Key key) {
   }
   const auto context = contextFor(key, core_.indexOf(key), &cell);
   // One patch per view: the bindings of one node are written together.
-  std::vector<std::pair<Tag, folly::dynamic>> patches;
+  std::vector<std::pair<Tag, LoomProps>> patches;
   bool wrote = false;
   for (auto& binding : cell.bindings) {
     if (binding.program >= programs_.size()) {
@@ -631,10 +657,12 @@ bool ListController::bindCell(LoomRenderer& renderer, uint32_t slot, Key key) {
     } else {
       auto it = std::find_if(patches.begin(), patches.end(), [&](const auto& p) { return p.first == binding.target; });
       if (it == patches.end()) {
-        patches.emplace_back(binding.target, folly::dynamic::object());
+        patches.emplace_back(binding.target, LoomProps());
         it = patches.end() - 1;
       }
-      it->second[binding.key] = value;
+      it->second.set(
+          binding.propKey,
+          binding.propKey == LoomKey::Transform ? transformOf(value) : value);
     }
     binding.last = std::move(value);
     binding.hasLast = true;
@@ -770,9 +798,11 @@ int32_t ListController::ensureCell(LoomRenderer& renderer, Key key, bool mustFil
 
 void ListController::hideCell(LoomRenderer& renderer, Cell& cell) {
   if (cell.shown) {
-    renderer.cloneNodeWithNewProps(cell.tag, folly::dynamic::object("display", "none"));
-    if (cell.placement.isObject()) {
-      cell.placement["display"] = "none";
+    LoomProps patch;
+    patch.set(LoomKey::Display, "none");
+    renderer.cloneNodeWithNewProps(cell.tag, patch);
+    if (cell.placed.positioned) {
+      cell.placed.flex = false;
     }
     cell.shown = false;
   }
@@ -795,33 +825,31 @@ void ListController::releaseRow(LoomRenderer& renderer, Key key, bool linger) {
   releasedRows_ = true;
 }
 
-folly::dynamic ListController::placementProps(const Placement& p, bool visible) const {
-  folly::dynamic out = folly::dynamic::object("position", "absolute")("display", visible ? "flex" : "none");
-  if (horizontal_) {
-    out["left"] = p.start;
-    out["top"] = p.cross;
-    out["height"] = p.width;
-  } else {
-    out["left"] = p.cross;
-    out["top"] = p.start;
-    out["width"] = p.width;
-  }
-  return out;
-}
-
 void ListController::applyPlacement(LoomRenderer& renderer, Cell& cell, const Placement& placement) {
-  const auto next = placementProps(placement, true);
-  folly::dynamic patch = folly::dynamic::object();
-  for (const auto& item : next.items()) {
-    const auto* before = cell.placement.isObject() ? cell.placement.get_ptr(item.first) : nullptr;
-    if (before == nullptr || *before != item.second) {
-      patch[item.first] = item.second;
-    }
+  auto& placed = cell.placed;
+  const LoomPropKey startKey = horizontal_ ? LoomKey::Left : LoomKey::Top;
+  const LoomPropKey crossKey = horizontal_ ? LoomKey::Top : LoomKey::Left;
+  const LoomPropKey widthKey = horizontal_ ? LoomKey::Height : LoomKey::Width;
+  LoomProps patch;
+  if (!placed.positioned) {
+    patch.set(LoomKey::Position, "absolute");
+  }
+  if (placed.flex != true) {
+    patch.set(LoomKey::Display, "flex");
+  }
+  if (placed.start != static_cast<double>(placement.start)) {
+    patch.set(startKey, static_cast<double>(placement.start));
+  }
+  if (placed.cross != static_cast<double>(placement.cross)) {
+    patch.set(crossKey, static_cast<double>(placement.cross));
+  }
+  if (placed.width != static_cast<double>(placement.width)) {
+    patch.set(widthKey, static_cast<double>(placement.width));
   }
   if (!patch.empty()) {
     renderer.cloneNodeWithNewProps(cell.tag, patch);
   }
-  cell.placement = next;
+  placed = {true, true, placement.start, placement.cross, placement.width};
   cell.start = placement.start;
   cell.size = placement.size;
   cell.shown = true;
@@ -829,21 +857,20 @@ void ListController::applyPlacement(LoomRenderer& renderer, Cell& cell, const Pl
 
 void ListController::applyCross(LoomRenderer& renderer, Cell& cell, float width) {
   // Shown at the width it is measured at: the start is set once the core has placed it (`applyFrame`).
-  const char* crossKey = horizontal_ ? "height" : "width";
-  folly::dynamic patch = folly::dynamic::object();
-  if (!cell.placement.isObject()) {
-    cell.placement = folly::dynamic::object("position", "absolute");
-    patch["position"] = "absolute";
+  auto& placed = cell.placed;
+  LoomProps patch;
+  if (!placed.positioned) {
+    placed = {};
+    placed.positioned = true;
+    patch.set(LoomKey::Position, "absolute");
   }
-  const auto* display = cell.placement.get_ptr("display");
-  if (display == nullptr || *display != "flex") {
-    patch["display"] = "flex";
-    cell.placement["display"] = "flex";
+  if (placed.flex != true) {
+    patch.set(LoomKey::Display, "flex");
+    placed.flex = true;
   }
-  const auto* cross = cell.placement.get_ptr(crossKey);
-  if (cross == nullptr || !cross->isNumber() || std::fabs(cross->asDouble() - width) >= 0.01) {
-    patch[crossKey] = width;
-    cell.placement[crossKey] = width;
+  if (!placed.width || std::fabs(*placed.width - width) >= 0.01) {
+    patch.set(horizontal_ ? LoomKey::Height : LoomKey::Width, static_cast<double>(width));
+    placed.width = width;
   }
   if (!patch.empty()) {
     renderer.cloneNodeWithNewProps(cell.tag, patch);
@@ -970,26 +997,41 @@ Key ListController::keyOfRowTag(Tag rowTag) const {
 }
 
 void ListController::publishHostProps(LoomRenderer& renderer, const Frame& frame) {
-  folly::dynamic patch = folly::dynamic::object();
+  static const LoomPropKey kContentSize = keyOf("loomContentSize");
+  static const LoomPropKey kMap = keyOf("loomMap");
+  static const LoomPropKey kOffset = keyOf("loomOffset");
+  static const LoomPropKey kAnimateTo = keyOf("loomAnimateTo");
+  static const LoomPropKey kShift = keyOf("loomShift");
+  static const LoomPropKey kSticky = keyOf("loomSticky");
+  static const LoomPropKey kHold = keyOf("loomHold");
+  static const LoomPropKey kRows = keyOf("loomRows");
+  static const LoomPropKey kBlank = keyOf("loomBlank");
+  const auto array = [](std::initializer_list<LoomValue> items) {
+    auto* out = new LoomArray();
+    out->items.assign(items);
+    return LoomValue::adopt(out);
+  };
+  LoomProps patch;
   if (frame.contentSize != lastContentSize_) {
     lastContentSize_ = frame.contentSize;
-    patch["loomContentSize"] = frame.contentSize;
+    patch.set(kContentSize, static_cast<double>(frame.contentSize));
   }
   if (!mapSent_ || !(frame.map == lastMap_)) {
     mapSent_ = true;
     lastMap_ = frame.map;
-    patch["loomMap"] = folly::dynamic::array(frame.map.x0, frame.map.bias);
+    patch.set(kMap, array({static_cast<double>(frame.map.x0), static_cast<double>(frame.map.bias)}));
   }
   // `[value, seq]`: the sequence makes a repeated value a new prop, so a second jump to the same offset still applies.
   if (frame.hasOffset()) {
-    patch["loomOffset"] = folly::dynamic::array(frame.setOffset, ++offsetSeq_);
+    patch.set(kOffset, array({static_cast<double>(frame.setOffset), static_cast<int64_t>(++offsetSeq_)}));
   } else if (pendingOffset_.set) {
-    patch[pendingOffset_.animated ? "loomAnimateTo" : "loomOffset"] =
-        folly::dynamic::array(pendingOffset_.offset, ++offsetSeq_);
+    patch.set(
+        pendingOffset_.animated ? kAnimateTo : kOffset,
+        array({static_cast<double>(pendingOffset_.offset), static_cast<int64_t>(++offsetSeq_)}));
     pendingOffset_.set = false;
     animated_ = {};
   } else if (frame.shift != 0) {
-    patch["loomShift"] = folly::dynamic::array(frame.shift, ++offsetSeq_);
+    patch.set(kShift, array({static_cast<double>(frame.shift), static_cast<int64_t>(++offsetSeq_)}));
   }
   std::vector<double> sticky;
   if (frame.sticky.present) {
@@ -1001,35 +1043,33 @@ void ListController::publishHostProps(LoomRenderer& renderer, const Frame& frame
   }
   if (sticky != lastSticky_) {
     lastSticky_ = sticky;
-    folly::dynamic array = folly::dynamic::array();
-    for (const double v : sticky) {
-      array.push_back(v);
-    }
-    patch["loomSticky"] = std::move(array);
+    auto* out = new LoomArray();
+    out->items.assign(sticky.begin(), sticky.end());
+    patch.set(kSticky, LoomValue::adopt(out));
   }
   if (!released_ && frame.pendingVisible == 0) {
     // The first frame whose visible rows are all there: the host shows the list from here (plan 9.2).
     released_ = true;
-    patch["loomHold"] = false;
+    patch.set(kHold, false);
   }
   if (testHooks_) {
     // Bench-only: each bound row's placement and content version, so the host can verify at draw time that nothing
     // visible is drawn at a stale position or with content that changed while it was on screen.
-    folly::dynamic rows = folly::dynamic::array();
+    auto* rows = new LoomArray();
     for (const auto& [key, slot] : rows_) {
       const Placement* placement = core_.attachedPlacement(key);
       if (placement == nullptr || !cells_[slot].shown) {
         continue;
       }
-      rows.push_back(folly::dynamic::array(
-          static_cast<double>(cells_[slot].tag),
-          static_cast<double>(key),
-          placement->start,
-          placement->size,
-          static_cast<double>(cells_[slot].contentVersion)));
+      rows->items.push_back(array(
+          {static_cast<double>(cells_[slot].tag),
+           static_cast<double>(key),
+           static_cast<double>(placement->start),
+           static_cast<double>(placement->size),
+           static_cast<double>(cells_[slot].contentVersion)}));
     }
-    patch["loomRows"] = std::move(rows);
-    patch["loomBlank"] = core_.visiblePendingPx(lastScroll_, lastViewport_);
+    patch.set(kRows, LoomValue::adopt(rows));
+    patch.set(kBlank, static_cast<double>(core_.visiblePendingPx(lastScroll_, lastViewport_)));
   }
   if (!patch.empty()) {
     renderer.cloneNodeWithNewProps(tag_, patch);

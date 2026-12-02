@@ -16,6 +16,7 @@
 #include <chrono>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <mutex>
 #include <string>
 #include <unordered_map>
@@ -126,10 +127,11 @@ class ListController {
     bool text{false};
     /** The prop it writes (a flat style key or a prop). */
     std::string key;
+    LoomPropKey propKey{0};
     uint32_t program{0};
     /** Writing it can change the cell's size (anything but a paint prop). */
     bool layout{true};
-    folly::dynamic last{nullptr};
+    LoomValue last;
     bool hasLast{false};
   };
 
@@ -146,15 +148,21 @@ class ListController {
     Key renderedKey{kNoKey};
     /** Attached to a row of the core (not free). */
     bool attached{false};
-    /** Its placement props, as last applied. */
-    folly::dynamic placement{nullptr};
+    /** Its placement props, as last applied (unset: not written since its views were made). */
+    struct Placed {
+      bool positioned{false};
+      std::optional<bool> flex;
+      std::optional<double> start;
+      std::optional<double> cross;
+      std::optional<double> width;
+    } placed;
     /** Main-axis start and size of the placement last applied (a free cell left shown stays there). */
     float start{0};
     float size{0};
     bool shown{false};
     uint32_t contentVersion{0};
     /** Its cell-scoped signals (`scope: 'cell'`), `{id: value}`: cleared whenever it binds another item. */
-    folly::dynamic signals{nullptr};
+    LoomValue signals;
   };
 
   // setup
@@ -185,7 +193,6 @@ class ListController {
   void publishCellKey(uint32_t slot, Key key);
   /** The core's measurer: bind a cell for `key`, lay it out at `width`, report its size. */
   bool measure(LoomRenderer& renderer, Key key, float width, bool mustFill, float& size);
-  folly::dynamic placementProps(const Placement& placement, bool visible) const;
   void applyPlacement(LoomRenderer& renderer, Cell& cell, const Placement& placement);
   void applyCross(LoomRenderer& renderer, Cell& cell, float width);
 
@@ -218,7 +225,7 @@ class ListController {
   std::vector<bool> programReadsNeighbour_;
   bool anyNeighbourReads_{false};
   std::unordered_map<Key, FieldRow> fields_;
-  std::unordered_map<Key, folly::dynamic> signals_;
+  std::unordered_map<Key, LoomValue> signals_;
   /** Rows whose fields or signals changed since the last step. */
   std::unordered_set<Key> changed_;
 
