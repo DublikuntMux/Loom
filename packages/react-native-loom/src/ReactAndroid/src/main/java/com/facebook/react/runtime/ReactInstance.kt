@@ -34,6 +34,7 @@ import com.facebook.react.bridge.ReactSoftExceptionLogger
 import com.facebook.react.bridge.RuntimeExecutor
 import com.facebook.react.bridge.RuntimeScheduler
 import com.facebook.react.bridge.queue.MessageQueueThread
+import com.facebook.react.bridge.queue.MessageQueueThreadImpl
 import com.facebook.react.bridge.queue.MessageQueueThreadSpec
 import com.facebook.react.bridge.queue.QueueThreadExceptionHandler
 import com.facebook.react.bridge.queue.ReactQueueConfiguration
@@ -92,13 +93,14 @@ internal class ReactInstance(
     delegate: ReactHostDelegate,
     componentFactory: ComponentFactory,
     devSupportManager: DevSupportManager,
-    exceptionHandler: QueueThreadExceptionHandler,
+    private val exceptionHandler: QueueThreadExceptionHandler,
     useDevSupport: Boolean,
     reactHostInspectorTarget: ReactHostInspectorTarget?,
 ) {
   @Suppress("NoHungarianNotation") @DoNotStrip private val mHybridData: HybridData
 
   private val turboModuleManager: TurboModuleManager
+  private var eagerModulesQueue: MessageQueueThread? = null
   private val javaTimerManager: JavaTimerManager
   private val viewManagerResolver: BridgelessViewManagerResolver
 
@@ -305,7 +307,23 @@ internal class ReactInstance(
   }
 
   fun initializeEagerTurboModules() {
-    reactQueueConfiguration.getNativeModulesQueueThread().runOnQueue {
+    if (turboModuleManager.eagerInitModuleNames.isEmpty()) {
+      return
+    }
+    // Loom: with JavaScript on the main thread the native-modules queue is the main thread, so eager modules would be
+    // created there after the first render, or by JS itself on first use. They get their own queue instead, in
+    // parallel with the bundle as upstream runs them.
+    val queue =
+        if (LoomJavaScriptThread.isOnUIThread()) {
+          MessageQueueThreadImpl.create(
+                  MessageQueueThreadSpec.newBackgroundThreadSpec("loom_eager_modules"),
+                  exceptionHandler,
+              )
+              .also { eagerModulesQueue = it }
+        } else {
+          reactQueueConfiguration.getNativeModulesQueueThread()
+        }
+    queue.runOnQueue {
       Systrace.beginSection(Systrace.TRACE_TAG_REACT, "initializeEagerTurboModules")
       // Eagerly initialize TurboModules
       for (moduleName in turboModuleManager.eagerInitModuleNames) {
@@ -459,6 +477,7 @@ internal class ReactInstance(
   fun destroy() {
     FLog.d(TAG, "ReactInstance.destroy() is called.")
     reactQueueConfiguration.destroy()
+    eagerModulesQueue?.quitSynchronous()
     turboModuleManager.invalidate()
     fabricUIManager.invalidate()
     javaTimerManager.onInstanceDestroy()
