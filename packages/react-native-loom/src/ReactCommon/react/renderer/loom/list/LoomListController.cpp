@@ -954,10 +954,29 @@ void ListController::applyFrame(LoomRenderer& renderer, const Frame& frame) {
     Cell& cell = cells_[static_cast<size_t>(slot)];
     if (cell.values && cell.renderedKey != p.key) {
       hideCell(renderer, cell);
+      if (std::find(awaitingRender_.begin(), awaitingRender_.end(), p.key) == awaitingRender_.end()) {
+        awaitingRender_.push_back(p.key);
+      }
       return;
     }
     applyPlacement(renderer, cell, p);
   };
+  if (!awaitingRender_.empty()) {
+    std::vector<Key> waiting;
+    waiting.swap(awaitingRender_);
+    for (const Key key : waiting) {
+      const auto found = rows_.find(key);
+      const Placement* placement = core_.attachedPlacement(key);
+      if (found == rows_.end() || placement == nullptr) {
+        continue; // released or detached: nothing to place
+      }
+      if (placement->pending || cells_[found->second].renderedKey != key) {
+        awaitingRender_.push_back(key);
+        continue;
+      }
+      applyPlacement(renderer, cells_[found->second], *placement);
+    }
+  }
   for (const auto& p : frame.attach) {
     place(p);
   }

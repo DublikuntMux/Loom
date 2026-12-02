@@ -244,6 +244,11 @@ class ListController {
   std::unordered_map<uint32_t, uint32_t> requested_;
   /** Placed rows whose cell was taken for a visible row: they bind again when a cell is free. */
   std::vector<Key> orphans_;
+  /**
+   * Placed rows whose values-mode cell had not rendered them yet: the core keeps them placed and sends no placement
+   * again while their geometry holds, so each is placed when its cell has rendered it.
+   */
+  std::vector<Key> awaitingRender_;
   /** Values-mode assignments to send to JS: (slot, key). */
   std::vector<std::pair<uint32_t, Key>> assignments_;
   /** Keys whose fields JS has not sent (a row the core placed before its fields arrived). */
