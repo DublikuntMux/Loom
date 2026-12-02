@@ -415,6 +415,16 @@ describe('values mode', () => {
     expect([...controller.valuesTypes.values()]).toEqual([]);
   });
 
+  it('gives every cell of a row the same getter when an item prop sets a getter prop, so each item runs it once', () => {
+    const rows = evaluate(compile(SOURCE));
+    const LoomList = require('../LoomList');
+    const {controller} = mount(React.createElement(LoomList, {data: make(6), keyExtractor: item => item.id, renderItem: rows.renderPress}));
+    require('../../Renderer/loom/LoomListHost').flushLists({containerTag: 1});
+    expect(controller.cells.length).toBeGreaterThan(1);
+    expect(controller.getters.size).toBe(1);
+    expect(controller.getterSiteNames.size).toBe(1);
+  });
+
   it('binds a row whose hook arguments are the same for every item, though built from item props and handlers', () => {
     const rows = evaluate(compile(SOURCE));
     const LoomList = require('../LoomList');
@@ -626,11 +636,24 @@ export function renderHooked({item}) {
     expect(valueOf('b', '"style","width"]')).toBe(8);
     expect(valueOf('a', '"text"]')).toBe('1.2k');
     expect(valueOf('b', '"text"]')).toBe('7');
-    // `c` showed a prop the rendered item did not have (`headers`): the cells bind it from the next flush.
+    // `c` shows a prop the other items lack (`headers`): its cell rendered it, so every cell binds it.
+    for (const call of calls('cell')) {
+      expect(call[6].b.map(binding => binding[2])).toContain('headers');
+    }
+  });
+
+  it('binds a prop only an item outside the rendered cells shows, from the next flush', () => {
+    const rows = evaluate(compile(GETTERS));
+    const LoomList = require('../LoomList');
+    const data = Array.from({length: 40}, (_, i) => ({id: 'k' + i, likes: i, photo: i === 39 ? {uri: 'https://x/c.jpg', headers: {k: 'v'}} : {uri: 'https://x/' + i}}));
+    const {controller, LoomListHost} = mount(React.createElement(LoomList, {data, keyExtractor: item => item.id, renderItem: rows.renderPost}));
+    LoomListHost.flushLists({containerTag: 1});
+    expect(calls('cell').flatMap(call => call[6].b.map(binding => binding[2]))).not.toContain('headers');
+    controller.flushFields?.();
+    controller._writeFields([controller.state.keyIds[39]]);
     mockCalls.length = 0;
     LoomListHost.flushLists({containerTag: 1});
-    const rebound = calls('cell').flatMap(call => call[6].b.map(binding => binding[2]));
-    expect(rebound).toContain('headers');
+    expect(calls('cell').flatMap(call => call[6].b.map(binding => binding[2]))).toContain('headers');
   });
 
   it('makes a type whose hook is given item data a values-mode type: the hook\'s value would be one item\'s', () => {

@@ -790,9 +790,16 @@ function isData(value: any): boolean {
   return true;
 }
 
-function staticKey(statics: any): string {
+/**
+ * The constant props of a getter's render in its key (the cells that render it with other constants need their own
+ * getter). A prop in `args` is not one: every item replaces it, so the cell's own item must not make its key.
+ */
+function staticKey(statics: any, args: any): string {
   let out = '';
   for (const key in statics) {
+    if (args[key] !== undefined) {
+      continue;
+    }
     const value = statics[key];
     if (value === null || typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') {
       out += key + '=' + String(value) + ';';
@@ -833,7 +840,7 @@ function getter(parent: any, id: string, fn: (props: any, h: any) => any, static
     cell,
     hooks,
     list: cell.list,
-    key: id + '|' + JSON.stringify(args) + '|' + staticKey(statics),
+    key: id + '|' + JSON.stringify(args) + '|' + staticKey(statics, args),
     fn,
     statics,
     h,
