@@ -251,6 +251,8 @@ void ListController::splice(const ListOp& op) {
       }
     }
   }
+  // Rows moved: a free cell left shown is no longer at its item's place.
+  lingeringMoved_ = true;
   dirty_ = true;
 }
 
@@ -651,8 +653,14 @@ void ListController::rebindRow(LoomRenderer& renderer, Key key) {
   const auto found = rows_.find(key);
   if (found == rows_.end()) {
     // Not in a cell now: the size it was measured at may not hold for its new values. It is measured again when it is
-    // placed next (a cheap mark; nothing is laid out for a row no cell shows).
+    // placed next (a cheap mark; nothing is laid out for a row no cell shows). A free cell still showing it shows old
+    // values: hidden until it is bound again.
     core_.invalidateSize(key);
+    for (auto& cell : cells_) {
+      if (cell.live && !cell.attached && cell.key == key) {
+        hideCell(renderer, cell);
+      }
+    }
     return;
   }
   Cell& cell = cells_[found->second];
@@ -770,7 +778,7 @@ void ListController::hideCell(LoomRenderer& renderer, Cell& cell) {
   }
 }
 
-void ListController::releaseRow(LoomRenderer& renderer, Key key) {
+void ListController::releaseRow(LoomRenderer& renderer, Key key, bool linger) {
   const auto found = rows_.find(key);
   if (found == rows_.end()) {
     return;
@@ -779,8 +787,10 @@ void ListController::releaseRow(LoomRenderer& renderer, Key key) {
   rows_.erase(found);
   Cell& cell = cells_[slot];
   cell.attached = false;
-  // Hidden, not rebound: it keeps showing this item until it takes another one (scrolling back costs nothing).
-  hideCell(renderer, cell);
+  // Not rebound: it keeps showing this item until it takes another one (scrolling back costs nothing).
+  if (!linger) {
+    hideCell(renderer, cell);
+  }
   free_[cell.type].push_back(slot);
   releasedRows_ = true;
 }
@@ -812,6 +822,8 @@ void ListController::applyPlacement(LoomRenderer& renderer, Cell& cell, const Pl
     renderer.cloneNodeWithNewProps(cell.tag, patch);
   }
   cell.placement = next;
+  cell.start = placement.start;
+  cell.size = placement.size;
   cell.shown = true;
 }
 
@@ -870,9 +882,22 @@ bool ListController::measure(LoomRenderer& renderer, Key key, float width, bool 
 // ---------------------------------------------------------------------------------------------------------------
 // One step
 
+void ListController::hideLingering(LoomRenderer& renderer, bool all) {
+  const double top = lastScroll_;
+  const double bottom = lastScroll_ + lastViewport_;
+  for (auto& cell : cells_) {
+    if (!cell.live || cell.attached || !cell.shown) {
+      continue;
+    }
+    if (all || (cell.start < bottom && cell.start + cell.size > top)) {
+      hideCell(renderer, cell);
+    }
+  }
+}
+
 void ListController::applyFrame(LoomRenderer& renderer, const Frame& frame) {
   for (const Key key : frame.detach) {
-    releaseRow(renderer, key);
+    releaseRow(renderer, key, true);
   }
   const auto place = [&](const Placement& p) {
     if (p.pending) {
@@ -918,6 +943,9 @@ void ListController::applyFrame(LoomRenderer& renderer, const Frame& frame) {
       }
     }
   }
+  // The places moved (a jump or a shift): a free cell left shown is at a place that is not its item's any more.
+  hideLingering(renderer, lingeringMoved_ || frame.hasOffset() || frame.shift != 0);
+  lingeringMoved_ = false;
 }
 
 void ListController::commitTree(LoomRenderer& renderer) {

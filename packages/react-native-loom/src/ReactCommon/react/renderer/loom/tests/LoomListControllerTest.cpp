@@ -374,6 +374,40 @@ TEST_F(LoomListControllerTest, ScrollingRecyclesCellsAndBindsNewItemsWithNoJs) {
   }
 }
 
+TEST_F(LoomListControllerTest, ACellScrolledAwayStaysWhereItIsUntilItsPlaceCouldShowIt) {
+  std::vector<loom_commit::ListOp> ops = {config(), splice(0, 0, keys(1, 200)), templates(), fields(keys(1, 200))};
+  for (uint32_t slot = 0; slot < 20; ++slot) {
+    ops.push_back(addCell(slot, slot + 1));
+  }
+  process(std::move(ops));
+  for (double offset = 100; offset <= 3000; offset += 100) {
+    loom_list::ListInbox::get().publish(kList, offset, 3000, false);
+  }
+  loom_list::ListInbox::get().publish(kList, 3000, 0, false);
+  // Cells freed by the scroll are not hidden (no update when they leave, none when they are taken again): each still
+  // shows its own item at its item's place, which is off screen.
+  int lingering = 0;
+  for (uint32_t slot = 0; slot < 20; ++slot) {
+    const uint64_t key = loom_list::ListInbox::get().cellKey(kList, slot);
+    if (key == 0 || controller().cellOf(key) == static_cast<int32_t>(slot) || !shown(static_cast<int32_t>(slot))) {
+      continue;
+    }
+    ++lingering;
+    EXPECT_EQ(textOf(static_cast<int32_t>(slot)), "item " + std::to_string(key));
+    const double start = static_cast<double>(key - 1) * 100;
+    EXPECT_TRUE(start + 100 <= 3000 || start >= 3000 + 600) << key;
+  }
+  EXPECT_GT(lingering, 0);
+  // Rows inserted above move every place: a free cell left shown would sit where another item is now, so it hides.
+  process({splice(0, 0, {1001}), fields({1001})});
+  for (uint32_t slot = 0; slot < 20; ++slot) {
+    const uint64_t key = loom_list::ListInbox::get().cellKey(kList, slot);
+    if (key != 0 && controller().cellOf(key) != static_cast<int32_t>(slot)) {
+      EXPECT_FALSE(shown(static_cast<int32_t>(slot))) << slot;
+    }
+  }
+}
+
 TEST_F(LoomListControllerTest, AFingerHeldStillOnTheListIsNotRestUntilItLifts) {
   std::vector<loom_commit::ListOp> ops = {config(), splice(0, 0, keys(1, 200)), templates(), fields(keys(1, 200))};
   for (uint32_t slot = 0; slot < 20; ++slot) {
