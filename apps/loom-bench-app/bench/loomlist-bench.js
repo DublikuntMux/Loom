@@ -39,6 +39,7 @@ function parseArgs(argv) {
     if (key === '--device') out.device = value();
     else if (key === '--out') out.out = value();
     else if (key === '--scenarios') out.scenarios = value().split(',');
+    else if (key === '--arms') out.arms = value().split(',');
     else if (key === '--rounds') out.rounds = Number(value());
     else if (key === '--pkg') out.pkg = value();
     else throw new Error('unknown argument ' + key);
@@ -374,7 +375,7 @@ function summarize(rows) {
     const scenario = SCENARIOS[scenarioName];
     if (!scenario) throw new Error('unknown scenario ' + scenarioName);
     for (let round = 0; round < args.rounds; round++) {
-      for (const arm of armOrder(scenario.arms, round)) {
+      for (const arm of armOrder(scenario.arms.filter(arm => !args.arms || args.arms.includes(arm)), round)) {
         const row = await runOnce(scenarioName, arm, scenario.routes[arm], scenario.gestures);
         results.push(row);
         fs.appendFileSync(jsonl, JSON.stringify(row) + '\n');
