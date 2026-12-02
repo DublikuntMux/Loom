@@ -19,7 +19,8 @@
 #include <react/renderer/core/LayoutConstraints.h>
 #include <react/renderer/core/PropsParserContext.h>
 #include <react/renderer/core/RawProps.h>
-#include <react/renderer/core/RawPropsParser.h>
+#include <react/renderer/core/PropsMacros.h>
+#include <react/renderer/graphics/Color.h>
 #include <react/renderer/textlayoutmanager/TextLayoutManager.h>
 #include <react/renderer/loom/text/LoomTextServices.h>
 #include <react/utils/ContextContainer.h>
@@ -148,85 +149,160 @@ class LoomTextLayoutManagerServices : public LoomTextServices {
       return attributes;
     }
     PropsParserContext context{surfaceId, *contextContainer_};
-    // React Native's text props parser reads `RawProps`: the text boundary converts once per
-    // changed text node (the result is cached by props generation, see `ParsedTextAttributes`).
-    RawProps rawProps{props.toDynamic()};
+    BaseTextProps text;
+    ParagraphAttributes paragraph;
+    setTextProps(context, props, text, unifiedName == "Text" ? nullptr : &paragraph);
     if (textInput) {
       // A TextInput's text is styled by its own props, on top of the defaults rather than inherited
       // ones: `BaseTextInputProps::getEffectiveTextAttributes`, which Fabric measures it with. Without
       // this it was measured in the default font and laid out too short for its own (drawn) font.
-      rawProps.parse(parser<ParagraphTextProps>());
-      ParagraphTextProps parsed{context, ParagraphTextProps{}, rawProps};
       auto effective = TextAttributes::defaultTextAttributes();
       effective.fontSizeMultiplier = inherited.fontSizeMultiplier;
-      effective.apply(parsed.textAttributes);
+      effective.apply(text.textAttributes);
       // As `getEffectiveTextAttributes`: these apply to the view, not the text.
       effective.backgroundColor = clearColor();
       effective.opacity = 1;
-      outParagraphAttributes = parsed.paragraphAttributes;
+      outParagraphAttributes = paragraph;
       return effective;
     }
     if (unifiedName == "Paragraph") {
-      rawProps.parse(parser<ParagraphTextProps>());
-      ParagraphTextProps parsed{context, ParagraphTextProps{}, rawProps};
-      attributes.apply(parsed.textAttributes);
-      outParagraphAttributes = parsed.paragraphAttributes;
+      // As `BaseParagraphProps`: these apply to the view, not the text.
+      text.textAttributes.opacity = std::numeric_limits<Float>::quiet_NaN();
+      text.textAttributes.backgroundColor = {};
+      attributes.apply(text.textAttributes);
+      outParagraphAttributes = paragraph;
     } else {
-      rawProps.parse(parser<SpanTextProps>());
-      SpanTextProps parsed{context, SpanTextProps{}, rawProps};
-      attributes.apply(parsed.textAttributes);
+      attributes.apply(text.textAttributes);
     }
     return attributes;
   }
 
  private:
-  /*
-   * Only the text part of `TextProps`: the same `BaseTextProps` conversion,
-   * without `Props` (nothing here reads it).
+  /**
+   * `BaseTextProps` (and `ParagraphAttributes` when `paragraph` is given) from typed props, as React
+   * Native's per-key setters would set them: the common keys are read from their typed values; any
+   * other key, or a value of another type (a platform color, say), goes through React Native's
+   * setter for that one key.
    */
-  struct SpanTextProps : Props, BaseTextProps {
-    SpanTextProps() = default;
-    SpanTextProps(
-        const PropsParserContext& context,
-        const SpanTextProps& sourceProps,
-        const RawProps& rawProps)
-        : BaseTextProps(context, sourceProps, rawProps) {}
-  };
-
-  /*
-   * Only the text part of `ParagraphProps`: the same `BaseTextProps` and
-   * `ParagraphAttributes` conversions, without the view props, which the text
-   * never reads and which were most of the parse.
-   */
-  struct ParagraphTextProps : Props, BaseTextProps {
-    ParagraphAttributes paragraphAttributes;
-    ParagraphTextProps() = default;
-    ParagraphTextProps(
-        const PropsParserContext& context,
-        const ParagraphTextProps& sourceProps,
-        const RawProps& rawProps)
-        : BaseTextProps(context, sourceProps, rawProps),
-          paragraphAttributes(convertRawProp(
-              context,
-              rawProps,
-              sourceProps.paragraphAttributes,
-              {})) {
-      // As `BaseParagraphProps`: these apply to the view, not the text.
-      textAttributes.opacity = std::numeric_limits<Float>::quiet_NaN();
-      textAttributes.backgroundColor = {};
-    }
-  };
-
-  template <typename PropsT>
-  static const RawPropsParser& parser() {
-    struct Prepared {
-      RawPropsParser parser;
-      Prepared() {
-        parser.prepare<PropsT>();
+  static void setTextProps(
+      const PropsParserContext& context,
+      const LoomProps& props,
+      BaseTextProps& text,
+      ParagraphAttributes* paragraph) {
+    static const TextAttributes defaults{};
+    static const ParagraphAttributes paDefaults{};
+    auto& attributes = text.textAttributes;
+    for (const auto& entry : props) {
+      const auto& value = entry.value;
+      const bool null = value.isNull();
+      switch (entry.key) {
+        case LoomKey::Style:
+          continue;
+        case LoomKey::Color:
+          if (null || value.isInt()) {
+            attributes.foregroundColor = null ? defaults.foregroundColor : colorOf(value.asInt());
+            continue;
+          }
+          break;
+        case LoomKey::BackgroundColor:
+          if (null || value.isInt()) {
+            attributes.backgroundColor = null ? defaults.backgroundColor : colorOf(value.asInt());
+            continue;
+          }
+          break;
+        case LoomKey::FontSize:
+          if (null || value.isNumber()) {
+            attributes.fontSize = null ? defaults.fontSize : static_cast<Float>(value.asDouble());
+            continue;
+          }
+          break;
+        case LoomKey::LineHeight:
+          if (null || value.isNumber()) {
+            attributes.lineHeight = null ? defaults.lineHeight : static_cast<Float>(value.asDouble());
+            continue;
+          }
+          break;
+        case LoomKey::LetterSpacing:
+          if (null || value.isNumber()) {
+            attributes.letterSpacing = null ? defaults.letterSpacing : static_cast<Float>(value.asDouble());
+            continue;
+          }
+          break;
+        case LoomKey::Opacity:
+          if (null || value.isNumber()) {
+            attributes.opacity = null ? defaults.opacity : static_cast<Float>(value.asDouble());
+            continue;
+          }
+          break;
+        case LoomKey::FontFamily:
+          if (null || value.isString()) {
+            attributes.fontFamily = null ? defaults.fontFamily : value.getString();
+            continue;
+          }
+          break;
+        case LoomKey::AllowFontScaling:
+          if (null || value.isBool()) {
+            attributes.allowFontScaling = null ? defaults.allowFontScaling : std::optional<bool>(value.asBool());
+            continue;
+          }
+          break;
+        case LoomKey::NumberOfLines:
+          if (paragraph == nullptr) {
+            continue;
+          }
+          if (null || value.isInt()) {
+            paragraph->maximumNumberOfLines =
+                null ? paDefaults.maximumNumberOfLines : static_cast<int>(value.asInt());
+            continue;
+          }
+          break;
+        default:
+          break;
       }
-    };
-    static const Prepared prepared;
-    return prepared.parser;
+      const auto& name = LoomPropKeys::nameOf(entry.key);
+      const RawValue raw(value.toDynamic());
+      const auto hash = RAW_PROPS_KEY_HASH(name);
+      text.setProp(context, hash, name.c_str(), raw);
+      if (paragraph != nullptr) {
+        setParagraphProp(context, hash, raw, *paragraph);
+      }
+    }
+  }
+
+  /** An `int` color as `fromRawValue` reads it (ARGB). */
+  static SharedColor colorOf(int64_t argb) {
+    constexpr float ratio = 255.f;
+    return colorFromComponents(ColorComponents{
+        .red = ((argb >> 16) & 0xFF) / ratio,
+        .green = ((argb >> 8) & 0xFF) / ratio,
+        .blue = (argb & 0xFF) / ratio,
+        .alpha = ((argb >> 24) & 0xFF) / ratio});
+  }
+
+  /** `BaseParagraphProps::setProp`'s `ParagraphAttributes` part. */
+  static void setParagraphProp(
+      const PropsParserContext& context,
+      RawPropsPropNameHash hash,
+      const RawValue& value,
+      ParagraphAttributes& paragraphAttributes) {
+    static const ParagraphAttributes paDefaults{};
+    switch (hash) {
+      REBUILD_FIELD_SWITCH_CASE(paDefaults, value, paragraphAttributes, maximumNumberOfLines, "numberOfLines");
+      REBUILD_FIELD_SWITCH_CASE(paDefaults, value, paragraphAttributes, ellipsizeMode, "ellipsizeMode");
+      REBUILD_FIELD_SWITCH_CASE(paDefaults, value, paragraphAttributes, textBreakStrategy, "textBreakStrategy");
+      REBUILD_FIELD_SWITCH_CASE(paDefaults, value, paragraphAttributes, textWidthMode, "experimental_textWidthMode");
+      REBUILD_FIELD_SWITCH_CASE(paDefaults, value, paragraphAttributes, adjustsFontSizeToFit, "adjustsFontSizeToFit");
+      REBUILD_FIELD_SWITCH_CASE(paDefaults, value, paragraphAttributes, minimumFontScale, "minimumFontScale");
+      REBUILD_FIELD_SWITCH_CASE(paDefaults, value, paragraphAttributes, minimumFontSize, "minimumFontSize");
+      REBUILD_FIELD_SWITCH_CASE(paDefaults, value, paragraphAttributes, includeFontPadding, "includeFontPadding");
+      REBUILD_FIELD_SWITCH_CASE(
+          paDefaults, value, paragraphAttributes, android_hyphenationFrequency, "android_hyphenationFrequency");
+      REBUILD_FIELD_SWITCH_CASE(paDefaults, value, paragraphAttributes, lineBreak, "lineBreak");
+      REBUILD_FIELD_SWITCH_CASE(paDefaults, value, paragraphAttributes, wordBreak, "wordBreak");
+      REBUILD_FIELD_SWITCH_CASE(paDefaults, value, paragraphAttributes, textAlignVertical, "textAlignVertical");
+      default:
+        break;
+    }
   }
 
   std::shared_ptr<const ContextContainer> contextContainer_;
