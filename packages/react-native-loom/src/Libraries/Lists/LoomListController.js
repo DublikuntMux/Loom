@@ -657,8 +657,8 @@ class LoomListController {
     if (site == null) {
       return null;
     }
-    if (name === 'style') {
-      return this._flatStyleOf(site)[node[4]];
+    if (name === 'style' && node.length > 4) {
+      return this._flatStyleOf(site)[node[4]]; // one key of the style; the whole style (an argument) is read below
     }
     return site[name];
   }
