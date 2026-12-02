@@ -36,10 +36,13 @@ using facebook::react::LoomSettings;
 using facebook::react::LoomSettingType;
 
 // Text is left out of the prop diffs: one of its managers reads the stored
-// props in updateState, which would then see only the last delta.
+// props in updateState, which would then see only the last delta. LoomList's
+// host takes them too: the list core patches its content size, map and offset
+// while it scrolls, and each patch would otherwise set every prop it has again.
 bool loomSendsPropDiffs(const std::string& name) {
   return name == "RCTView" || name == "RCTImageView" ||
-      name == "RCTScrollView" || name == "AndroidHorizontalScrollView";
+      name == "RCTScrollView" || name == "AndroidHorizontalScrollView" ||
+      name == "LoomListView";
 }
 
 void loomLogToLogcat(
