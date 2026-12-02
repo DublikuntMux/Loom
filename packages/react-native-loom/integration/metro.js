@@ -75,7 +75,12 @@ function prepareFlowIndex(projectRoot) {
   }
 }
 
-function withLoom(config, projectRoot) {
+/**
+ * Options: `lazyImports` (default true) loads a module's imports on first use instead of with the module
+ * (integration/babelTransformer.js); `withLoom(config, __dirname, {lazyImports: false})` turns it off.
+ */
+function withLoom(config, projectRoot, options = {}) {
+  const lazyImports = options.lazyImports !== false;
   warnIfPluginMissing(projectRoot);
   const {materialize, materializedDir} = require('../lib/materialize');
   if (process.env.LOOM_SKIP_MATERIALIZE !== '1') {
@@ -107,15 +112,21 @@ function withLoom(config, projectRoot) {
   const serializer = config.serializer || {};
   const upstreamRunBeforeMainModule = serializer.getModulesRunBeforeMainModule;
   const transformer = config.transformer || {};
+  // The transform workers inherit these, as they do LOOM_FLOW_DIR.
+  process.env.LOOM_UPSTREAM_BABEL_TRANSFORMER =
+    transformer.babelTransformerPath || require.resolve('@react-native/metro-babel-transformer', {paths: [projectRoot]});
+  process.env.LOOM_LAZY_IMPORTS = lazyImports ? '1' : '0';
+  process.env.LOOM_EAGER_IMPORT_DIRS = [rendererDir, reconcilerRoot + path.sep].join(path.delimiter);
 
   return withDevtoolsPanel({
     ...config,
     // Metro's transform cache keys on the Babel config, not on the plugins' sources: a new Loom compiler must not
     // reuse a module compiled by the old one (a row the old one could not mark stays a React row).
     // The flow hash covers what one file's output can take from others: a changed flow compiles everything again.
-    cacheVersion: [config.cacheVersion || '', 'loom-babel-' + babelPluginHash(), flowIndex !== null ? 'loom-flow-' + flowIndex.hash : ''].join(':'),
+    cacheVersion: [config.cacheVersion || '', 'loom-babel-' + babelPluginHash(), flowIndex !== null ? 'loom-flow-' + flowIndex.hash : '', 'loom-lazy-' + lazyImports].join(':'),
     transformer: {
       ...transformer,
+      babelTransformerPath: require.resolve('./babelTransformer'),
       getTransformOptions: withRendererRequiresKept(transformer.getTransformOptions, rendererDir),
     },
     resolver: {
