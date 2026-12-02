@@ -138,9 +138,9 @@ bool isJsWhitespace(char16_t c) {
       c == 0x3000;
 }
 
-folly::dynamic stringMethod(const std::string& name, const std::string& receiver, const std::vector<folly::dynamic>& args) {
-  const auto arg = [&](size_t i) -> const folly::dynamic& {
-    static const folly::dynamic undefinedValue = nullptr;
+LoomValue stringMethod(const std::string& name, const std::string& receiver, const std::vector<LoomValue>& args) {
+  const auto arg = [&](size_t i) -> const LoomValue& {
+    static const LoomValue undefinedValue;
     return i < args.size() ? args[i] : undefinedValue;
   };
   const auto has = [&](size_t i) { return i < args.size() && !args[i].isNull(); };
@@ -236,7 +236,7 @@ folly::dynamic stringMethod(const std::string& name, const std::string& receiver
   malformed("an unknown string method");
 }
 
-folly::dynamic numberMethod(const std::string& name, double receiver, const std::vector<folly::dynamic>& args) {
+LoomValue numberMethod(const std::string& name, double receiver, const std::vector<LoomValue>& args) {
   using double_conversion::DoubleToStringConverter;
   if (name == "toString" && args.empty()) {
     return jsNumberToString(receiver);
@@ -261,11 +261,11 @@ folly::dynamic numberMethod(const std::string& name, double receiver, const std:
   malformed("an unknown number method");
 }
 
-bool isNumberLike(const folly::dynamic& value) {
+bool isNumberLike(const LoomValue& value) {
   return value.isNumber() || value.isBool() || value.isNull();
 }
 
-int compareValues(const folly::dynamic& a, const folly::dynamic& b, bool& undefinedResult) {
+int compareValues(const LoomValue& a, const LoomValue& b, bool& undefinedResult) {
   // Abstract relational comparison: two strings compare by code units, anything else as numbers.
   undefinedResult = false;
   if (a.isString() && b.isString()) {
@@ -282,27 +282,26 @@ int compareValues(const folly::dynamic& a, const folly::dynamic& b, bool& undefi
   return x < y ? -1 : x > y ? 1 : 0;
 }
 
-folly::dynamic getProperty(const folly::dynamic& object, const std::string& key) {
+LoomValue getProperty(const LoomValue& object, const std::string& key) {
   if (object.isString()) {
     if (key == "length") {
       return static_cast<double>(toUtf16(object.getString()).size());
     }
     return nullptr;
   }
-  if (object.isArray()) {
+  if (const auto* array = object.array()) {
     if (key == "length") {
-      return static_cast<double>(object.size());
+      return static_cast<double>(array->items.size());
     }
     char* end = nullptr;
     const long index = std::strtol(key.c_str(), &end, 10);
-    if (end != key.c_str() && *end == '\0' && index >= 0 && static_cast<size_t>(index) < object.size()) {
-      return object[static_cast<size_t>(index)];
+    if (end != key.c_str() && *end == '\0' && index >= 0 && static_cast<size_t>(index) < array->items.size()) {
+      return array->items[static_cast<size_t>(index)];
     }
     return nullptr;
   }
-  if (object.isObject()) {
-    const auto* found = object.get_ptr(key);
-    return found != nullptr ? *found : folly::dynamic(nullptr);
+  if (const auto* found = object.get(key)) {
+    return *found;
   }
   return nullptr;
 }
@@ -335,7 +334,7 @@ Expr compileProgram(const folly::dynamic& program) {
   const size_t n = program.size();
   switch (expr.op) {
     case Op::Literal:
-      expr.value = n > 1 ? program[1] : folly::dynamic(nullptr);
+      expr.value = n > 1 ? LoomValue::fromDynamic(program[1]) : LoomValue();
       return expr;
     case Op::Field:
       if (n < 3) {
@@ -413,7 +412,7 @@ Expr compileProgram(const folly::dynamic& program) {
   return expr;
 }
 
-folly::dynamic evaluate(const Expr& e, const EvalContext& c) {
+LoomValue evaluate(const Expr& e, const EvalContext& c) {
   switch (e.op) {
     case Op::Literal:
       return e.value;
@@ -428,9 +427,9 @@ folly::dynamic evaluate(const Expr& e, const EvalContext& c) {
       return c.index;
     case Op::Signal:
     case Op::CellSignal: {
-      const folly::dynamic* values = e.op == Op::Signal ? c.signals : c.cellSignals;
-      if (values != nullptr && values->isObject()) {
-        if (const auto* found = values->get_ptr(e.name)) {
+      const LoomValue* values = e.op == Op::Signal ? c.signals : c.cellSignals;
+      if (values != nullptr) {
+        if (const auto* found = values->get(e.name)) {
           return *found;
         }
       }
@@ -522,7 +521,7 @@ folly::dynamic evaluate(const Expr& e, const EvalContext& c) {
       return getProperty(evaluate(e.args[0], c), e.name);
     case Op::Call: {
       const auto receiver = evaluate(e.args[0], c);
-      std::vector<folly::dynamic> args;
+      std::vector<LoomValue> args;
       args.reserve(e.args.size() - 1);
       for (size_t i = 1; i < e.args.size(); ++i) {
         args.push_back(evaluate(e.args[i], c));
@@ -536,53 +535,63 @@ folly::dynamic evaluate(const Expr& e, const EvalContext& c) {
       return nullptr; // a method of null: JS would throw; the compiler made the read null-safe
     }
     case Op::Object: {
-      folly::dynamic out = folly::dynamic::object();
+      auto* out = new LoomObject();
+      out->items.reserve(e.keys.size());
       for (size_t i = 0; i < e.keys.size(); ++i) {
-        out[e.keys[i]] = evaluate(e.args[i], c);
+        auto value = evaluate(e.args[i], c);
+        auto existing = std::find_if(out->items.begin(), out->items.end(), [&](const auto& item) { return item.first == e.keys[i]; });
+        if (existing != out->items.end()) {
+          existing->second = std::move(value);
+        } else {
+          out->items.emplace_back(e.keys[i], std::move(value));
+        }
       }
-      return out;
+      return LoomValue::adopt(out);
     }
     case Op::Array: {
-      folly::dynamic out = folly::dynamic::array();
+      auto* out = new LoomArray();
+      out->items.reserve(e.args.size());
       for (const auto& item : e.args) {
-        out.push_back(evaluate(item, c));
+        out->items.push_back(evaluate(item, c));
       }
-      return out;
+      return LoomValue::adopt(out);
     }
   }
   return nullptr;
 }
 
-bool jsTruthy(const folly::dynamic& value) {
+bool jsTruthy(const LoomValue& value) {
+  using Type = LoomValue::Type;
   switch (value.type()) {
-    case folly::dynamic::NULLT:
+    case Type::Null:
       return false;
-    case folly::dynamic::BOOL:
-      return value.getBool();
-    case folly::dynamic::INT64:
-      return value.getInt() != 0;
-    case folly::dynamic::DOUBLE: {
-      const double d = value.getDouble();
+    case Type::Bool:
+      return value.asBool();
+    case Type::Int:
+      return value.asInt() != 0;
+    case Type::Double: {
+      const double d = value.asDouble();
       return d != 0 && !std::isnan(d);
     }
-    case folly::dynamic::STRING:
+    case Type::String:
       return !value.getString().empty();
     default:
       return true;
   }
 }
 
-double jsToNumber(const folly::dynamic& value) {
+double jsToNumber(const LoomValue& value) {
+  using Type = LoomValue::Type;
   switch (value.type()) {
-    case folly::dynamic::NULLT:
+    case Type::Null:
       return 0; // null is 0 (undefined would be NaN; JSON has no undefined, and fields send null for both)
-    case folly::dynamic::BOOL:
-      return value.getBool() ? 1 : 0;
-    case folly::dynamic::INT64:
-      return static_cast<double>(value.getInt());
-    case folly::dynamic::DOUBLE:
-      return value.getDouble();
-    case folly::dynamic::STRING: {
+    case Type::Bool:
+      return value.asBool() ? 1 : 0;
+    case Type::Int:
+      return static_cast<double>(value.asInt());
+    case Type::Double:
+      return value.asDouble();
+    case Type::String: {
       const auto& s = value.getString();
       size_t from = 0;
       size_t to = s.size();
@@ -626,26 +635,28 @@ std::string jsNumberToString(double value) {
   return std::string(builder.Finalize());
 }
 
-std::string jsToString(const folly::dynamic& value) {
+std::string jsToString(const LoomValue& value) {
+  using Type = LoomValue::Type;
   switch (value.type()) {
-    case folly::dynamic::NULLT:
+    case Type::Null:
       return "null";
-    case folly::dynamic::BOOL:
-      return value.getBool() ? "true" : "false";
-    case folly::dynamic::INT64:
-      return jsNumberToString(static_cast<double>(value.getInt()));
-    case folly::dynamic::DOUBLE:
-      return jsNumberToString(value.getDouble());
-    case folly::dynamic::STRING:
+    case Type::Bool:
+      return value.asBool() ? "true" : "false";
+    case Type::Int:
+      return jsNumberToString(static_cast<double>(value.asInt()));
+    case Type::Double:
+      return jsNumberToString(value.asDouble());
+    case Type::String:
       return value.getString();
-    case folly::dynamic::ARRAY: {
+    case Type::Array: {
+      const auto& items = value.array()->items;
       std::string out;
-      for (size_t i = 0; i < value.size(); ++i) {
+      for (size_t i = 0; i < items.size(); ++i) {
         if (i > 0) {
           out += ",";
         }
-        if (!value[i].isNull()) {
-          out += jsToString(value[i]);
+        if (!items[i].isNull()) {
+          out += jsToString(items[i]);
         }
       }
       return out;
@@ -655,27 +666,27 @@ std::string jsToString(const folly::dynamic& value) {
   }
 }
 
-std::string jsTextOf(const folly::dynamic& value) {
+std::string jsTextOf(const LoomValue& value) {
   if (value.isNull() || value.isBool()) {
     return std::string();
   }
   return jsToString(value);
 }
 
-bool jsStrictEquals(const folly::dynamic& a, const folly::dynamic& b) {
+bool jsStrictEquals(const LoomValue& a, const LoomValue& b) {
   if (a.isNumber() && b.isNumber()) {
     return a.asDouble() == b.asDouble();
   }
   if (a.type() != b.type()) {
     return false;
   }
-  if (a.isObject() || a.isArray()) {
+  if (a.isObject() || a.isArray() || a.isTransform()) {
     return false; // two different objects (programs never compare identities)
   }
   return a == b;
 }
 
-bool jsLooseEquals(const folly::dynamic& a, const folly::dynamic& b) {
+bool jsLooseEquals(const LoomValue& a, const LoomValue& b) {
   if (a.isNull() || b.isNull()) {
     return a.isNull() && b.isNull();
   }

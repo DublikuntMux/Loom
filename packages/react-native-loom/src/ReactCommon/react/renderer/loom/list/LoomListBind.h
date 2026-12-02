@@ -4,7 +4,8 @@
 
 // LoomList bindings (v2 plan 2, 6): what the compiler proved about how an item reaches a cell's views, as small
 // programs over the item's fields. Native evaluates them for whichever item a cell shows, so scrolling binds rows with
-// no JS. Platform-free: folly::dynamic in, folly::dynamic out, with JavaScript's semantics for the operators it has.
+// no JS. Platform-free: programs are compiled from their JSON form once; values are `LoomValue`s (shared, never copied),
+// with JavaScript's semantics for the operators it has.
 //
 // A program is JSON, resolved by JS (src/Libraries/Lists/LoomListBind.js `resolve`):
 //   ["l", v]                 a literal
@@ -29,6 +30,7 @@
 #include <vector>
 
 #include <folly/dynamic.h>
+#include <react/renderer/loom/props/LoomProps.h>
 
 namespace facebook::react::loom_list {
 
@@ -69,7 +71,7 @@ struct Expr {
     Array,
   };
   Op op{Op::Literal};
-  folly::dynamic value{nullptr};
+  LoomValue value;
   /** Field: the source item (0 item, 1 previous, 2 next) and the path's slot in its fields. */
   uint8_t src{0};
   uint32_t slot{0};
@@ -82,32 +84,32 @@ struct Expr {
 };
 
 /** One item's fields, by path slot (a slot JS has not sent is null). */
-using FieldRow = std::vector<folly::dynamic>;
+using FieldRow = std::vector<LoomValue>;
 
 /** What a program reads its fields from: one item, its neighbours, its index and its signals. */
 struct EvalContext {
   const FieldRow* fields[3]{nullptr, nullptr, nullptr};
   double index{0};
   /** The item's signal values, `{id: value}`, or null when none was written. */
-  const folly::dynamic* signals{nullptr};
+  const LoomValue* signals{nullptr};
   /** The cell's signal values (`scope: 'cell'`), `{id: value}`, or null. */
-  const folly::dynamic* cellSignals{nullptr};
+  const LoomValue* cellSignals{nullptr};
 };
 
 /** Compiles a resolved program. Throws std::invalid_argument for a malformed one. */
 Expr compileProgram(const folly::dynamic& program);
 
-folly::dynamic evaluate(const Expr& expr, const EvalContext& context);
+LoomValue evaluate(const Expr& expr, const EvalContext& context);
 
 // JavaScript's conversions, exactly where the program language needs them.
-bool jsTruthy(const folly::dynamic& value);
-double jsToNumber(const folly::dynamic& value);
+bool jsTruthy(const LoomValue& value);
+double jsToNumber(const LoomValue& value);
 /** `String(value)`: numbers as `Number.prototype.toString` (shortest round trip, exponent at 1e21 and below 1e-6). */
-std::string jsToString(const folly::dynamic& value);
+std::string jsToString(const LoomValue& value);
 std::string jsNumberToString(double value);
 /** What React shows for a text child: nothing for null and booleans, `String(value)` otherwise. */
-std::string jsTextOf(const folly::dynamic& value);
-bool jsStrictEquals(const folly::dynamic& a, const folly::dynamic& b);
-bool jsLooseEquals(const folly::dynamic& a, const folly::dynamic& b);
+std::string jsTextOf(const LoomValue& value);
+bool jsStrictEquals(const LoomValue& a, const LoomValue& b);
+bool jsLooseEquals(const LoomValue& a, const LoomValue& b);
 
 } // namespace facebook::react::loom_list

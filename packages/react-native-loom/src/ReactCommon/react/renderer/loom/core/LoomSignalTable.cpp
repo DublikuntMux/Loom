@@ -113,7 +113,8 @@ std::vector<LoomSignalTable::Patch> LoomSignalTable::takePending() {
       }
       if (binding.key == LoomKey::Transform && value->second.isArray()) {
         // A transform is kept parsed, as a commit stores it.
-        entry->second.set(binding.key, LoomValue::fromDynamic(value->second.toDynamic(), true));
+        auto* transform = LoomTransform::parse(*value->second.array());
+        entry->second.set(binding.key, transform != nullptr ? LoomValue::adopt(transform) : value->second);
       } else {
         entry->second.set(binding.key, value->second);
       }

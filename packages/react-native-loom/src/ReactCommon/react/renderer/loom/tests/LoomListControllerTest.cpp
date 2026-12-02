@@ -60,13 +60,14 @@ folly::dynamic run(const std::string& json, const folly::dynamic& fields = folly
   loom_list::FieldRow row(names.size());
   for (size_t i = 0; i < names.size(); ++i) {
     if (const auto* value = fields.get_ptr(names[i])) {
-      row[i] = *value;
+      row[i] = LoomValue::fromDynamic(*value);
     }
   }
+  const LoomValue signalValues = signals != nullptr ? LoomValue::fromDynamic(*signals) : LoomValue();
   EvalContext context;
   context.fields[0] = &row;
-  context.signals = signals;
-  return evaluate(compileProgram(program), context);
+  context.signals = signals != nullptr ? &signalValues : nullptr;
+  return evaluate(compileProgram(program), context).toDynamic();
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -246,7 +247,7 @@ class LoomListControllerTest : public ::testing::Test {
     op.code = loom_commit::Opcode::ListFields;
     op.tag = kList;
     for (const auto key : keys) {
-      std::vector<std::pair<uint32_t, folly::dynamic>> values;
+      std::vector<std::pair<uint32_t, LoomValue>> values;
       values.emplace_back(0, height);
       values.emplace_back(1, "item " + std::to_string(key));
       op.fields.emplace_back(key, std::move(values));
