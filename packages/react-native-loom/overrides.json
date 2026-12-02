@@ -1150,6 +1150,13 @@
     },
     {
       "type": "patch",
+      "file": "ReactCommon/react/renderer/core/ComponentDescriptor.h",
+      "area": "misc",
+      "baseHash": "0e45f28713f872acf029f1154d6bb00a8073fd346fcc378007254afbaf7e95bb",
+      "layer": "core"
+    },
+    {
+      "type": "patch",
       "file": "ReactCommon/react/renderer/core/ConcreteComponentDescriptor.h",
       "area": "fabric-compat",
       "layer": "core",
