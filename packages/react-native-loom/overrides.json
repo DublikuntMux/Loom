@@ -578,6 +578,13 @@
       "baseHash": "54b756a8ae204c4ce3ebedf13abab5a0624358fbd4b9dc1d40bca01cc2b285fc"
     },
     {
+      "type": "patch",
+      "file": "ReactAndroid/src/main/AndroidManifest.xml",
+      "area": "misc",
+      "baseHash": "21d6f0ff34ac3b5ddf373b0ae896960f2af132dc4eef9423b08c6c4e9f11a4eb",
+      "layer": "android"
+    },
+    {
       "type": "platform",
       "file": "ReactAndroid/src/main/baseline-prof.txt",
       "area": "startup",
@@ -704,6 +711,12 @@
       "area": "views",
       "layer": "android",
       "baseHash": "5d2b286c7365cb16e874ee2eda7597b2551df8035623d8f8b310cbb07bc7fbd8"
+    },
+    {
+      "type": "platform",
+      "file": "ReactAndroid/src/main/java/com/facebook/react/runtime/LoomNativePreload.kt",
+      "area": "misc",
+      "layer": "android"
     },
     {
       "type": "patch",
