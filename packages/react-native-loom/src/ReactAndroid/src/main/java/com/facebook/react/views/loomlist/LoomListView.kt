@@ -25,8 +25,10 @@ import androidx.core.view.NestedScrollingParent3
 import androidx.core.view.ViewCompat
 import com.facebook.react.bridge.ReactContext
 import com.facebook.react.bridge.ReadableArray
+import com.facebook.react.internal.featureflags.ReactNativeFeatureFlags
 import com.facebook.react.uimanager.PixelUtil
 import com.facebook.react.uimanager.UIManagerHelper
+import com.facebook.react.uimanager.events.NativeGestureUtil
 import com.facebook.react.views.scroll.ScrollEvent
 import com.facebook.react.views.scroll.ScrollEventType
 import com.facebook.react.views.view.ReactViewGroup
@@ -661,6 +663,27 @@ internal class LoomListView(context: Context) : ReactViewGroup(context), NestedS
     return super.dispatchTouchEvent(ev)
   }
 
+  /** Whether this list told the root view it took the touch (it then sends JS a cancel and no more moves). */
+  private var inNativeGesture = false
+
+  /**
+   * The drag is the list's from here, as React Native's ScrollView does it (`handleInterceptedTouchEvent`): the root
+   * view cancels the touch in JS (a row's Pressable lets go) and stops dispatching its moves to JS.
+   */
+  private fun nativeGestureStarted(ev: MotionEvent) {
+    if (!ReactNativeFeatureFlags.shouldTriggerResponderTransferOnScrollAndroid()) {
+      NativeGestureUtil.notifyNativeGestureStarted(this, ev)
+      inNativeGesture = true
+    }
+  }
+
+  private fun nativeGestureEnded(ev: MotionEvent) {
+    if (inNativeGesture) {
+      inNativeGesture = false
+      NativeGestureUtil.notifyNativeGestureEnded(this, ev)
+    }
+  }
+
   override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
     if (!scrollEnabled) return false
     when (ev.actionMasked) {
@@ -671,6 +694,7 @@ internal class LoomListView(context: Context) : ReactViewGroup(context), NestedS
           stopFling()
           dragging = true
           parent?.requestDisallowInterceptTouchEvent(true)
+          nativeGestureStarted(ev)
           return true
         }
         startNestedScroll(if (horizontal) ViewCompat.SCROLL_AXIS_HORIZONTAL else ViewCompat.SCROLL_AXIS_VERTICAL)
@@ -685,6 +709,7 @@ internal class LoomListView(context: Context) : ReactViewGroup(context), NestedS
           dismissKeyboardForDrag()
           lastTouch = if (horizontal) ev.x else ev.y
           parent?.requestDisallowInterceptTouchEvent(true)
+          nativeGestureStarted(ev)
           emitScroll(ScrollEventType.BEGIN_DRAG)
           return true
         }
@@ -747,6 +772,7 @@ internal class LoomListView(context: Context) : ReactViewGroup(context), NestedS
         endRefreshPull()
         if (wasDragging) {
           emitScroll(ScrollEventType.END_DRAG)
+          nativeGestureEnded(ev)
           if (wasPulling || ev.actionMasked == MotionEvent.ACTION_CANCEL) {
             lastVelocity = 0f
             publishScroll(0.0)
