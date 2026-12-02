@@ -1298,6 +1298,24 @@ static char kLoomInputFrameSyncKey;
 
 #if LOOM_RENDERER
 /**
+ * Loom: `cloneProps` from typed props. A core props type is set key by key from the typed values (no props map); any
+ * other converts the props to `RawProps` once, at this boundary.
+ */
+static Props::Shared LoomCloneTypedProps(
+    const ComponentDescriptor &descriptor,
+    const PropsParserContext &context,
+    const Props::Shared &oldProps,
+    const LoomProps &props)
+{
+  auto next = descriptor.loomCloneProps(context, oldProps, [&](const ComponentDescriptor::LoomPropFn &set) {
+    for (const auto &entry : props) {
+      set(LoomPropKeys::nameOf(entry.key), RawValue(entry.value.toDynamic()));
+    }
+  });
+  return next != nullptr ? next : descriptor.cloneProps(context, oldProps, RawProps(props.toDynamic()));
+}
+
+/**
  * Loom: new props for `oldProps` with `patch` applied. A plain view (`ViewProps`) whose patch holds
  * only keys this method sets typed (opacity, transform, background colour) is copied and the
  * fields set in place: no RawProps and no parse of every field. Anything else goes through the
@@ -1347,7 +1365,7 @@ static char kLoomInputFrameSyncKey;
       return next;
     }
   }
-  return descriptor.cloneProps(context, oldProps, RawProps(patch.toDynamic()));
+  return LoomCloneTypedProps(descriptor, context, oldProps, patch);
 }
 
 /**
@@ -1604,8 +1622,7 @@ static char kLoomInputFrameSyncKey;
             // from the JSI value; re-parsing the folly copy would lose JS-only values.
             Props::Shared props = operation.parsedProps != nullptr
                 ? operation.parsedProps
-                // The descriptor's parser reads RawProps: the props convert once, at this boundary.
-                : componentDescriptor.cloneProps(context, nullptr, RawProps(operation.props.toDynamic()));
+                : LoomCloneTypedProps(componentDescriptor, context, nullptr, operation.props);
             [viewDescriptor.view updateProps:props oldProps:nullptr];
             EventEmitter::Shared eventEmitter;
             auto instanceHandle = _directInstanceHandles.find(operation.tag);
