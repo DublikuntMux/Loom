@@ -18,6 +18,8 @@ jest.mock('../LoomBuffer', () => ({
   commit: jest.fn(),
   styleTable: {attrs: {opacity: 1, backgroundColor: 2, width: 3, transform: 4, shadowOffset: 5}, process: {}},
   processValue: (process, value) => process(value),
+  resolveKey: (type, key) => (type.attrs[key] = 0),
+  resolveStyleKey: key => 0,
 }));
 
 jest.mock('../LoomTypes', () => {
@@ -49,7 +51,7 @@ jest.mock('../LoomTypes', () => {
       return first;
     },
     getType(name) {
-      return {id: 1, name, attrs: {opacity: 1, backgroundColor: 2}, process: null, diffs: null, viewConfig: {}};
+      return {id: 1, name, attrs: {opacity: 1, backgroundColor: 2}, process: {}, diffs: {}, viewConfig: {}};
     },
     Instance,
     TextInstance,
@@ -82,7 +84,7 @@ const {signal, computed, observerCount} = require('../LoomSignals');
 const {resolveProps, createSignalText, placedSignalText, disposeBindings, clearContainer, foldNativeSets} = require('../LoomBind');
 
 function makeView(tag) {
-  const type = {id: 1, name: 'RCTView', attrs: {opacity: 1, backgroundColor: 2}, process: null, diffs: null};
+  const type = {id: 1, name: 'RCTView', attrs: {opacity: 1, backgroundColor: 2}, process: {}, diffs: {}};
   const instance = new Instance(tag, type, {opacity: 1}, null, {containerTag: 1});
   instance.placed = true; // created natively: a bound write becomes an Update op
   return instance;
@@ -283,7 +285,7 @@ describe('LoomBind', () => {
     });
 
     it('sends the processed value of the attribute, not the raw one', async () => {
-      const type = {id: 1, name: 'RCTView', attrs: {opacity: 1}, process: null, diffs: null};
+      const type = {id: 1, name: 'RCTView', attrs: {opacity: 1}, process: {}, diffs: {}};
       const instance = new Instance(4, type, {}, null, {containerTag: 1});
       instance.placed = true;
       const tint = signal('red', {native: true});
@@ -339,7 +341,7 @@ describe('LoomBind', () => {
         const isolated = require('../LoomBind');
         const {signal: isolatedSignal} = require('../LoomSignals');
         const {Instance: IsolatedInstance} = require('../LoomTypes');
-        const type = {id: 1, name: 'RCTView', attrs: {opacity: 1}, process: null, diffs: null};
+        const type = {id: 1, name: 'RCTView', attrs: {opacity: 1}, process: {}, diffs: {}};
         const view = new IsolatedInstance(4, type, {}, null, {containerTag: 1});
         view.placed = true;
         const fade = isolatedSignal(1, {native: true});
@@ -353,7 +355,7 @@ describe('LoomBind', () => {
 
     it('writes one native signal bound to many views with one set, and releases its group with the last binding', async () => {
       const fade = signal(1, {native: true});
-      const type = {id: 1, name: 'RCTView', attrs: {opacity: 1}, process: null, diffs: null};
+      const type = {id: 1, name: 'RCTView', attrs: {opacity: 1}, process: {}, diffs: {}};
       const views = [];
       for (let i = 0; i < 50; i++) {
         const view = new Instance(10 + 2 * i, type, {}, null, {containerTag: 1});
