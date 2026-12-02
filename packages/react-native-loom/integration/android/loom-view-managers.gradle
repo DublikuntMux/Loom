@@ -1,0 +1,363 @@
+// The view manager names of each ReactPackage, read from the app's classes at build time, so the app lists them
+// without creating any view manager (ReactInstance.kt BridgelessViewManagerResolver). Applied by loom.settings.gradle.
+//
+// A package is recorded when its `createViewManagers` (and the methods of its own class it calls) only constructs
+// view managers whose `getName()` returns a constant. Anything else (a delegate package, reflection, a name computed
+// at runtime) leaves the package out, and the app creates it to learn its names, as React Native does.
+//
+// Output: assets/loom/view-managers.txt, one `package.Class<TAB>Name,Name` line per recorded package.
+
+import groovy.transform.CompileStatic
+import java.util.zip.ZipFile
+
+@CompileStatic
+class LoomClassFile {
+  String name
+  String superName
+  List<String> interfaces = []
+  int access
+  // Constant pool: tag per index; Utf8 text, and the two u2 references of the other entries.
+  byte[] tags
+  String[] utf8
+  int[] refA
+  int[] refB
+  Map<String, byte[]> code = [:]
+  Map<String, String> constants = [:]
+
+  String className(int index) { return utf8[refA[index]] }
+  String string(int index) { return tags[index] == 8 ? utf8[refA[index]] : null }
+  // Fieldref/Methodref/InterfaceMethodref: [owner, name, descriptor]
+  List<String> member(int index) {
+    int nat = refB[index]
+    return [className(refA[index]), utf8[refA[nat]], utf8[refB[nat]]]
+  }
+
+  static LoomClassFile parse(byte[] bytes) {
+    DataInputStream input = new DataInputStream(new ByteArrayInputStream(bytes))
+    if (input.readInt() != (int) 0xCAFEBABEL) return null
+    input.readUnsignedShort(); input.readUnsignedShort()
+    int count = input.readUnsignedShort()
+    LoomClassFile c = new LoomClassFile()
+    c.tags = new byte[count]; c.utf8 = new String[count]; c.refA = new int[count]; c.refB = new int[count]
+    for (int i = 1; i < count; i++) {
+      int tag = input.readUnsignedByte()
+      c.tags[i] = (byte) tag
+      switch (tag) {
+        case 1: c.utf8[i] = input.readUTF(); break
+        case 3: case 4: input.readInt(); break
+        case 5: case 6: input.readLong(); i++; break
+        case 7: case 8: case 16: case 19: case 20: c.refA[i] = input.readUnsignedShort(); break
+        case 9: case 10: case 11: case 12: case 17: case 18:
+          c.refA[i] = input.readUnsignedShort(); c.refB[i] = input.readUnsignedShort(); break
+        case 15: input.readUnsignedByte(); input.readUnsignedShort(); break
+        default: return null
+      }
+    }
+    c.access = input.readUnsignedShort()
+    c.name = c.className(input.readUnsignedShort())
+    int superIndex = input.readUnsignedShort()
+    c.superName = superIndex == 0 ? null : c.className(superIndex)
+    int interfaceCount = input.readUnsignedShort()
+    for (int i = 0; i < interfaceCount; i++) c.interfaces.add(c.className(input.readUnsignedShort()))
+    int fieldCount = input.readUnsignedShort()
+    for (int i = 0; i < fieldCount; i++) {
+      input.readUnsignedShort()
+      String fieldName = c.utf8[input.readUnsignedShort()]
+      input.readUnsignedShort()
+      int attributes = input.readUnsignedShort()
+      for (int a = 0; a < attributes; a++) {
+        String attribute = c.utf8[input.readUnsignedShort()]
+        int length = input.readInt()
+        if (attribute == 'ConstantValue' && length == 2) {
+          String value = c.string(input.readUnsignedShort())
+          if (value != null) c.constants[fieldName] = value
+        } else {
+          input.skipBytes(length)
+        }
+      }
+    }
+    int methodCount = input.readUnsignedShort()
+    for (int i = 0; i < methodCount; i++) {
+      input.readUnsignedShort()
+      String key = c.utf8[input.readUnsignedShort()] + c.utf8[input.readUnsignedShort()]
+      int attributes = input.readUnsignedShort()
+      for (int a = 0; a < attributes; a++) {
+        String attribute = c.utf8[input.readUnsignedShort()]
+        int length = input.readInt()
+        if (attribute == 'Code') {
+          input.readUnsignedShort(); input.readUnsignedShort()
+          byte[] body = new byte[input.readInt()]
+          input.readFully(body)
+          c.code[key] = body
+          input.skipBytes(length - 8 - body.length)
+        } else {
+          input.skipBytes(length)
+        }
+      }
+    }
+    return c
+  }
+}
+
+@CompileStatic
+class LoomViewManagerScanner {
+  static final String VIEW_MANAGER = 'com/facebook/react/uimanager/ViewManager'
+  static final String REACT_PACKAGE = 'com/facebook/react/ReactPackage'
+  static final String ON_DEMAND = 'com/facebook/react/ViewManagerOnDemandReactPackage'
+  static final String CREATE = 'createViewManagers(Lcom/facebook/react/bridge/ReactApplicationContext;)Ljava/util/List;'
+  static final String GET_NAME = 'getName()Ljava/lang/String;'
+  static final String BASE_PACKAGE = 'com/facebook/react/BaseReactPackage'
+  static final String VIEW_MANAGER_SPECS = 'getViewManagers(Lcom/facebook/react/bridge/ReactApplicationContext;)Ljava/util/List;'
+  static final List<String> SKIPPED = ['android/', 'androidx/', 'kotlin/', 'kotlinx/', 'com/google/', 'org/jetbrains/', 'okhttp3/', 'okio/', 'java/', 'javax/']
+  // Calls `createViewManagers` may make besides constructors: building the list.
+  static final List<String> LIST_OWNERS = ['java/util/', 'kotlin/collections/', 'kotlin/jvm/internal/']
+
+  final Map<String, LoomClassFile> classes = [:]
+
+  void addClass(String entry, byte[] bytes) {
+    if (SKIPPED.any { entry.startsWith(it) }) return
+    LoomClassFile c = LoomClassFile.parse(bytes)
+    if (c != null && !classes.containsKey(c.name)) classes[c.name] = c
+  }
+
+  void addJar(File jar) {
+    ZipFile zip = new ZipFile(jar)
+    try {
+      for (java.util.zip.ZipEntry entry : Collections.list(zip.entries())) {
+        if (!entry.directory && entry.name.endsWith('.class') && !entry.name.startsWith('META-INF/')) {
+          addClass(entry.name, zip.getInputStream(entry).bytes)
+        }
+      }
+    } finally {
+      zip.close()
+    }
+  }
+
+  void addDirectory(File root) {
+    if (!root.exists()) return
+    root.eachFileRecurse { File file ->
+      if (file.isFile() && file.name.endsWith('.class')) {
+        addClass(root.toPath().relativize(file.toPath()).toString().replace(File.separatorChar, '/' as char), file.bytes)
+      }
+    }
+  }
+
+  boolean extendsClass(String name, String target) {
+    String current = name
+    while (current != null) {
+      if (current == target) return true
+      current = classes[current]?.superName
+    }
+    return false
+  }
+
+  boolean implementsInterface(String name, String target) {
+    if (name == null) return false
+    if (name == target) return true
+    LoomClassFile c = classes[name]
+    if (c == null) return false
+    for (String i : c.interfaces) {
+      if (implementsInterface(i, target)) return true
+    }
+    return implementsInterface(c.superName, target)
+  }
+
+  /** The class declaring `method` for `name` (itself or a superclass), or null. */
+  LoomClassFile declaring(String name, String method) {
+    String current = name
+    while (current != null) {
+      LoomClassFile c = classes[current]
+      if (c == null) return null
+      if (c.code.containsKey(method)) return c
+      current = c.superName
+    }
+    return null
+  }
+
+  /** The constant `getName()` of a view manager class, or null. */
+  String viewManagerName(String name) {
+    LoomClassFile c = declaring(name, GET_NAME)
+    if (c == null) return null
+    byte[] code = c.code[GET_NAME]
+    int op = code[0] & 0xff
+    if (op == 0x12 && code.length == 3 && (code[2] & 0xff) == 0xb0) return c.string(code[1] & 0xff)
+    if (op == 0x13 && code.length == 4 && (code[3] & 0xff) == 0xb0) return c.string(u2(code, 1))
+    if (op == 0xb2 && code.length == 4 && (code[3] & 0xff) == 0xb0) return staticString(c.member(u2(code, 1)))
+    return null
+  }
+
+  /** A static String field's value: its ConstantValue, or the `ldc; putstatic` of its class initializer. */
+  String staticString(List<String> field) {
+    LoomClassFile owner = classes[field[0]]
+    if (owner == null || field[2] != 'Ljava/lang/String;') return null
+    String constant = owner.constants[field[1]]
+    if (constant != null) return constant
+    byte[] code = owner.code['<clinit>()V']
+    if (code == null) return null
+    String found = null
+    for (int pc = 0; pc + 5 < code.length; pc++) {
+      int op = code[pc] & 0xff
+      int width = op == 0x12 ? 2 : op == 0x13 ? 3 : 0
+      if (width > 0 && (code[pc + width] & 0xff) == 0xb3) {
+        String value = owner.string(width == 2 ? code[pc + 1] & 0xff : u2(code, pc + 1))
+        List<String> target = owner.member(u2(code, pc + width + 1))
+        if (value != null && target[0] == owner.name && target[1] == field[1]) {
+          if (found != null && found != value) return null
+          found = value
+        }
+      }
+    }
+    return found
+  }
+
+  static int u2(byte[] code, int at) { return ((code[at] & 0xff) << 8) | (code[at + 1] & 0xff) }
+
+  /** The view manager names a package creates, or null when its code is not a plain list of constructions. */
+  List<String> packageNames(LoomClassFile pkg) {
+    // BaseReactPackage builds its list from `getViewManagers` specs; left as it is there, the list is empty.
+    if (declaring(pkg.name, CREATE)?.name == BASE_PACKAGE && declaring(pkg.name, VIEW_MANAGER_SPECS)?.name == BASE_PACKAGE) {
+      return []
+    }
+    Set<String> managers = new LinkedHashSet<>()
+    if (!scanMethod(pkg, pkg.name, CREATE, managers, new HashSet<String>(), 0)) return null
+    List<String> names = []
+    for (String manager : managers) {
+      String name = viewManagerName(manager)
+      if (name == null) return null
+      if (!names.contains(name)) names.add(name)
+    }
+    return names
+  }
+
+  /** Scans `method` as dispatched from `lookupFrom` on an instance of `pkg`; false when the package is not plain. */
+  boolean scanMethod(LoomClassFile pkg, String lookupFrom, String method, Set<String> managers, Set<String> visited, int depth) {
+    LoomClassFile c = declaring(lookupFrom, method)
+    if (c == null || depth > 4) return false
+    if (!visited.add(c.name + '.' + method)) return true
+    byte[] code = c.code[method]
+    int pc = 0
+    while (pc < code.length) {
+      int op = code[pc] & 0xff
+      if (op == 0xbb) {
+        String created = c.className(u2(code, pc + 1))
+        if (extendsClass(created, VIEW_MANAGER)) managers.add(created)
+      } else if (op >= 0xb6 && op <= 0xb9) {
+        List<String> called = c.member(u2(code, pc + 1))
+        String owner = called[0]
+        String descriptor = called[2]
+        if (called[1] == '<init>') {
+          // a constructor: of a view manager, or of an argument to one
+        } else if (op != 0xb8 && extendsClass(pkg.name, owner)) {
+          // a method of the package itself: `super.m()` from the superclass, anything else as dispatched
+          String from = op == 0xb7 && owner != c.name ? owner : pkg.name
+          if (!scanMethod(pkg, from, called[1] + descriptor, managers, visited, depth + 1)) return false
+        } else if (op == 0xb8 && owner == c.name) {
+          if (!scanMethod(pkg, owner, called[1] + descriptor, managers, visited, depth + 1)) return false
+        } else if (LIST_OWNERS.any { owner.startsWith(it) }) {
+          // building the list
+        } else if (returnsObject(descriptor) || called[1] == 'createViewManagers' ||
+            owner == 'java/lang/Class' || owner.startsWith('java/lang/reflect/')) {
+          return false // a value from elsewhere (a provider, a delegate package, reflection) may be a view manager
+        }
+      } else if (op == 0xba) {
+        return false // a lambda: its body is elsewhere
+      }
+      pc += length(code, pc)
+    }
+    return true
+  }
+
+  /** True for a method returning an object other than a String or a boxed primitive. */
+  boolean returnsObject(String descriptor) {
+    String result = descriptor.substring(descriptor.lastIndexOf(')' as String) + 1)
+    if (!result.startsWith('L') && !result.startsWith('[')) return false
+    return !(result in ['Ljava/lang/String;', 'Ljava/lang/Integer;', 'Ljava/lang/Boolean;', 'Ljava/lang/Long;',
+        'Ljava/lang/Float;', 'Ljava/lang/Double;', 'Lkotlin/Unit;'])
+  }
+
+  /** The length of the instruction at `pc`. */
+  static int length(byte[] code, int pc) {
+    int op = code[pc] & 0xff
+    switch (op) {
+      case 0x10: case 0x12: case 0x15: case 0x16: case 0x17: case 0x18: case 0x19:
+      case 0x36: case 0x37: case 0x38: case 0x39: case 0x3a: case 0xa9: case 0xbc:
+        return 2
+      case 0x11: case 0x13: case 0x14: case 0x84: case 0xb2: case 0xb3: case 0xb4: case 0xb5:
+      case 0xb6: case 0xb7: case 0xb8: case 0xbb: case 0xbd: case 0xc0: case 0xc1: case 0xc6: case 0xc7:
+        return 3
+      case 0xc5:
+        return 4
+      case 0xb9: case 0xba: case 0xc8: case 0xc9:
+        return 5
+      case 0xc4:
+        return (code[pc + 1] & 0xff) == 0x84 ? 6 : 4
+      case 0xaa: {
+        int at = (pc + 4) & ~3
+        int low = (code[at + 4] << 24) | ((code[at + 5] & 0xff) << 16) | ((code[at + 6] & 0xff) << 8) | (code[at + 7] & 0xff)
+        int high = (code[at + 8] << 24) | ((code[at + 9] & 0xff) << 16) | ((code[at + 10] & 0xff) << 8) | (code[at + 11] & 0xff)
+        return at + 12 + 4 * (high - low + 1) - pc
+      }
+      case 0xab: {
+        int at = (pc + 4) & ~3
+        int pairs = (code[at + 4] << 24) | ((code[at + 5] & 0xff) << 16) | ((code[at + 6] & 0xff) << 8) | (code[at + 7] & 0xff)
+        return at + 8 + 8 * pairs - pc
+      }
+      default:
+        return op >= 0x99 && op <= 0xa8 || op == 0xc6 || op == 0xc7 ? 3 : 1
+    }
+  }
+
+  /** The index lines: concrete ReactPackage classes that are not on-demand, with their names. */
+  List<String> index() {
+    List<String> lines = []
+    for (LoomClassFile c : classes.values()) {
+      if ((c.access & 0x0600) != 0) continue // an interface or an abstract class
+      if (!implementsInterface(c.name, REACT_PACKAGE) || implementsInterface(c.name, ON_DEMAND)) continue
+      List<String> names = packageNames(c)
+      if (names != null) lines.add(c.name.replace('/', '.') + '\t' + names.join(','))
+    }
+    lines.sort()
+    return lines
+  }
+}
+
+abstract class LoomViewManagerIndexTask extends DefaultTask {
+  @Classpath
+  abstract ListProperty<RegularFile> getAllJars()
+
+  @Classpath
+  abstract ListProperty<Directory> getAllDirectories()
+
+  @OutputDirectory
+  abstract DirectoryProperty getOutputDir()
+
+  @TaskAction
+  void run() {
+    def scanner = new LoomViewManagerScanner()
+    allJars.get().each { scanner.addJar(it.asFile) }
+    allDirectories.get().each { scanner.addDirectory(it.asFile) }
+    def lines = scanner.index()
+    def out = outputDir.get().dir('loom').asFile
+    out.mkdirs()
+    new File(out, 'view-managers.txt').text = lines.join('\n') + '\n'
+    logger.info("Loom: recorded the view manager names of ${lines.size()} packages")
+  }
+}
+
+def rulesDir = buildscript.sourceFile.parentFile
+gradle.beforeProject { Project p ->
+  p.plugins.withId('com.android.application') {
+    def components = p.extensions.getByName('androidComponents')
+    components.onVariants(components.selector().all(), { variant ->
+      def task = p.tasks.register("loomViewManagerIndex${variant.name.capitalize()}", LoomViewManagerIndexTask) { t ->
+        t.outputDir.set(p.layout.buildDirectory.dir("generated/loom/viewManagers/${variant.name}"))
+      }
+      def loader = variant.getClass().classLoader
+      def scopeAll = Enum.valueOf(loader.loadClass('com.android.build.api.variant.ScopedArtifacts$Scope') as Class<Enum>, 'ALL')
+      def classes = loader.loadClass('com.android.build.api.artifact.ScopedArtifact$CLASSES').getField('INSTANCE').get(null)
+      variant.artifacts.forScope(scopeAll).use(task).toGet(classes, { it.allJars }, { it.allDirectories })
+      variant.sources.assets.addGeneratedSourceDirectory(task, { it.outputDir })
+      variant.proguardFiles.add(p.layout.projectDirectory.file(new File(rulesDir, 'loom-view-managers.pro').absolutePath))
+    })
+  }
+}

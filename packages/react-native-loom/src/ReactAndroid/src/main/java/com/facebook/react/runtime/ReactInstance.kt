@@ -216,18 +216,18 @@ internal class ReactInstance(
 
     viewManagerResolver = BridgelessViewManagerResolver(reactPackages, context)
 
-    // Loom: build the eager view managers off the JS thread. Listing the view manager names (the
-    // first UIManager.getConstants() call, during the bundle) instantiates all of them, about
-    // 18 ms for roughly 150 managers; the getter is synchronized, so the JS thread either finds
-    // the map ready or waits for the rest. A failure here is retried by the first real caller, on
-    // its own thread, exactly as without this warm-up.
+    // Loom: packages whose view manager names the build could not read are created off the JS thread, so listing
+    // the names (the first UIManager.getConstants() call, during the bundle) finds them ready or waits for the rest.
+    // A failure here is retried by the first real caller, on its own thread.
     viewManagerResolver.let { resolver ->
-      Thread({
-            try {
-              resolver.eagerViewManagerMap
-            } catch (ignored: Throwable) {}
-          }, "LoomViewManagers")
-          .start()
+      if (resolver.hasUnindexedPackages) {
+        Thread({
+              try {
+                resolver.createUnindexedPackages()
+              } catch (ignored: Throwable) {}
+            }, "LoomViewManagers")
+            .start()
+      }
     }
 
     // Initialize function for JS's UIManager.hasViewManagerConfig()
@@ -525,62 +525,114 @@ internal class ReactInstance(
     registerSegmentNative(segmentId, path)
   }
 
+  /**
+   * Loom: view managers are created per package, on first use of one of the package's names. The build records each
+   * package's view manager names (assets/loom/view-managers.txt, from the app's classes; integration/android), so
+   * listing the names creates nothing. A package the build could not read is created whenever all names are needed,
+   * as React Native creates every package; a name the build did not record creates the rest too, so a package the
+   * build missed or misread still works, only without the saving.
+   */
   private class BridgelessViewManagerResolver(
       private val reactPackages: List<ReactPackage>,
       private val context: BridgelessReactContext,
   ) : ViewManagerResolver {
     private val lazyViewManagerMap: MutableMap<String, ViewManager<*, *>> = HashMap()
 
+    private val lock = Any()
+    // Packages that are not on-demand, in registration order: a later package's manager of a name wins, as before.
+    private val eagerPackages: List<ReactPackage> = reactPackages.filter { it !is ViewManagerOnDemandReactPackage }
+    private val ownerByName: MutableMap<String, Int> = HashMap()
+    private val unindexed: List<Int>
+    private val created = BooleanArray(eagerPackages.size)
+    private val managers: MutableMap<String, ViewManager<*, *>> = HashMap()
+    private val managerOwner: MutableMap<String, Int> = HashMap()
+
+    init {
+      val index = readViewManagerIndex(context)
+      val missing = ArrayList<Int>()
+      for (i in eagerPackages.indices) {
+        val names = index[eagerPackages[i].javaClass.name]
+        if (names == null) {
+          missing.add(i)
+        } else {
+          for (name in names) {
+            ownerByName[name] = i
+          }
+        }
+      }
+      unindexed = missing
+    }
+
+    /** True when some package's names are known only by creating its view managers. */
+    val hasUnindexedPackages: Boolean
+      get() = unindexed.isNotEmpty()
+
     override fun getViewManager(viewManagerName: String): ViewManager<*, *>? {
       val viewManager = getLazyViewManager(viewManagerName)
       if (viewManager != null) {
         return viewManager
       }
-
-      // Once a view manager is not found in all react packages via lazy loading, fall back to
-      // default implementation: eagerly initialize all view managers
-      return eagerViewManagerMap[viewManagerName]
+      return getEagerViewManager(viewManagerName)
     }
 
     override fun getViewManagerNames(): Collection<String> {
       val allViewManagerNames: MutableSet<String> = HashSet()
       allViewManagerNames.addAll(lazyViewManagerNames)
-      allViewManagerNames.addAll(eagerViewManagerMap.keys)
+      synchronized(lock) {
+        createUnindexedPackages()
+        allViewManagerNames.addAll(ownerByName.keys)
+        allViewManagerNames.addAll(managers.keys)
+      }
       return allViewManagerNames
     }
 
-    private lateinit var _eagerViewManagerMap: Map<String, ViewManager<*, *>>
+    /** Creates the packages the build could not read (the warm-up thread, off the JS and main threads). */
+    fun createUnindexedPackages() {
+      synchronized(lock) {
+        for (i in unindexed) {
+          createPackage(i)
+        }
+      }
+    }
 
-    // Loom: its own lock, not the resolver's monitor. The warm-up thread holds it for the whole
-    // eager build (~18 ms); `getLazyViewManager` is `@Synchronized` on the resolver and works on
-    // different data (the on-demand packages), so sharing one monitor made the main thread wait
-    // for the warm-up whenever it asked for a view manager meanwhile.
-    private val eagerLock = Any()
-
-    val eagerViewManagerMap: Map<String, ViewManager<*, *>>
-      get() =
-          synchronized(eagerLock) {
-            if (::_eagerViewManagerMap.isInitialized) {
-              return _eagerViewManagerMap
-            }
-
-            val viewManagerMap: MutableMap<String, ViewManager<*, *>> = HashMap()
-            for (reactPackage in reactPackages) {
-              if (reactPackage is ViewManagerOnDemandReactPackage) {
-                continue
-              }
-
-              val viewManagersInPackage = reactPackage.createViewManagers(context)
-              for (viewManager in viewManagersInPackage) {
-                // TODO(T173624687): Should we throw/warn when the same view manager name is
-                // registered twice?
-                viewManagerMap[viewManager.name] = viewManager
-              }
-            }
-
-            _eagerViewManagerMap = viewManagerMap
-            viewManagerMap
+    private fun getEagerViewManager(name: String): ViewManager<*, *>? {
+      synchronized(lock) {
+        val owner = ownerByName[name]
+        if (owner != null) {
+          createPackage(owner)
+          managers[name]?.let {
+            return it
           }
+        }
+        // Not recorded: a package the build could not read, else (a record that missed it) any package, as before.
+        createUnindexedPackages()
+        managers[name]?.let {
+          return it
+        }
+        for (i in eagerPackages.indices) {
+          createPackage(i)
+        }
+        return managers[name]
+      }
+    }
+
+    private fun createPackage(index: Int) {
+      if (created[index]) {
+        return
+      }
+      created[index] = true
+      for (viewManager in eagerPackages[index].createViewManagers(context)) {
+        val name = viewManager.name
+        val previous = managerOwner[name]
+        if (previous == null || previous <= index) {
+          managers[name] = viewManager
+          managerOwner[name] = index
+        }
+        if (!ownerByName.containsKey(name)) {
+          ownerByName[name] = index
+        }
+      }
+    }
 
     @Synchronized
     fun getLazyViewManager(viewManagerName: String): ViewManager<*, *>? {
@@ -631,6 +683,28 @@ internal class ReactInstance(
 
   companion object {
     private val TAG: String = ReactInstance::class.java.simpleName
+
+    private const val VIEW_MANAGER_INDEX = "loom/view-managers.txt"
+
+    /** Package class name -> its view manager names, as the build read them; empty without the file. */
+    private fun readViewManagerIndex(context: BridgelessReactContext): Map<String, List<String>> {
+      val index = HashMap<String, List<String>>()
+      try {
+        context.assets.open(VIEW_MANAGER_INDEX).bufferedReader().useLines { lines ->
+          for (line in lines) {
+            val tab = line.indexOf('\t')
+            if (tab <= 0) {
+              continue
+            }
+            val names = line.substring(tab + 1)
+            index[line.substring(0, tab)] = if (names.isEmpty()) emptyList() else names.split(',')
+          }
+        }
+      } catch (ignored: java.io.IOException) {
+        // No index (a build without Loom's Gradle setup): every package is created to list its names.
+      }
+      return index
+    }
 
     init {
       SoLoader.loadLibrary("rninstance")

@@ -207,6 +207,7 @@ if (loomRendererOn) {
       }
     }
   }
+  apply from: new File(loomBin.parentFile.parentFile, "integration/android/loom-view-managers.gradle")
 }
 
 // The JS bundle task fingerprints the app's own sources and leaves node_modules out, so a change to
