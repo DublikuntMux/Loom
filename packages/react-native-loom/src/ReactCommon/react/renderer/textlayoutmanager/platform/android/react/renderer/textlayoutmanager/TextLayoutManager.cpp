@@ -23,6 +23,7 @@
 #include <react/renderer/mapbuffer/MapBufferBuilder.h>
 #include <react/renderer/telemetry/TransactionTelemetry.h>
 #include <react/renderer/textlayoutmanager/TextLayoutManager.h>
+#include <react/renderer/textlayoutmanager/LoomTextWarm.h>
 #include <react/renderer/textlayoutmanager/TextLayoutManagerExtended.h>
 
 namespace facebook::react {
@@ -334,19 +335,47 @@ TextLayoutManager::PreparedTextLayout TextLayoutManager::prepareLayout(
               "reusePreparedLayoutWithNewReactTags");
 
   bool createdPreparedLayout = false;
+  const PreparedTextCacheKey cacheKey{
+      .attributedString = attributedString,
+      .paragraphAttributes = paragraphAttributes,
+      .layoutConstraints = layoutConstraints,
+      .pointScaleFactor = layoutContext.pointScaleFactor};
   const auto [key, preparedText] = preparedTextCache_.getWithKey(
-      {.attributedString = attributedString,
-       .paragraphAttributes = paragraphAttributes,
-       .layoutConstraints = layoutConstraints,
-       .pointScaleFactor = layoutContext.pointScaleFactor},
+      cacheKey,
       [&]() {
         createdPreparedLayout = true;
+        auto paragraphAttributesBuffer = toMapBuffer(paragraphAttributes);
         const auto& fabricUIManager =
             contextContainer_->at<jni::global_ref<jobject>>("FabricUIManager");
+        if (auto replayed = LoomTextWarm::take(cacheKey, paragraphAttributesBuffer); replayed.layout) {
+          PreparedTextLayout layout;
+          if (!replayed.hasReactTags) {
+            layout = PreparedTextLayout{std::move(replayed.layout), false};
+          } else {
+            // The replayed layout lists the tags of the node it was recorded for; give it this node's, as the
+            // platform fills them (no component: View.NO_ID).
+            const auto& fragments = attributedString.getFragments();
+            std::vector<int> tags(fragments.size());
+            for (size_t i = 0; i < tags.size(); i++) {
+              tags[i] = fragments[i].parentShadowView.componentHandle != 0 ? fragments[i].parentShadowView.tag : -1;
+            }
+            auto javaTags = jni::JArrayInt::newArray(tags.size());
+            javaTags->setRegion(0, static_cast<jsize>(tags.size()), tags.data());
+            layout = PreparedTextLayout{jni::make_global(reusePreparedLayoutWithNewReactTags(
+                fabricUIManager, replayed.layout.get(), javaTags.get()))};
+          }
+          if (replayed.size) {
+            layout.storeMeasuredSize(cacheKey.layoutConstraints, replayed.sizeEpoch, *replayed.size);
+          }
+          return layout;
+        }
+        auto attributedStringBuffer = toMapBuffer(attributedString);
+        auto recording =
+            LoomTextWarm::begin(cacheKey, attributedStringBuffer, paragraphAttributesBuffer);
         auto attributedStringMB = JReadableMapBuffer::createWithContents(
-            toMapBuffer(attributedString));
+            std::move(attributedStringBuffer));
         auto paragraphAttributesMB = JReadableMapBuffer::createWithContents(
-            toMapBuffer(paragraphAttributes));
+            std::move(paragraphAttributesBuffer));
 
         auto minimumSize = layoutConstraints.minimumSize;
         auto maximumSize = layoutConstraints.maximumSize;
@@ -360,7 +389,9 @@ TextLayoutManager::PreparedTextLayout TextLayoutManager::prepareLayout(
             minimumSize.height,
             maximumSize.height,
             profile != nullptr);
-        return PreparedTextLayout{jni::make_global(std::move(result))};
+        LoomTextWarm::commit(std::move(recording));
+        const bool hasReactTags = LoomTextWarm::hasReactTags(result.get());
+        return PreparedTextLayout{jni::make_global(std::move(result)), hasReactTags};
       });
 
   if (profile != nullptr) {
@@ -412,7 +443,8 @@ TextLayoutManager::PreparedTextLayout TextLayoutManager::prepareLayout(
     return false;
   }();
 
-  if (needsNewReactTags) {
+  // Loom: a layout without fragment tags (the plain-text path) is the same for every node.
+  if (needsNewReactTags && preparedText->hasReactTags()) {
     std::vector<int> reactTags(fragments.size());
     for (size_t i = 0; i < reactTags.size(); i++) {
       reactTags[i] = fragments[i].parentShadowView.tag;
@@ -423,10 +455,15 @@ TextLayoutManager::PreparedTextLayout TextLayoutManager::prepareLayout(
         0, static_cast<jsize>(reactTags.size()), reactTags.data());
 
     const auto& fabricUIManager =
-        contextContainer_->at<jni::global_ref<jobject>>("FabricUIManager");
-    return PreparedTextLayout{
-        jni::make_global(reusePreparedLayoutWithNewReactTags(
-            fabricUIManager, preparedText->get(), javaReactTags.get()))};
+            contextContainer_->at<jni::global_ref<jobject>>("FabricUIManager");
+    PreparedTextLayout retagged{jni::make_global(reusePreparedLayoutWithNewReactTags(
+        fabricUIManager, preparedText->get(), javaReactTags.get()))};
+    // The same Android layout, so the same size.
+    const auto epoch = LoomTextWarm::metricsEpoch();
+    if (auto size = preparedText->measuredSize(layoutConstraints, epoch)) {
+      retagged.storeMeasuredSize(layoutConstraints, epoch, *size);
+    }
+    return retagged;
   } else {
     return PreparedTextLayout{*preparedText};
   }
@@ -505,6 +542,16 @@ TextMeasurement TextLayoutManager::measurePreparedLayoutSize(
               JPreparedLayout::javaobject, jfloat, jfloat, jfloat, jfloat)>(
               "measurePreparedLayoutSize");
 
+  // Loom: a prepared layout is measured under the constraints it was laid out for, so the size is the same every
+  // time; a reused layout answers from memory instead of asking the platform again.
+  const auto epoch = LoomTextWarm::metricsEpoch();
+  if (profile == nullptr) {
+    if (auto size = preparedLayout.measuredSize(layoutConstraints, epoch)) {
+      TextMeasurement cached;
+      cached.size = *size;
+      return cached;
+    }
+  }
   const auto& minimumSize = layoutConstraints.minimumSize;
   const auto& maximumSize = layoutConstraints.maximumSize;
   TextMeasurement result;
@@ -516,6 +563,7 @@ TextMeasurement TextLayoutManager::measurePreparedLayoutSize(
       minimumSize.height,
       maximumSize.height));
 
+  preparedLayout.storeMeasuredSize(layoutConstraints, epoch, result.size);
   if (profile != nullptr) {
     auto env = jni::Environment::current();
     static auto measurementResultField =

@@ -402,6 +402,7 @@ public class FabricUIManager
     if (sLoomInputSync) {
       loomWatchRefreshRate();
     }
+    LoomTextWarm.attachUIManager(this);
   }
 
   /**
