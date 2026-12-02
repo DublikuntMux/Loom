@@ -15,6 +15,7 @@ import android.util.SparseArray
 import androidx.core.content.res.ResourcesCompat
 import com.facebook.react.BuildConfig
 import com.facebook.react.common.ReactConstants
+import com.facebook.react.fabric.LoomTextWarm
 
 /**
  * Responsible for loading and caching Typeface objects.
@@ -103,6 +104,7 @@ public class ReactFontManager {
   public fun addCustomFont(fontFamily: String, font: Typeface?): Unit = withCacheLock {
     if (font != null) {
       customTypefaceCache[fontFamily] = font
+      LoomTextWarm.onFontsChanged()
     }
   }
 
@@ -119,6 +121,7 @@ public class ReactFontManager {
         if (typeface != null) {
           fontCache.getOrPut(fontFamilyName) { AssetFontFamily() }
               .setTypefaceForStyle(style, typeface)
+          LoomTextWarm.onFontsChanged()
         }
       }
 
