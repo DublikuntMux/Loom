@@ -199,6 +199,30 @@ class ConcreteComponentDescriptor : public ComponentDescriptor {
     return shadowNodeProps;
   };
 
+  Props::Shared loomCloneProps(
+      const PropsParserContext &context,
+      const Props::Shared &props,
+      const std::function<void(const LoomPropFn &)> &forEach) const override
+  {
+    if constexpr (HasIteratorSetterCtor<ConcreteProps> && !RawPropsFilterable<ShadowNodeT>) {
+      // A snapshot capture records the raw props map: that one takes `cloneProps`.
+      if (loomActiveRawPropsCapture() != nullptr) {
+        return nullptr;
+      }
+#ifdef RN_SERIALIZABLE_STATE
+      return nullptr; // the dynamic props accumulation reads RawProps
+#else
+      auto next = ShadowNodeT::Props(props);
+      forEach([&](std::string_view name, const RawValue &value) {
+        next->setProp(context, RAW_PROPS_KEY_HASH(name), name.data(), value);
+      });
+      return next;
+#endif
+    } else {
+      return nullptr;
+    }
+  }
+
   virtual State::Shared createInitialState(const Props::Shared &props, const ShadowNodeFamily::Shared &family)
       const override
   {
