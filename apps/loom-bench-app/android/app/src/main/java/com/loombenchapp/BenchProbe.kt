@@ -86,6 +86,7 @@ object BenchProbe {
   // Each JS/native mark is also a zero-length trace section, so it lines up with the other sections.
   fun mark(name: String, id: String) {
     if (name == "host_mounted") mounted = true
+    if (name == "js_ready" && framesSinceContent < 0) framesSinceContent = 0
     android.os.Trace.beginSection("lb.mark $name")
     android.os.Trace.endSection()
     line("mark $name id=$id t=${since()}")
@@ -201,13 +202,28 @@ object BenchProbe {
 
   // ---- content marks -----------------------------------------------------------------------------
 
+  /** Pre-draws after the screen said it is ready (`js_ready`) in which its `bench-list` may still appear. */
+  private const val LIST_SEARCH_FRAMES = 30
+  @Volatile private var framesSinceContent = -1
   private var listAttached = false
   private var listFirstRow = false
   private var listFilled = false
 
-  /** The list's first mount: the first pre-draw with a row in the viewport, and the first with the viewport covered. */
+  private var listView: java.lang.ref.WeakReference<ViewGroup>? = null
+
+  /**
+   * The list's first mount: the first pre-draw with a row in the viewport, and the first with the viewport covered.
+   * The search of the view tree stops once the list is found (it is kept) or soon after the screen said it is ready
+   * without one: a per-frame search of the whole tree would weigh on every frame the bench measures.
+   */
   private fun markListMount(root: View) {
-    val list = ReactFindViewUtil.findView(root, "bench-list") as? ViewGroup ?: return
+    val list = listView?.get() ?: (ReactFindViewUtil.findView(root, "bench-list") as? ViewGroup)?.also {
+      listView = java.lang.ref.WeakReference(it)
+    }
+    if (list == null) {
+      if (framesSinceContent >= 0 && ++framesSinceContent > LIST_SEARCH_FRAMES) listFilled = true
+      return
+    }
     if (!list.isAttachedToWindow) return
     if (!listAttached) {
       listAttached = true
