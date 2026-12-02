@@ -66,11 +66,8 @@ class ConcreteComponentDescriptor : public ComponentDescriptor {
     // per-field `convertRawProp` path. When `ConcreteProps` opts into the
     // iterator-setter path and the runtime flag is on, `parse()` is never
     // called, so the O(n²) preparation here is wasted. Skip it.
-    if constexpr (HasIteratorSetterCtor<ConcreteProps>) {
-      if (!ReactNativeFeatureFlags::enableCppPropsIteratorSetter()) {
-        rawPropsParser_.prepare<ConcreteProps>();
-      }
-    } else {
+    // Loom: props that support the iterator setter always take it (see `cloneProps`).
+    if constexpr (!HasIteratorSetterCtor<ConcreteProps>) {
       rawPropsParser_.prepare<ConcreteProps>();
     }
   }
@@ -153,7 +150,10 @@ class ConcreteComponentDescriptor : public ComponentDescriptor {
     //    and the only path when the flag is off): parse + per-field
     //    `convertRawProp` via the 3-arg ctor.
     constexpr bool kSupportsIteratorSetter = HasIteratorSetterCtor<ConcreteProps>;
-    const bool useIteratorSetter = kSupportsIteratorSetter && ReactNativeFeatureFlags::enableCppPropsIteratorSetter();
+    // Loom: always, not behind the flag. Props are built from Loom's typed props off the JS thread
+    // (on iOS on the main thread), so a full parse of every field per create or patch is the cost
+    // to avoid; only the keys present are set.
+    constexpr bool useIteratorSetter = kSupportsIteratorSetter;
 
     std::shared_ptr<ConcreteProps> shadowNodeProps;
     if constexpr (kSupportsIteratorSetter) {
