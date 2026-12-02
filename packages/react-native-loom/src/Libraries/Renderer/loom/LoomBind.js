@@ -28,7 +28,7 @@
  */
 'use strict';
 
-const {OP_TEXT, sideIndex, writeUpdate, writeOp, hasOps, commit, styleTable, processValue} = require('./LoomBuffer');
+const {OP_TEXT, sideIndex, writeUpdate, writeOp, hasOps, commit, styleTable, processValue, resolveKey, resolveStyleKey} = require('./LoomBuffer');
 const {allocateTags, getType, Instance, TextInstance} = require('./LoomTypes');
 const {processColor} = require('./LoomRNContract');
 const {inBoundUpdates} = require('./LoomListHost');
@@ -138,15 +138,15 @@ function nativeValue(instance, key, isStyle, value) {
   const type = instance.type;
   let process;
   if (isStyle) {
-    if (styleTable.attrs[key] === undefined) {
+    if (styleKeyOf(key) === 0) {
       return undefined;
     }
     process = styleTable.process[key];
   } else {
-    if (type.attrs[key] === undefined) {
+    if (keyOf(type, key) === 0) {
       return undefined;
     }
-    process = type.process !== null ? type.process[key] : undefined;
+    process = type.process[key];
   }
   if (value == null) {
     return null; // a reset
@@ -161,6 +161,16 @@ function nativeValue(instance, key, isStyle, value) {
   return representable(processed, 0) ? processed : undefined;
 }
 
+function keyOf(type, key) {
+  const id = type.attrs[key];
+  return id !== undefined ? id : resolveKey(type, key);
+}
+
+function styleKeyOf(key) {
+  const id = styleTable.attrs[key];
+  return id !== undefined ? id : resolveStyleKey(key);
+}
+
 function isColorProcess(process) {
   return process === processColor;
 }
@@ -173,14 +183,14 @@ function fallbackReason(instance, key, isStyle, value, nested) {
   if (nativeCapabilities() !== true) {
     return 'this build has no native signal table';
   }
-  const known = isStyle ? styleTable.attrs[key] !== undefined : instance.type.attrs[key] !== undefined;
+  const known = (isStyle ? styleKeyOf(key) : keyOf(instance.type, key)) !== 0;
   if (!known) {
     return 'the view config does not know `' + key + '`';
   }
   if (typeof value === 'function') {
     return 'its value is a function';
   }
-  const process = isStyle ? styleTable.process[key] : instance.type.process !== null ? instance.type.process[key] : undefined;
+  const process = isStyle ? styleTable.process[key] : instance.type.process[key];
   if (isColorProcess(process)) {
     return 'its value is a platform color, which is resolved per view';
   }

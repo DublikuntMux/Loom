@@ -49,6 +49,8 @@ jest.mock('../../Renderer/loom/LoomBuffer', () => {
     hasOps: () => true,
     commit: record('commit'),
     processValue: (process, value) => process(value),
+    resolveKey: (type, key) => (type.attrs[key] = 0),
+    resolveStyleKey: key => 0,
     styleTable: {attrs: {backgroundColor: 1, height: 2, display: 3, color: 4, opacity: 5, width: 6}, process: {backgroundColor: value => (value === 'red' ? 0xffff0000 : 7), color: value => 9}},
   };
 });
@@ -253,7 +255,7 @@ function mount(element) {
         node.props.loomCell.attachRoot(tag);
       }
       // A host type that takes every prop (the view configs are not loaded here).
-      LoomListHost.registerHostBind(tag, tag + 2, node.props, {process: null, attrs: new Proxy({}, {get: () => true})});
+      LoomListHost.registerHostBind(tag, tag + 2, node.props, {process: {}, attrs: new Proxy({}, {get: () => true})});
     }
   };
   register();

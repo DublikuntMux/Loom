@@ -33,6 +33,8 @@ jest.mock('../LoomBuffer', () => ({
   defineType: name => name,
   styleTable: {attrs: {}, process: {}},
   processValue: (process, value) => process(value),
+  resolveKey: (type, key) => (type.attrs[key] = 0),
+  resolveStyleKey: key => 0,
 }));
 
 jest.mock('../LoomRNContract', () => ({

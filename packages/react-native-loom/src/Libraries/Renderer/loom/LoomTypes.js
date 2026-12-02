@@ -4,8 +4,8 @@
  */
 'use strict';
 
-const {ViewConfigRegistry, insetsDiffer, pointsDiffer, sizesDiffer, matricesDiffer} = require('./LoomRNContract');
-const {defineKey, defineType, styleTable} = require('./LoomBuffer');
+const {ViewConfigRegistry} = require('./LoomRNContract');
+const {defineType, addStyleSource} = require('./LoomBuffer');
 
 let nextTag = 2;
 
@@ -32,65 +32,29 @@ function resolveContainer(container) {
   return typeof container === 'number' ? roots.get(container) : container;
 }
 
-// Style attributes are captured when a type is first registered, so a
-// StyleSheet.setStyleAttributePreprocessor call after the first render is missed
-// (Fabric reads ReactNativeStyleAttributes live).
-const seenStyles = new WeakSet();
-const warned = new Set();
-
-/**
- * Adds the valid attributes to the three maps. A nested attribute set (an
- * object with neither `process` nor `diff`) is not supported.
- */
-function collect(valid, attrs, processes, diffs, owner) {
-  for (const name in valid) {
-    const config = valid[name];
-    if (!config || (name === 'style' && attrs !== styleTable.attrs)) {
-      continue;
-    }
-    const isObject = typeof config === 'object';
-    if (isObject && typeof config.process !== 'function' && typeof config.diff !== 'function') {
-      if (__DEV__ && !warned.has(owner + name)) {
-        warned.add(owner + name);
-        console.error(`Loom: "${owner}" has a nested attribute set "${name}", which this renderer does not support.`);
-      }
-      continue;
-    }
-    attrs[name] = defineKey(name);
-    if (isObject && typeof config.process === 'function') {
-      processes[name] = config.process;
-    }
-    const diff = isObject ? config.diff : undefined;
-    if (typeof diff === 'function' && diff !== insetsDiffer && diff !== pointsDiffer && diff !== sizesDiffer && diff !== matricesDiffer) {
-      diffs[name] = diff;
-    }
-  }
-}
-
-function orNull(map) {
-  for (const key in map) {
-    return map;
-  }
-  return null;
-}
-
 const types = new Map();
 
-/** The record for a host type name: `{id, name, viewConfig, attrs, process, diffs}`. */
+/**
+ * The record for a host type name: `{id, name, viewConfig, valid, attrs, process, diffs}`. The attribute tables fill
+ * on first use of each prop name (LoomBuffer.js `resolveKey`); `valid` is the view config's `validAttributes`.
+ */
 function getType(name) {
   let type = types.get(name);
   if (type === undefined) {
     const viewConfig = ViewConfigRegistry.get(name);
     const valid = viewConfig.validAttributes;
-    const attrs = Object.create(null);
-    const processes = Object.create(null);
-    const diffs = Object.create(null);
-    collect(valid, attrs, processes, diffs, name);
-    if (valid.style != null && typeof valid.style === 'object' && !seenStyles.has(valid.style)) {
-      seenStyles.add(valid.style);
-      collect(valid.style, styleTable.attrs, styleTable.process, {}, name + '.style');
+    if (valid.style != null && typeof valid.style === 'object') {
+      addStyleSource(valid.style, name + '.style');
     }
-    type = {id: defineType(name), name, viewConfig, attrs, process: orNull(processes), diffs: orNull(diffs)};
+    type = {
+      id: defineType(name),
+      name,
+      viewConfig,
+      valid,
+      attrs: Object.create(null),
+      process: Object.create(null),
+      diffs: Object.create(null),
+    };
     types.set(name, type);
   }
   return type;

@@ -11,7 +11,8 @@
 'use strict';
 
 const {inBoundUpdates} = require('./LoomListHost');
-const {deepDiffer, processColor} = require('./LoomRNContract');
+const LoomRNContract = require('./LoomRNContract');
+const {deepDiffer, processColor} = LoomRNContract;
 const {STYLE_ID_KEY, getRegisteredStyle} = require('./LoomStyleIds');
 
 // Opcodes. 14 and above are reserved (templates).
@@ -77,10 +78,9 @@ let templateCount = 0;
 const styleDefined = new Uint8Array(4097);
 let inStyleDefinition = false;
 
-// Attributes of the style object, shared by every type: name -> key ID. A style
-// defined before a later type adds a new style key lacks that key in native;
-// RN core types all share one set, so it doesn't arise there.
-const styleTable = {attrs: Object.create(null), process: Object.create(null)};
+// Attributes of the style object, shared by every type: name -> key ID (0: not a style attribute). Filled on
+// first use from the style attribute sets of the registered types (`sources`).
+const styleTable = {attrs: Object.create(null), process: Object.create(null), sources: []};
 
 const colorCache = new Map();
 const diffOptions = {unsafelyIgnoreFunctions: true};
@@ -129,6 +129,90 @@ function defineKey(name) {
     putDefs(OP_DEFINE_KEY, id, sideIndex(name));
   }
   return id;
+}
+
+// A type's attribute tables (LoomTypes.js `getType`) start empty: each prop name is looked up in the view config
+// the first time it is written, so only the keys a screen sets are defined. 0 marks a name that is not an attribute.
+const warned = new Set();
+
+/** The attribute's `config`, or null for one this renderer does not take (a nested attribute set). */
+function usableConfig(config, owner, name) {
+  if (!config) {
+    return null;
+  }
+  if (typeof config === 'object' && typeof config.process !== 'function' && typeof config.diff !== 'function') {
+    if (__DEV__ && !warned.has(owner + name)) {
+      warned.add(owner + name);
+      console.error(`Loom: "${owner}" has a nested attribute set "${name}", which this renderer does not support.`);
+    }
+    return null;
+  }
+  return config;
+}
+
+/** Resolves a prop name of `type`; returns its key ID, or 0. */
+function resolveKey(type, name) {
+  const config = name === 'style' ? null : usableConfig(type.valid[name], type.name, name);
+  let id = 0;
+  if (config !== null) {
+    id = defineKey(name);
+    if (typeof config === 'object') {
+      if (typeof config.process === 'function') {
+        type.process[name] = config.process;
+      }
+      const diff = config.diff;
+      if (
+        typeof diff === 'function' &&
+        diff !== LoomRNContract.insetsDiffer &&
+        diff !== LoomRNContract.pointsDiffer &&
+        diff !== LoomRNContract.sizesDiffer &&
+        diff !== LoomRNContract.matricesDiffer
+      ) {
+        type.diffs[name] = diff;
+      }
+    }
+  }
+  type.attrs[name] = id;
+  return id;
+}
+
+/** Takes in one style attribute set for `name`: the key if it is an attribute there, and its `process` if any. */
+function mergeStyleSource(source, name, id) {
+  const config = usableConfig(source.valid[name], source.owner, name);
+  if (config === null) {
+    return id;
+  }
+  if (typeof config === 'object' && typeof config.process === 'function') {
+    styleTable.process[name] = config.process;
+  }
+  return id !== 0 ? id : defineKey(name);
+}
+
+/** Resolves a style attribute name; returns its key ID, or 0. A later set's `process` wins, as in Fabric's merge. */
+function resolveStyleKey(name) {
+  const sources = styleTable.sources;
+  let id = 0;
+  for (let i = 0; i < sources.length; i++) {
+    id = mergeStyleSource(sources[i], name, id);
+  }
+  styleTable.attrs[name] = id;
+  return id;
+}
+
+/** Adds a type's style attribute set; the names already resolved take it in too. */
+function addStyleSource(valid, owner) {
+  const sources = styleTable.sources;
+  for (let i = 0; i < sources.length; i++) {
+    if (sources[i].valid === valid) {
+      return;
+    }
+  }
+  const source = {valid, owner};
+  sources.push(source);
+  const attrs = styleTable.attrs;
+  for (const name in attrs) {
+    attrs[name] = mergeStyleSource(source, name, attrs[name]);
+  }
 }
 
 function defineType(name) {
@@ -208,8 +292,11 @@ function writeStyleEntries(style) {
   const processes = styleTable.process;
   let count = 0;
   for (const key in style) {
-    const keyId = attrs[key];
-    if (keyId !== undefined) {
+    let keyId = attrs[key];
+    if (keyId === undefined) {
+      keyId = resolveStyleKey(key);
+    }
+    if (keyId !== 0) {
       let value = unwrapSignal(style[key]);
       const process = processes[key];
       if (process !== undefined && value != null) {
@@ -281,11 +368,17 @@ function writeStyle(style) {
 /** One prop's entry, as `writeProps` writes it; 1 when written, 0 for a key the type does not take or a null value. */
 function writePropEntry(type, key, value) {
   value = unwrapSignal(value);
-  const keyId = type.attrs[key];
-  if (value == null || keyId === undefined || key === 'children' || key === 'style') {
+  if (value == null || key === 'children' || key === 'style') {
     return 0;
   }
-  const process = type.process !== null ? type.process[key] : undefined;
+  let keyId = type.attrs[key];
+  if (keyId === undefined) {
+    keyId = resolveKey(type, key);
+  }
+  if (keyId === 0) {
+    return 0;
+  }
+  const process = type.process[key];
   writeEntry(keyId, process !== undefined && typeof value !== 'function' ? processValue(process, value) : value);
   return 1;
 }
@@ -373,9 +466,15 @@ function writeProps(type, props) {
   for (const key in props) {
     total++;
     let value = unwrapSignal(props[key]);
-    const keyId = type.attrs[key];
-    if (value != null && keyId !== undefined && key !== 'children' && key !== 'style') {
-      const process = type.process !== null ? type.process[key] : undefined;
+    if (value == null || key === 'children' || key === 'style') {
+      continue;
+    }
+    let keyId = type.attrs[key];
+    if (keyId === undefined) {
+      keyId = resolveKey(type, key);
+    }
+    if (keyId !== 0) {
+      const process = type.process[key];
       if (process !== undefined && typeof value !== 'function') {
         value = processValue(process, value);
       }
@@ -396,12 +495,12 @@ function writeChanged(type, key, keyId, oldValue, newValue) {
       return false;
     }
   } else if (newValue !== null && typeof newValue === 'object') {
-    const differ = type.diffs !== null ? type.diffs[key] : undefined;
+    const differ = type.diffs[key];
     if (differ !== undefined ? !differ(oldValue, newValue) : !deepDiffer(oldValue, newValue, diffOptions)) {
       return false;
     }
   }
-  const process = type.process !== null ? type.process[key] : undefined;
+  const process = type.process[key];
   if (process !== undefined && newValue != null && typeof newValue !== 'function') {
     newValue = processValue(process, newValue);
   }
@@ -470,14 +569,14 @@ function writeStyleDelta(oldStyle, newStyle) {
   }
   const attrs = styleTable.attrs;
   for (const key in from) {
-    if (!(key in to) && attrs[key] !== undefined) {
+    if (!(key in to) && (attrs[key] !== undefined ? attrs[key] : resolveStyleKey(key)) !== 0) {
       return 0; // a removed key may fall back to an earlier layer: send the whole section
     }
   }
   const later = next === -1 ? 0 : newStyle.length - next;
   let count = 0;
   for (const key in to) {
-    if (from[key] !== to[key] && attrs[key] !== undefined) {
+    if (from[key] !== to[key] && (attrs[key] !== undefined ? attrs[key] : resolveStyleKey(key)) !== 0) {
       for (let i = 0; i < later; i++) {
         if (laterLayerHasKey(newStyle[next + i], key)) {
           return 0;
@@ -496,7 +595,7 @@ function writeStyleDelta(oldStyle, newStyle) {
     const value = to[key];
     if (from[key] !== value) {
       const keyId = attrs[key];
-      if (keyId !== undefined) {
+      if (keyId !== 0) {
         const process = processes[key];
         writeEntry(keyId, process !== undefined && value != null ? processValue(process, value) : value);
       }
@@ -533,16 +632,25 @@ function writeUpdate(instance, oldProps, newProps) {
     }
     const newValue = newProps[key];
     if (newValue !== oldValue && key !== 'children' && key !== 'style') {
-      const keyId = type.attrs[key];
-      if (keyId !== undefined && writeChanged(type, key, keyId, oldValue, newValue)) {
+      let keyId = type.attrs[key];
+      if (keyId === undefined) {
+        keyId = resolveKey(type, key);
+      }
+      if (keyId !== 0 && writeChanged(type, key, keyId, oldValue, newValue)) {
         written++;
       }
     }
   }
   if (existing < instance.propCount) {
     for (const key in oldProps) {
-      const keyId = type.attrs[key];
-      if (keyId !== undefined && !(key in newProps) && key !== 'children' && key !== 'style') {
+      if (key in newProps || key === 'children' || key === 'style') {
+        continue;
+      }
+      let keyId = type.attrs[key];
+      if (keyId === undefined) {
+        keyId = resolveKey(type, key);
+      }
+      if (keyId !== 0) {
         putEntry(keyId, K_RESET, 0);
         written++;
       }
@@ -860,6 +968,9 @@ module.exports = {
   OP_ADOPT,
   side,
   styleTable,
+  resolveKey,
+  resolveStyleKey,
+  addStyleSource,
   defineKey,
   defineType,
   sideIndex,

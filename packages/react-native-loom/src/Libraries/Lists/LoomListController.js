@@ -26,7 +26,7 @@ const {
 } = require('../Renderer/loom/LoomBuffer');
 const {nativeValue} = require('../Renderer/loom/LoomBind');
 const ListHost = require('../Renderer/loom/LoomListHost');
-const {styleTable} = require('../Renderer/loom/LoomBuffer');
+const {styleTable, resolveKey, resolveStyleKey} = require('../Renderer/loom/LoomBuffer');
 const {Unbindable, processorOf, evaluateFor, programKey, getterOut, renderedOut, siteNames, siteProgram, flatten} = require('./LoomListBind');
 const {KeyInterner, diffData} = require('./LoomListDiff');
 
@@ -1145,7 +1145,14 @@ class LoomListController {
   }
 
   _targetFor(key: string, isStyle: boolean, hostType: any): any {
-    const process = isStyle ? styleTable.process[key] : hostType != null && hostType.process != null ? hostType.process[key] : undefined;
+    if (isStyle) {
+      if (styleTable.attrs[key] === undefined) {
+        resolveStyleKey(key);
+      }
+    } else if (hostType != null && hostType.attrs[key] === undefined) {
+      resolveKey(hostType, key);
+    }
+    const process = isStyle ? styleTable.process[key] : hostType != null ? hostType.process[key] : undefined;
     return {type: hostType, key, isStyle, processed: process !== undefined};
   }
 

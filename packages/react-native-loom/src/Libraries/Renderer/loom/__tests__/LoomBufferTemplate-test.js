@@ -30,7 +30,7 @@ describe('LoomBuffer templates', () => {
     const nativeID = Buffer.defineKey('nativeID');
     const width = Buffer.defineKey('width');
     Buffer.styleTable.attrs.width = width;
-    const type = {id: Buffer.defineType('RCTView'), attrs: {opacity, nativeID}, process: null};
+    const type = {id: Buffer.defineType('RCTView'), valid: {}, attrs: {opacity, nativeID}, process: {}, diffs: {}};
     const id = Buffer.defineTemplate([
       {kind: 0, type, parentIndex: -1, handleSource: 0, flags: 8, props: {nativeID: 'a'}, style: {width: 5}, text: null},
       {kind: 1, parentIndex: 0, flags: 32, text: null},
@@ -66,7 +66,7 @@ describe('LoomBuffer templates', () => {
   });
 
   it('numbers templates in order', () => {
-    const type = {id: Buffer.defineType('RCTView'), attrs: {}, process: null};
+    const type = {id: Buffer.defineType('RCTView'), valid: {}, attrs: {}, process: {}, diffs: {}};
     const node = {kind: 0, type, parentIndex: -1, handleSource: 0, flags: 0, props: {}, style: undefined, text: null};
     expect(Buffer.defineTemplate([node])).toBe(1);
     expect(Buffer.defineTemplate([node])).toBe(2);
