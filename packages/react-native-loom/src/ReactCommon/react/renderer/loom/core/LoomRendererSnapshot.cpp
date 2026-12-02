@@ -6,6 +6,7 @@
 #include "LoomMarks.h"
 #include "LoomRendererShared.h"
 #include "../binding/LoomCommitProfile.h"
+#include "../list/LoomListController.h"
 
 #include <algorithm>
 #include <cmath>
@@ -123,7 +124,7 @@ bool isImageName(const std::string& name) {
 }
 
 bool isContainerName(const std::string& name) {
-  return name == "View" || name == "RCTView" || name.find("ScrollView") != std::string::npos ||
+  return name == "View" || name == "RCTView" || name == "LoomListView" || name.find("ScrollView") != std::string::npos ||
       name.find("ScrollContentView") != std::string::npos || name == "SafeAreaView";
 }
 
@@ -187,6 +188,11 @@ Snapshot LoomRenderer::exportSnapshot(Tag rootTag, const std::vector<SnapshotShe
   size_t prunedTotal = 0;
   size_t keptTotal = 0;
   std::unordered_map<Tag, float> absoluteTop;
+  struct ListShift {
+    float shift;
+    bool horizontal;
+  };
+  std::unordered_map<Tag, ListShift> listShift;
   {
     std::vector<std::pair<Tag, float>> stack;
     if (const auto* rootKids = childrenOfRef(rootTag); rootKids != nullptr) {
@@ -203,6 +209,38 @@ Snapshot LoomRenderer::exportSnapshot(Tag rootTag, const std::vector<SnapshotShe
       absoluteTop[tag] = top;
       const auto* children = find(tag) != nullptr ? childrenOfRef(tag) : nullptr;
       if (children == nullptr) {
+        continue;
+      }
+      // A LoomList places its cells at content positions and scrolls natively, so a cell is kept when it shows in
+      // the list's viewport, and is stored at its viewport position (`listShift`): the replay has no scroll offset.
+      if (node != nullptr && node->yogaNode != nullptr && node->componentName.str() == "LoomListView") {
+        const bool horizontal = boolPropOf(tag, "horizontal");
+        const float shift = static_cast<float>(loom_list::ListInbox::get().offsetOf(tag).value_or(0.0));
+        const float extent = horizontal ? YGNodeLayoutGetWidth(node->yogaNode) : YGNodeLayoutGetHeight(node->yogaNode);
+        std::vector<Tag> kept;
+        for (const auto child : *children) {
+          const auto* cell = find(child);
+          if (cell == nullptr || cell->yogaNode == nullptr || YGNodeStyleGetDisplay(cell->yogaNode) == YGDisplayNone) {
+            continue;
+          }
+          const float start = (horizontal ? YGNodeLayoutGetLeft(cell->yogaNode) : YGNodeLayoutGetTop(cell->yogaNode)) - shift;
+          const float size = horizontal ? YGNodeLayoutGetWidth(cell->yogaNode) : YGNodeLayoutGetHeight(cell->yogaNode);
+          if (start + size <= 0 || start >= extent || (!horizontal && top + start > limitY)) {
+            continue;
+          }
+          kept.push_back(child);
+          listShift[child] = {shift, horizontal};
+        }
+        prunedTotal += children->size() - kept.size();
+        keptTotal += kept.size();
+        LoomMarks::trace(
+            "snapshot list cells",
+            "parent=" + std::to_string(tag) + " offset=" + std::to_string(static_cast<int>(shift)) +
+                " kept=" + std::to_string(kept.size()) + " of=" + std::to_string(children->size()));
+        for (auto it = kept.rbegin(); it != kept.rend(); ++it) {
+          stack.push_back({*it, horizontal ? top : top - shift});
+        }
+        keptChildren[tag] = std::move(kept);
         continue;
       }
       // A paragraph's text runs (raw and virtual text) have no layout of their own: they are one
@@ -371,8 +409,11 @@ Snapshot LoomRenderer::exportSnapshot(Tag rootTag, const std::vector<SnapshotShe
     if (live->yogaNode == nullptr) {
       return;
     }
-    const float x = offsetX + YGNodeLayoutGetLeft(live->yogaNode);
-    const float y = offsetY + YGNodeLayoutGetTop(live->yogaNode);
+    float x = offsetX + YGNodeLayoutGetLeft(live->yogaNode);
+    float y = offsetY + YGNodeLayoutGetTop(live->yogaNode);
+    if (const auto cell = listShift.find(tag); cell != listShift.end()) {
+      (cell->second.horizontal ? x : y) -= cell->second.shift; // a list cell: at its viewport position
+    }
     const float width = YGNodeLayoutGetWidth(live->yogaNode);
     const float height = YGNodeLayoutGetHeight(live->yogaNode);
     if (y >= limitBottom) {
@@ -449,8 +490,30 @@ Snapshot LoomRenderer::exportSnapshot(Tag rootTag, const std::vector<SnapshotShe
           overflow->second.getString() == "hidden") {
         childClip = RoundedClip{true, round2(x), round2(y), round2(width), round2(height), radius};
       }
+      if (name != "LoomListView") {
+        for (const auto child : childrenAfterPrune(tag)) {
+          collect(child, x, y, opacity, limitBottom, color, childClip, rects);
+        }
+        return;
+      }
+      // A list shows its cells through its frame: a cell's rects are cut to it.
+      std::vector<PlaceholderRect> cells;
       for (const auto child : childrenAfterPrune(tag)) {
-        collect(child, x, y, opacity, limitBottom, color, childClip, rects);
+        collect(child, x, y, opacity, limitBottom, color, childClip, cells);
+      }
+      for (auto& rect : cells) {
+        const float left = std::max(rect.x, round2(x));
+        const float top = std::max(rect.y, round2(y));
+        const float right = std::min(rect.x + rect.width, round2(x + width));
+        const float bottom = std::min(rect.y + rect.height, round2(y + height));
+        if (right <= left || bottom <= top) {
+          continue;
+        }
+        rect.x = left;
+        rect.y = top;
+        rect.width = round2(right - left);
+        rect.height = round2(bottom - top);
+        rects.push_back(std::move(rect));
       }
       return;
     }
@@ -513,6 +576,13 @@ Snapshot LoomRenderer::exportSnapshot(Tag rootTag, const std::vector<SnapshotShe
         }
       }
       exported.props = reactProps.toDynamic();
+      if (const auto cell = listShift.find(tag); cell != listShift.end() && exported.props.isObject()) {
+        const char* key = cell->second.horizontal ? "left" : "top";
+        const auto start = exported.props.find(key);
+        if (start != exported.props.items().end() && start->second.isNumber()) {
+          exported.props[key] = start->second.asDouble() - cell->second.shift;
+        }
+      }
       if (const auto shell = shellByTag.find(tag); shell != shellByTag.end()) {
         // A LoomShell root: kept as is (it is adopted by React); everything inside it is replaced.
         exported.shellId = shell->second->id;
