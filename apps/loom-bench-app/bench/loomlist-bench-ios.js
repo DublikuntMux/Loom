@@ -5,7 +5,7 @@
  * injection), identical for every list.
  *
  *   node bench/loomlist-bench-ios.js --device <devicectl id> [--bundle com.loombenchapp.bench.js|.on]
- *        [--scenarios feed,chat,grid,masonry] [--rounds 2] [--out /Volumes/Data/loomlist-ios]
+ *        [--scenarios feed,chat,grid,masonry] [--arms loom,flash] [--rounds 2] [--out /Volumes/Data/loomlist-ios]
  *
  * One run = a cold launch into the arm's screen with the console attached; 1.5 s after the screen's first frame the
  * probe scrolls the screen's main list (6 s) inside a measurement window and prints `frames label=listscroll` (display
@@ -34,6 +34,7 @@ function parseArgs(argv) {
     if (key === '--device') out.device = value();
     else if (key === '--bundle') out.bundle = value();
     else if (key === '--scenarios') out.scenarios = value().split(',');
+    else if (key === '--arms') out.arms = value().split(',');
     else if (key === '--rounds') out.rounds = Number(value());
     else if (key === '--out') out.out = value();
     else throw new Error('unknown argument ' + key);
@@ -134,7 +135,8 @@ async function main() {
   for (const scenario of args.scenarios) {
     const def = SCENARIOS[scenario];
     for (let round = 0; round < args.rounds; round++) {
-      for (const arm of round % 2 === 0 ? def.arms : def.arms.slice().reverse()) {
+      const arms = def.arms.filter(arm => !args.arms || args.arms.includes(arm));
+      for (const arm of round % 2 === 0 ? arms : arms.slice().reverse()) {
         const row = parseRun(scenario, arm, def.routes[arm], await runOnce(def.routes[arm]));
         rows.push(row);
         fs.appendFileSync(jsonl, JSON.stringify(row) + '\n');
@@ -149,7 +151,7 @@ async function main() {
     '| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |',
   ];
   for (const scenario of args.scenarios) {
-    for (const arm of SCENARIOS[scenario].arms) {
+    for (const arm of SCENARIOS[scenario].arms.filter(arm => !args.arms || args.arms.includes(arm))) {
       const group = rows.filter(row => row.scenario === scenario && row.arm === arm && row.valid);
       const avg = key => mean(group.map(row => row[key]).filter(value => value != null));
       table.push(`| ${scenario}/${arm} | ${group.length} | ${avg('frames')} | ${avg('p50')} | ${avg('p90')} | ${avg('p99')} | ${avg('max')} | ${avg('over32')} | ${avg('missed')} | ${avg('mainMs')} | ${avg('jsMs')} | ${avg('totalMs')} |`);
