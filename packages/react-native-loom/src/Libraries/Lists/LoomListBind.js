@@ -840,7 +840,9 @@ function getter(parent: any, id: string, fn: (props: any, h: any) => any, static
     cell,
     hooks,
     list: cell.list,
-    key: id + '|' + JSON.stringify(args) + '|' + staticKey(statics, args),
+    // Per item type: a getter's tree (`$r`) and statics are the ones a cell of that type rendered, and only items of that
+    // type read it (each type's own slots).
+    key: cell.type + '|' + id + '|' + JSON.stringify(args) + '|' + staticKey(statics, args),
     fn,
     statics,
     h,
