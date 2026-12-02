@@ -168,7 +168,7 @@ struct ListOp {
   };
   std::vector<Row> rows;
   /** ListFields: per item, the fields that changed, as (path slot, value). */
-  std::vector<std::pair<uint64_t, std::vector<std::pair<uint32_t, folly::dynamic>>>> fields;
+  std::vector<std::pair<uint64_t, std::vector<std::pair<uint32_t, LoomValue>>>> fields;
   /** ListTemplate: the programs; ListCell: the bindings; ListSignal: `[id, value]`. */
   folly::dynamic payload{nullptr};
 };
