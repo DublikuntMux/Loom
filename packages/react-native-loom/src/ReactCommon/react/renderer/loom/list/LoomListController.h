@@ -148,6 +148,9 @@ class ListController {
     bool attached{false};
     /** Its placement props, as last applied. */
     folly::dynamic placement{nullptr};
+    /** Main-axis start and size of the placement last applied (a free cell left shown stays there). */
+    float start{0};
+    float size{0};
     bool shown{false};
     uint32_t contentVersion{0};
     /** Its cell-scoped signals (`scope: 'cell'`), `{id: value}`: cleared whenever it binds another item. */
@@ -167,8 +170,18 @@ class ListController {
   int32_t ensureCell(LoomRenderer& renderer, Key key, bool mustFill);
   int32_t takeFree(uint32_t type, Key key);
   int32_t stealCell(uint32_t type);
-  void releaseRow(LoomRenderer& renderer, Key key);
+  /**
+   * Frees the row's cell. Scrolled away (`linger`), the cell stays shown where it is: it is off screen and still shows
+   * its item at its item's place, so hiding it would be an update now and another when it is taken again. Anything
+   * else (the item deleted or retyped) hides it.
+   */
+  void releaseRow(LoomRenderer& renderer, Key key, bool linger = false);
   void hideCell(LoomRenderer& renderer, Cell& cell);
+  /**
+   * Hides free cells still shown that could show something wrong: every one when the places moved (`all`: a jump, a
+   * shift, a splice), else the ones whose place is in the viewport (another cell shows that row now, or none should).
+   */
+  void hideLingering(LoomRenderer& renderer, bool all);
   void publishCellKey(uint32_t slot, Key key);
   /** The core's measurer: bind a cell for `key`, lay it out at `width`, report its size. */
   bool measure(LoomRenderer& renderer, Key key, float width, bool mustFill, float& size);
@@ -233,6 +246,8 @@ class ListController {
   /** A layoutRow could not run (unprepared nodes): the step commits, then runs again. */
   bool layoutRetry_{false};
   bool releasedRows_{false};
+  /** A splice moved the rows since the last step: free cells left shown are hidden in it (`hideLingering`). */
+  bool lingeringMoved_{false};
   /** Measuring for an animated scroll's destination: off-screen rows are measured too. */
   bool measureAll_{false};
   LoomRenderer* renderer_{nullptr};
