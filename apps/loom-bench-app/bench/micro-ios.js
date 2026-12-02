@@ -5,7 +5,7 @@
  * phase (the probe's `cpu` window), and the JS commit time. Apps are run in order, rotated each round (A B A B).
  *
  *   node bench/micro-ios.js --device <devicectl id> --apps base=/path/a.app,new=/path/b.app [--runs 2]
- *        [--bundle com.loombenchapp.bench.js]
+ *        [--bundle com.loombenchapp.bench.js] [--cases text,feed]
  */
 const {execFileSync, spawn} = require('child_process');
 
@@ -17,6 +17,7 @@ for (let i = 2; i < process.argv.length; i++) {
   else if (key === '--apps') args.apps = value.split(',').map(entry => entry.split('='));
   else if (key === '--runs') args.runs = Number(value);
   else if (key === '--bundle') args.bundle = value;
+  else if (key === '--cases') args.cases = value;
 }
 if (!args.device || !args.apps) throw new Error('--device and --apps are required');
 
@@ -26,7 +27,7 @@ function runOnce() {
     const js = {};
     let buffer = '';
     const child = spawn('xcrun', ['devicectl', 'device', 'process', 'launch', '--device', args.device, '--terminate-existing',
-      '--console', args.bundle, '--', '-BenchScreen', 'micro-warm', '-LoomJsRenderer', 'loom', '-LoomJsFold', 'YES'],
+      '--console', args.bundle, '--', '-BenchScreen', args.cases ? `micro-warm:${args.cases}` : 'micro-warm', '-LoomJsRenderer', 'loom', '-LoomJsFold', 'YES'],
       {stdio: ['ignore', 'pipe', 'pipe']});
     const finish = () => {
       clearTimeout(timer);
@@ -82,12 +83,12 @@ const median = values => {
     }
   }
   const names = args.apps.map(([name]) => name);
-  const header = ['case phase', ...names.flatMap(n => [`${n} main`, `${n} js`, `${n} commit`])];
+  const header = ['case phase', ...names.flatMap(n => [`${n} main`, `${n} js`, `${n} all`, `${n} commit`])];
   const rows = [`| ${header.join(' | ')} |`, `| ${header.map(() => '---').join(' | ')} |`];
   for (const [key, byApp] of Object.entries(samples)) {
     const cells = names.flatMap(n => {
       const s = byApp[n];
-      return s ? [median(s.main), median(s.js), median(s.commit).toFixed(1)] : ['-', '-', '-'];
+      return s ? [median(s.main), median(s.js), median(s.total), median(s.commit).toFixed(1)] : ['-', '-', '-', '-'];
     });
     rows.push(`| ${key} | ${cells.join(' | ')} |`);
   }

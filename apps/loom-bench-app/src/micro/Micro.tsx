@@ -155,7 +155,9 @@ const CASES: Case[] = [
 
 const TICK: Record<string, number> = {mount: 0, paint: 1, layout: 2, text: 3, write: 0};
 const ROUNDS = 8;
-const WARM = launchConfig.screen === 'micro-warm';
+const WARM = launchConfig.screen?.startsWith('micro-warm') ?? false;
+// `micro:<case>,<case>` or `micro-warm:<case>`: only those cases.
+const ONLY = launchConfig.screen?.split(':')[1]?.split(',');
 
 type Step = {id: number; caseIndex: number; tick: number; shown: boolean};
 
@@ -223,6 +225,9 @@ export function Micro() {
       log(`[micro] settings ${settings()}`);
       for (let caseIndex = 0; caseIndex < CASES.length && !cancelled; caseIndex++) {
         const c = CASES[caseIndex];
+        if (ONLY && !ONLY.includes(c.name)) {
+          continue;
+        }
         for (let round = 0; round < ROUNDS && !cancelled; round++) {
           let write = 0;
           for (const phase of c.phases) {
