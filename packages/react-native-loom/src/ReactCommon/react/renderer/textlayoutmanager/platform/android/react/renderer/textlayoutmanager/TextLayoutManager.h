@@ -21,6 +21,8 @@
 
 #include <fbjni/fbjni.h>
 #include <memory>
+#include <mutex>
+#include <optional>
 #include <cstdint>
 
 namespace facebook::react {
@@ -52,23 +54,68 @@ class TextLayoutManager {
   class PreparedTextLayout {
    public:
     PreparedTextLayout() = default;
-    explicit PreparedTextLayout(jni::global_ref<JPreparedLayout> ref)
-        : ref_(std::make_shared<const SafeReleaseJniRef<jni::global_ref<JPreparedLayout>>>(std::move(ref)))
+    // Loom: `hasReactTags` is false for a layout with no fragment tags (the plain-text path), which then needs no
+    // new tags when another node reuses it.
+    explicit PreparedTextLayout(jni::global_ref<JPreparedLayout> ref, bool hasReactTags = true)
+        : state_(std::make_shared<State>(std::move(ref), hasReactTags))
     {
     }
 
     JPreparedLayout::javaobject get() const
     {
-      return ref_ ? ref_->get() : nullptr;
+      return state_ ? state_->ref.get() : nullptr;
     }
 
     explicit operator bool() const noexcept
     {
-      return ref_ && *ref_;
+      return state_ && state_->ref;
+    }
+
+    bool hasReactTags() const
+    {
+      return !state_ || state_->hasReactTags;
+    }
+
+    /**
+     * Loom: the size measured from this layout under `constraints`, if it was measured under them and under the
+     * same display metrics (`epoch`) before: the platform converts the size with the current density.
+     */
+    std::optional<Size> measuredSize(const LayoutConstraints &constraints, uint64_t epoch) const
+    {
+      if (!state_) {
+        return std::nullopt;
+      }
+      std::lock_guard lock(state_->mutex);
+      if (state_->hasMeasuredSize && state_->measuredEpoch == epoch && state_->measuredConstraints == constraints) {
+        return state_->measuredSize;
+      }
+      return std::nullopt;
+    }
+
+    void storeMeasuredSize(const LayoutConstraints &constraints, uint64_t epoch, Size size) const
+    {
+      if (!state_) {
+        return;
+      }
+      std::lock_guard lock(state_->mutex);
+      state_->hasMeasuredSize = true;
+      state_->measuredEpoch = epoch;
+      state_->measuredConstraints = constraints;
+      state_->measuredSize = size;
     }
 
    private:
-    std::shared_ptr<const SafeReleaseJniRef<jni::global_ref<JPreparedLayout>>> ref_;
+    struct State {
+      State(jni::global_ref<JPreparedLayout> layout, bool tags) : ref(std::move(layout)), hasReactTags(tags) {}
+      const SafeReleaseJniRef<jni::global_ref<JPreparedLayout>> ref;
+      const bool hasReactTags;
+      mutable std::mutex mutex;
+      bool hasMeasuredSize{false};
+      uint64_t measuredEpoch{0};
+      LayoutConstraints measuredConstraints{};
+      Size measuredSize{};
+    };
+    std::shared_ptr<State> state_;
   };
 
   TextLayoutManager(const std::shared_ptr<const ContextContainer> &contextContainer);

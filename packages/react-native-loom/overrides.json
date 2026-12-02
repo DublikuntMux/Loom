@@ -644,6 +644,12 @@
     },
     {
       "type": "platform",
+      "file": "ReactAndroid/src/main/java/com/facebook/react/fabric/LoomTextWarm.kt",
+      "area": "misc",
+      "layer": "android"
+    },
+    {
+      "type": "platform",
       "file": "ReactAndroid/src/main/java/com/facebook/react/fabric/mounting/LoomPropApplier.kt",
       "area": "mounting",
       "layer": "android"
@@ -752,6 +758,13 @@
       "area": "views",
       "layer": "android",
       "baseHash": "5aa4a38dc8be6f96a1882d187daad7410df00b2336c8b9e7bdfc11fbf4fc616c"
+    },
+    {
+      "type": "patch",
+      "file": "ReactAndroid/src/main/java/com/facebook/react/uimanager/DisplayMetricsHolder.kt",
+      "area": "misc",
+      "baseHash": "cde625e5942c79b4a3ac2045e483e286763b5928946870079128745c6377e8a3",
+      "layer": "android"
     },
     {
       "type": "patch",
@@ -1828,6 +1841,18 @@
       "area": "delegate-plumbing",
       "layer": "core",
       "baseHash": "924314fb02e6d6766024b9c163ba5557bb2b8f8852204f2b15af44b3b91360ab"
+    },
+    {
+      "type": "platform",
+      "file": "ReactCommon/react/renderer/textlayoutmanager/platform/android/react/renderer/textlayoutmanager/LoomTextWarm.cpp",
+      "area": "text",
+      "layer": "android"
+    },
+    {
+      "type": "platform",
+      "file": "ReactCommon/react/renderer/textlayoutmanager/platform/android/react/renderer/textlayoutmanager/LoomTextWarm.h",
+      "area": "text",
+      "layer": "android"
     },
     {
       "type": "patch",
