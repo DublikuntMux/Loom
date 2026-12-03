@@ -8,6 +8,7 @@
 #import <mach/mach_time.h>
 #import <objc/runtime.h>
 #import <atomic>
+#import <mutex>
 
 #import <ImageIO/ImageIO.h>
 
@@ -850,6 +851,32 @@ static RCTImageLoaderCancellationBlock RCTLoadImageURLFromLoader(
 
 #pragma mark - RCTImageLoaderWithAttributionProtocol
 
+// Loom: a loader that hands back a UIImage (bundled assets, `imageNamed`) hands back an undecoded one, and Core
+// Animation decodes it on the main thread in the commit that first shows it (a launch's photos: 30 ms of the
+// commit). It is decoded here instead, on the thread that completes the request. The decoded image is kept for
+// as long as its source image lives, so an image the loader hands back again (a repeated avatar) is decoded once.
+static UIImage *RCTLoomDecodedImage(UIImage *image)
+{
+  if (image.class != [UIImage class] || image.images != nil || image.CGImage == nil) {
+    return image;
+  }
+  static NSMapTable<UIImage *, UIImage *> *decoded = [NSMapTable weakToStrongObjectsMapTable];
+  static std::mutex mutex;
+  {
+    std::lock_guard<std::mutex> lock(mutex);
+    if (UIImage *hit = [decoded objectForKey:image]) {
+      return hit;
+    }
+  }
+  UIImage *prepared = [image imageByPreparingForDisplay];
+  if (prepared == nil) {
+    return image;
+  }
+  std::lock_guard<std::mutex> lock(mutex);
+  [decoded setObject:prepared forKey:image];
+  return prepared;
+}
+
 - (RCTImageURLLoaderRequest *)loadImageWithURLRequest:(NSURLRequest *)imageURLRequest
                                                  size:(CGSize)size
                                                 scale:(CGFloat)scale
@@ -890,7 +917,7 @@ static RCTImageLoaderCancellationBlock RCTLoadImageURLFromLoader(
           [cancelLoadLock lock];
           cancelLoad = nil;
           [cancelLoadLock unlock];
-          completionBlock(error, imageOrData, imageMetadata);
+          completionBlock(error, imageOrData ? RCTLoomDecodedImage(imageOrData) : nil, imageMetadata);
           return;
         }
 

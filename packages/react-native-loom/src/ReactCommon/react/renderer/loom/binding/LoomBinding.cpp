@@ -14,6 +14,7 @@
 //   LoomBindingAnimation.cpp  native props, the animation lane, layout animation frames
 //   LoomBindingNodes.cpp      node references, drafts and Fabric compat props
 
+#include <ReactCommon/LoomUICallFence.h>
 #include "LoomBindingInternals.h"
 
 #include "../core/LoomMarks.h"
@@ -86,6 +87,28 @@ LoomBinding::LoomBinding(
       }
     });
   });
+  {
+    // Native module calls bound for the UI thread's queue wait for this binding's commits to be queued there first
+    // (`loomUICallFence`). The latest binding is the one JavaScript commits through.
+    static std::mutex fenceMutex;
+    static std::weak_ptr<Lifetime> fenceLifetime;
+    {
+      std::lock_guard lock(fenceMutex);
+      fenceLifetime = weakLifetime;
+    }
+    loomUICallFence().store(
+        +[] {
+          std::shared_ptr<Lifetime> lifetime;
+          {
+            std::lock_guard lock(fenceMutex);
+            lifetime = fenceLifetime.lock();
+          }
+          if (lifetime && lifetime->binding != nullptr && lifetime->binding->worker_) {
+            lifetime->binding->worker_->handOffBeforeUIWork();
+          }
+        },
+        std::memory_order_release);
+  }
   // The first commit resolves the executor (see publishWorkerCommit).
   // Loom: when timers and requestAnimationFrame callbacks have run in
   // the frame's animation phase, apply whatever they committed now, so the
