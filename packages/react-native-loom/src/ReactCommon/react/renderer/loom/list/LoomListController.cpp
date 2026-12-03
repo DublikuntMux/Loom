@@ -496,9 +496,9 @@ void ListController::command(const std::vector<double>& w) {
     case 4: // scrollToEnd(animated)
       if (n > 0) {
         if (w[1] != 0) {
-          beginAnimatedScroll(n - 1, Align::End, 0, false, 0);
+          beginAnimatedScroll(n - 1, Align::End, core_.config().padEnd, false, 0);
         } else {
-          core_.jumpToIndex(n - 1, Align::End, 0);
+          core_.jumpToEnd();
         }
       }
       break;
@@ -1049,7 +1049,21 @@ void ListController::publishHostProps(LoomRenderer& renderer, const Frame& frame
     patch.set(kMap, array({static_cast<double>(frame.map.x0), static_cast<double>(frame.map.bias)}));
   }
   // `[value, seq]`: the sequence makes a repeated value a new prop, so a second jump to the same offset still applies.
-  if (frame.hasOffset()) {
+  const bool releasing = !released_ && frame.pendingVisible == 0;
+  if (!released_ && !releasing) {
+    if (frame.hasOffset() || frame.shift != 0) {
+      offsetHeld_ = true;
+    }
+  } else if (offsetHeld_ && !frame.hasOffset() && !pendingOffset_.set) {
+    // Within the content this frame publishes: estimates settled while it was held, and no earlier content size
+    // clamped it on the host as one does a sent offset.
+    const double offset = std::min(lastScroll_, std::max(0.0, static_cast<double>(frame.contentSize) - lastViewport_));
+    if (offset != lastScroll_) {
+      lastScroll_ = offset;
+      host_->offset.store(offset, std::memory_order_relaxed);
+    }
+    patch.set(kOffset, array({offset, static_cast<int64_t>(++offsetSeq_)}));
+  } else if (frame.hasOffset()) {
     patch.set(kOffset, array({static_cast<double>(frame.setOffset), static_cast<int64_t>(++offsetSeq_)}));
   } else if (pendingOffset_.set) {
     patch.set(
@@ -1059,6 +1073,9 @@ void ListController::publishHostProps(LoomRenderer& renderer, const Frame& frame
     animated_ = {};
   } else if (frame.shift != 0) {
     patch.set(kShift, array({static_cast<double>(frame.shift), static_cast<int64_t>(++offsetSeq_)}));
+  }
+  if (releasing) {
+    offsetHeld_ = false;
   }
   std::vector<double> sticky;
   if (frame.sticky.present) {
@@ -1074,10 +1091,13 @@ void ListController::publishHostProps(LoomRenderer& renderer, const Frame& frame
     out->items.assign(sticky.begin(), sticky.end());
     patch.set(kSticky, LoomValue::adopt(out));
   }
-  if (!released_ && frame.pendingVisible == 0) {
+  if (releasing) {
     // The first frame whose visible rows are all there: the host shows the list from here (plan 9.2).
     released_ = true;
     patch.set(kHold, false);
+    for (const Tag cell : renderer.takeReplayedListCells(tag_)) {
+      renderer.removeChildTag(tag_, cell); // a replayed list's cells: its own show from this frame
+    }
   }
   if (testHooks_) {
     // Bench-only: each bound row's placement and content version, so the host can verify at draw time that nothing

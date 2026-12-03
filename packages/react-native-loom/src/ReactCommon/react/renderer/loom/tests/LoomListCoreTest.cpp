@@ -406,6 +406,16 @@ TEST(LoomListCoreTest, AlignItemsAtEndPutsShortContentAtTheBottom) {
   EXPECT_NEAR(sim.host.at(last).start + sim.host.at(last).size, kViewport, 0.01);
 }
 
+TEST(LoomListCoreTest, AlignItemsAtEndStartsAtTheContentEndWithItsPadding) {
+  Config cfg;
+  cfg.alignAtEnd = true;
+  cfg.padEnd = 8;
+  Sim sim(cfg);
+  sim.loadRows(40); // 40 * 50 + 8 = 2008 > 600
+  sim.settle();
+  EXPECT_NEAR(sim.scroll, sim.core.contentSize() - kViewport, 0.01) << "the trailing padding is shown, as scrollToEnd";
+}
+
 TEST(LoomListCoreTest, GridPlacesLinesFromSegmentStarts) {
   Config cfg;
   cfg.kind = LayoutKind::Grid;

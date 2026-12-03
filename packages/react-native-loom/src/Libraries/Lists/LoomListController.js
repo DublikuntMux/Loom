@@ -492,7 +492,10 @@ class LoomListController {
       this.initialSent = true;
       const align = ALIGN[state.initialScrollAlign || 'start'] || 0;
       const offset = state.initialScrollOffset || 0;
-      if (state.initialScrollKey != null) {
+      if (align === ALIGN.end && offset === 0 && state.initialScrollKey == null && state.initialScrollIndex === state.data.length - 1) {
+        // The last item at the end is the content's end, its trailing padding included.
+        writeListCommand(this.tag, CMD_SCROLL_TO_END, 0, 0, 0);
+      } else if (state.initialScrollKey != null) {
         writeListCommand(this.tag, CMD_SCROLL_TO_KEY, this.interner.intern(state.initialScrollKey), align, offset);
       } else if (state.initialScrollIndex != null) {
         writeListCommand(this.tag, CMD_SCROLL_TO_INDEX, state.initialScrollIndex, align, offset);
