@@ -1519,6 +1519,60 @@ static Props::Shared LoomCloneTypedProps(
   }
 }
 
+#pragma mark - Launch work deferred past the first mount
+
+static NSMutableArray<dispatch_block_t> *RCTLoomAfterFirstMountBlocks;
+static BOOL RCTLoomFirstMountDone;
+
+static void RCTLoomFlushAfterFirstMount()
+{
+  if (RCTLoomFirstMountDone) {
+    return;
+  }
+  RCTLoomFirstMountDone = YES;
+  NSArray<dispatch_block_t> *blocks = RCTLoomAfterFirstMountBlocks;
+  RCTLoomAfterFirstMountBlocks = nil;
+  for (dispatch_block_t block in blocks) {
+    dispatch_async(dispatch_get_main_queue(), block);
+  }
+}
+
+void RCTLoomRunAfterFirstMount(dispatch_block_t block)
+{
+  RCTExecuteOnMainQueue(^{
+    if (RCTLoomFirstMountDone) {
+      dispatch_async(dispatch_get_main_queue(), block);
+      return;
+    }
+    if (RCTLoomAfterFirstMountBlocks == nil) {
+      RCTLoomAfterFirstMountBlocks = [NSMutableArray new];
+      // Without a mount (no surface, a failed launch) the work still runs.
+      dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+        RCTLoomFlushAfterFirstMount();
+      });
+    }
+    [RCTLoomAfterFirstMountBlocks addObject:block];
+  });
+}
+
+// Runs the deferred work once the run loop is about to sleep after the first mount: after Core Animation's commit
+// observer, so the mounted views go to the render server first.
+static void RCTLoomNoteFirstMount()
+{
+  static BOOL observed;
+  if (observed) {
+    return;
+  }
+  observed = YES;
+  CFRunLoopObserverRef observer = CFRunLoopObserverCreateWithHandler(
+      kCFAllocatorDefault, kCFRunLoopBeforeWaiting, false, LONG_MAX, ^(CFRunLoopObserverRef self_, CFRunLoopActivity) {
+        CFRunLoopObserverInvalidate(self_);
+        RCTLoomFlushAfterFirstMount();
+      });
+  CFRunLoopAddObserver(CFRunLoopGetMain(), observer, kCFRunLoopCommonModes);
+  CFRelease(observer);
+}
+
 - (void)schedulerDirectRendererApplyBatch:(SurfaceId)surfaceId batch:(LoomMountBatch)batch
 {
   RCTAssertMainQueue();
@@ -1541,6 +1595,7 @@ static Props::Shared LoomCloneTypedProps(
     return;
   }
   // Text resized by an animation frame is drawn in this frame (RCTParagraphComponentView).
+  RCTLoomNoteFirstMount();
   LoomTextSetApplyingAnimationFrame(batch.animationFrame);
   RCTScheduler *scheduler = [self scheduler];
   if (!scheduler) {
