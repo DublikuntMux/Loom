@@ -33,6 +33,8 @@
 #import <React/RCTPerformanceLogger.h>
 #import <React/RCTRedBox.h>
 #import <React/RCTSurfacePresenter.h>
+
+void RCTLoomRunAfterFirstMount(dispatch_block_t block);
 #import <ReactCommon/RCTTurboModule.h>
 #import <ReactCommon/RCTTurboModuleManager.h>
 #import <ReactCommon/RuntimeExecutor.h>
@@ -183,7 +185,6 @@ extern "C" __attribute__((visibility("default"))) void LoomSetJavaScriptOnUIThre
   std::atomic<bool> _valid;
   RCTJSThreadManager *_jsThreadManager;
   NSDictionary *_launchOptions;
-  void (^_waitUntilModuleSetupComplete)();
 
   // APIs supporting interop with native modules and view managers
   RCTBridgeModuleDecorator *_bridgeModuleDecorator;
@@ -459,20 +460,12 @@ extern "C" __attribute__((visibility("default"))) void LoomSetJavaScriptOnUIThre
   [_bridgeModuleDecorator.moduleRegistry setTurboModuleRegistry:_turboModuleManager];
 
   /**
-   * Some native modules need to capture uikit objects on the main thread.
-   * Start initializing those modules on the main queue here. The JavaScript thread
-   * will wait until this module init finishes, before executing the js bundle.
+   * Some native modules need to capture uikit objects on the main thread. They are warmed on the main queue once the
+   * first mount is on screen; the JS thread doesn't wait for them, since a module accessed earlier is created
+   * synchronously on the main queue by RCTTurboModuleManager.
    */
   NSArray<NSString *> *modulesRequiringMainQueueSetup = [_delegate unstableModulesRequiringMainQueueSetup];
-
-  dispatch_semaphore_t moduleSetupComplete = dispatch_semaphore_create(0);
-
-  _waitUntilModuleSetupComplete = ^{
-    dispatch_semaphore_wait(moduleSetupComplete, DISPATCH_TIME_FOREVER);
-  };
-
-  // TODO(T218039767): Integrate perf logging into main queue module init
-  RCTExecuteOnMainQueue(^{
+  RCTLoomRunAfterFirstMount(^{
     for (NSString *moduleName in modulesRequiringMainQueueSetup) {
       [self->_bridgeModuleDecorator.moduleRegistry moduleForName:[moduleName UTF8String]];
     }
@@ -480,8 +473,6 @@ extern "C" __attribute__((visibility("default"))) void LoomSetJavaScriptOnUIThre
     RCTScreenSize();
     RCTScreenScale();
     RCTSwitchSize();
-
-    dispatch_semaphore_signal(moduleSetupComplete);
   });
 
   RCTLogSetBridgelessModuleRegistry(_bridgeModuleDecorator.moduleRegistry);
@@ -705,11 +696,6 @@ extern "C" __attribute__((visibility("default"))) void LoomSetJavaScriptOnUIThre
   }
 #endif
 
-  auto beforeLoad = [waitUntilModuleSetupComplete = self->_waitUntilModuleSetupComplete](jsi::Runtime &_) {
-    if (waitUntilModuleSetupComplete) {
-      waitUntilModuleSetupComplete();
-    }
-  };
   __weak __typeof(self) weakSelf = self;
   auto afterLoad = [weakSelf](jsi::Runtime &) {
     [[NSNotificationCenter defaultCenter] postNotificationName:@"RCTInstanceDidLoadBundle" object:nil];
@@ -725,7 +711,7 @@ extern "C" __attribute__((visibility("default"))) void LoomSetJavaScriptOnUIThre
       });
     }
   };
-  _reactInstance->loadScript(std::move(script), url, beforeLoad, afterLoad);
+  _reactInstance->loadScript(std::move(script), url, nullptr, afterLoad);
 }
 
 - (void)_handleJSError:(const JsErrorHandler::ProcessedError &)error withRuntime:(jsi::Runtime &)runtime

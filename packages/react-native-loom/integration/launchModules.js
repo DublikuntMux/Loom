@@ -27,9 +27,6 @@ if (!__DEV__) {
     let recorded = [];
     let graph = 0x811c9dc5;
     const leaves = new Set();
-    const mix = value => {
-      graph = Math.imul(graph ^ value, 0x01000193) >>> 0;
-    };
     const isData = exports => {
       if (exports === null || typeof exports !== 'object') {
         return typeof exports !== 'function';
@@ -46,28 +43,32 @@ if (!__DEV__) {
       return true;
     };
 
+    // Called once per module (thousands at bundle start): a direct call with named parameters, no `arguments`.
     global.__d = function (factory, moduleId, dependencyMap) {
-      if (typeof moduleId === 'number') {
-        mix(moduleId);
-        const count = dependencyMap == null ? 0 : dependencyMap.length;
-        mix(count);
-        if (count === 0) {
-          leaves.add(moduleId);
-          const inner = factory;
-          arguments[0] = function (_global, _require, _importDefault, _importAll, module) {
-            if (recorded === null) {
-              return inner.apply(this, arguments);
-            }
-            const start = Date.now();
-            const result = inner.apply(this, arguments);
-            if (recorded !== null && Date.now() - start >= MIN_MS && isData(module.exports)) {
-              recorded.push(moduleId);
-            }
-            return result;
-          };
-        }
+      if (typeof moduleId !== 'number') {
+        return define(factory, moduleId, dependencyMap);
       }
-      return define.apply(this, arguments);
+      const count = dependencyMap == null ? 0 : dependencyMap.length;
+      graph = Math.imul(Math.imul(graph ^ moduleId, 0x01000193) ^ count, 0x01000193) >>> 0;
+      if (count !== 0) {
+        return define(factory, moduleId, dependencyMap);
+      }
+      leaves.add(moduleId);
+      return define(
+        function (_global, _require, _importDefault, _importAll, module) {
+          if (recorded === null) {
+            return factory.apply(this, arguments);
+          }
+          const start = Date.now();
+          const result = factory.apply(this, arguments);
+          if (recorded !== null && Date.now() - start >= MIN_MS && isData(module.exports)) {
+            recorded.push(moduleId);
+          }
+          return result;
+        },
+        moduleId,
+        dependencyMap,
+      );
     };
 
     let saved = '';
