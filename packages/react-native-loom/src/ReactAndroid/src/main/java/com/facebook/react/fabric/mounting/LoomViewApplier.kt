@@ -623,6 +623,8 @@ internal class LoomViewApplier(
     if (viewPoolEnabled) {
       var plainViews = 0
       var textViews = 0
+      var imageViews = 0
+      var textInputs = 0
       if (phaseOffsets != null) {
         // Creates and props updates come first (a create is 3 ints and 2 objects, an update 2 ints and 1),
         // with the removes (4 ints) and delete (2 ints) that retire a view replaced under the same tag.
@@ -635,6 +637,8 @@ internal class LoomViewApplier(
                 when (objects[slot]) {
                   "RCTView" -> plainViews++
                   "RCTText" -> textViews++
+                  "RCTImageView" -> imageViews++
+                  "AndroidTextInput" -> textInputs++
                 }
               }
               at += 3
@@ -649,8 +653,12 @@ internal class LoomViewApplier(
           }
         }
       }
-      if (plainViews + textViews >= VIEW_POOL_MINIMUM) {
-        manager.context?.let { LoomViewPool.prewarm(surfaceId, it, plainViews, textViews) }
+      if (plainViews + textViews + imageViews >= VIEW_POOL_MINIMUM) {
+        val others = HashMap<String, Pair<LoomPrebuiltViews, Int>>()
+        for ((name, count) in arrayOf("RCTImageView" to imageViews, "AndroidTextInput" to textInputs)) {
+          if (count > 0) manager.prebuiltViews(name)?.let { others[name] = it to count }
+        }
+        manager.context?.let { LoomViewPool.prewarm(surfaceId, it, plainViews, textViews, others) }
       }
     }
     val profile = if (BuildConfig.LOOM_PROFILE) BatchProfile() else null
@@ -726,6 +734,7 @@ internal class LoomViewApplier(
           val tag = instructions[index++]
           val isLayoutable = instructions[index++] != 0
           val componentName = objects[objectIndex++] as String
+          LoomViewPool.noteCreate(surfaceId, componentName)
           val propsSlot = objectIndex++
           // A plain RCTView with only the typed keys skips the props map (see createViewTyped).
           val typedCandidate = isLayoutable && componentName == "RCTView"

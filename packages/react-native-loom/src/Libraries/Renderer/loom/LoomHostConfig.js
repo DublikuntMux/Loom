@@ -215,8 +215,20 @@ function place(node, parentTag) {
     node.children = null;
     Snapshot.record(text);
   } else if (node.loomTextOwned === true && TEXT_TYPES.has(node.type.name)) {
-    // A LoomList text binding: the text node exists even while the text is empty, so native can write it.
-    inlineText = sideIndex('');
+    // A LoomList text binding writes `tag + 2`: the leading raw text child when there is one (elements may follow
+    // it), else an empty node, which exists even while the text is empty so native can write it.
+    const first = children !== null && children.length > 0 ? children[0] : null;
+    if (first !== null && first.type === undefined && !first.hidden) {
+      inlineText = sideIndex(first.text);
+      first.nativeTag = tag + 2;
+      first.placed = true;
+      if (first.signalText === true) {
+        placedSignalText(first);
+      }
+      Snapshot.record(first);
+    } else {
+      inlineText = sideIndex('');
+    }
   }
   writeCreate(tag, node.type.id, sideIndex(node.internalInstanceHandle), parentTag, inlineText);
   node.propCount = writeProps(node.type, node.currentProps);
@@ -234,7 +246,9 @@ function place(node, parentTag) {
   if (pending !== undefined && pending !== null) {
     node.children = null;
     for (let i = 0; i < pending.length; i++) {
-      place(pending[i], tag);
+      if (!pending[i].placed) {
+        place(pending[i], tag);
+      }
     }
   }
 }
@@ -1084,11 +1098,20 @@ function onBoundariesClaimed(handler) {
   boundariesClaimedHandler = handler;
 }
 
+// The first commit: Hermes allocates in its old generation until told TTI is reached (HermesInstance), and the
+// launch-module polyfill (integration/launchModules.js) saves what this launch evaluated.
+let ttiReported = false;
+
 function resetAfterCommit(container) {
   flushLists(container);
   if (hasOps()) {
     foldNativeSets(container);
     commit(container.containerTag);
+    if (!ttiReported) {
+      ttiReported = true;
+      global.HermesInternal?.ttiReached?.();
+      global.__loomLaunchCommitted?.();
+    }
   }
   // A catch-up mutes only its own commit: what its effects update afterwards is written as usual.
   setBoundUpdates(false);

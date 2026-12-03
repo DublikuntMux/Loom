@@ -196,6 +196,9 @@ function withLoom(config, projectRoot, options = {}) {
     },
     serializer: {
       ...serializer,
+      // Loom's launch-module polyfill (launchModules.js) wraps Metro's `define`, so it comes after the others.
+      getPolyfills: options =>
+        [...(serializer.getPolyfills ? serializer.getPolyfills(options) : []), require.resolve('./launchModules')],
       getModulesRunBeforeMainModule: entryPoint =>
         (upstreamRunBeforeMainModule
           ? upstreamRunBeforeMainModule.call(serializer, entryPoint)

@@ -254,6 +254,13 @@ class LoomSnapshotStore {
   void remove(const std::string& routeKey);
   /** Deletes every snapshot file and the index; the store is empty (in memory too). */
   void clearAll();
+  /**
+   * The modules the previous launch of this bundle evaluated before its first commit and that JS
+   * evaluates ahead of the first render (see integration/launchModules.js), as JS wrote them; empty
+   * when none were saved for this bundle.
+   */
+  std::string launchModules();
+  void setLaunchModules(const std::string& modules);
   /** `clearAll` for an app that knows its content changed (the reason is traced). */
   void invalidate(const std::string& reason);
   /**

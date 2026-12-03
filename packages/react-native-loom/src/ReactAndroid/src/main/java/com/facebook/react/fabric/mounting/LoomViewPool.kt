@@ -7,6 +7,7 @@
 
 package com.facebook.react.fabric.mounting
 
+import android.view.View
 import com.facebook.react.uimanager.ThemedReactContext
 import com.facebook.react.views.text.PreparedLayoutTextView
 import com.facebook.react.views.view.ReactViewGroup
@@ -16,13 +17,26 @@ import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * Loom: bare `ReactViewGroup`s and `PreparedLayoutTextView`s (`RCTText` under Loom) built on a background thread while the UI thread
+ * Loom: bare `ReactViewGroup`s, `PreparedLayoutTextView`s (`RCTText` under Loom) and other managers' views
+ * (`LoomPrebuiltViews`, images) built on a background thread while the UI thread
  * applies a big batch. The constructor is a large share of a create (about 95 µs for a text view on
  * a low-end phone) and touches no window or hierarchy, so it can run off the UI thread; the
  * managers' `createViewInstance` take a built view when one is ready and construct their own
  * otherwise. Ids, props and state still go on the UI thread, exactly as for a view the manager
  * constructed itself.
+ *
+ * A batch asks for its views when it starts applying. The process's first surface also asks, when it starts, for
+ * the views the previous launch of this app version created in its first seconds (`LoomNativePreload` saves and
+ * restores the counts), so they are built while the first render runs in JavaScript.
  */
+/**
+ * A view manager whose views can be built on the pool's thread: the constructor touches no window, hierarchy or
+ * Looper, and `createViewInstance` takes a built view (`LoomViewPool.takeBuilt`) when one is ready.
+ */
+public interface LoomPrebuiltViews {
+  public fun buildView(context: ThemedReactContext): View
+}
+
 internal object LoomViewPool {
   private class Pool(val context: ThemedReactContext) {
     val ready = ConcurrentLinkedQueue<ReactViewGroup>()
@@ -33,25 +47,57 @@ internal object LoomViewPool {
     /** Sizes of the two queues: `ConcurrentLinkedQueue.size` walks the whole queue. */
     val readyCount = AtomicInteger()
     val readyTextCount = AtomicInteger()
+    /** Other managers' views (`LoomPrebuiltViews`), per component name. */
+    val built = ConcurrentHashMap<String, Built>()
     @Volatile var released = false
+  }
+
+  private class Built(val manager: LoomPrebuiltViews) {
+    val ready = ConcurrentLinkedQueue<View>()
+    val wanted = AtomicInteger()
+    val readyCount = AtomicInteger()
+    @Volatile var failed = false
   }
 
   private val pools = ConcurrentHashMap<Int, Pool>()
   private val builder = Executors.newSingleThreadExecutor { r -> Thread(r, "loom-view-pool").also { it.isDaemon = true } }
 
   /** UI thread: `views` plain views and `texts` text views are about to be created for the surface. */
-  fun prewarm(surfaceId: Int, context: ThemedReactContext, views: Int, texts: Int) {
+  fun prewarm(
+      surfaceId: Int,
+      context: ThemedReactContext,
+      views: Int,
+      texts: Int,
+      others: Map<String, Pair<LoomPrebuiltViews, Int>> = emptyMap(),
+  ) {
     val pool = pools.getOrPut(surfaceId) { Pool(context) }
     if (pool.released) return
-    pool.wanted.addAndGet(views)
-    pool.wantedText.addAndGet(texts)
+    // At least this many: a launch's prewarm already asked for the views its first batches create.
+    pool.wanted.updateAndGet { maxOf(it, views) }
+    pool.wantedText.updateAndGet { maxOf(it, texts) }
+    for ((name, entry) in others) {
+      pool.built.getOrPut(name) { Built(entry.first) }.wanted.updateAndGet { maxOf(it, entry.second) }
+    }
     builder.execute {
       // Alternate the two kinds: a batch interleaves them (a row and its labels), so the UI thread
       // finds both kinds ready from its first creates on.
       while (!pool.released) {
         val needView = pool.wanted.get() > pool.readyCount.get()
         val needText = pool.wantedText.get() > pool.readyTextCount.get()
-        if (!needView && !needText) break
+        var needOther = false
+        for (kind in pool.built.values) {
+          if (!kind.failed && kind.wanted.get() > kind.readyCount.get()) {
+            needOther = true
+            try {
+              kind.ready.add(kind.manager.buildView(pool.context))
+              kind.readyCount.incrementAndGet()
+            } catch (ignored: Throwable) {
+              // The UI thread constructs this kind itself (a constructor that needs its thread's Looper).
+              kind.failed = true
+            }
+          }
+        }
+        if (!needView && !needText && !needOther) break
         if (needView) {
           pool.ready.add(ReactViewGroup(pool.context))
           pool.readyCount.incrementAndGet()
@@ -78,11 +124,55 @@ internal object LoomViewPool {
     return pool.readyText.poll()?.also { pool.readyTextCount.decrementAndGet() }
   }
 
+  /** UI thread, where a `LoomPrebuiltViews` manager would construct a view. */
+  fun takeBuilt(surfaceId: Int, name: String): View? {
+    val kind = pools[surfaceId]?.built?.get(name) ?: return null
+    if (kind.wanted.get() > 0) kind.wanted.decrementAndGet()
+    return kind.ready.poll()?.also { kind.readyCount.decrementAndGet() }
+  }
+
+  /** The previous launch's counts (`LoomNativePreload`), by component name; null when none were saved. */
+  @Volatile var savedLaunchViews: Map<String, Int>? = null
+  private val launchSurface = AtomicInteger(-1)
+  private val launchViews = ConcurrentHashMap<String, AtomicInteger>()
+  @Volatile private var recordingLaunch = true
+
+  /** UI thread, when a surface starts: the process's first one asks for the views the previous launch created. */
+  fun prewarmLaunch(surfaceId: Int, manager: SurfaceMountingManager) {
+    if (!launchSurface.compareAndSet(-1, surfaceId)) return
+    val saved = savedLaunchViews ?: return
+    val context = manager.context ?: return
+    val others = HashMap<String, Pair<LoomPrebuiltViews, Int>>()
+    for ((name, count) in saved) {
+      if (name != PLAIN && name != TEXT && count > 0) {
+        manager.prebuiltViews(name)?.let { others[name] = it to count }
+      }
+    }
+    prewarm(surfaceId, context, saved[PLAIN] ?: 0, saved[TEXT] ?: 0, others)
+  }
+
+  /** UI thread, per view the batch creates: the launch surface's counts, until `launchRecord` is taken. */
+  fun noteCreate(surfaceId: Int, name: String) {
+    if (recordingLaunch && surfaceId == launchSurface.get()) {
+      launchViews.getOrPut(name) { AtomicInteger() }.incrementAndGet()
+    }
+  }
+
+  /** The launch surface's counts so far (`name=count`), and the end of the recording. */
+  fun launchRecord(): List<String> {
+    recordingLaunch = false
+    return launchViews.map { (name, count) -> "$name=${count.get()}" }
+  }
+
+  private const val PLAIN = "RCTView"
+  private const val TEXT = "RCTText"
+
   fun release(surfaceId: Int) {
     pools.remove(surfaceId)?.let {
       it.released = true
       it.ready.clear()
       it.readyText.clear()
+      it.built.clear()
     }
   }
 }

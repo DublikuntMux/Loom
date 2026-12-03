@@ -90,6 +90,7 @@ internal class MountingManager(
     }
 
     mostRecentSurfaceMountingManager = activeSurfaceMountingManager
+    LoomViewPool.prewarmLaunch(surfaceId, activeSurfaceMountingManager)
 
     if (rootView != null) {
       // A prerender may have already installed the canonical manager without

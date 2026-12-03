@@ -8,16 +8,20 @@
 package com.facebook.react.runtime
 
 import android.content.Context
+import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.Message
 import android.view.View
 import android.view.View.MeasureSpec
+import android.view.ViewTreeObserver
 import androidx.annotation.UiThread
 import com.facebook.infer.annotation.ThreadSafe
 import com.facebook.react.ReactHost
 import com.facebook.react.bridge.Arguments
 import com.facebook.react.bridge.NativeMap
 import com.facebook.react.bridge.UiThreadUtil
-import com.facebook.react.common.LoomJavaScriptThread
 import com.facebook.react.common.annotations.FrameworkAPI
 import com.facebook.react.common.annotations.UnstableReactNativeAPI
 import com.facebook.react.common.annotations.VisibleForTesting
@@ -55,17 +59,20 @@ internal constructor(
 
   private val surfaceViewRef = AtomicReference<ReactSurfaceView?>(null)
 
-  // Loom: with JavaScript on the UI thread a surface must not start rendering before the host has
-  // told it its size. React's first commit would run before the view's first measure, with only the
-  // provisional constraints the constructor sets (the screen, AT_MOST), and lay the surface out
-  // against those: a root whose children are all absolutely positioned comes out zero wide, and
-  // `onLayout` reports it. On another thread JavaScript is slow enough to start that the measure has
-  // always arrived first, which is why Fabric never sees it. The old ReactRootView waited for its
-  // first onMeasure before attaching to React for the same reason. `start()` therefore parks until
-  // `updateLayoutSpecs` (called from the view's onMeasure) has set the real constraints.
+  // Loom: a surface starts rendering once its view's window has been laid out. Its first render
+  // then has what the window gives a screen: the view's real constraints (before the first measure
+  // there are only the provisional ones the constructor sets, the screen with AT_MOST, against which
+  // a root whose children are all absolutely positioned comes out zero wide), and the window's
+  // insets and size, which libraries read synchronously during that render (safe-area constants
+  // read the decor view's root insets, null until the window's first layout). A host started ahead
+  // of the activity has its JavaScript ready long before the window lays out; a render started then
+  // would read none of that, and wait for a native event to render again. The old ReactRootView
+  // waited for its first onMeasure before attaching to React for the same reason. `start()` parks
+  // until the window's first layout pass has run (`awaitWindowLayout`).
   private val startLock = Any()
-  private var wasMeasured = false
+  private var windowLaidOut = false
   private var parkedStart: TaskCompletionSource<Void>? = null
+  private var layoutListener: ViewTreeObserver.OnGlobalLayoutListener? = null
 
   private val reactHostRef = AtomicReference<ReactHostImpl?>(null)
 
@@ -161,15 +168,58 @@ internal constructor(
                     "Trying to call ReactSurface.start(), but no ReactHost is attached.",
                 ),
             )
-    if (LoomJavaScriptThread.isOnUIThread()) {
-      synchronized(startLock) {
-        if (!wasMeasured) {
-          val parked = parkedStart ?: TaskCompletionSource<Void>().also { parkedStart = it }
-          return parked.task
+    synchronized(startLock) {
+      if (!windowLaidOut) {
+        val parked = parkedStart ?: TaskCompletionSource<Void>().also { parkedStart = it }
+        if (UiThreadUtil.isOnUiThread()) {
+          awaitWindowLayout()
+        } else {
+          // Asynchronous: the window's first traversal holds a sync barrier until it has drawn, and the listener must
+          // be in place before that traversal lays the window out.
+          val message = Message.obtain(uiHandler) { awaitWindowLayout() }
+          message.isAsynchronous = true
+          uiHandler.sendMessage(message)
         }
+        return parked.task
       }
     }
     return logStartFailure(host.startSurface(this))
+  }
+
+  /** UI thread: starts the parked start once the view's window has run its first layout pass. */
+  @UiThread
+  private fun awaitWindowLayout() {
+    val view = surfaceViewRef.get() ?: return
+    if (isWindowLaidOut(view)) {
+      onWindowLaidOut()
+      return
+    }
+    if (layoutListener != null) {
+      return
+    }
+    val listener =
+        object : ViewTreeObserver.OnGlobalLayoutListener {
+          override fun onGlobalLayout() {
+            if (isWindowLaidOut(view)) {
+              view.viewTreeObserver.removeOnGlobalLayoutListener(this)
+              layoutListener = null
+              onWindowLaidOut()
+            }
+          }
+        }
+    layoutListener = listener
+    view.viewTreeObserver.addOnGlobalLayoutListener(listener)
+  }
+
+  private fun onWindowLaidOut() {
+    val parked =
+        synchronized(startLock) {
+          windowLaidOut = true
+          parkedStart.also { parkedStart = null }
+        }
+    if (parked != null) {
+      startParkedSurface(parked)
+    }
   }
 
   /**
@@ -221,6 +271,10 @@ internal constructor(
 
   override fun stop(): TaskInterface<Void> {
     val parked = synchronized(startLock) { parkedStart.also { parkedStart = null } }
+    layoutListener?.let { listener ->
+      layoutListener = null
+      UiThreadUtil.runOnUiThread { view?.viewTreeObserver?.removeOnGlobalLayoutListener(listener) }
+    }
     if (parked != null) {
       // Never started, so there is nothing to stop.
       parked.trySetCancelled()
@@ -270,14 +324,6 @@ internal constructor(
         context.resources.displayMetrics.density,
         getFontScale(context),
     )
-    val parked =
-        synchronized(startLock) {
-          wasMeasured = true
-          parkedStart.also { parkedStart = null }
-        }
-    if (parked != null) {
-      startParkedSurface(parked)
-    }
   }
 
   internal val eventDispatcher: EventDispatcher?
@@ -290,6 +336,8 @@ internal constructor(
     get() = surfaceHandler.isRunning
 
   internal companion object {
+    private val uiHandler by lazy { Handler(Looper.getMainLooper()) }
+
     @JvmStatic
     public fun createWithView(
         context: Context,
@@ -300,6 +348,13 @@ internal constructor(
       surface.attachView(ReactSurfaceView(context, surface))
       return surface
     }
+
+    /** Attached, laid out, and (API 23+) given the window's insets. */
+    private fun isWindowLaidOut(view: View): Boolean =
+        view.isAttachedToWindow &&
+            view.isLaidOut &&
+            view.rootView.height > 0 &&
+            (Build.VERSION.SDK_INT < Build.VERSION_CODES.M || view.rootWindowInsets != null)
 
     private fun isRTL(context: Context): Boolean = I18nUtil.instance.isRTL(context)
 

@@ -142,6 +142,8 @@ const EMPTY_IMAGE_SOURCE = {
 
 let lastSourceArgs: ?Array<mixed> = null;
 let lastSources: any = null;
+/** A static asset's sources (`source={require(...)}` alone): the same for every item that shows it. */
+const assetSources: Map<number, any> = new Map();
 
 /** `getImageSourcesFromImageProps`, remembered for the last arguments (the props below all read it). */
 function imageSourcesOf(
@@ -153,6 +155,23 @@ function imageSourcesOf(
   crossOrigin: mixed,
   referrerPolicy: mixed,
 ): any {
+  if (
+    typeof source === 'number' &&
+    src == null &&
+    srcSet == null &&
+    width == null &&
+    height == null &&
+    crossOrigin == null &&
+    referrerPolicy == null
+  ) {
+    let sources = assetSources.get(source);
+    if (sources === undefined) {
+      // $FlowFixMe[incompatible-type]
+      sources = getImageSourcesFromImageProps({source}) || EMPTY_IMAGE_SOURCE;
+      assetSources.set(source, sources);
+    }
+    return sources;
+  }
   const args = [source, src, srcSet, width, height, crossOrigin, referrerPolicy];
   if (lastSourceArgs !== null && args.every((value, i) => lastSourceArgs != null && value === lastSourceArgs[i])) {
     return lastSources;
