@@ -52,6 +52,18 @@ const ALIGN = {start: 0, center: 1, end: 2};
 const FIELDS_NOW = 48;
 const FIELDS_SLICE_MS = 6;
 /**
+ * With JavaScript on the main thread a slice is the UI thread's time: one per frame, at its start
+ * (`requestAnimationFrame`), and smaller, so a frame keeps most of its budget while the window fills during a scroll.
+ */
+const FIELDS_SLICE_MS_ON_MAIN = 3;
+let jsOnMain: ?boolean = null;
+function onMainThread(): boolean {
+  if (jsOnMain == null) {
+    jsOnMain = global.nativeFabricUIManager?.loomJsOnMain === true;
+  }
+  return jsOnMain;
+}
+/**
  * Fields are sent for the items within this many rows of the anchor, and follow it as it moves: what a scroll reaches
  * in the next seconds. A row native reaches outside (a jump) asks for its fields (`need`). A getter's values cost JS per
  * item, so an item far from the viewport costs nothing until it comes near.
@@ -352,7 +364,11 @@ class LoomListController {
     this.disposedFlag = true;
     lists.delete(this);
     if (this.idleHandle != null) {
-      clearTimeout(this.idleHandle);
+      if (onMainThread() && typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(this.idleHandle);
+      } else {
+        clearTimeout(this.idleHandle);
+      }
       this.idleHandle = null;
     }
     if (this.spareTimer !== null) {
@@ -1013,13 +1029,14 @@ class LoomListController {
     if (this.idleHandle != null || this.disposedFlag || this.windowDone || (this.fieldQueue.size === 0 && !this.fieldsAll)) {
       return;
     }
-    this.idleHandle = setTimeout(() => {
+    const onMain = onMainThread();
+    const slice = () => {
       this.idleHandle = null;
       if (this.disposedFlag) {
         return;
       }
       // One slice: as many items as fit in the budget, nearest the anchor first, then a commit of just the fields.
-      const deadline = now() + FIELDS_SLICE_MS;
+      const deadline = now() + (onMain ? FIELDS_SLICE_MS_ON_MAIN : FIELDS_SLICE_MS);
       while (now() < deadline && (this.fieldQueue.size > 0 || this.fieldsAll)) {
         const ids = this._takeQueued(64, deadline);
         if (ids.length === 0) {
@@ -1029,7 +1046,8 @@ class LoomListController {
       }
       this._commitSoon();
       this._scheduleFields();
-    }, 0);
+    };
+    this.idleHandle = onMain && typeof requestAnimationFrame === 'function' ? requestAnimationFrame(slice) : setTimeout(slice, 0);
   }
 
   // ---- Programs and paths (the bindings a cell registered)
