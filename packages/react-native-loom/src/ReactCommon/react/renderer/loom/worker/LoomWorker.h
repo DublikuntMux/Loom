@@ -705,6 +705,35 @@ class LoomWorker final {
     });
   }
 
+  /**
+   * JavaScript thread, before work it sends to the UI thread's queue: every job submitted before this call is
+   * computed and its result queued for the UI thread ahead of that work. Without a job in flight it returns at once.
+   */
+  void handOffBeforeUIWork() {
+    if (!forget() || onUIThread()) {
+      return;
+    }
+    {
+      std::lock_guard lock(mutex_);
+      if (submitted_ == computed_ && ready_.empty()) {
+        return;
+      }
+    }
+    if (!awaitComputed()) {
+      return;
+    }
+    bool ready;
+    {
+      std::lock_guard lock(mutex_);
+      ready = !ready_.empty();
+    }
+    // The worker queues the apply right after it counts the job computed; queueing it here as well puts it ahead
+    // of the caller's work whichever comes first. An apply with nothing ready does nothing.
+    if (ready) {
+      notify_();
+    }
+  }
+
   /** Shared access to what the worker computes into; no job computes while it is held. */
   std::shared_lock<std::shared_mutex> readLock() {
     return std::shared_lock<std::shared_mutex>(computeGate_);

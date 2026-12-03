@@ -484,6 +484,26 @@
       "baseHash": "f59e0d96a534f5a377612c51c52f87470f9429b11c6728d2bdbec434946e3fba"
     },
     {
+      "type": "platform",
+      "file": "ReactCommon/callinvoker/ReactCommon/LoomUICallFence.h",
+      "area": "mounting",
+      "layer": "core"
+    },
+    {
+      "type": "patch",
+      "file": "ReactCommon/react/nativemodule/core/platform/ios/ReactCommon/RCTTurboModule.mm",
+      "area": "mounting",
+      "layer": "ios",
+      "baseHash": "5bf5920f281a5065af0b56d17346c7ff9b6162b57375c5d1200727dc4c0bde4a"
+    },
+    {
+      "type": "patch",
+      "file": "React/Fabric/Mounting/ComponentViews/TextInput/RCTTextInputUtils.mm",
+      "area": "mounting",
+      "layer": "ios",
+      "baseHash": "f6f72a7f6192bbc022947adad2178120094dc5c23cef50377167acf408a9abd5"
+    },
+    {
       "type": "patch",
       "file": "React/Runtime/RCTHermesInstanceFactory.mm",
       "area": "misc",
