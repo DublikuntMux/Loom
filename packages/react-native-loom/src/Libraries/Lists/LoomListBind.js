@@ -842,7 +842,7 @@ function getter(parent: any, id: string, fn: (props: any, h: any) => any, static
     list: cell.list,
     // Per item type: a getter's tree (`$r`) and statics are the ones a cell of that type rendered, and only items of that
     // type read it (each type's own slots).
-    key: cell.type + '|' + id + '|' + JSON.stringify(args) + '|' + staticKey(statics, args),
+    key: getterKey(cell.type + '|' + id + '|' + JSON.stringify(args) + '|' + staticKey(statics, args)),
     fn,
     statics,
     h,
@@ -916,9 +916,43 @@ function siteNames(site: any, out: Set<string>, flatStyle?: any): void {
   }
 }
 
-/** The program of one site binding name (`style.width` reads the flattened style). */
+/**
+ * A getter's identity, short: the long form (type, call site, argument provenance, statics) is built once per cell
+ * render, and its short id is what the getter's programs carry, so every binding of every cell does not copy and
+ * compare the long string again.
+ */
+const getterKeys: Map<string, string> = new Map();
+function getterKey(long: string): string {
+  let key = getterKeys.get(long);
+  if (key === undefined) {
+    key = 'g' + getterKeys.size;
+    getterKeys.set(long, key);
+  }
+  return key;
+}
+
+/**
+ * The program of one site binding name (`style.width` reads the flattened style): one array per getter, site and name,
+ * never changed, so every cell binding it shares it and the type's binding template compares it by identity.
+ */
+const sitePrograms: Map<string, Array<Map<string, Array<any>>>> = new Map();
 function siteProgram(key: string, k: number, name: string): Array<any> {
-  return name.startsWith('style.') ? ['gt', key, k, 'style', name.slice(6)] : ['gt', key, k, name];
+  let sites = sitePrograms.get(key);
+  if (sites === undefined) {
+    sites = [];
+    sitePrograms.set(key, sites);
+  }
+  let programs = sites[k];
+  if (programs === undefined) {
+    programs = new Map();
+    sites[k] = programs;
+  }
+  let program = programs.get(name);
+  if (program === undefined) {
+    program = name.startsWith('style.') ? ['gt', key, k, 'style', name.slice(6)] : ['gt', key, k, name];
+    programs.set(name, program);
+  }
+  return program;
 }
 
 function displayEntry(G: any, k: number, flags: number): ?Array<any> {

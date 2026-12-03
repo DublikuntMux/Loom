@@ -633,15 +633,55 @@ export function renderHooked({item}) {
       const entry = Object.entries(byKey.get(key)).find(([path]) => path.endsWith(suffix));
       return entry === undefined ? undefined : entry[1];
     };
-    expect(valueOf('a', '"source"]')).toEqual([{uri: 'https://x/a.jpg'}]);
-    expect(valueOf('b', '"source"]')).toEqual([{uri: 'asset:7', width: 8}]);
-    expect(valueOf('b', '"style","width"]')).toBe(8);
-    expect(valueOf('a', '"text"]')).toBe('1.2k');
-    expect(valueOf('b', '"text"]')).toBe('7');
+    expect(valueOf('a', '|source')).toEqual([{uri: 'https://x/a.jpg'}]);
+    expect(valueOf('b', '|source')).toEqual([{uri: 'asset:7', width: 8}]);
+    expect(valueOf('b', '|style.width')).toBe(8);
+    expect(valueOf('a', '|text')).toBe('1.2k');
+    expect(valueOf('b', '|text')).toBe('7');
     // `c` shows a prop the other items lack (`headers`): its cell rendered it, so every cell binds it.
     for (const call of calls('cell')) {
       expect(call[6].b.map(binding => binding[2])).toContain('headers');
     }
+  });
+
+  it('binds the text of a Text whose item text is followed by an element (`{m.text}<Spacer/>`)', () => {
+    const rows = evaluate(compile(`
+import React from 'react';
+import {View, Text} from 'react-native';
+export function Spacer({r}) {
+  return <Text>{'  ' + r.time}</Text>;
+}
+export function Bubble({r}) {
+  const {m} = r;
+  const me = m.author === 'me';
+  return (
+    <View style={me ? {padding: 1} : {padding: 2}}>
+      <Text>{m.text}<Spacer r={r} /></Text>
+    </View>
+  );
+}
+export function renderBubble({item}) {
+  return <Bubble r={item} />;
+}
+`));
+    const LoomList = require('../LoomList');
+    const data = [
+      {id: 'a', time: '1:00', m: {author: 'me', text: 'first'}},
+      {id: 'b', time: '2:00', m: {author: 'you', text: 'second'}},
+    ];
+    const {tree, controller, LoomListHost} = mount(React.createElement(LoomList, {data, keyExtractor: item => item.id, renderItem: rows.renderBubble}));
+    LoomListHost.flushLists({containerTag: 1});
+    expect([...controller.valuesTypes.values()]).toEqual([]);
+    expect(rows.Bubble.loomBindable.__getter).toBe(true);
+    // React still shows the text before the spacer.
+    expect(tree.root.findAll(node => [].concat(node.props.children).includes('first')).length).toBeGreaterThan(0);
+    // Each item's own text is a field native writes into the cell, not what the cell rendered.
+    const fields = calls('fields')[0];
+    for (const [name, text] of [['a', 'first'], ['b', 'second']]) {
+      const index = fields[2].findIndex(key => controller.interner.nameOf(key) === name);
+      expect(Object.values(namedFields(controller, fields[3][index]))).toContain(text);
+    }
+    expect(calls('cell')[0][6].b.filter(binding => binding[1] === 1).length).toBe(2); // the message and the spacer
   });
 
   it('binds a prop only an item outside the rendered cells shows, from the next flush', () => {

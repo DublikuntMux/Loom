@@ -798,6 +798,30 @@ jsi::Value LoomBinding::get(
           return jsi::Value::undefined();
         });
   }
+  // Modules JS evaluates ahead of the first render (integration/launchModules.js).
+  if (method == "loomLaunchModules") {
+    return jsi::Function::createFromHostFunction(
+        runtime,
+        name,
+        0,
+        [](jsi::Runtime& rt, const jsi::Value&, const jsi::Value*, size_t) -> jsi::Value {
+          return jsi::String::createFromUtf8(rt, LoomSnapshotStore::shared().launchModules());
+        });
+  }
+  if (method == "loomSetLaunchModules") {
+    return jsi::Function::createFromHostFunction(
+        runtime,
+        name,
+        1,
+        [](jsi::Runtime& rt,
+           const jsi::Value&,
+           const jsi::Value* arguments,
+           size_t count) -> jsi::Value {
+          requireArguments(rt, "loomSetLaunchModules", 1, count);
+          LoomSnapshotStore::shared().setLaunchModules(stringFromValue(rt, arguments[0]));
+          return jsi::Value::undefined();
+        });
+  }
   if (method == "loomSnapshotSetVariant") {
     return jsi::Function::createFromHostFunction(
         runtime,

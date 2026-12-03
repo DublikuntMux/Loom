@@ -540,6 +540,28 @@ void LoomSnapshotStore::noteBundle(const std::string& identity) {
   }
 }
 
+std::string LoomSnapshotStore::launchModules() {
+  std::lock_guard lock(mutex_);
+  if (directory_.empty() || bundle_.empty()) {
+    return {};
+  }
+  std::ifstream in(filePath("launch-modules.txt"), std::ios::binary);
+  std::string bundle;
+  std::string modules;
+  if (!in || !std::getline(in, bundle) || bundle != bundle_ || !std::getline(in, modules)) {
+    return {};
+  }
+  return modules;
+}
+
+void LoomSnapshotStore::setLaunchModules(const std::string& modules) {
+  std::lock_guard lock(mutex_);
+  if (directory_.empty() || bundle_.empty() || modules.find('\n') != std::string::npos) {
+    return;
+  }
+  writeFileAtomically(filePath("launch-modules.txt"), bundle_ + "\n" + modules);
+}
+
 void LoomSnapshotStore::clearAll() {
   std::lock_guard lock(mutex_);
   launchKeys_.clear();

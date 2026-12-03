@@ -18,6 +18,7 @@ import com.facebook.react.uimanager.internal.FloatPropertySanitizer
 import com.facebook.react.views.view.ReactViewGroup
 import com.facebook.react.views.view.ReactViewManager
 import java.lang.reflect.Method
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Loom: applies typed props ([LoomPropsTable]) to a view the way `ViewManager.updateProperties`
@@ -272,11 +273,27 @@ internal class LoomPropApplier private constructor(managerClass: Class<*>) {
   }
 
   companion object {
-    private val appliers = HashMap<Class<*>, LoomPropApplier>()
+    private val appliers = ConcurrentHashMap<Class<*>, LoomPropApplier>()
 
     /** The applier of [manager]'s class (UI thread). */
-    fun of(manager: ViewManager<*, *>): LoomPropApplier =
-        appliers.getOrPut(manager.javaClass) { LoomPropApplier(manager.javaClass) }
+    fun of(manager: ViewManager<*, *>): LoomPropApplier {
+      val managerClass = manager.javaClass
+      return appliers[managerClass]
+          ?: LoomPropApplier(managerClass).let { appliers.putIfAbsent(managerClass, it) ?: it }
+    }
+
+    /**
+     * Any thread: builds the applier of a manager class ahead of its first view. Its setters are found by reflection
+     * (tens of milliseconds for a launch's managers on a low-end phone), which otherwise runs in the first mount.
+     */
+    fun prepare(managerClass: Class<*>) {
+      if (!ViewManager::class.java.isAssignableFrom(managerClass) || appliers.containsKey(managerClass)) return
+      val applier = LoomPropApplier(managerClass)
+      appliers.putIfAbsent(managerClass, applier)
+    }
+
+    /** The manager classes this process built appliers for. */
+    fun managerClassNames(): List<String> = appliers.keys.map { it.name }
 
     /**
      * Core managers whose `updateState` does not read the props it is handed: the stored props need
