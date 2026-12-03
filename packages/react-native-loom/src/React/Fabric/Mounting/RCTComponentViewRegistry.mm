@@ -14,7 +14,12 @@
 #import <React/RCTImageComponentView.h>
 #import <React/RCTParagraphComponentView.h>
 #import <React/RCTViewComponentView.h>
+#import <QuartzCore/QuartzCore.h>
+#import <objc/runtime.h>
+#import <optional>
+#import <string>
 #import <unordered_map>
+#import <vector>
 
 using namespace facebook;
 using namespace facebook::react;
@@ -26,11 +31,66 @@ const NSInteger RCTComponentViewRegistryRecyclePoolMaxSize = 1024;
 static const NSInteger RCTComponentViewRegistryRecyclePoolIdleSize = 16;
 static const int64_t RCTComponentViewRegistryRecyclePoolIdleNs = 4 * NSEC_PER_SEC;
 
+// Loom: the views the previous launch's first screen created, built on the main thread in its idle time
+// while JavaScript loads, so the first mount takes them instead of constructing its own. A component
+// handle is the address of its component name, so the views are kept by name. The first registry of the
+// process records how many views of each component the launch creates in its first seconds, for the next
+// launch of the same app build.
+static constexpr int64_t RCTLoomLaunchRecordNs = 2 * NSEC_PER_SEC;
+static constexpr CFTimeInterval RCTLoomPrewarmSliceSeconds = 0.002;
+
+struct RCTLoomLaunchViews {
+  std::string name;
+  Class viewClass;
+  int wanted;
+  std::vector<RCTComponentViewDescriptor> ready;
+};
+
+static NSString *RCTLoomLaunchViewsPath()
+{
+  NSString *caches = NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, YES).firstObject;
+  return [caches stringByAppendingPathComponent:@"Loom/launch-views.plist"];
+}
+
+static NSString *RCTLoomLaunchConfiguration()
+{
+  NSBundle *bundle = [NSBundle mainBundle];
+  NSDate *built = [[NSFileManager defaultManager] attributesOfItemAtPath:bundle.executablePath error:nil].fileModificationDate;
+  return [NSString stringWithFormat:@"%@|%@|%@|%f",
+                                    [NSProcessInfo processInfo].operatingSystemVersionString,
+                                    bundle.infoDictionary[@"CFBundleShortVersionString"],
+                                    bundle.infoDictionary[@"CFBundleVersion"],
+                                    built.timeIntervalSince1970];
+}
+
+static RCTComponentViewDescriptor RCTLoomDescriptorForView(UIView<RCTComponentViewProtocol> *view)
+{
+  Class viewClass = [view class];
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wundeclared-selector"
+  return RCTComponentViewDescriptor{
+      .view = view,
+      .observesMountingTransactionWillMount =
+          (bool)class_respondsToSelector(viewClass, @selector(mountingTransactionWillMount:withSurfaceTelemetry:)),
+      .observesMountingTransactionDidMount =
+          (bool)class_respondsToSelector(viewClass, @selector(mountingTransactionDidMount:withSurfaceTelemetry:)),
+      .shouldBeRecycled = [viewClass respondsToSelector:@selector(shouldBeRecycled)]
+          ? (bool)[viewClass performSelector:@selector(shouldBeRecycled)]
+          : true,
+  };
+#pragma clang diagnostic pop
+}
+
 @implementation RCTComponentViewRegistry {
   std::unordered_map<Tag, RCTComponentViewDescriptor> _registry;
   std::unordered_map<ComponentHandle, std::vector<RCTComponentViewDescriptor>> _recyclePool;
   BOOL _poolTouched;
   BOOL _trimScheduled;
+  std::vector<RCTLoomLaunchViews> _launchViews;
+  CFRunLoopObserverRef _prewarmObserver;
+  BOOL _recordingLaunch;
+  BOOL _launchRecordStarted;
+  std::unordered_map<std::string, std::pair<Class, int>> _launchRecord;
 }
 
 - (instancetype)init
@@ -42,9 +102,140 @@ static const int64_t RCTComponentViewRegistryRecyclePoolIdleNs = 4 * NSEC_PER_SE
                                              selector:@selector(handleApplicationDidReceiveMemoryWarningNotification)
                                                  name:UIApplicationDidReceiveMemoryWarningNotification
                                                object:nil];
+    static BOOL launchRegistryTaken = NO;
+    if (!launchRegistryTaken) {
+      launchRegistryTaken = YES;
+      _recordingLaunch = YES;
+      [self _startLaunchPrewarm];
+    }
   }
 
   return self;
+}
+
+- (void)_startLaunchPrewarm
+{
+  NSDictionary *saved = [NSDictionary dictionaryWithContentsOfFile:RCTLoomLaunchViewsPath()];
+  if (![saved[@"config"] isEqual:RCTLoomLaunchConfiguration()]) {
+    return;
+  }
+  NSDictionary<NSString *, NSArray *> *views = saved[@"views"];
+  for (NSString *name in views) {
+    NSArray *entry = views[name];
+    Class viewClass = NSClassFromString(entry.firstObject);
+    const int count = [entry.lastObject intValue];
+    if (viewClass != nil && [viewClass isSubclassOfClass:[UIView class]] &&
+        [viewClass conformsToProtocol:@protocol(RCTComponentViewProtocol)] && count > 0) {
+      _launchViews.push_back({name.UTF8String, viewClass, count, {}});
+    }
+  }
+  if (_launchViews.empty()) {
+    return;
+  }
+  __weak RCTComponentViewRegistry *weakSelf = self;
+  _prewarmObserver = CFRunLoopObserverCreateWithHandler(
+      kCFAllocatorDefault, kCFRunLoopBeforeWaiting, true, 0, ^(CFRunLoopObserverRef, CFRunLoopActivity) {
+        [weakSelf _prewarmSlice];
+      });
+  CFRunLoopAddObserver(CFRunLoopGetMain(), _prewarmObserver, kCFRunLoopCommonModes);
+  CFRunLoopWakeUp(CFRunLoopGetMain());
+}
+
+// Main run loop, before it sleeps: builds views for a short slice, interleaving the kinds in the order a
+// mount asks for them (a row and its labels), and wakes the loop again while some are still wanted.
+- (void)_prewarmSlice
+{
+  const CFTimeInterval deadline = CACurrentMediaTime() + RCTLoomPrewarmSliceSeconds;
+  bool wanted = true;
+  while (wanted && CACurrentMediaTime() < deadline) {
+    wanted = false;
+    for (auto &kind : _launchViews) {
+      if (kind.wanted > 0) {
+        kind.wanted--;
+        kind.ready.push_back(RCTLoomDescriptorForView([kind.viewClass new]));
+        wanted = wanted || kind.wanted > 0;
+      }
+    }
+  }
+  if (wanted) {
+    CFRunLoopWakeUp(CFRunLoopGetMain());
+  } else {
+    [self _stopLaunchPrewarm];
+  }
+}
+
+- (void)dealloc
+{
+  [self _stopLaunchPrewarm];
+}
+
+- (void)_stopLaunchPrewarm
+{
+  if (_prewarmObserver != nullptr) {
+    CFRunLoopObserverInvalidate(_prewarmObserver);
+    CFRelease(_prewarmObserver);
+    _prewarmObserver = nullptr;
+  }
+}
+
+- (std::optional<RCTComponentViewDescriptor>)_takeLaunchViewWithComponentHandle:(ComponentHandle)componentHandle
+{
+  if (_launchViews.empty()) {
+    return std::nullopt;
+  }
+  const char *name = reinterpret_cast<const char *>(componentHandle);
+  for (auto &kind : _launchViews) {
+    if (kind.name == name) {
+      if (kind.wanted > 0) {
+        kind.wanted--;
+      }
+      if (kind.ready.empty()) {
+        return std::nullopt;
+      }
+      auto descriptor = kind.ready.back();
+      kind.ready.pop_back();
+      return descriptor;
+    }
+  }
+  return std::nullopt;
+}
+
+- (void)_recordLaunchView:(const RCTComponentViewDescriptor &)descriptor componentHandle:(ComponentHandle)componentHandle
+{
+  if (!_launchRecordStarted) {
+    _launchRecordStarted = YES;
+    __weak RCTComponentViewRegistry *weakSelf = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, RCTLoomLaunchRecordNs), dispatch_get_main_queue(), ^{
+      [weakSelf _endLaunchRecord];
+    });
+  }
+  auto &entry = _launchRecord[reinterpret_cast<const char *>(componentHandle)];
+  entry.first = [descriptor.view class];
+  entry.second++;
+}
+
+- (void)_endLaunchRecord
+{
+  _recordingLaunch = NO;
+  [self _stopLaunchPrewarm];
+  // Views the launch did not take are released with the record.
+  _launchViews.clear();
+  NSMutableDictionary<NSString *, NSArray *> *views = [NSMutableDictionary new];
+  for (const auto &[name, entry] : _launchRecord) {
+    views[[NSString stringWithUTF8String:name.c_str()]] = @[ NSStringFromClass(entry.first), @(entry.second) ];
+  }
+  _launchRecord.clear();
+  dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+    NSDictionary *saved = @{@"config" : RCTLoomLaunchConfiguration(), @"views" : views};
+    NSString *path = RCTLoomLaunchViewsPath();
+    if (![[NSDictionary dictionaryWithContentsOfFile:path] isEqual:saved]) {
+      [[NSFileManager defaultManager] createDirectoryAtPath:[path stringByDeletingLastPathComponent]
+                                withIntermediateDirectories:YES
+                                                 attributes:nil
+                                                      error:nil];
+      [saved writeToFile:path atomically:YES];
+    }
+  });
 }
 
 - (const RCTComponentViewDescriptor &)dequeueComponentViewWithComponentHandle:(ComponentHandle)componentHandle
@@ -100,7 +291,12 @@ static const int64_t RCTComponentViewRegistryRecyclePoolIdleNs = 4 * NSEC_PER_SE
   auto &recycledViews = _recyclePool[componentHandle];
 
   if (recycledViews.empty()) {
-    return [self.componentViewFactory createComponentViewWithComponentHandle:componentHandle];
+    auto launchView = [self _takeLaunchViewWithComponentHandle:componentHandle];
+    auto descriptor = launchView ? *launchView : [self.componentViewFactory createComponentViewWithComponentHandle:componentHandle];
+    if (_recordingLaunch) {
+      [self _recordLaunchView:descriptor componentHandle:componentHandle];
+    }
+    return descriptor;
   }
 
   auto componentViewDescriptor = recycledViews.back();
@@ -162,6 +358,8 @@ static const int64_t RCTComponentViewRegistryRecyclePoolIdleNs = 4 * NSEC_PER_SE
 - (void)handleApplicationDidReceiveMemoryWarningNotification
 {
   _recyclePool.clear();
+  [self _stopLaunchPrewarm];
+  _launchViews.clear();
 }
 
 @end

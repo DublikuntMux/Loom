@@ -485,6 +485,13 @@
     },
     {
       "type": "patch",
+      "file": "React/Runtime/RCTHermesInstanceFactory.mm",
+      "area": "misc",
+      "layer": "ios",
+      "baseHash": "0c7827e2984c4ed22fade3569f6b8f2c9fe9497c8a197570f09accc142a96303"
+    },
+    {
+      "type": "patch",
       "file": "React/Fabric/Mounting/RCTComponentViewRegistry.mm",
       "area": "mounting",
       "layer": "ios",
