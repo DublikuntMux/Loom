@@ -67,6 +67,8 @@ internal class LoomListView(context: Context) : ReactViewGroup(context), NestedS
 
   /** Content size on the main axis, dip (the core's estimate, exact once an edge is placed). */
   private var contentDip = 0f
+  /** The content size changed in this batch: the position is clamped once the batch's offset or shift is applied. */
+  private var boundsChanged = false
   /** The map from the native offset to the reported one (plan 5.6): `x0` and `bias`, dip. */
   private var mapX0 = 0.0
   private var mapBias = 0.0
@@ -319,10 +321,7 @@ internal class LoomListView(context: Context) : ReactViewGroup(context), NestedS
 
   fun setContentDip(value: Float) {
     contentDip = value
-    // The scroll bar and the bounds follow the estimate; the position is not touched.
-    if (scrollPos() > maxScroll()) {
-      setScroll(maxScroll())
-    }
+    boundsChanged = true
     invalidate()
   }
 
@@ -967,6 +966,17 @@ internal class LoomListView(context: Context) : ReactViewGroup(context), NestedS
   }
 
   // ---- Edge glow
+
+  override fun computeScroll() {
+    super.computeScroll()
+    if (boundsChanged) {
+      boundsChanged = false
+      if (scrollPos() > maxScroll()) {
+        setScroll(maxScroll())
+        onScrolled()
+      }
+    }
+  }
 
   // Hardware-accelerated rendering records the view through dispatchDraw, not draw(Canvas): the edge glow and the
   // bench check have to live here or they never run.

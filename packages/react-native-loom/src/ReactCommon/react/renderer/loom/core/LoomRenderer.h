@@ -905,6 +905,11 @@ class LoomRenderer final {
   bool hasHydrationMirror() const {
     return hydrationMirror_.has_value();
   }
+  /**
+   * The cells a replayed LoomList showed, once: they stay until the list's core shows its first complete frame (React
+   * never sees them, as a LoomShell root's placeholders).
+   */
+  std::vector<Tag> takeReplayedListCells(Tag listTag);
   /** Replayed tags start here: even, far above anything the JS allocator hands out. */
   static constexpr Tag kReplayTagOffset = 1000000000;
 
@@ -1796,6 +1801,7 @@ class LoomRenderer final {
   LoomSignalTable signalTable_;
   /** The last replayed tree, waiting for one `takeHydrationMirror` (S5). */
   std::optional<SnapshotMirror> hydrationMirror_;
+  std::unordered_map<Tag, std::vector<Tag>> replayedListCells_;
   /** The replayed root and its children between `buildSnapshotReplay` and `completeSnapshotReplay`. */
   Tag pendingReplayRoot_{0};
   std::vector<Tag> pendingReplayChildren_;
