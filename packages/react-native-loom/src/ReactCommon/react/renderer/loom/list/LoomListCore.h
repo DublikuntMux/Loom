@@ -77,6 +77,8 @@ class ListCore {
    * old rows and sets the offset. `offset` is extra pixels toward the alignment.
    */
   void jumpToIndex(uint32_t index, Align align, float offset = 0);
+  /** Jumps to the content's end: the last row aligned at the viewport's end with the trailing padding below it. */
+  void jumpToEnd();
   void jumpToKey(Key key, Align align, float offset = 0);
   /** The first mount: the anchor and its alignment before anything is placed. */
   void setInitialAnchor(uint32_t index, Align align, float offset = 0);

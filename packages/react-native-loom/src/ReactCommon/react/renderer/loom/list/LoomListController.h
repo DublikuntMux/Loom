@@ -65,6 +65,15 @@ struct HostState {
   std::function<void()> wake;
 };
 
+/**
+ * The host props the list core writes on its view (`publishHostProps`): its scroll position, content size and rows.
+ * A snapshot leaves them out: a replayed list shows its cells at viewport positions, unscrolled, until its core runs.
+ */
+inline bool isCoreHostProp(const std::string& key) {
+  return key == "loomContentSize" || key == "loomMap" || key == "loomOffset" || key == "loomAnimateTo" ||
+      key == "loomShift" || key == "loomSticky" || key == "loomRows" || key == "loomBlank";
+}
+
 /** The host side's entry point: published offsets reach the list's worker step (plan 8). */
 class ListInbox {
  public:
@@ -291,6 +300,11 @@ class ListController {
     double offset{0};
     bool animated{false};
   } pendingOffset_;
+  /**
+   * The core moved the offset while the list's rows are held (before `released_`): its offset (`lastScroll_`) is sent
+   * with the release, so the view never moves under what it shows until then (a replayed list's cells).
+   */
+  bool offsetHeld_{false};
 
   /**
    * An animated scroll (plan 9.1). A close target is one host animation to its exact offset. A far target first jumps

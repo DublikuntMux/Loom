@@ -502,7 +502,7 @@ void ListCore::replaceAll(const std::vector<RowInfo>& rows) {
     // A new data set: back to the start, or the end for a chat (plan 13). One jump, so the old rows are never drawn
     // at the new position.
     if (cfg_.alignAtEnd) {
-      jumpToIndex(static_cast<uint32_t>(keys_.size() - 1), Align::End, 0);
+      jumpToEnd();
     } else {
       jumpToIndex(0, Align::Start, 0);
     }
@@ -1383,6 +1383,12 @@ void ListCore::jumpToIndex(uint32_t index, Align align, float offset) {
   beginJumpAt(index);
 }
 
+void ListCore::jumpToEnd() {
+  if (!keys_.empty()) {
+    jumpToIndex(static_cast<uint32_t>(keys_.size() - 1), Align::End, cfg_.padEnd);
+  }
+}
+
 void ListCore::jumpToKey(Key key, Align align, float offset) {
   const int64_t index = indexOf(key);
   if (index >= 0) {
@@ -1443,7 +1449,7 @@ Frame ListCore::plan(const PlanInput& input) {
   }
   if (!anchorValid_) {
     if (cfg_.alignAtEnd) {
-      jumpToIndex(static_cast<uint32_t>(keys_.size() - 1), Align::End, 0);
+      jumpToEnd();
     } else {
       jumpToIndex(0, Align::Start, 0);
     }
@@ -1456,7 +1462,7 @@ Frame ListCore::plan(const PlanInput& input) {
       const double oldMax = std::max(0.0, lastPlannedSize_ - static_cast<double>(input.viewport));
       const double threshold = static_cast<double>(cfg_.maintainThreshold) * static_cast<double>(input.viewport);
       if (input.scroll >= oldMax - threshold) {
-        jumpToIndex(static_cast<uint32_t>(keys_.size() - 1), Align::End, 0);
+        jumpToEnd();
       }
     }
   }

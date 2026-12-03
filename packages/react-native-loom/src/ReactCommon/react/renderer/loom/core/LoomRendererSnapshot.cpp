@@ -576,6 +576,17 @@ Snapshot LoomRenderer::exportSnapshot(Tag rootTag, const std::vector<SnapshotShe
         }
       }
       exported.props = reactProps.toDynamic();
+      if (exported.componentName == "LoomListView" && exported.props.isObject()) {
+        std::vector<std::string> core;
+        for (const auto& [key, value] : exported.props.items()) {
+          if (key.isString() && loom_list::isCoreHostProp(key.getString())) {
+            core.push_back(key.getString());
+          }
+        }
+        for (const auto& key : core) {
+          exported.props.erase(key);
+        }
+      }
       if (const auto cell = listShift.find(tag); cell != listShift.end() && exported.props.isObject()) {
         const char* key = cell->second.horizontal ? "left" : "top";
         const auto start = exported.props.find(key);
@@ -716,7 +727,16 @@ void LoomRenderer::buildSnapshotReplay(const Snapshot& snapshot, Tag tagOffset, 
     mirrored.text = node.text;
     mirrored.isText = node.isText;
     // A shell root reports no children to React (an unclaimed mirror child is a hydration
-    // mismatch); its placeholders are removed when the real children mount.
+    // mismatch); its placeholders are removed when the real children mount. A list's cells are its
+    // core's: they stay until it shows its own (`takeReplayedListCells`).
+    if (node.componentName == "LoomListView") {
+      auto& cells = replayedListCells_[mirrored.tag];
+      for (const auto child : node.children) {
+        cells.push_back(child + tagOffset);
+      }
+      mirror.nodes.push_back(std::move(mirrored));
+      continue;
+    }
     auto& target = node.shellId.empty() ? mirrored.children : mirrored.shellPlaceholders;
     target.reserve(node.children.size());
     for (const auto child : node.children) {
@@ -725,6 +745,16 @@ void LoomRenderer::buildSnapshotReplay(const Snapshot& snapshot, Tag tagOffset, 
     mirror.nodes.push_back(std::move(mirrored));
   }
   hydrationMirror_ = std::move(mirror);
+}
+
+std::vector<Tag> LoomRenderer::takeReplayedListCells(Tag listTag) {
+  const auto it = replayedListCells_.find(listTag);
+  if (it == replayedListCells_.end()) {
+    return {};
+  }
+  auto cells = std::move(it->second);
+  replayedListCells_.erase(it);
+  return cells;
 }
 
 void LoomRenderer::completeSnapshotReplay() {
