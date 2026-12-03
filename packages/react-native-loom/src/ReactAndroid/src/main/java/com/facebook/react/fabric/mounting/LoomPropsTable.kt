@@ -26,6 +26,9 @@ internal object LoomPropNames {
 
   fun name(id: Int): String = names[id] ?: error("Loom: prop key $id has no name")
 
+  /** The name of `id`, or null for an id no name was registered for. */
+  fun nameOrNull(id: Int): String? = names.getOrNull(id)
+
   fun count(): Int = names.size
 
   @Synchronized
@@ -504,7 +507,7 @@ internal class LoomTypedViewProps {
       val end = maxOf(key + 1, LoomPropNames.count())
       val slots = borderSlots.copyOf(end)
       for (id in resolvedUpTo until end) {
-        val name = runCatching { LoomPropNames.name(id) }.getOrNull()
+        val name = LoomPropNames.nameOrNull(id)
         slots[id] = if (name == null) -1 else borderIndexOf(name)
         if (name != null && name in NO_OP_KEYS) noOpKeys.add(id)
       }

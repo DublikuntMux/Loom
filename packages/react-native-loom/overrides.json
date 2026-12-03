@@ -1025,6 +1025,34 @@
     },
     {
       "type": "patch",
+      "file": "ReactAndroid/src/main/java/com/facebook/react/defaults/DefaultNewArchitectureEntryPoint.kt",
+      "area": "startup",
+      "layer": "android",
+      "baseHash": "54d56f97f7a3b68d2b715967e2be6c05877b9cdb481088d9ef093908ec4f2dba"
+    },
+    {
+      "type": "patch",
+      "file": "ReactAndroid/src/main/java/com/facebook/react/runtime/hermes/HermesInstance.kt",
+      "area": "startup",
+      "layer": "android",
+      "baseHash": "8af00a07a4469795edfe897f6d53ce4898f0a1199715d1162b571d79555c814a"
+    },
+    {
+      "type": "patch",
+      "file": "ReactAndroid/src/main/java/com/facebook/react/views/textinput/ReactTextInputManager.kt",
+      "area": "mounting",
+      "layer": "android",
+      "baseHash": "163585065c98c571f4d4635bb9824f2b57ef4a65547ef100f8e9053d71e9d6a2"
+    },
+    {
+      "type": "patch",
+      "file": "ReactAndroid/src/main/java/com/facebook/react/views/imagehelper/ResourceDrawableIdHelper.kt",
+      "area": "startup",
+      "layer": "android",
+      "baseHash": "20f32e08785612b7b05f3e1ea0618f105ee7459f3e6017ba4b70f4141dfa4db9"
+    },
+    {
+      "type": "patch",
       "file": "ReactAndroid/src/main/java/com/facebook/react/views/image/ReactImageManager.kt",
       "area": "views",
       "layer": "android",

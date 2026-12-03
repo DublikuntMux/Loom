@@ -15,6 +15,8 @@ import com.facebook.drawee.controller.AbstractDraweeControllerBuilder
 import com.facebook.react.bridge.ReadableArray
 import com.facebook.react.bridge.ReadableMap
 import com.facebook.react.common.ReactConstants
+import com.facebook.react.fabric.mounting.LoomPrebuiltViews
+import com.facebook.react.fabric.mounting.LoomViewPool
 import com.facebook.react.module.annotations.ReactModule
 import com.facebook.react.uimanager.BackgroundStyleApplicator
 import com.facebook.react.uimanager.LengthPercentage
@@ -37,7 +39,7 @@ public constructor(
     private val draweeControllerBuilder: AbstractDraweeControllerBuilder<*, *, *, *>? = null,
     private val globalImageLoadListener: GlobalImageLoadListener? = null,
     private val callerContextFactory: ReactCallerContextFactory? = null,
-) : SimpleViewManager<ReactImageView>() {
+) : SimpleViewManager<ReactImageView>(), LoomPrebuiltViews {
 
   // This is kept for backward compatibility but should eventually be removed together with
   // the constructor.
@@ -84,7 +86,11 @@ public constructor(
     this.callerContext = callerContext
   }
 
-  public override fun createViewInstance(context: ThemedReactContext): ReactImageView {
+  public override fun createViewInstance(context: ThemedReactContext): ReactImageView =
+      LoomViewPool.takeBuilt(context.surfaceId, REACT_CLASS) as? ReactImageView ?: buildView(context)
+
+  /** Also on the view pool's thread: the view's constructor builds its drawee hierarchy and nothing else. */
+  public override fun buildView(context: ThemedReactContext): ReactImageView {
     // Fresco is initialized by `FrescoModule`, which is marked
     // `needsEagerInit = true` and therefore runs its `initialize()` (with the
     // app's own ImagePipelineConfig, OkHttp client and cookie jar) while the

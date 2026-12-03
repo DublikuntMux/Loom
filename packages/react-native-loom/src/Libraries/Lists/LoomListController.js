@@ -282,6 +282,73 @@ function styleLayers(program: any): Array<[string, any]> {
   return out;
 }
 
+/** Whether a cell's views (in order) have the host types, text views and entries a binding template was made from. */
+function sameNodes(templateNodes: Array<any>, nodes: Map<number, any>): boolean {
+  if (templateNodes.length !== nodes.size) {
+    return false;
+  }
+  let i = 0;
+  for (const node of nodes.values()) {
+    const expected = templateNodes[i++];
+    if (expected.hostType !== node.hostType || expected.hasText !== (node.textTag != null) || !sameValue(expected.entries, node.entries)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/** Structural equality of program data (arrays, plain objects, primitives; anything else by identity). */
+function sameValue(a: any, b: any): boolean {
+  if (a === b) {
+    return true;
+  }
+  if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null) {
+    return false;
+  }
+  if (Array.isArray(a)) {
+    if (!Array.isArray(b) || a.length !== b.length) {
+      return false;
+    }
+    for (let i = 0; i < a.length; i++) {
+      if (!sameValue(a[i], b[i])) {
+        return false;
+      }
+    }
+    return true;
+  }
+  if (Array.isArray(b) || Object.getPrototypeOf(a) !== Object.prototype || Object.getPrototypeOf(b) !== Object.prototype) {
+    return false;
+  }
+  const keys = Object.keys(a);
+  if (keys.length !== Object.keys(b).length) {
+    return false;
+  }
+  for (let i = 0; i < keys.length; i++) {
+    if (!sameValue(a[keys[i]], b[keys[i]])) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/** The members of a slot list (`typeSlots`, `sharedSlots`): every binding of every cell asks whether it has a slot. */
+const slotSets: WeakMap<Array<number>, Set<number>> = new WeakMap();
+
+/** Appends `slot` to `slots` unless it is there; true when it was added. */
+function addSlot(slots: Array<number>, slot: number): boolean {
+  let set = slotSets.get(slots);
+  if (set === undefined) {
+    set = new Set(slots);
+    slotSets.set(slots, set);
+  }
+  if (set.has(slot)) {
+    return false;
+  }
+  set.add(slot);
+  slots.push(slot);
+  return true;
+}
+
 class LoomListController {
   tag: number = 0;
   container: any = null;
@@ -305,6 +372,8 @@ class LoomListController {
   // ---- Bindings
   programs: Array<any> = [];
   programIndex: Map<string, number> = new Map();
+  /** type -> the bindings its last fully bound cell produced, by view position (`_cellBindings`). */
+  bindingTemplates: Map<number, {nodes: Array<any>, rows: Array<any>}> = new Map();
   programsSent: number = 0;
   /** pathKey -> {key, slot, segments, target} (target: what a processed path is processed for). The slot is the
    * path's index in `pathList`, which is how native stores and reads it. */
@@ -815,20 +884,16 @@ class LoomListController {
   /** A path a program of `type` reads; through `previous` / `next` (src 1, 2), items of every type need it. */
   _usePath(slot: number, src: number, type: number): void {
     if (src !== 0) {
-      if (!this.sharedSlots.includes(slot)) {
-        this.sharedSlots.push(slot);
+      if (addSlot(this.sharedSlots, slot)) {
         for (const slots of this.typeSlots.values()) {
-          if (!slots.includes(slot)) {
-            slots.push(slot);
+          if (addSlot(slots, slot)) {
             this.fieldsAll = true;
             this.queueVersion++;
           }
         }
       }
     }
-    const slots = this._slotsOf(type);
-    if (!slots.includes(slot)) {
-      slots.push(slot);
+    if (addSlot(this._slotsOf(type), slot)) {
       this.fieldsAll = true;
       this.queueVersion++;
     }
@@ -1129,7 +1194,7 @@ class LoomListController {
       case 'gt': {
         // A props getter's value: a field JS computes per item (processed for its prop when JS processes it).
         const processed = target !== null && target.processed ? target : null;
-        const key = 'gt|' + JSON.stringify(node.slice(1)) + (processed !== null ? '|' + (processed.isStyle ? 's:' : 'p:') + processed.key : '');
+        const key = 'gt|' + node[1] + '|' + node[2] + '|' + node[3] + (node.length > 4 ? '.' + node[4] : '') + (processed !== null ? '|' + (processed.isStyle ? 's:' : 'p:') + processed.key : '');
         let path = this.paths.get(key);
         if (path === undefined) {
           path = {key, slot: this.pathList.length, segments: null, target: processed, getter: node, cache: new Map()};
@@ -1198,8 +1263,7 @@ class LoomListController {
   /** The cell's bindings as native takes them: `[target, kind, key, program]`. */
   _cellBindings(cell: CellRecord): Array<any> {
     this.finalizeType = cell.type;
-    const out = [];
-    for (const [tag, node] of cell.nodes) {
+    for (const node of cell.nodes.values()) {
       const at = node.entries.getterSite;
       if (at !== undefined) {
         // A getter site: every prop its items have shown so far (`_discover` adds them as items show new ones).
@@ -1210,24 +1274,52 @@ class LoomListController {
           }
         }
       }
+    }
+    // Cells of a type usually bind the same programs on the same views: the last bound cell's bindings, with this
+    // cell's tags, when its views and their entries are the same (a program is finalized and indexed once per type).
+    const template = this.bindingTemplates.get(cell.type);
+    if (template !== undefined && sameNodes(template.nodes, cell.nodes)) {
+      const tags = [];
+      for (const [tag, node] of cell.nodes) {
+        tags.push(tag, node.textTag);
+      }
+      const out = new Array(template.rows.length);
+      for (let i = 0; i < template.rows.length; i++) {
+        const row = template.rows[i];
+        out[i] = [tags[row[0]], row[1], row[2], row[3]];
+      }
+      return out;
+    }
+    const out = [];
+    const rows = [];
+    const nodes = [];
+    let at = 0;
+    for (const [tag, node] of cell.nodes) {
+      nodes.push({hostType: node.hostType, hasText: node.textTag != null, entries: node.entries.slice()});
       for (let e = 0; e < node.entries.length; e++) {
         const [key, program] = node.entries[e];
         if (key === 'text') {
-          out.push([node.textTag, 1, null, this._programIndex(this._finalize(program, null))]);
+          rows.push([at + 1, 1, null, this._programIndex(this._finalize(program, null))]);
         } else if (key === 'style' && (program[0] === 'obj' || program[0] === 'arr')) {
           // Style layers: each key that follows the item, unless a later constant layer sets it (that one wins).
           for (const [styleKey, value] of styleLayers(program)) {
             const target = this._targetFor(styleKey, true, node.hostType);
-            out.push([tag, 0, styleKey, this._programIndex(this._finalize(value, target))]);
+            rows.push([at, 0, styleKey, this._programIndex(this._finalize(value, target))]);
           }
         } else if (key.startsWith('style.')) {
           const styleKey = key.slice(6);
-          out.push([tag, 0, styleKey, this._programIndex(this._finalize(program, this._targetFor(styleKey, true, node.hostType)))]);
+          rows.push([at, 0, styleKey, this._programIndex(this._finalize(program, this._targetFor(styleKey, true, node.hostType)))]);
         } else if (key !== 'children') {
-          out.push([tag, 0, key, this._programIndex(this._finalize(program, this._targetFor(key, false, node.hostType)))]);
+          rows.push([at, 0, key, this._programIndex(this._finalize(program, this._targetFor(key, false, node.hostType)))]);
         }
       }
+      for (let r = out.length; r < rows.length; r++) {
+        const row = rows[r];
+        out.push([row[0] === at ? tag : node.textTag, row[1], row[2], row[3]]);
+      }
+      at += 2;
     }
+    this.bindingTemplates.set(cell.type, {nodes, rows});
     return out;
   }
 

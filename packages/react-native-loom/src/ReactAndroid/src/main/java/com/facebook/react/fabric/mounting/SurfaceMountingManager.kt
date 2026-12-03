@@ -604,6 +604,14 @@ internal constructor(
    * manager (a plugin replaced it); the caller then takes the map path. `currentProps` stays null:
    * the next `updateProps` replaces it, and `ReactViewManager` never reads it in between.
    */
+  /** The manager of `name` when its views can be built on the view pool's thread. */
+  internal fun prebuiltViews(name: String): LoomPrebuiltViews? =
+      try {
+        viewManagerRegistry?.get(name) as? LoomPrebuiltViews
+      } catch (ignored: RuntimeException) {
+        null
+      }
+
   /** The prop names `RCTView`'s plain manager has setters for, or null when a plugin replaced it. */
   internal val rctViewNativeKeys: LoomNameFilter? by lazy { rctViewNativeProps?.let { LoomNameFilter(it) } }
 

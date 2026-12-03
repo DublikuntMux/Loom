@@ -1847,6 +1847,7 @@ module.exports = function listBindFeature(api) {
           }
         },
       });
+      let unfollowable = false;
       const sites = tree.sites.map(site => {
         const element = site.element;
         const tainted = new Set();
@@ -1867,10 +1868,22 @@ module.exports = function listBindFeature(api) {
           }
         }
         const children = element.get('children').filter(child => !(child.isJSXText() && t.react.buildChildren({children: [child.node]}).length === 0));
-        const textChildren = children.length > 0 && children.every(child => child.isJSXText() || (child.isJSXExpressionContainer() && !containsJsx(child.get('expression'))));
-        const textTainted = textChildren && children.some(child => child.isJSXExpressionContainer() && propsIn(child.get('expression')).size > 0);
-        return {element, conds: site.conds, r: site.r, tainted, spread, textChildren, textTainted, host: hostKind(element)};
+        const isText = child => child.isJSXText() || (child.isJSXExpressionContainer() && !containsJsx(child.get('expression')));
+        const tainting = child => child.isJSXExpressionContainer() && propsIn(child.get('expression')).size > 0;
+        // The text a native text node shows: the leading run of text children (`{m.text}<Spacer/>`). Item text after
+        // an element would be a second text node, which a binding does not write: the getter does not apply.
+        let run = children.findIndex(child => !isText(child));
+        run = run < 0 ? children.length : run;
+        if (children.slice(run).some(child => isText(child) && tainting(child))) {
+          unfollowable = true;
+        }
+        const textChildren = run > 0;
+        const textTainted = textChildren && children.slice(0, run).some(tainting);
+        return {element, conds: site.conds, r: site.r, tainted, spread, textChildren, textTainted, textRun: run, host: hostKind(element)};
       });
+      if (unfollowable) {
+        return null;
+      }
       // Another return (`if (item.hidden) return null`): the root is shown only for items the getter returns sites for.
       const nullable = roots.some(other => other && other.node && !jsxRoots.includes(other));
       return {jsxRoots, tree, sites, hooks, propsIn, nullable};
@@ -1999,11 +2012,12 @@ module.exports = function listBindFeature(api) {
         }
         attachLoom(site.element, site.host !== null ? 'loomBind' : 'loomProps', t.conditionalExpression(guardG, call, t.identifier('undefined')));
         if (site.host === 'Text' && site.textTainted) {
-          // One raw text child: native writes one text node (React shows the same string).
+          // The leading text run becomes one raw text child, the one native writes (React shows the same string);
+          // the elements after it stay.
           const children = site.element.get('children').filter(child => !(child.isJSXText() && t.react.buildChildren({children: [child.node]}).length === 0));
-          if (children.length > 1) {
-            const values = children.map(child => (child.isJSXText() ? t.stringLiteral(t.react.buildChildren({children: [child.node]})[0].value) : t.cloneNode(child.node.expression, true)));
-            site.element.node.children = [t.jsxExpressionContainer(t.callExpression(runtime('text'), [t.arrayExpression(values)]))];
+          if (site.textRun > 1 || children.length > site.textRun) {
+            const values = children.slice(0, site.textRun).map(child => (child.isJSXText() ? t.stringLiteral(t.react.buildChildren({children: [child.node]})[0].value) : t.cloneNode(child.node.expression, true)));
+            site.element.node.children = [t.jsxExpressionContainer(t.callExpression(runtime('text'), [t.arrayExpression(values)]))].concat(children.slice(site.textRun).map(child => child.node));
           }
         }
       });
@@ -2180,6 +2194,7 @@ module.exports = function listBindFeature(api) {
           if (info.textTainted) {
             const parts = site.element.node.children
               .filter(child => !(t.isJSXText(child) && t.react.buildChildren({children: [child]}).length === 0))
+              .filter((child, i, all) => all.slice(0, i + 1).every(one => t.isJSXText(one) || (t.isJSXExpressionContainer(one) && !t.isJSXElement(one.expression) && !t.isJSXFragment(one.expression))))
               .map(child => (t.isJSXText(child) ? t.stringLiteral(t.react.buildChildren({children: [child]})[0].value) : t.cloneNode(child.expression, true)));
             const text = t.callExpression(runtime('text'), [t.arrayExpression(parts)]);
             attrs.push(t.objectProperty(t.stringLiteral(info.host === 'Text' ? 'text' : 'children'), text));
