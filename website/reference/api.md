@@ -220,6 +220,10 @@ or without the Loom renderer. See [Measuring text](/guide/measure-text).
 
 See [Finding main-thread jank](/guide/jank-reporter#in-release-builds).
 
+## `transition` style
+
+`number | {duration?, delay?, easing?, properties?}`. See [Animating style changes](/guide/transition-style).
+
 ## LoomDevOverlay
 
 `LoomDevOverlay: React.ComponentType<{bottom?: number}>`. The in-app devtools for apps without the

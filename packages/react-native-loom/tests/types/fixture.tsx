@@ -194,3 +194,12 @@ function Splash() {
   );
 }
 void Splash;
+
+export function Phase1Features() {
+  const m = measureText('hi', {fontSize: 12}, {width: 100, numberOfLines: 2});
+  const t: boolean = m.truncated;
+  LoomPerformance.start({budgetMs: 32});
+  const {frames} = LoomPerformance.takeLongFrames();
+  const js: number = frames[0].phases.javascript;
+  return <View style={{opacity: 1, transition: {duration: 200, easing: 'ease-out', properties: ['opacity', 'layout']}}}><Text>{String(t) + js}</Text></View>;
+}

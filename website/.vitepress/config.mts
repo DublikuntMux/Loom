@@ -100,6 +100,7 @@ export default defineConfig({
             {text: 'Asynchronous text on iOS', link: '/guide/async-text'},
             {text: 'Finding main-thread jank', link: '/guide/jank-reporter'},
             {text: 'Supported libraries', link: '/guide/compatibility'},
+            {text: 'Animating style changes', link: '/guide/transition-style'},
             {text: 'Measuring text', link: '/guide/measure-text'},
             {text: 'Animated', link: '/guide/animated'},
             {text: 'Reanimated', link: '/guide/reanimated'},

@@ -46,6 +46,7 @@ struct Stats;
 namespace facebook::react {
 
 class RuntimeScheduler;
+class LoomTransitions;
 
 /**
  * The `nativeFabricUIManager` JavaScript talks to when the direct UI-thread
@@ -1269,6 +1270,10 @@ class LoomBinding final : public UIManagerBinding {
       documentInstanceHandles_;
   std::shared_ptr<Lifetime> lifetime_;
   std::shared_ptr<loom::internal::Instance> apiInstance_;
+  /** The `transition` style's animations, made on the first batch after any props carried one. */
+  std::shared_ptr<LoomTransitions> transitions_;
+  std::once_flag transitionsOnce_;
+  LoomTransitions& transitions();
 };
 
 /**

@@ -83,7 +83,9 @@ let inStyleDefinition = false;
 
 // Attributes of the style object, shared by every type: name -> key ID (0: not a style attribute). Filled on
 // first use from the style attribute sets of the registered types (`sources`).
-const styleTable = {attrs: Object.create(null), process: Object.create(null), sources: []};
+// Loom's own style keys, taken by every view: `transition` (LoomTransitions.cpp) animates its changes natively.
+const LOOM_STYLE = {transition: true};
+const styleTable = {attrs: Object.create(null), process: Object.create(null), sources: [{valid: LOOM_STYLE, owner: 'Loom'}]};
 
 const colorCache = new Map();
 const diffOptions = {unsafelyIgnoreFunctions: true};

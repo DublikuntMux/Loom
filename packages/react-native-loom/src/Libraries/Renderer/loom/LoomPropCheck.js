@@ -126,10 +126,56 @@ const ENUMS = {
 
 const LENGTH_STRING = /^-?(\d+\.?\d*|\.\d+)(%|px)?$/;
 
+const EASINGS = ['linear', 'ease', 'ease-in', 'ease-out', 'ease-in-out'];
+const TRANSITION_PROPERTIES = ['all', 'layout', 'opacity', 'backgroundColor', 'borderRadius', 'transform'];
+
+/** Why a `transition` value is invalid, or null. */
+function transitionProblem(value) {
+  if (typeof value === 'number') {
+    return Number.isFinite(value) && value >= 0 ? null : 'a duration of 0 or more milliseconds';
+  }
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+    return 'a duration in milliseconds or {duration, delay, easing, properties}';
+  }
+  for (const key in value) {
+    if (key !== 'duration' && key !== 'delay' && key !== 'easing' && key !== 'properties') {
+      return `only duration, delay, easing and properties (not "${key}")`;
+    }
+  }
+  for (const key of ['duration', 'delay']) {
+    const ms = value[key];
+    if (ms !== undefined && !(typeof ms === 'number' && Number.isFinite(ms) && ms >= 0)) {
+      return `${key} as 0 or more milliseconds (got ${describe(ms)})`;
+    }
+  }
+  const easing = value.easing;
+  if (
+    easing !== undefined &&
+    !EASINGS.includes(easing) &&
+    !(Array.isArray(easing) && easing.length === 4 && easing.every(n => typeof n === 'number' && Number.isFinite(n)))
+  ) {
+    return `easing as one of ${EASINGS.map(e => `'${e}'`).join(', ')} or a cubic-bezier [x1, y1, x2, y2] (got ${describe(easing)})`;
+  }
+  const properties = value.properties;
+  if (properties !== undefined) {
+    if (!Array.isArray(properties)) {
+      return `properties as an array of ${TRANSITION_PROPERTIES.map(p => `'${p}'`).join(', ')}`;
+    }
+    const unknown = properties.find(p => !TRANSITION_PROPERTIES.includes(p));
+    if (unknown !== undefined) {
+      return `properties from ${TRANSITION_PROPERTIES.map(p => `'${p}'`).join(', ')} (got ${describe(unknown)})`;
+    }
+  }
+  return null;
+}
+
 /** Why `value` is invalid for `key`, or null. */
 function problem(key, value) {
   if (value == null) {
     return null;
+  }
+  if (key === 'transition') {
+    return transitionProblem(value);
   }
   const kind = KINDS[key];
   if (kind === COLOR) {
@@ -298,7 +344,7 @@ function checkStyle(style, type, fiber) {
 function checkFlat(flat, type, fiber, site, owner, host, path) {
   for (const key in flat) {
     const value = flat[key];
-    if (StyleAttributes[key] === undefined && !takes(type.valid, key)) {
+    if (key !== 'transition' && StyleAttributes[key] === undefined && !takes(type.valid, key)) {
       const near = suggestion(key);
       report(
         (owner || '') + '|' + host + '|?' + path + key,
@@ -316,7 +362,9 @@ function checkFlat(flat, type, fiber, site, owner, host, path) {
     report(
       (owner || '') + '|' + host + '|' + path + key + '|' + describe(value),
       `Loom: ${site} passes style "${path}${key}": ${describe(value)} to <${host}>, which expects ${expected}. ` +
-        `Native ignores the value and keeps "${key}" at its default.` +
+        (key === 'transition'
+          ? "Loom uses the default for the invalid part (250 ms, 'ease', every property)."
+          : `Native ignores the value and keeps "${key}" at its default.`) +
         hint(key, value),
       fiber,
     );
