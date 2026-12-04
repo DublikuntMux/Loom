@@ -523,6 +523,17 @@ void LoomRenderer::mergeProps(Node& node, const LoomProps& patch) {
   if (patch.empty()) {
     return;
   }
+  if ((node.query != nullptr || loomWhenKey() != 0) && !queryWrite_ && !nativeWrite_ &&
+      mergeQueryProps(node, patch)) {
+    return;
+  }
+  mergePropsNow(node, patch);
+}
+
+void LoomRenderer::mergePropsNow(Node& node, const LoomProps& patch) {
+  if (patch.empty()) {
+    return;
+  }
   // [LoomMemory] The delta is a second copy of every changed key; only
   // components that ship diffs ever read it.
   LoomProps* delta = node.collectPropsDelta ? &propsDeltas_[node.tag] : nullptr;

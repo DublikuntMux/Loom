@@ -62,8 +62,12 @@ void LoomRenderer::prepare(
     std::vector<LayoutParent>& layoutParents,
     std::vector<Node*>& nodes,
     bool parentKeepsChildViews) {
-  traversal.push_back(node.tag);
-  nodes.push_back(&node);
+  // A second walk in the same commit (`when` styles changed after layout) lists each node once.
+  const bool listed = node.visitedStamp == commitStamp_;
+  if (!listed) {
+    traversal.push_back(node.tag);
+    nodes.push_back(&node);
+  }
   node.visitedStamp = commitStamp_;
   const bool hadPrepared = node.preparedOnce;
   const bool wasVirtual = node.virtualNode;
@@ -132,7 +136,9 @@ void LoomRenderer::prepare(
     node.hasMountedLayout = false;
     node.childrenDirty = true;
   }
-  layoutParents.push_back(parentView);
+  if (!listed) {
+    layoutParents.push_back(parentView);
+  }
 
   const bool childrenInsideText = node.inlineAttachment ? false : (insideText || node.textRoot);
   syncYogaNode(node);
@@ -602,6 +608,21 @@ void LoomRenderer::calculateCommitLayout() {
       speculateTextMeasurements();
     }
     layoutTree();
+    // A `when` style that now matches differently changes props: prepare what changed and lay out again, in this
+    // commit. Two rounds settle a change that moves the parent itself; a third would only flip back and forth.
+    for (int round = 0; round < 2 && !queryNodes_.empty() && resolveQueries(); ++round) {
+      if (auto* root = find(rootTag_); root != nullptr) {
+        prepare(
+            *root,
+            false,
+            false,
+            LayoutParent{root->tag, 0, 0},
+            commitTraversal_,
+            commitLayoutParents_,
+            commitNodes_);
+      }
+      layoutTree();
+    }
     workerLaidOutAt_ = LoomWorkerProfile::enabled()
         ? LoomWorkerProfile::Clock::now()
         : LoomWorkerProfile::Clock::time_point{};

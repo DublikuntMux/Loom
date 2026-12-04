@@ -3,10 +3,18 @@
  * `"types": ["react-native-loom/props"]` to tsconfig (or `/// <reference types="react-native-loom/props" />`)
  * to see them; without it, React Native's own types stay unchanged.
  */
-import type {LoomTransition} from './index';
+import type {LoomTransition, LoomWhen} from './index';
 
 declare module 'react-native' {
   interface ViewStyle {
     transition?: LoomTransition;
+    /** Styles by the parent's laid-out size, applied in the same frame as the layout. */
+    when?: ReadonlyArray<LoomWhen<ViewStyle>>;
+  }
+  interface TextStyle {
+    when?: ReadonlyArray<LoomWhen<TextStyle>>;
+  }
+  interface ImageStyle {
+    when?: ReadonlyArray<LoomWhen<ImageStyle>>;
   }
 }
