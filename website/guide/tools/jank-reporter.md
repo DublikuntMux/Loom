@@ -1,8 +1,9 @@
 # Finding main-thread jank
 
 In main-thread mode, anything that blocks the main thread for longer than a frame delays
-drawing. Android debug builds watch for it and tell you what happened. iOS has no jank reporter
-yet; use [`LoomPerformance`](#in-release-builds) there, which works on both platforms.
+drawing. Android debug builds watch for it and tell you what happened. On iOS, use
+[`LoomPerformance`](#in-release-builds) and its in-app reporter, which record long frames on both
+platforms.
 
 ```
 [Loom] Main thread blocked 181 ms (debug build; release is usually several times faster) by a
