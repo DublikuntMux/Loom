@@ -9,8 +9,10 @@ feature. Each item links to the page that explains it.
 
 ## Platforms and tooling
 
-- **React version.** The Loom JS renderer is pinned to React 19.3 and `react-reconciler` 0.34.0.
-  Another React version needs a Loom branch built for it.
+- **React version.** Each Loom release line uses the React version of its React Native minor, with
+  the matching `react-reconciler`. The peer dependency enforces it, so upgrading React on its own
+  needs a Loom release for that React version. See
+  [versions](/guide/start/getting-started#loom-and-react-native-versions).
 - **Compile-time options.** `parallelText`, `inlineCommits` and `asyncMeasure` exist only when you
   build Loom with them. See [Configuration](/reference/configuration#compile-time-options).
 
@@ -48,8 +50,9 @@ See [Differences from Fabric](/guide/rendering/differences).
 
 ## Loom state
 
-- Reads become bindings only in `View`, `Text` and `LoomShell`. A read passed to any other component
-  renders the component that read it instead ([Reading values](/guide/state/reading)).
+- Reads become bindings only in `View`, `Text` and `LoomShell`, and `TextInput` and `Switch` take a
+  signal as `value`. A read passed to any other component renders the component that read it instead
+  ([Reading values](/guide/state/reading)).
 - Loom state is followed through your app's own source (imports, props, context, hooks). Code in
   `node_modules` gets snapshots; a read the plugin can't follow is a LogBox error in development
   ([The compiler](/guide/state/compiler#when-a-read-is-missed)).
