@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <string>
 
+#include <react/renderer/runtimescheduler/LoomFrameMonitor.h>
 #include <react/renderer/runtimescheduler/LoomSettings.h>
 
 #if defined(__ANDROID__)
@@ -67,6 +68,7 @@ void LoomMarks::trace(const std::string& event, const std::string& detail) {
 }
 
 void LoomMarks::mark(const char* name) {
+  LoomLaunchTimings::record(name);
   const auto sink = markSink.load(std::memory_order_relaxed);
   if (sink != nullptr) {
     sink(name);

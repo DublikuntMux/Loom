@@ -15,6 +15,7 @@
 #include <react/timing/primitives.h>
 #include <react/utils/OnScopeExit.h>
 #include "JankReporter.h"
+#include "LoomFrameMonitor.h"
 #include "LoomJavaScriptThread.h"
 #include "RuntimeSchedulerFrameCallbackScope.h"
 
@@ -710,6 +711,7 @@ void RuntimeScheduler_Modern::executeTask(
       "didUserCallbackTimeout",
       didUserCallbackTimeout);
 
+  LoomFramePhase framePhase(LoomPhase::JavaScript);
   try {
     auto result = task.execute(runtime, didUserCallbackTimeout);
 

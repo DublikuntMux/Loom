@@ -62,10 +62,24 @@ LoomSnapshotSplash.presets = require('./src/Libraries/Renderer/loom/LoomSplashPr
 function measureText() {
   throw new TypeError('measureText: it needs the Loom renderer, which this app is not running.');
 }
+
+function needsLoom(method) {
+  return () => {
+    throw new TypeError(`LoomPerformance.${method}: it needs the Loom renderer, which this app is not running.`);
+  };
+}
+
+const LoomPerformance = {
+  start: () => false,
+  stop: () => {},
+  isRunning: () => false,
+  takeLongFrames: () => ({frames: [], dropped: 0}),
+  launchTimings: needsLoom('launchTimings'),
 };
 
 module.exports = {
   measureText,
+  LoomPerformance,
   IS_SIGNAL: signals.IS_SIGNAL,
   signal: signals.signal,
   computed: signals.computed,
