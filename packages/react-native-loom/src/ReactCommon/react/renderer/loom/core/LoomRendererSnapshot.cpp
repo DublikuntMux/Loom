@@ -130,7 +130,18 @@ bool isContainerName(const std::string& name) {
 
 } // namespace
 
-Snapshot LoomRenderer::exportSnapshot(Tag rootTag, const std::vector<SnapshotShell>& shells) const {
+Snapshot LoomRenderer::exportSnapshot(
+    Tag rootTag,
+    const std::vector<SnapshotShell>& shells,
+    const std::unordered_set<Tag>& excluded) const {
+  const auto withoutExcluded = [&excluded](std::vector<Tag> tags) {
+    if (!excluded.empty()) {
+      tags.erase(
+          std::remove_if(tags.begin(), tags.end(), [&excluded](Tag tag) { return excluded.count(tag) != 0; }),
+          tags.end());
+    }
+    return tags;
+  };
   // Viewport pruning: a snapshot only has to reproduce the first screen. Frames exist here (the
   // capture runs after layout) and are used only to decide what to drop - never stored for replay,
   // which always lays out again. Only a tail of a children list is ever dropped: the kept prefix
@@ -323,7 +334,7 @@ Snapshot LoomRenderer::exportSnapshot(Tag rootTag, const std::vector<SnapshotShe
 
   const auto* rootChildren = childrenOfRef(rootTag);
   if (rootChildren != nullptr) {
-    snapshot.rootChildren = *rootChildren;
+    snapshot.rootChildren = withoutExcluded(*rootChildren);
   }
   if (snapshot.rootChildren.empty()) {
     return snapshot;
@@ -638,8 +649,8 @@ Snapshot LoomRenderer::exportSnapshot(Tag rootTag, const std::vector<SnapshotShe
       }
       const auto kept = keptChildren.find(tag);
       if (kept != keptChildren.end()) {
-        exported.children = kept->second;
-        pending.insert(pending.end(), kept->second.rbegin(), kept->second.rend());
+        exported.children = withoutExcluded(kept->second);
+        pending.insert(pending.end(), exported.children.rbegin(), exported.children.rend());
       }
       snapshot.nodes.push_back(std::move(exported));
       continue;

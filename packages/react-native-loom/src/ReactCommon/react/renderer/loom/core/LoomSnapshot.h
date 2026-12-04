@@ -261,6 +261,14 @@ class LoomSnapshotStore {
    */
   std::string launchModules();
   void setLaunchModules(const std::string& modules);
+  /**
+   * `<LoomSnapshotSplash>`: the platform draws the splash view `tag` and stores it with `animation` (sampled
+   * tracks, see LoomSnapshotSplash.js), to play over a replayed screen. Called on the JS thread; the platform
+   * hops to its UI thread. A platform without the hook ignores it.
+   */
+  using SplashCapturer = std::function<void(Tag tag, const folly::dynamic& animation)>;
+  void setSplashCapturer(SplashCapturer capturer);
+  void captureSplash(Tag tag, const folly::dynamic& animation);
   /** `clearAll` for an app that knows its content changed (the reason is traced). */
   void invalidate(const std::string& reason);
   /**
@@ -355,6 +363,7 @@ class LoomSnapshotStore {
   std::unordered_map<std::string, std::string> launchKeys_; // launch key -> route key
   std::unordered_map<std::string, RouteInfo> routes_; // route key -> variants + counters
   std::vector<BundledSnapshot> bundledFiles_;
+  SplashCapturer splashCapturer_;
   BundledLoader bundledLoader_;
   /** "route|envKey" -> the build number a bundled mismatch disabled it under (persisted). */
   std::unordered_map<std::string, std::string> bundledDisabled_;

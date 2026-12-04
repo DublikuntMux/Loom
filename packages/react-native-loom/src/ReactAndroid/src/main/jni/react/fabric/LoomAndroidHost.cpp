@@ -305,6 +305,22 @@ void LoomAndroidHost::applySnapshotConfig(const std::string& json, bool readBund
   if (readBundled) {
     applyBundledSnapshots();
   }
+  // `<LoomSnapshotSplash>`: Java draws the splash view (it hops to the UI thread). Resolved here, on a Java-created
+  // thread, where the app's class loader finds the class.
+  try {
+    static auto splash = facebook::jni::findClassStatic("com/facebook/react/fabric/LoomSplash");
+    static auto capture = splash->getStaticMethod<void(jint, jstring)>("capture");
+    store.setSplashCapturer([](Tag tag, const folly::dynamic& animation) {
+      try {
+        facebook::jni::ThreadScope scope;
+        capture(splash, static_cast<jint>(tag), facebook::jni::make_jstring(folly::toJson(animation)).get());
+      } catch (...) {
+        // Not drawn: the next normal launch tries again.
+      }
+    });
+  } catch (...) {
+    // No splash support in this build.
+  }
   if (const auto* value = parsed.get_ptr("launchKey"); value != nullptr && value->isString()) {
     store.setLaunchKey(value->getString());
   }

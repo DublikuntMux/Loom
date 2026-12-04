@@ -496,6 +496,7 @@ public class FabricUIManager
 
   @DoNotStrip
   public String loomSnapshotConfig() {
+    LoomSplash.setManager(this);
     return loomSnapshotConfigFor(mReactApplicationContext);
   }
 
@@ -654,6 +655,11 @@ public class FabricUIManager
       out.put("width", widthPx / (double) metrics.density);
       out.put("height", heightPx / (double) metrics.density);
       out.put("launchKey", launchKey);
+      // `<LoomSnapshotSplash>`: one drawn splash per environment (a new build, scheme or window size draws it again).
+      LoomSplash.configure(
+          mReactApplicationContext.getFilesDir().getAbsolutePath() + "/loom-snapshots",
+          version + "-" + buildNumber + "-" + scheme + "-" + Math.round(widthPx / metrics.density) + "x"
+              + Math.round(heightPx / metrics.density) + "-" + cfg.fontScale);
       return out.toString();
     } catch (Exception e) {
       return null;

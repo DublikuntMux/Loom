@@ -885,8 +885,13 @@ class LoomRenderer final {
    *
    * A `<LoomShell>` region named in `shells` is exported as its root plus synthetic placeholders
    * (bars where text was, boxes for images and unknown views): nothing inside the region is stored.
+   * A node in `excluded` (a `<LoomSnapshotSplash>`, which a replayed launch never renders) is left out
+   * with everything under it.
    */
-  Snapshot exportSnapshot(Tag rootTag, const std::vector<SnapshotShell>& shells = {}) const;
+  Snapshot exportSnapshot(
+      Tag rootTag,
+      const std::vector<SnapshotShell>& shells = {},
+      const std::unordered_set<Tag>& excluded = {}) const;
   /**
    * Rebuilds a captured tree under `rootTag` with every tag moved by `tagOffset`, then commits once.
    * Keeps the hydration mirror (same tree, `tag + tagOffset`) until JS takes it. The nodes get no

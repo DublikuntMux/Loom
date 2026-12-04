@@ -18,6 +18,7 @@
 
 #include <cstdio>
 #include <future>
+#include <unordered_set>
 
 #if LOOM_RENDERER
 namespace facebook::react {
@@ -530,6 +531,16 @@ void LoomBinding::snapshotCapture(
     // The shell roots the JS capture reported ([tag, type, nativeType, hash, text, {id, color}]):
     // the export needs them before it walks the tree, to replace each region.
     std::vector<SnapshotShell> shells;
+    // A `<LoomSnapshotSplash>` root (record[9]): a replayed launch never renders it, so it is not stored.
+    std::unordered_set<Tag> excluded;
+    if (records.isArray()) {
+      for (const auto& record : records) {
+        if (record.isArray() && record.size() > 9 && record[9].isBool() && record[9].getBool() &&
+            (record[0].isInt() || record[0].isNumber())) {
+          excluded.insert(static_cast<Tag>(record[0].asInt()));
+        }
+      }
+    }
     if (records.isArray()) {
       for (const auto& record : records) {
         if (record.isArray() && record.size() > 5 && record[5].isObject() &&
@@ -550,7 +561,7 @@ void LoomBinding::snapshotCapture(
         }
       }
     }
-    auto snapshot = owner->exportSnapshot(owner->rootTag(), shells);
+    auto snapshot = owner->exportSnapshot(owner->rootTag(), shells, excluded);
     snapshot.routeKey = routeKey;
     snapshot.appKey = appKey;
     const auto env = store.env();
@@ -743,6 +754,23 @@ jsi::Value LoomBinding::get(
           auto records = jsi::dynamicFromValue(rt, arguments[2]);
           auto maxAgeMs = static_cast<int64_t>(arguments[3].asNumber());
           snapshotCapture(surface, std::move(routeKey), std::move(records), maxAgeMs);
+          return jsi::Value::undefined();
+        });
+  }
+  if (method == "loomSnapshotSplash") {
+    return jsi::Function::createFromHostFunction(
+        runtime,
+        name,
+        2,
+        [](jsi::Runtime& rt,
+           const jsi::Value&,
+           const jsi::Value* arguments,
+           size_t count) -> jsi::Value {
+          requireArguments(rt, "loomSnapshotSplash", 2, count);
+          if (LoomSettings::get(LoomSettingId::Snapshot) != 0) {
+            LoomSnapshotStore::shared().captureSplash(
+                static_cast<Tag>(arguments[0].asNumber()), jsi::dynamicFromValue(rt, arguments[1]));
+          }
           return jsi::Value::undefined();
         });
   }
