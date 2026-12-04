@@ -549,3 +549,26 @@ export function measureText(
   style?: import('react-native').StyleProp<import('react-native').TextStyle>,
   options?: MeasureTextOptions,
 ): TextMeasurement;
+
+export interface LoomLongFrame {
+  /** Milliseconds since `LoomPerformance.start`, at the end of the frame. */
+  at: number;
+  /** How long the frame took, in milliseconds. */
+  duration: number;
+  /** UI-thread time in each phase during the frame, in milliseconds; `other` is the app's and the platform's. */
+  phases: {javascript: number; commit: number; mount: number; replay: number; other: number};
+}
+
+export const LoomPerformance: {
+  /** Starts recording frames longer than `budgetMs` (default 32). False where the platform has no monitor. */
+  start(options?: {budgetMs?: number}): boolean;
+  stop(): void;
+  isRunning(): boolean;
+  /** The long frames since the last call, oldest first; `dropped` counts those lost past 64 untaken frames. */
+  takeLongFrames(): {frames: LoomLongFrame[]; dropped: number};
+  /**
+   * Milliseconds from process start to each launch point reached: `first_commit`, `first_mount`, and with
+   * snapshots `snapshot_replay_begin`, `snapshot_replay_end`, `snapshot_first_frame`, `snapshot_hydrate_end`.
+   */
+  launchTimings(): Record<string, number>;
+};

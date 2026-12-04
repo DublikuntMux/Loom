@@ -208,6 +208,18 @@ Guide: [Splash screens](/guide/snapshots/splash).
 `<Text style={style}>` holding `text` gets, synchronously. Throws a `TypeError` for invalid arguments
 or without the Loom renderer. See [Measuring text](/guide/measure-text).
 
+## LoomPerformance
+
+| Member | |
+| --- | --- |
+| `start({budgetMs?})` | Records frames longer than `budgetMs` (default 32). Returns false where the platform has no monitor. |
+| `stop()` | Stops and drops what wasn't taken. |
+| `isRunning()` | |
+| `takeLongFrames()` | `{frames, dropped}`; each frame is `{at, duration, phases: {javascript, commit, mount, replay, other}}` in ms. |
+| `launchTimings()` | Milliseconds from process start to each launch point reached. |
+
+See [Finding main-thread jank](/guide/jank-reporter#in-release-builds).
+
 ## LoomDevOverlay
 
 `LoomDevOverlay: React.ComponentType<{bottom?: number}>`. The in-app devtools for apps without the

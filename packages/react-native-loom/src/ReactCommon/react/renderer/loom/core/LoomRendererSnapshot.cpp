@@ -3,6 +3,7 @@
 // LoomRenderer: first-screen snapshots — exporting the live tree, replaying a captured one and
 // keeping the hydration mirror (see core/LoomSnapshot.h).
 
+#include <react/renderer/runtimescheduler/LoomFrameMonitor.h>
 #include "LoomMarks.h"
 #include "LoomRendererShared.h"
 #include "../binding/LoomCommitProfile.h"
@@ -668,6 +669,7 @@ Snapshot LoomRenderer::exportSnapshot(
 }
 
 void LoomRenderer::replaySnapshot(const Snapshot& snapshot, Tag tagOffset, Tag rootTag) {
+  LoomFramePhase framePhase(LoomPhase::Replay);
   buildSnapshotReplay(snapshot, tagOffset, rootTag);
   completeSnapshotReplay();
 }

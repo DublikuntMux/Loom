@@ -1,6 +1,7 @@
 import {Text, View} from 'react-native';
 import {
   Loom,
+  LoomPerformance,
   measureText,
   LoomShell,
   LoomList,

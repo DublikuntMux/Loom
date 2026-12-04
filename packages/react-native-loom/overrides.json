@@ -468,6 +468,12 @@
     },
     {
       "type": "platform",
+      "file": "Libraries/Renderer/loom/LoomPerformance.js",
+      "area": "js-renderer",
+      "layer": "core"
+    },
+    {
+      "type": "platform",
       "file": "Libraries/Renderer/loom/LoomSplashPresets.js",
       "area": "js-renderer",
       "layer": "core"
@@ -707,6 +713,12 @@
       "area": "events",
       "layer": "ios",
       "baseHash": "7a3f2f2598c72902e4488b0853aa6e4538c5cb23954c56348d54e354e9e5a7dc"
+    },
+    {
+      "type": "platform",
+      "file": "React/Fabric/RCTLoomDisplayLink.mm",
+      "area": "performance",
+      "layer": "ios"
     },
     {
       "type": "platform",
@@ -2118,6 +2130,18 @@
       "area": "dom",
       "layer": "core",
       "baseHash": "dc6bedfa09057bc37edadfefcdb6870f773258e5277621ad65ce8d41a2430364"
+    },
+    {
+      "type": "platform",
+      "file": "ReactCommon/react/renderer/runtimescheduler/LoomFrameMonitor.cpp",
+      "area": "performance",
+      "layer": "core"
+    },
+    {
+      "type": "platform",
+      "file": "ReactCommon/react/renderer/runtimescheduler/LoomFrameMonitor.h",
+      "area": "performance",
+      "layer": "core"
     },
     {
       "type": "platform",
