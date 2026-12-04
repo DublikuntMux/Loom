@@ -15,7 +15,7 @@ function loadConfigPlugins() {
 const {withSettingsGradle, withAppBuildGradle, withGradleProperties, withPodfile, withPodfileProperties, withDangerousMod, withAndroidManifest, withInfoPlist, withXcodeProject, AndroidConfig} =
   loadConfigPlugins();
 
-const DEFAULTS = {renderer: true, js: 'background', jsRenderer: 'fabric', jsFold: true, snapshot: false, snapshotTrace: false, snapshotIgnoreSystemScheme: false, snapshots: null, compileFromSource: false, releaseProfiling: false};
+const DEFAULTS = {renderer: true, js: 'background', jsRenderer: 'loom', jsFold: true, snapshot: false, snapshotTrace: false, snapshotIgnoreSystemScheme: false, snapshots: null, compileFromSource: false, releaseProfiling: false};
 
 function resolveOptions(props) {
   const options = {...DEFAULTS, ...(props || {})};
