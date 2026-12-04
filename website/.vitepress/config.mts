@@ -101,6 +101,7 @@ export default defineConfig({
             {text: 'Finding main-thread jank', link: '/guide/jank-reporter'},
             {text: 'Supported libraries', link: '/guide/compatibility'},
             {text: 'Animating style changes', link: '/guide/transition-style'},
+            {text: 'Styles by available space', link: '/guide/layout-styles'},
             {text: 'Measuring text', link: '/guide/measure-text'},
             {text: 'Animated', link: '/guide/animated'},
             {text: 'Reanimated', link: '/guide/reanimated'},

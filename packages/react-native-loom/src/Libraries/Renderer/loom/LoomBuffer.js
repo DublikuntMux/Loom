@@ -83,8 +83,10 @@ let inStyleDefinition = false;
 
 // Attributes of the style object, shared by every type: name -> key ID (0: not a style attribute). Filled on
 // first use from the style attribute sets of the registered types (`sources`).
-// Loom's own style keys, taken by every view: `transition` (LoomTransitions.cpp) animates its changes natively.
-const LOOM_STYLE = {transition: true};
+// Loom's own style keys, taken by every view: `transition` (LoomTransitions.cpp) animates its changes natively;
+// `when` (LoomRendererQueries.cpp) applies styles by the parent's laid-out size.
+const LOOM_STYLE = {transition: true, when: {process: processWhen}};
+const processedWhen = new WeakMap();
 const styleTable = {attrs: Object.create(null), process: Object.create(null), sources: [{valid: LOOM_STYLE, owner: 'Loom'}]};
 
 const colorCache = new Map();
@@ -239,6 +241,57 @@ function internString(string) {
     putDefs(OP_DEFINE_STRING, id, sideIndex(string));
   }
   return id;
+}
+
+/** `when` entries with each nested style flattened and its values processed as the same keys at the top level. */
+function processWhen(when) {
+  if (!Array.isArray(when)) {
+    return when; // development reports it (LoomPropCheck)
+  }
+  let processed = processedWhen.get(when);
+  if (processed !== undefined) {
+    return processed;
+  }
+  const flattenStyle = require('../../StyleSheet/flattenStyle').default;
+  const attrs = styleTable.attrs;
+  const processes = styleTable.process;
+  processed = [];
+  for (let i = 0; i < when.length; i++) {
+    const entry = when[i];
+    if (entry == null || typeof entry !== 'object') {
+      processed.push(null);
+      continue;
+    }
+    const style = flattenStyle(entry.style) ?? {};
+    const out = {};
+    for (const key in style) {
+      if (key === 'when' || key === 'transition') {
+        continue;
+      }
+      let keyId = attrs[key];
+      if (keyId === undefined) {
+        keyId = resolveStyleKey(key);
+      }
+      if (keyId === 0) {
+        continue;
+      }
+      let value = unwrapSignal(style[key]);
+      const process = processes[key];
+      if (process !== undefined && value != null) {
+        value = processValue(process, value);
+      }
+      out[key] = value === undefined ? null : value;
+    }
+    processed.push({
+      minWidth: entry.minWidth,
+      maxWidth: entry.maxWidth,
+      minHeight: entry.minHeight,
+      maxHeight: entry.maxHeight,
+      style: out,
+    });
+  }
+  processedWhen.set(when, processed);
+  return processed;
 }
 
 function processValue(process, value) {
