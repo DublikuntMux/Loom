@@ -717,10 +717,11 @@ describe('signals and folding: the block owns the bindings', () => {
       h.update(tree('hidden'));
       expect(count()(fade)).toBe(1);
       h.clear();
-      fade.value = 0.4; // written while hidden: the node holds it when the block shows again
+      fade.value = 0.4; // held while hidden: nothing is drawn, so nothing is written
       await flushBound(); // JS-lane writes apply once per flush
-      expect(lastUpdate()[2].opacity).toBe(0.4);
+      expect(lastUpdate()).toBe(undefined);
       h.update(tree('visible'));
+      expect(lastUpdate()[2].opacity).toBe(0.4); // written once, as the block shows again
       expect(count()(fade)).toBe(1);
       fade.value = 0.3;
       await flushBound(); // JS-lane writes apply once per flush
