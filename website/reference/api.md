@@ -230,6 +230,10 @@ See [Finding main-thread jank](/guide/jank-reporter#in-release-builds).
 content size, in the layout's frame. `useLayout()` returns `[layout, onLayout]`. See
 [Styles by available space](/guide/layout-styles).
 
+## LoomList `itemTransition`
+
+`boolean | number | {duration?, delay?, easing?}`. See [Rows](/guide/loomlist/rows#animating-inserts-and-removals).
+
 ## LoomDevOverlay
 
 `LoomDevOverlay: React.ComponentType<{bottom?: number}>`. The in-app devtools for apps without the
