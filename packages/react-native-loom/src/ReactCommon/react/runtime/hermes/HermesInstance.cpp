@@ -14,6 +14,7 @@
 #include <hermes/inspector-modern/chrome/HermesRuntimeTargetDelegate.h>
 #include <jsi/jsilib.h>
 #include <react/renderer/runtimescheduler/JankReporter.h>
+#include <react/renderer/runtimescheduler/LoomFrameMonitor.h>
 #include <jsinspector-modern/InspectorFlags.h>
 #include <react/featureflags/ReactNativeFeatureFlags.h>
 
@@ -43,9 +44,156 @@ class HermesJSRuntime : public JSRuntime {
 
   void unstable_initializeOnJsThread() override {
     hermesRuntime_.registerForProfiling();
+    installLoomProfiler();
 #if RN_JANK_REPORTER
     installJankSampling();
 #endif
+  }
+
+  /**
+   * Loom: `__loomProfiler.start(hz)` / `.stop()` in any build, release included, for `LoomPerformance`. `stop`
+   * returns the samples as a Chrome DevTools `.cpuprofile` JSON string. Nothing runs until `start`.
+   */
+  void installLoomProfiler() {
+    auto* hermes = &hermesRuntime_;
+    auto& rt = *runtime_;
+    auto profiler = Object(rt);
+    profiler.setProperty(
+        rt,
+        "start",
+        Function::createFromHostFunction(
+            rt, PropNameID::forAscii(rt, "start"), 1, [hermes](Runtime&, const Value&, const Value* args, size_t count) {
+              const double hz = count > 0 && args[0].isNumber() ? args[0].asNumber() : 1000;
+              auto* root = castInterface<IHermesRootAPI>(hermes->getHermesRootAPI());
+              if (root == nullptr) {
+                return Value(false);
+              }
+              root->enableSamplingProfiler(hz);
+              return Value(true);
+            }));
+    profiler.setProperty(
+        rt,
+        "stop",
+        Function::createFromHostFunction(
+            rt, PropNameID::forAscii(rt, "stop"), 0, [hermes](Runtime& runtime, const Value&, const Value*, size_t) {
+              auto* root = castInterface<IHermesRootAPI>(hermes->getHermesRootAPI());
+              if (root == nullptr) {
+                return Value::null();
+              }
+              root->disableSamplingProfiler();
+              return Value(String::createFromUtf8(runtime, loomCpuProfile(hermes->dumpSampledTraceToProfile())));
+            }));
+    rt.global().setProperty(rt, "__loomProfiler", std::move(profiler));
+    LoomLaunchTimings::record("js_runtime_ready");
+  }
+
+  static std::string loomJsonString(std::string_view value) {
+    std::string out = "\"";
+    for (const char c : value) {
+      switch (c) {
+        case '"':
+          out += "\\\"";
+          break;
+        case '\\':
+          out += "\\\\";
+          break;
+        case '\n':
+          out += "\\n";
+          break;
+        default:
+          if (static_cast<unsigned char>(c) < 0x20) {
+            out += ' ';
+          } else {
+            out += c;
+          }
+      }
+    }
+    return out + "\"";
+  }
+
+  /** The sampled trace as a `.cpuprofile`: a call tree of frames (root first) and one leaf node id per sample. */
+  static std::string loomCpuProfile(const sampling_profiler::Profile& profile) {
+    struct Node {
+      std::string functionName;
+      std::string url;
+      int line{-1};
+      int column{-1};
+      int scriptId{0};
+      std::vector<size_t> children;
+    };
+    std::vector<Node> nodes(1);
+    nodes[0].functionName = "(root)";
+    std::map<std::pair<size_t, std::string>, size_t> index;
+    std::vector<size_t> samples;
+    std::vector<uint64_t> times;
+    for (const auto& sample : profile.getSamplesRange()) {
+      std::vector<const sampling_profiler::ProfileSampleCallStackFrame*> frames;
+      for (const auto& frame : sample.getCallStackFramesRange()) {
+        frames.push_back(&frame);
+      }
+      size_t parent = 0;
+      for (auto it = frames.rbegin(); it != frames.rend(); ++it) {
+        Node node;
+        if (auto* js = std::get_if<sampling_profiler::ProfileSampleCallStackJSFunctionFrame>(*it)) {
+          node.functionName = std::string(js->getFunctionName());
+          node.scriptId = static_cast<int>(js->getScriptId());
+          if (js->hasScriptUrl()) {
+            node.url = std::string(js->getScriptUrl());
+          }
+          // .cpuprofile positions are 0-based.
+          if (js->hasFunctionLineNumber()) {
+            node.line = static_cast<int>(js->getFunctionLineNumber()) - 1;
+          }
+          if (js->hasFunctionColumnNumber()) {
+            node.column = static_cast<int>(js->getFunctionColumnNumber()) - 1;
+          }
+        } else if (auto* native = std::get_if<sampling_profiler::ProfileSampleCallStackNativeFunctionFrame>(*it)) {
+          node.functionName = std::string(native->getFunctionName()) + " (native)";
+        } else if (auto* host = std::get_if<sampling_profiler::ProfileSampleCallStackHostFunctionFrame>(*it)) {
+          node.functionName = std::string(host->getFunctionName()) + " (host)";
+        } else {
+          node.functionName = "(garbage collector)";
+        }
+        const auto key = std::make_pair(
+            parent,
+            node.functionName + "|" + node.url + "|" + std::to_string(node.line) + ":" + std::to_string(node.column));
+        auto found = index.find(key);
+        if (found == index.end()) {
+          nodes.push_back(std::move(node));
+          found = index.emplace(key, nodes.size() - 1).first;
+          nodes[parent].children.push_back(found->second);
+        }
+        parent = found->second;
+      }
+      samples.push_back(parent);
+      times.push_back(sample.getTimestamp());
+    }
+    std::string out = "{\"nodes\":[";
+    for (size_t i = 0; i < nodes.size(); i++) {
+      const auto& node = nodes[i];
+      out += i == 0 ? "" : ",";
+      out += "{\"id\":" + std::to_string(i + 1) + ",\"callFrame\":{\"functionName\":" +
+          loomJsonString(node.functionName) + ",\"scriptId\":\"" + std::to_string(node.scriptId) + "\",\"url\":" +
+          loomJsonString(node.url) + ",\"lineNumber\":" + std::to_string(node.line) +
+          ",\"columnNumber\":" + std::to_string(node.column) + "},\"children\":[";
+      for (size_t c = 0; c < node.children.size(); c++) {
+        out += (c == 0 ? "" : ",") + std::to_string(node.children[c] + 1);
+      }
+      out += "]}";
+    }
+    const uint64_t start = times.empty() ? 0 : times.front();
+    const uint64_t end = times.empty() ? 0 : times.back();
+    out += "],\"startTime\":" + std::to_string(start) + ",\"endTime\":" + std::to_string(end) + ",\"samples\":[";
+    for (size_t i = 0; i < samples.size(); i++) {
+      out += (i == 0 ? "" : ",") + std::to_string(samples[i] + 1);
+    }
+    out += "],\"timeDeltas\":[";
+    uint64_t previous = start;
+    for (size_t i = 0; i < times.size(); i++) {
+      out += (i == 0 ? "" : ",") + std::to_string(times[i] - previous);
+      previous = times[i];
+    }
+    return out + "]}";
   }
 
 #if RN_JANK_REPORTER

@@ -365,6 +365,11 @@ class LoomHost {
   virtual LoomTextServices* textServices() {
     return nullptr;
   }
+
+  /** Native views waiting in the platform's recycle pool (`LoomPerformance` memory counters); 0 when unknown. */
+  virtual size_t pooledViewCount() {
+    return 0;
+  }
 };
 
 } // namespace facebook::react

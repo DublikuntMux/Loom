@@ -1,4 +1,4 @@
-# Asynchronous text on iOS
+# Asynchronous text
 
 Drawing text is one of the most expensive things the main thread does on iOS: React Native lays
 out and rasterizes every paragraph in `drawRect:` on the main thread, every time its text changes.
@@ -21,6 +21,23 @@ The previous drawing stays on screen until the new one is ready, and it is only 
 view still has the size it was drawn for, so text is never shown stretched, clipped or out of
 place. Background drawings use an 8-bit bitmap unless the text uses a color outside sRGB
 (Display P3), matching what UIKit's own backing stores do.
+
+## Android
+
+On Android (10 and later) a paragraph's text is recorded into a `RenderNode` on a background thread,
+from the layout Loom already prepared off the main thread; the view then draws that recording with
+one call instead of recording every glyph run on the main thread.
+
+| A paragraph…                                                       | Drawn                                 |
+| ------------------------------------------------------------------ | ------------------------------------- |
+| changes its text but keeps its size                                | in the background, a frame later      |
+| appears for the first time                                         | in the background, a frame later      |
+| changes size                                                       | waits for its recording, same frame   |
+| is selectable, has clickable spans, or spans that draw themselves  | on the main thread                    |
+
+On an Infinix X6516 with 80 labels changing every 50 ms, the main thread's draw phase went from
+12.7 ms to 2.1 ms a frame (86 to 120 frames in 6 s). Turn it off with
+`adb shell setprop debug.loom.async_text 0` (read at launch).
 
 ## Cost
 

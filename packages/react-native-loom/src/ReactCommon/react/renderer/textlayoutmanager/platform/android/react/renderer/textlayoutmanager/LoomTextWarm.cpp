@@ -50,6 +50,8 @@ struct Replayed {
 // starts a new generation (counted in Kotlin), so a replay or activation for an older one adds nothing.
 std::mutex gMutex;
 uint64_t gGeneration{0};
+// The queued set: a new one (each clear) ends a replay still walking the old one, even for the same generation.
+uint64_t gSet{0};
 std::string gPath;
 std::string gConfig;
 bool gWindowOpen{false};
@@ -266,11 +268,13 @@ std::vector<Entry> readEntries(const std::string& path, const std::string& confi
 // Lays the active set out from its end, while the layout thread asks for it from its start: text the layout thread
 // reaches first is claimed by it and not laid out here.
 void replay(std::vector<Entry> entries, uint64_t generation) {
+  uint64_t set = 0;
   {
     std::lock_guard lock(gMutex);
-    if (gGeneration != generation || entries.empty()) {
+    if (gGeneration != generation || entries.empty() || !gQueue.empty()) {
       return;
     }
+    set = gSet;
     gQueue.reserve(entries.size());
     for (auto& entry : entries) {
       gQueued.emplace(hashOf(entry.identity), gQueue.size());
@@ -288,7 +292,7 @@ void replay(std::vector<Entry> entries, uint64_t generation) {
     uint64_t hash = 0;
     {
       std::lock_guard lock(gMutex);
-      if (gGeneration != generation) {
+      if (gGeneration != generation || gSet != set) {
         return;
       }
       if (!gQueue[index]) {
@@ -327,7 +331,7 @@ void replay(std::vector<Entry> entries, uint64_t generation) {
     } catch (const jni::JniException&) {
     }
     std::lock_guard lock(gMutex);
-    if (gGeneration != generation) {
+    if (gGeneration != generation || gSet != set) {
       return;
     }
     gReplayed.emplace(
@@ -392,6 +396,7 @@ PendingWrite takePendingLocked() {
 
 void clearSetLocked() {
   gActive.store(false, std::memory_order_release);
+  ++gSet;
   gQueue.clear();
   gQueued.clear();
   gReplayed.clear();

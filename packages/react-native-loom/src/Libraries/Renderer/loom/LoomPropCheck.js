@@ -112,7 +112,7 @@ for (const key of [
 }
 
 const ENUMS = {
-  position: ['absolute', 'relative', 'static'],
+  position: ['absolute', 'relative', 'static', 'sticky'],
   display: ['flex', 'none', 'contents'],
   flexDirection: ['row', 'column', 'row-reverse', 'column-reverse'],
   flexWrap: ['wrap', 'nowrap', 'wrap-reverse'],
@@ -125,17 +125,43 @@ const ENUMS = {
 };
 
 const LENGTH_STRING = /^-?(\d+\.?\d*|\.\d+)(%|px)?$/;
+/** Style math (`'50vw'`, `'calc(100vh - 80)'`, `'max(env(safe-area-inset-bottom), 12)'`): native reads and checks it. */
+const MATH_STRING = /\d(vw|vh|vmin|vmax)\b|\b(env|min|max|clamp|calc)\(/;
 
 const EASINGS = ['linear', 'ease', 'ease-in', 'ease-out', 'ease-in-out'];
-const TRANSITION_PROPERTIES = ['all', 'layout', 'opacity', 'backgroundColor', 'borderRadius', 'transform'];
+const TRANSITION_PROPERTIES = ['all', 'layout', 'opacity', 'backgroundColor', 'borderRadius', 'borderColor', 'transform', 'color'];
+const STATE_KEYS = [
+  ':pressed',
+  ':focused',
+  ':hovered',
+  ':focusWithin',
+  ':disabled',
+  ':selected',
+  ':checked',
+  ':placeholderShown',
+  ':stuck',
+];
 
 /** Why a `transition` value is invalid, or null. */
 function transitionProblem(value) {
   if (typeof value === 'number') {
     return Number.isFinite(value) && value >= 0 ? null : 'a duration of 0 or more milliseconds';
   }
-  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
-    return 'a duration in milliseconds or {duration, delay, easing, properties}';
+  if (Array.isArray(value)) {
+    for (let i = 0; i < value.length; i++) {
+      const entry = value[i];
+      if (entry === null || typeof entry !== 'object' || Array.isArray(entry)) {
+        return `entry ${i} as {duration, delay, easing, properties} (got ${describe(entry)})`;
+      }
+      const inner = transitionProblem(entry);
+      if (inner !== null) {
+        return `entry ${i} with ${inner}`;
+      }
+    }
+    return null;
+  }
+  if (value === null || typeof value !== 'object') {
+    return 'a duration in milliseconds, {duration, delay, easing, properties}, or an array of those';
   }
   for (const key in value) {
     if (key !== 'duration' && key !== 'delay' && key !== 'easing' && key !== 'properties') {
@@ -170,14 +196,23 @@ function transitionProblem(value) {
 }
 
 const WHEN_BOUNDS = ['minWidth', 'maxWidth', 'minHeight', 'maxHeight'];
+const WHEN_CONDITIONS = [...WHEN_BOUNDS, 'colorScheme', 'reduceMotion'];
+
+/** Why a state style (`':pressed'`) is invalid (its shape; its values are checked as styles), or null. */
+function stateProblem(value) {
+  if (typeof value !== 'object' || (Array.isArray(value) && value.some(v => v != null && typeof v !== 'object'))) {
+    return 'a style object (or an array of them), applied while the view is in that state';
+  }
+  return null;
+}
 
 /** Why a `when` value is invalid (its shape; nested style values are checked as styles), or null. */
 function whenProblem(value) {
   if (!Array.isArray(value)) {
     return 'an array of {minWidth, maxWidth, minHeight, maxHeight, style}';
   }
-  if (value.length > 64) {
-    return `at most 64 entries (got ${value.length})`;
+  if (value.length > 48) {
+    return `at most 48 entries (got ${value.length})`;
   }
   for (let i = 0; i < value.length; i++) {
     const entry = value[i];
@@ -185,33 +220,50 @@ function whenProblem(value) {
       return `entry ${i} as {minWidth, maxWidth, minHeight, maxHeight, style} (got ${describe(entry)})`;
     }
     for (const key in entry) {
-      if (key !== 'style' && !WHEN_BOUNDS.includes(key)) {
-        return `entry ${i} with only minWidth, maxWidth, minHeight, maxHeight and style (not "${key}")`;
+      if (key !== 'style' && !WHEN_CONDITIONS.includes(key)) {
+        return `entry ${i} with only ${WHEN_CONDITIONS.join(', ')} and style (not "${key}")`;
       }
-      if (key !== 'style' && entry[key] !== undefined && !(typeof entry[key] === 'number' && Number.isFinite(entry[key]))) {
-        return `entry ${i} ${key} as a number of points (got ${describe(entry[key])})`;
+      const condition = entry[key];
+      if (key === 'colorScheme') {
+        if (condition !== undefined && condition !== 'light' && condition !== 'dark') {
+          return `entry ${i} colorScheme as 'light' or 'dark' (got ${describe(condition)})`;
+        }
+      } else if (key === 'reduceMotion') {
+        if (condition !== undefined && typeof condition !== 'boolean') {
+          return `entry ${i} reduceMotion as true or false (got ${describe(condition)})`;
+        }
+      } else if (key !== 'style' && condition !== undefined && !(typeof condition === 'number' && Number.isFinite(condition))) {
+        return `entry ${i} ${key} as a number of points (got ${describe(condition)})`;
       }
     }
     if (entry.style == null) {
       return `entry ${i} with a style to apply`;
     }
-    if (!WHEN_BOUNDS.some(key => entry[key] !== undefined)) {
-      return `entry ${i} with at least one of minWidth, maxWidth, minHeight, maxHeight (without one it always applies)`;
+    if (!WHEN_CONDITIONS.some(key => entry[key] !== undefined)) {
+      return `entry ${i} with at least one of ${WHEN_CONDITIONS.join(', ')} (without one it always applies)`;
     }
   }
   return null;
 }
 
 /** Why `value` is invalid for `key`, or null. */
+const IS_NATIVE_VALUE = Symbol.for('react-native-loom.nativeValue');
+
 function problem(key, value) {
   if (value == null) {
     return null;
+  }
+  if (typeof value === 'object' && value[IS_NATIVE_VALUE] === true) {
+    return null; // a native source value (LoomSources.js checks where it may go)
   }
   if (key === 'transition') {
     return transitionProblem(value);
   }
   if (key === 'when') {
     return whenProblem(value);
+  }
+  if (STATE_KEYS.includes(key)) {
+    return stateProblem(value);
   }
   const kind = KINDS[key];
   if (kind === COLOR) {
@@ -229,6 +281,11 @@ function problem(key, value) {
     }
     if (typeof value === 'string' && (value === 'auto' || LENGTH_STRING.test(value))) {
       return null;
+    }
+    if (typeof value === 'string' && MATH_STRING.test(value)) {
+      return key.startsWith('border')
+        ? "a number: style math ('50vw', 'calc()', 'env()') works in layout lengths (width, margin, padding, inset...)"
+        : null;
     }
     return typeof value === 'object' ? null : "a number, a percentage or 'auto'";
   }
@@ -384,21 +441,38 @@ function checkStyle(style, type, fiber) {
       }
     }
   }
+  for (const state of STATE_KEYS) {
+    const value = flat[state];
+    if (value != null && stateProblem(value) === null) {
+      const nested = flattenStyle(value);
+      if (nested != null) {
+        checkFlat(nested, type, fiber, site, owner, host, `${state}.`);
+      }
+    }
+  }
 }
 
 function checkFlat(flat, type, fiber, site, owner, host, path) {
   for (const key in flat) {
     const value = flat[key];
-    if (path !== '' && (key === 'when' || key === 'transition')) {
+    const inState = path.charCodeAt(0) === 58; // ':'
+    if (path !== '' && (key === 'when' || STATE_KEYS.includes(key) || (key === 'transition' && !inState))) {
       report(
         (owner || '') + '|' + host + '|' + path + key,
         `Loom: ${site} puts "${key}" inside "${path.slice(0, -1)}" on <${host}>. ` +
-          `It only works at the top level of the style, so Loom ignores it there. Move it out of "when".`,
+          `It only works at the top level of the style, so Loom ignores it there. Move it next to "${path.split('.')[0].replace(/\[\d+\]$/, '')}".` +
+          (key === 'transition' ? ' (A "transition" inside a state such as ":pressed" is allowed: it times entering that state.)' : ''),
         fiber,
       );
       continue;
     }
-    if (key !== 'transition' && key !== 'when' && StyleAttributes[key] === undefined && !takes(type.valid, key)) {
+    if (
+      key !== 'transition' &&
+      key !== 'when' &&
+      !STATE_KEYS.includes(key) &&
+      StyleAttributes[key] === undefined &&
+      !takes(type.valid, key)
+    ) {
       const near = suggestion(key);
       report(
         (owner || '') + '|' + host + '|?' + path + key,
@@ -420,7 +494,9 @@ function checkFlat(flat, type, fiber, site, owner, host, path) {
           ? "Loom uses the default for the invalid part (250 ms, 'ease', every property)."
           : key === 'when'
             ? 'Loom ignores the invalid entries (a value that is not an array: all of "when").'
-            : `Native ignores the value and keeps "${key}" at its default.`) +
+            : STATE_KEYS.includes(key)
+              ? `Loom ignores "${key}", so the view looks the same in that state.`
+              : `Native ignores the value and keeps "${key}" at its default.`) +
         hint(key, value),
       fiber,
     );

@@ -77,9 +77,101 @@ internal class PreparedLayoutTextView(context: Context) : ViewGroup(context), Re
             effectiveValue?.layout?.text?.let { filterClickableSpans(it) } ?: emptyList()
 
         field = effectiveValue
+        scheduleAsyncText(effectiveValue)
         invalidate()
       }
     }
+
+  /** The latest background recording asked for, and the last one finished (drawn while its size still fits). */
+  private var asyncPending: LoomAsyncText? = null
+  private var asyncDrawn: LoomAsyncText? = null
+
+  @OptIn(UnstableReactNativeAPI::class)
+  private fun scheduleAsyncText(value: PreparedLayout?) {
+    asyncPending = null
+    if (!LoomAsyncText.enabled || value == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+      asyncDrawn = null
+      return
+    }
+    val layout = value.layout
+    val spanned = layout.text as? Spanned
+    // Main-thread cases, as on iOS: selectable or pressable text and spans that draw on the canvas themselves.
+    if (selection != null || clickableSpans.isNotEmpty() ||
+        (spanned != null &&
+            (spanned.getSpans(0, spanned.length, CanvasEffectSpan::class.java).isNotEmpty() ||
+                spanned.getSpans(0, spanned.length, AnimatedEffectSpan::class.java).isNotEmpty()))) {
+      asyncDrawn = null
+      return
+    }
+    asyncPending =
+        LoomAsyncText.record(layout) { done ->
+          if (asyncPending === done) {
+            asyncPending = null
+            if (done.recorded) {
+              asyncDrawn = done
+              invalidate()
+            } else {
+              asyncDrawn = null
+            }
+          }
+        }
+  }
+
+  /**
+   * Draws `layout` from a background recording when there is one: the finished recording of this layout, else the
+   * previous one while it has the same size (the new text shows a frame later), else nothing on a first appearance.
+   * A size change waits for the recording, never drawing the same layout on two threads. False: draw synchronously.
+   */
+  private fun drawAsyncText(canvas: Canvas, layout: Layout): Boolean {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || !canvas.isHardwareAccelerated) {
+      asyncPending?.let { if (it.layout === layout) it.await() }
+      return false
+    }
+    val pending = asyncPending
+    val drawn = asyncDrawn
+    // The renderer frees a node's display list once nothing draws it (a view hidden or pooled for a frame): draw this
+    // frame synchronously and record again.
+    if (drawn != null && !drawn.node.hasDisplayList()) {
+      asyncDrawn = null
+      if (pending != null && pending.layout === layout) {
+        pending.await()
+        asyncPending = null
+        if (!pending.recorded) {
+          return false
+        }
+        asyncDrawn = pending
+        canvas.drawRenderNode(pending.node)
+        return true
+      }
+      if (pending == null) {
+        preparedLayout?.let { scheduleAsyncText(it) }
+      }
+      return false
+    }
+    if (pending != null && pending.layout === layout) {
+      if (drawn != null && drawn.recorded && drawn.layout.width == layout.width && drawn.layout.height == layout.height) {
+        canvas.drawRenderNode(drawn.node)
+        return true
+      }
+      if (drawn == null) {
+        return true // first appearance: the text arrives with the recording
+      }
+      pending.await()
+      asyncPending = null
+      if (!pending.recorded) {
+        asyncDrawn = null
+        return false
+      }
+      asyncDrawn = pending
+      canvas.drawRenderNode(pending.node)
+      return true
+    }
+    if (drawn != null && drawn.layout === layout) {
+      canvas.drawRenderNode(drawn.node)
+      return true
+    }
+    return false
+  }
 
   var overflow: Overflow = Overflow.VISIBLE
     set(value) {
@@ -109,6 +201,8 @@ internal class PreparedLayoutTextView(context: Context) : ViewGroup(context), Re
     selectionColor = null
     lastFrameTimeNanos = 0L
     preparedLayout = null
+    asyncPending = null
+    asyncDrawn = null
   }
 
   override fun onVisibilityChanged(changedView: View, visibility: Int) {
@@ -152,7 +246,9 @@ internal class PreparedLayoutTextView(context: Context) : ViewGroup(context), Re
         }
       }
 
-      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+      if (drawAsyncText(canvas, layout)) {
+        // drawn from the background recording
+      } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
         Api34Utils.draw(layout, canvas, selection?.path, selectionPaint)
       } else {
         layout.draw(canvas, selection?.path, selectionPaint, 0)

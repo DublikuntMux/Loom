@@ -57,4 +57,4 @@ LoomPerformance.launchTimings();
   `snapshot_first_frame` and `snapshot_hydrate_end`.
 - Send these to your own analytics to see what users see.
 
-It works on iOS today; Android is coming.
+It works on iOS and Android. The [performance reporter](/guide/performance-reporter) shows the same frames in the app.

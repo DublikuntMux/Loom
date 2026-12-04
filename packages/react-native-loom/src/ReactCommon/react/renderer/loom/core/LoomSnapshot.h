@@ -254,6 +254,8 @@ class LoomSnapshotStore {
   void remove(const std::string& routeKey);
   /** Deletes every snapshot file and the index; the store is empty (in memory too). */
   void clearAll();
+  /** The stored snapshot files: how many and their bytes on disk (reads the directory; `LoomPerformance`). */
+  std::pair<size_t, uint64_t> storedSize();
   /**
    * The modules the previous launch of this bundle evaluated before its first commit and that JS
    * evaluates ahead of the first render (see integration/launchModules.js), as JS wrote them; empty

@@ -33,6 +33,7 @@ const {allocateTags, getType, Instance, TextInstance} = require('./LoomTypes');
 const {processColor} = require('./LoomRNContract');
 const {inBoundUpdates} = require('./LoomListHost');
 const {isSignal, isSignalsUsed, observeWith, unobserve} = require('./LoomSignals');
+const Sources = require('./LoomSources');
 
 // Development only (LoomDevtools.js); production bundles drop the require.
 const Devtools = __DEV__ ? require('./LoomDevtools') : null;
@@ -143,7 +144,7 @@ function nativeValue(instance, key, isStyle, value) {
     }
     process = styleTable.process[key];
   } else {
-    if (keyOf(type, key) === 0) {
+    if (keyOf(type, key) <= 0) {
       return undefined;
     }
     process = type.process[key];
@@ -183,7 +184,7 @@ function fallbackReason(instance, key, isStyle, value, nested) {
   if (nativeCapabilities() !== true) {
     return 'this build has no native signal table';
   }
-  const known = (isStyle ? styleKeyOf(key) : keyOf(instance.type, key)) !== 0;
+  const known = (isStyle ? styleKeyOf(key) : keyOf(instance.type, key)) > 0;
   if (!known) {
     return 'the view config does not know `' + key + '`';
   }
@@ -727,6 +728,119 @@ function bindInstance(instance, state, path, key, signal, value, nested, at) {
   state.next.push(binding);
 }
 
+/** A short description of the view, for errors. */
+function whereOf(instance) {
+  const fiber = instance.internalInstanceHandle;
+  let owner = fiber != null ? fiber._debugOwner : null;
+  const name = owner != null && owner.type != null ? owner.type.displayName || owner.type.name : null;
+  return `<${instance.hostType ?? 'View'}>` + (name ? ` in <${name}>` : '');
+}
+
+/** Native values in one style object: its paint keys and transform into `out`, their first-frame values in place. */
+function collectSourceStyle(style, out, where) {
+  let copy = null;
+  for (const key in style) {
+    const value = style[key];
+    if (value === null || typeof value !== 'object') {
+      continue;
+    }
+    if (Sources.isNativeValue(value)) {
+      Sources.checkKey(key, where, value.tree);
+      out.props[key] = value.tree;
+      if (copy === null) {
+        copy = {...style};
+      }
+      copy[key] = Sources.initialOf(value.tree);
+    } else if (key === 'transform' && Array.isArray(value) && value.some(hasNativeValue)) {
+      const {spec, initial} = Sources.splitTransform(value, where);
+      out.transform = spec;
+      if (copy === null) {
+        copy = {...style};
+      }
+      copy.transform = initial;
+    }
+  }
+  return copy;
+}
+
+function hasNativeValue(item) {
+  if (item === null || typeof item !== 'object') {
+    return false;
+  }
+  for (const op in item) {
+    if (Sources.isNativeValue(item[op])) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Native sources in `props`: a `scrollSource` / `panSource` makes the view a producer (the prop does not reach
+ * native), and native values in its style bind its paint to them (the first frame shows their value with every
+ * source at 0). Returns `props`, or a copy without them.
+ */
+function resolveSources(instance, props) {
+  let out = props;
+  let producer = null;
+  for (const key of ['scrollSource', 'panSource']) {
+    const value = props[key];
+    if (value == null) {
+      continue;
+    }
+    if (!Sources.isSource(value) || value[Sources.IS_SOURCE] !== (key === 'scrollSource' ? Sources.KIND_SCROLL : Sources.KIND_PAN)) {
+      throw new TypeError(
+        `Loom: ${whereOf(instance)} got ${key}=${String(value)}. Pass ` +
+          (key === 'scrollSource' ? 'useScrollSource()' : 'usePanSource()') + ' from react-native-loom.',
+      );
+    }
+    producer = value;
+    if (out === props) {
+      out = {...props};
+    }
+    delete out[key];
+  }
+  Sources.syncProducer(instance, producer);
+  const style = props.style;
+  const spec = {props: {}, transform: null};
+  if (style != null && typeof style === 'object') {
+    const where = whereOf(instance);
+    if (Array.isArray(style)) {
+      let layers = null;
+      for (let i = 0; i < style.length; i++) {
+        const layer = style[i];
+        if (layer === null || typeof layer !== 'object' || Array.isArray(layer)) {
+          continue;
+        }
+        const copy = collectSourceStyle(layer, spec, where);
+        if (copy !== null) {
+          if (layers === null) {
+            layers = style.slice();
+          }
+          layers[i] = copy;
+        }
+      }
+      if (layers !== null) {
+        if (out === props) {
+          out = {...props};
+        }
+        out.style = layers;
+      }
+    } else {
+      const copy = collectSourceStyle(style, spec, where);
+      if (copy !== null) {
+        if (out === props) {
+          out = {...props};
+        }
+        out.style = copy;
+      }
+    }
+  }
+  const bound = Object.keys(spec.props).length > 0 || spec.transform !== null;
+  Sources.syncBinding(instance, bound ? {props: spec.props, transform: spec.transform ?? []} : null);
+  return out;
+}
+
 /** Binds a style value that is a signal or holds one (`transform: [{scale: sig}]`). */
 function bindStyleValue(instance, state, basePath, layer, styleKey, styleValue) {
   const at = {layer, key: styleKey};
@@ -756,7 +870,13 @@ function bindStyleValue(instance, state, basePath, layer, styleKey, styleValue) 
  * when nothing is bound, so the common path allocates nothing.
  */
 function resolveProps(instance, props) {
-  if (isSignalsUsed() !== true || props === null || typeof props !== 'object') {
+  if (props === null || typeof props !== 'object') {
+    return props;
+  }
+  if (Sources.isUsed() === true) {
+    props = resolveSources(instance, props);
+  }
+  if (isSignalsUsed() !== true) {
     return props;
   }
   const state = {props, resolved: props, style: null, layers: null, next: null};
@@ -962,6 +1082,9 @@ function takePausedProps(instance) {
  * and native drops a deleted node's bindings itself (LoomRenderer `dropSubtree`), so no call is made for it.
  */
 function disposeBindings(instance, viewDeleted) {
+  if (instance.loomSourceJson != null || instance.loomSourceId) {
+    Sources.dispose(instance, viewDeleted);
+  }
   const bindings = instance.bindings;
   instance.bindings = null;
   if (bindings == null) {

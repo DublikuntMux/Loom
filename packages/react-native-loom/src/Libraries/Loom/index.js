@@ -25,10 +25,32 @@ const {loomComponent} = require('../Renderer/loom/LoomComponent');
 const Snapshot = require('../Renderer/loom/LoomSnapshot');
 const {LoomShell} = require('../Renderer/loom/LoomShell');
 const {LoomSnapshotSplash} = require('../Renderer/loom/LoomSnapshotSplash');
+const LoomScreenSnapshot = require('./LoomScreenSnapshot');
+const LoomScreenPrerender = require('./LoomScreenPrerender');
 const {LoomDevOverlay} = require('../Renderer/loom/LoomDevOverlay');
 const {measureText} = require('../Renderer/loom/LoomMeasureText');
+const {registerViewTransitionClass} = require('../Renderer/loom/LoomViewTransitionClasses');
 const {LoomPerformance} = require('../Renderer/loom/LoomPerformance');
+const Sources = require('../Renderer/loom/LoomSources');
 const React = require('react');
+
+/** A scroll offset source for this component's lifetime: pass it to a ScrollView as `scrollSource`. */
+function useScrollSource() {
+  const ref = React.useRef(null);
+  if (ref.current === null) {
+    ref.current = Sources.createScrollSource();
+  }
+  return ref.current;
+}
+
+/** A pan source for this component's lifetime: pass it to a View as `panSource`. */
+function usePanSource(options) {
+  const ref = React.useRef(null);
+  if (ref.current === null) {
+    ref.current = Sources.createPanSource(options);
+  }
+  return ref.current;
+}
 
 // Development only: the event stream the DevTools panel and the overlay read. Production bundles drop it.
 const LoomDevtools = __DEV__ ? require('../Renderer/loom/LoomDevtools') : null;
@@ -114,6 +136,15 @@ module.exports = {
   LoomDevtools,
   LoomSnapshot,
   LoomSnapshotSplash,
+  LoomScreenSnapshot,
+  LoomScreenPrerender,
   measureText,
+  registerViewTransitionClass,
   LoomPerformance,
+  useScrollSource,
+  usePanSource,
+  createScrollSource: Sources.createScrollSource,
+  createPanSource: Sources.createPanSource,
+  keyboard: Sources.keyboard,
+  useEnv: Sources.useEnv,
 };

@@ -12,7 +12,7 @@ extern "C" {
  * The list's scroll offset (points), velocity (points per second) and whether a finger is on it (dragging). Any
  * thread; queues at most one worker step.
  */
-void LoomListPublish(int tag, double offset, double velocity, int touching);
+void LoomListPublish(int tag, double offset, double velocity, int touching, long long applied);
 /** Drag: phase 1 begin (with the row's view tag), 2 move (centre in content points), 3 end, 4 cancel. */
 void LoomListPublishDrag(int tag, int phase, int rowTag, double center);
 /** The host's pull-to-refresh gesture completed. */

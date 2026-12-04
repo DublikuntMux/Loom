@@ -562,6 +562,27 @@ void LoomSnapshotStore::setLaunchModules(const std::string& modules) {
   writeFileAtomically(filePath("launch-modules.txt"), bundle_ + "\n" + modules);
 }
 
+std::pair<size_t, uint64_t> LoomSnapshotStore::storedSize() {
+  std::filesystem::path directory;
+  {
+    std::lock_guard lock(mutex_);
+    directory = directory_;
+  }
+  size_t files = 0;
+  uint64_t bytes = 0;
+  std::error_code error;
+  if (directory.empty() || !std::filesystem::is_directory(directory, error)) {
+    return {0, 0};
+  }
+  for (const auto& entry : std::filesystem::directory_iterator(directory, error)) {
+    if (entry.is_regular_file(error)) {
+      ++files;
+      bytes += entry.file_size(error);
+    }
+  }
+  return {files, bytes};
+}
+
 void LoomSnapshotStore::clearAll() {
   std::lock_guard lock(mutex_);
   launchKeys_.clear();

@@ -5,6 +5,7 @@
  * LICENSE file in the root directory of this source tree.
  */
 
+#include <atomic>
 #import "RCTComponentViewRegistry.h"
 
 #import <Foundation/NSMapTable.h>
@@ -79,6 +80,22 @@ static RCTComponentViewDescriptor RCTLoomDescriptorForView(UIView<RCTComponentVi
           : true,
   };
 #pragma clang diagnostic pop
+}
+
+// `LoomPerformance` memory counters: views waiting in every registry's recycle pool (main thread writes).
+static std::atomic<size_t> RCTLoomPooledViews{0};
+size_t RCTLoomPooledViewCount(void)
+{
+  return RCTLoomPooledViews.load(std::memory_order_relaxed);
+}
+
+static size_t RCTLoomPoolSize(const std::unordered_map<ComponentHandle, std::vector<RCTComponentViewDescriptor>> &pool)
+{
+  size_t count = 0;
+  for (const auto &entry : pool) {
+    count += entry.second.size();
+  }
+  return count;
 }
 
 @implementation RCTComponentViewRegistry {
@@ -166,6 +183,7 @@ static RCTComponentViewDescriptor RCTLoomDescriptorForView(UIView<RCTComponentVi
 
 - (void)dealloc
 {
+  RCTLoomPooledViews.fetch_sub(RCTLoomPoolSize(_recyclePool), std::memory_order_relaxed);
   [self _stopLaunchPrewarm];
 }
 
@@ -301,6 +319,7 @@ static RCTComponentViewDescriptor RCTLoomDescriptorForView(UIView<RCTComponentVi
 
   auto componentViewDescriptor = recycledViews.back();
   recycledViews.pop_back();
+  RCTLoomPooledViews.fetch_sub(1, std::memory_order_relaxed);
   _poolTouched = YES;
   return componentViewDescriptor;
 }
@@ -321,6 +340,7 @@ static RCTComponentViewDescriptor RCTLoomDescriptorForView(UIView<RCTComponentVi
   [componentViewDescriptor.view prepareForRecycle];
 
   recycledViews.push_back(componentViewDescriptor);
+  RCTLoomPooledViews.fetch_add(1, std::memory_order_relaxed);
   _poolTouched = YES;
   if (!_trimScheduled && recycledViews.size() > RCTComponentViewRegistryRecyclePoolIdleSize) {
     [self _scheduleRecyclePoolTrim];
@@ -349,6 +369,7 @@ static RCTComponentViewDescriptor RCTLoomDescriptorForView(UIView<RCTComponentVi
       if (views.size() > RCTComponentViewRegistryRecyclePoolIdleSize) {
         while (views.size() > RCTComponentViewRegistryRecyclePoolIdleSize) {
           views.pop_back();
+          RCTLoomPooledViews.fetch_sub(1, std::memory_order_relaxed);
         }
       }
     }
@@ -357,6 +378,7 @@ static RCTComponentViewDescriptor RCTLoomDescriptorForView(UIView<RCTComponentVi
 
 - (void)handleApplicationDidReceiveMemoryWarningNotification
 {
+  RCTLoomPooledViews.fetch_sub(RCTLoomPoolSize(_recyclePool), std::memory_order_relaxed);
   _recyclePool.clear();
   [self _stopLaunchPrewarm];
   _launchViews.clear();

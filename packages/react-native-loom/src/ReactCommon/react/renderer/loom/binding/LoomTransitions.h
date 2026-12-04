@@ -33,6 +33,8 @@ class LoomTransitions : public std::enable_shared_from_this<LoomTransitions> {
     std::function<void(SurfaceId, LoomMountBatch)> applyBatch;
     std::function<void(const std::vector<std::pair<Tag, LoomProps>>&)> applyPaint;
     std::function<bool(SurfaceId)> isSurfaceActive;
+    /** Writes a text node's props natively (a relayout of its text); false when the node is gone. */
+    std::function<bool(SurfaceId, Tag, LoomProps)> applyText;
   };
 
   explicit LoomTransitions(Host host);
@@ -43,11 +45,20 @@ class LoomTransitions : public std::enable_shared_from_this<LoomTransitions> {
 
   void processBatch(SurfaceId surfaceId, LoomMountBatch& batch, const LoomLayoutAnimationGeometry& geometry);
 
+  /**
+   * A paragraph's `color` changes from `from` to `to` under `transition` (`LoomRenderer::textTransition`): returns
+   * the color to commit now (the one on screen) and writes the following frames through `applyText`, or nothing
+   * when the change applies at once.
+   */
+  std::optional<LoomValue>
+  textColor(SurfaceId surfaceId, Tag tag, const LoomValue& from, const LoomValue& to, const LoomValue& transition);
+
  private:
   struct Config;
   struct PropAnimation;
   struct ViewState;
   struct Surface;
+  struct TextAnimation;
 
   bool follow(
       Surface& surface,
@@ -62,6 +73,7 @@ class LoomTransitions : public std::enable_shared_from_this<LoomTransitions> {
   Host host_;
   std::mutex mutex_;
   std::unordered_map<SurfaceId, Surface> surfaces_;
+  std::unordered_map<Tag, TextAnimation> texts_;
   uint64_t subscription_{0};
 };
 

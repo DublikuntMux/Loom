@@ -180,7 +180,6 @@ struct Config {
   float padCrossEnd{0};
   float estimated{64};
   bool alignAtEnd{false};
-  bool keepEdgesWarm{true};
   /** Prepare zone, in viewports (plan 5.3). */
   float backZone{0.25f};
   float minLead{0.5f};
@@ -191,6 +190,10 @@ struct Config {
   float endThreshold{1.0f};
   /** `maintainScrollAtEnd`: follow appends while within this many viewports of the end; <0 keeps the position. */
   float maintainThreshold{-1.0f};
+  /** `viewabilityConfig`: 0 any visible pixel, 1 the item's share (`itemVisiblePercentThreshold`), 2 the viewport's. */
+  int viewabilityMode{0};
+  /** Percent the item's (or the viewport's) visible part must reach; a fully visible item is always viewable. */
+  float viewabilityThreshold{0};
 };
 
 /** Input of one planning step. */

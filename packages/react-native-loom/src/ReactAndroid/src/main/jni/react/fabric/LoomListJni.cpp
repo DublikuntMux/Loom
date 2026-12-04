@@ -23,8 +23,9 @@ JNIEXPORT void JNICALL Java_com_facebook_react_views_loomlist_LoomListNative_pub
     jint tag,
     jdouble offset,
     jdouble velocity,
-    jboolean touching) {
-  ListInbox::get().publish(static_cast<facebook::react::Tag>(tag), offset, velocity, touching != JNI_FALSE);
+    jboolean touching,
+    jint applied) {
+  ListInbox::get().publish(static_cast<facebook::react::Tag>(tag), offset, velocity, touching != JNI_FALSE, applied);
 }
 
 JNIEXPORT void JNICALL Java_com_facebook_react_views_loomlist_LoomListNative_publishDrag(

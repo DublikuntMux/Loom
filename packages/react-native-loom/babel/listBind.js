@@ -1981,9 +1981,14 @@ module.exports = function listBindFeature(api) {
       plan.hooks.forEach((call, i) => {
         if (hookKinds[i].kind === 'keep') {
           if (hookKinds[i].compared) {
-            call.node.arguments = call.node.arguments.map((argument, j) =>
-              t.callExpression(runtime('ka'), [t.cloneNode(lpH), t.numericLiteral(i), t.numericLiteral(j), argument]),
-            );
+            call.node.arguments = call.get('arguments').map((argument, j) => {
+              const names = captureList(argument, fn);
+              const recorded = [t.cloneNode(lpH), t.numericLiteral(i), t.numericLiteral(j), argument.node];
+              if (names !== null) {
+                recorded.push(capturesNode(names));
+              }
+              return t.callExpression(runtime('ka'), recorded);
+            });
           }
           call.replaceWith(t.callExpression(runtime('keep'), [t.cloneNode(lpH), t.numericLiteral(i), call.node]));
           call.skip();
@@ -2118,6 +2123,42 @@ module.exports = function listBindFeature(api) {
       return true;
     }
 
+    // An inline callback passed to a compared hook is new on every render. What it computes depends only on the
+    // component's own variables it captures: their values stand in for it when the getter compares an item's
+    // arguments with the render's. Null for anything else (compared by identity).
+    function captureList(argument, owner) {
+      if (!argument.isArrowFunctionExpression() && !argument.isFunctionExpression()) {
+        return null;
+      }
+      const names = new Set();
+      let followable = true;
+      argument.traverse({
+        ThisExpression() {
+          followable = false;
+        },
+        Identifier(id) {
+          if (id.node.name === 'arguments' && argument.isFunctionExpression()) {
+            followable = false;
+          }
+          if (!id.isReferencedIdentifier()) {
+            return;
+          }
+          const binding = id.scope.getBinding(id.node.name);
+          if (binding === undefined || binding.path.findParent(parent => parent === argument) != null) {
+            return; // a global, or declared inside the callback
+          }
+          if (binding.path.findParent(parent => parent === owner) != null) {
+            names.add(id.node.name);
+          }
+        },
+      });
+      return followable ? [...names].sort() : null;
+    }
+
+    function capturesNode(names) {
+      return t.objectExpression([t.objectProperty(t.identifier('$c'), t.arrayExpression(names.map(name => t.identifier(name))))]);
+    }
+
     function transformGetter(getterPath, plan, hookKinds, hParam) {
       // Hooks, in the same order as the render's.
       const hooks = [];
@@ -2139,7 +2180,11 @@ module.exports = function listBindFeature(api) {
           call.replaceWith(first != null ? first : t.identifier('undefined'));
         } else if (hookKinds[i] !== undefined && hookKinds[i].compared) {
           // The cell's value, once the item's arguments are the ones the cell's render passed.
-          call.replaceWith(t.callExpression(runtime('hv'), [t.cloneNode(hParam), t.numericLiteral(i), t.arrayExpression(call.node.arguments)]));
+          const args = call.get('arguments').map(argument => {
+            const names = captureList(argument, getterPath);
+            return names !== null ? capturesNode(names) : argument.node;
+          });
+          call.replaceWith(t.callExpression(runtime('hv'), [t.cloneNode(hParam), t.numericLiteral(i), t.arrayExpression(args)]));
         } else {
           call.replaceWith(t.memberExpression(t.cloneNode(hParam), t.numericLiteral(i), true));
         }

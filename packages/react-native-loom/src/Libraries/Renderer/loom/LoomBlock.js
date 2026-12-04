@@ -18,6 +18,12 @@ const {allocateTags, getType, Instance} = require('./LoomTypes');
 const Snapshot = require('./LoomSnapshot');
 const Bind = require('./LoomBind');
 const {isSignal, isSignalsUsed} = require('./LoomSignals');
+const Sources = require('./LoomSources');
+
+/** A bound node's props go through `resolveProps`: signals or native sources are in use. */
+function bindingUsed() {
+  return isSignalsUsed() === true || Sources.isUsed() === true;
+}
 const {STYLE_ID_KEY} = require('./LoomStyleIds');
 
 function Slot(index) {
@@ -419,7 +425,7 @@ function placeNode(block, index, placeHole, parentTag, capturing) {
     block.instances[index] = instance;
     handle = instance;
   }
-  if (node.bound && isSignalsUsed() === true) {
+  if (node.bound && bindingUsed()) {
     // The signal props of this node: the block owns their bindings, on this node's instance.
     props = Bind.resolveProps(instance, props);
   }
@@ -884,7 +890,7 @@ function hydrateBlock(instance, desc, props, handle, digestProps) {
       nodeHandle = owner;
     }
     let nodeProps = resolveNodeProps(node, values);
-    if (node.bound && isSignalsUsed() === true) {
+    if (node.bound && bindingUsed()) {
       nodeProps = Bind.resolveProps(owner, nodeProps);
     }
     instance.props[index] = nodeProps;
@@ -1159,7 +1165,7 @@ function holdsSignal(value, depth) {
   if (value === null || (typeof value !== 'object' && typeof value !== 'function')) {
     return false;
   }
-  if (isSignal(value)) {
+  if (isSignal(value) || Sources.isNativeValue(value) || Sources.isSource(value)) {
     return true;
   }
   if (depth >= 5 || typeof value !== 'object') {
@@ -1220,8 +1226,8 @@ function placeTemplate(block, placeHole, parentTag) {
       return false;
     }
   }
-  if (isSignalsUsed() === true) {
-    // A value that binds a signal needs its node's instance from the start: the per-node path.
+  if (bindingUsed()) {
+    // A value that binds a signal or a native source needs its node's instance from the start: the per-node path.
     const boundSlots = desc.boundSlots;
     for (let i = 0; i < boundSlots.length; i++) {
       if (holdsSignal(values[boundSlots[i]], 0)) {
@@ -1396,7 +1402,7 @@ function updateBlock(block, oldProps, newProps) {
         pseudo = block.pseudo[index] = {nativeTag: tagOf(block, index), type: node.type, propCount: block.propCounts[index]};
       }
       let after = resolveNodeProps(node, newValues);
-      if (node.bound && isSignalsUsed() === true) {
+      if (node.bound && bindingUsed()) {
         let bindOwner = owner;
         if (bindOwner === undefined && holdsSignal(after, 0)) {
           // Placed through a template with no instance of its own: it binds a signal from now on.

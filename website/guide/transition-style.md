@@ -24,15 +24,16 @@ Loom's additions to React Native's types are opt-in. Add them in `tsconfig.json`
 Without it, React Native's types stay as they are.
 :::
 
-What animates: `opacity`, `backgroundColor`, `borderRadius`, `transform` and the view's layout frame
-(position and size).
+What animates: `opacity`, `backgroundColor`, `borderColor`, `borderRadius`, `transform`, the view's
+layout frame (position and size), and a `Text`'s `color`. An array times properties separately, and
+states such as `':pressed'` animate with it: see [Interaction states](/guide/interaction-states).
 
 | Option | Default | |
 | --- | --- | --- |
 | `duration` | `250` | Milliseconds. `transition: 300` is short for `{duration: 300}`. |
 | `delay` | `0` | Milliseconds before it starts. |
 | `easing` | `'ease'` | `'linear'`, `'ease'`, `'ease-in'`, `'ease-out'`, `'ease-in-out'`, or a cubic-bezier `[x1, y1, x2, y2]`. |
-| `properties` | all | Any of `'opacity'`, `'backgroundColor'`, `'borderRadius'`, `'transform'`, `'layout'`, `'all'`. |
+| `properties` | all | Any of `'opacity'`, `'backgroundColor'`, `'borderColor'`, `'borderRadius'`, `'transform'`, `'color'`, `'layout'`, `'all'`. |
 
 - A change during an animation starts from where the view is now, so nothing jumps.
 - The first commit that has `transition` doesn't animate: there is no earlier value yet.
@@ -42,7 +43,10 @@ What animates: `opacity`, `backgroundColor`, `borderRadius`, `transform` and the
   the siblings of each view above it. Its own children take their new layout at once.
 - A `transform` animates when the old and new lists have the same operations in the same order;
   otherwise it changes at once. Colors from `PlatformColor` change at once.
+- A `Text`'s `color` animates when the `transition` is on that `Text` (a nested `Text` changes at
+  once). Each frame lays out the text again on the renderer thread, as `Animated` does for text, so
+  keep it to a few labels rather than every row of a list.
 - A `transition` value with a mistake logs an error in development naming the component, the file
   and line, and the bad part. Loom then uses the default for that part.
 
-It needs the Loom JS renderer. It works on iOS today; Android is coming.
+It needs the Loom JS renderer, on iOS and Android.

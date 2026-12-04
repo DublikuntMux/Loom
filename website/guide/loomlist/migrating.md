@@ -30,11 +30,11 @@ FlashList's `getItemType` and `estimatedItemSize` work the same as in FlashList.
 
 | FlatList | LoomList |
 |---|---|
-| `inverted` (for a chat) | `alignItemsAtEnd`, `maintainScrollAtEnd`, and start at the end ([Chats](/guide/loomlist/scrolling#chats)) |
-| `getItemLayout` | not needed: rows are measured natively as they are placed |
-| `stickyHeaderIndices` | `isStickyItem` |
-| `maintainVisibleContentPosition` | built in: adding items above doesn't move what the user sees |
-| `viewabilityConfig` | not supported: viewability uses the visible area |
+| `inverted` | same (flips the list as FlatList does; not with sticky rows or `reorderable`). For a chat, `alignItemsAtEnd` and `maintainScrollAtEnd` keep normal order ([Chats](/guide/loomlist/scrolling#chats)) |
+| `getItemLayout` | accepted, not needed: rows are measured natively as they are placed |
+| `stickyHeaderIndices` | same (ListHeaderComponent is index 0), or `isStickyItem` |
+| `maintainVisibleContentPosition` | accepted, always on: adding items above doesn't move what the user sees (`autoscrollToTopThreshold` is ignored) |
+| `viewabilityConfig` | same: `itemVisiblePercentThreshold`, `viewAreaCoveragePercentThreshold`, `minimumViewTime` |
 | `ItemSeparatorComponent` | draw it in the row, using `previous` or `next` from `renderItem` |
 
 Development builds warn about props LoomList doesn't support.

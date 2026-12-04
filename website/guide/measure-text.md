@@ -24,4 +24,4 @@ const {width, height, truncated} = measureText(message, {fontSize: 17, lineHeigh
   render, it throws and says so.
 - Bad arguments throw a `TypeError` that names the argument and the value it got.
 
-It needs the Loom JS renderer. It works on iOS today; Android is coming.
+It needs the Loom JS renderer.

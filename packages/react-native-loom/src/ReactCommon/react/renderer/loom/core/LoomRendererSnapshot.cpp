@@ -668,6 +668,56 @@ Snapshot LoomRenderer::exportSnapshot(
   return snapshot;
 }
 
+bool LoomRenderer::showScreenSnapshot(Tag parent, const Snapshot& snapshot) {
+  // Each screen snapshot takes its own tag range above the launch replay's, so two never collide with each other,
+  // with React's tags or with a replayed launch.
+  static constexpr Tag kBase = 1100000000;
+  static constexpr Tag kSpan = 10000000;
+  static Tag next = 0;
+  auto* host = find(parent);
+  if (host == nullptr || !host->children.empty() || snapshot.nodes.empty()) {
+    return false;
+  }
+  for (const auto& node : snapshot.nodes) {
+    if (node.tag <= 0 || node.tag >= kSpan) {
+      return false;
+    }
+  }
+  const Tag offset = kBase + (next++ % 100) * kSpan;
+  for (const auto& node : snapshot.nodes) {
+    if (find(node.tag + offset) != nullptr || findRawText(node.tag + offset) != nullptr) {
+      return false; // the range is still in use by a screen shown earlier
+    }
+  }
+  for (const auto& node : snapshot.nodes) {
+    const Tag tag = node.tag + offset;
+    if (node.isText) {
+      createRawTextNode(tag, node.text);
+    } else {
+      createNode(tag, node.componentName, node.props, nullptr);
+    }
+  }
+  for (const auto& node : snapshot.nodes) {
+    if (node.children.empty()) {
+      continue;
+    }
+    std::vector<Tag> children;
+    children.reserve(node.children.size());
+    for (const auto child : node.children) {
+      children.push_back(child + offset);
+    }
+    setChildren(node.tag + offset, children);
+  }
+  std::vector<Tag> roots;
+  roots.reserve(snapshot.rootChildren.size());
+  for (const auto child : snapshot.rootChildren) {
+    roots.push_back(child + offset);
+  }
+  setChildren(parent, roots);
+  commit();
+  return true;
+}
+
 void LoomRenderer::replaySnapshot(const Snapshot& snapshot, Tag tagOffset, Tag rootTag) {
   LoomFramePhase framePhase(LoomPhase::Replay);
   buildSnapshotReplay(snapshot, tagOffset, rootTag);

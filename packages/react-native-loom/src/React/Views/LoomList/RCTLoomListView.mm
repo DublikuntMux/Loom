@@ -848,7 +848,7 @@
   if (!_coreOffsetApplied) {
     return;
   }
-  LoomListPublish((int)self.reactTag.integerValue, [self mainOffset], velocity, _dragging ? 1 : 0);
+  LoomListPublish((int)self.reactTag.integerValue, [self mainOffset], velocity, _dragging ? 1 : 0, MAX(_offsetSeq, MAX(_shiftSeq, _animateSeq)));
 }
 
 // The status-bar tap is a jump like any other: the core prepares the start before the offset moves (plan 9.1).

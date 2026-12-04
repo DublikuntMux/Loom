@@ -231,13 +231,18 @@ LoomCompatNode::LoomCompatNode(
 void LoomCompatNode::updateProps(const folly::dynamic& props) {
   PropsParserContext context{node_->getSurfaceId(), compat_->contextContainer()};
   auto parsed = descriptor_.cloneProps(context, node_->getProps(), RawProps(props));
-  node_ = node_->clone(ShadowNodeFragment{.props = parsed});
-  node_->setMounted(true);
+  updateProps(std::move(parsed));
 }
 
 void LoomCompatNode::updateProps(Props::Shared props) {
+  const auto previousState = node_->getState();
   node_ = node_->clone(ShadowNodeFragment{.props = std::move(props)});
   node_->setMounted(true);
+  // A descriptor's `adopt` may derive state from the props (Nitro views carry their props in state on Android):
+  // the host needs that state as Fabric would mount it.
+  if (node_->getState() != previousState) {
+    stateDirty = true;
+  }
 }
 
 bool LoomCompatNode::updateState(const StateUpdate& update) {
