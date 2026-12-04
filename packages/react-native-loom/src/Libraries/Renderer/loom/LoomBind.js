@@ -881,8 +881,80 @@ function writeBound(instance, binding, value) {
   if (instance.placed !== true) {
     return; // not created natively yet: `place` writes its props from `currentProps`
   }
+  if (instance.hiddenDepth > 0) {
+    // Hidden (`<Activity mode="hidden">`, a suspended boundary): nothing is drawn, so nothing is committed. The
+    // props native last saw are kept and the difference is written once the view shows again (`resumeHidden`).
+    if (instance.pausedProps === undefined) {
+      instance.pausedProps = oldProps;
+    }
+    return;
+  }
   writeUpdate(instance, oldProps, next);
   scheduleBoundCommit(instance.container);
+}
+
+/** Calls `visit` for `node` and every instance below it (slots, blocks and text children included). */
+function eachInSubtree(node, visit) {
+  visit(node);
+  const children = node.children;
+  if (Array.isArray(children)) {
+    for (let i = 0; i < children.length; i++) {
+      eachInSubtree(children[i], visit);
+    }
+  }
+  const instances = node.block !== undefined ? node.instances : undefined;
+  if (Array.isArray(instances)) {
+    for (let i = 1; i < instances.length; i++) {
+      if (instances[i] != null && instances[i] !== node) {
+        eachInSubtree(instances[i], visit);
+      }
+    }
+  }
+}
+
+/**
+ * React hid (`hidden`) or showed `node`'s subtree. While hidden, JS-lane signal writes in it are held: each instance
+ * keeps the props native last saw (`pausedProps`) and the latest text, and showing it writes only the difference.
+ */
+function setSubtreeHidden(node, hidden) {
+  // React may hide a node that is already hidden; one hidden root counts once.
+  if (node.hiddenRoot === hidden || (!hidden && node.hiddenRoot === undefined)) {
+    return;
+  }
+  node.hiddenRoot = hidden;
+  eachInSubtree(node, instance => {
+    if (hidden) {
+      instance.hiddenDepth = (instance.hiddenDepth || 0) + 1;
+      return;
+    }
+    if (!(instance.hiddenDepth > 0)) {
+      return;
+    }
+    instance.hiddenDepth -= 1;
+    if (instance.hiddenDepth > 0) {
+      return;
+    }
+    if (instance.pausedProps !== undefined) {
+      const from = instance.pausedProps;
+      instance.pausedProps = undefined;
+      writeUpdate(instance, from, instance.currentProps);
+      scheduleBoundCommit(instance.container);
+    }
+    if (instance.pausedText !== undefined) {
+      instance.pausedText = undefined;
+      writeTextOp(instance, instance.text);
+    }
+  });
+}
+
+/** The props native last saw for `instance`: what React's own update must diff against. */
+function takePausedProps(instance) {
+  const paused = instance.pausedProps;
+  if (paused === undefined) {
+    return instance.currentProps;
+  }
+  instance.pausedProps = undefined;
+  return paused;
 }
 
 /**
@@ -930,6 +1002,10 @@ function writeBoundText(instance, binding, value) {
   }
   if (binding.native === true) {
     queueNativeSet(containerTagOf(instance.container), binding.signal.signalId, text, value, binding.group, binding);
+    return;
+  }
+  if (instance.hiddenDepth > 0) {
+    instance.pausedText = true; // written by `setSubtreeHidden` when the text shows again
     return;
   }
   writeTextOp(instance, text);
@@ -1106,4 +1182,6 @@ module.exports = {
   scheduleBoundCommit,
   clearContainer,
   foldNativeSets,
+  setSubtreeHidden,
+  takePausedProps,
 };

@@ -29,7 +29,17 @@ const {
 } = require('./LoomBuffer');
 const {allocateTags, getType, Instance, TextInstance, resolveContainer} = require('./LoomTypes');
 const {matchBlock, nextHoleOf, hydrateBlock, commitHydratedBlock, isBlockType, variantFor, setPublicInstanceGetter, detachBlock, createBlockInstance, placeBlock, updateBlock, createSlotInstance, slotAppend, slotInsert, slotRemove, blockAppendHole, blockInsertHole, blockRemoveHole} = require('./LoomBlock');
-const {resolveProps, disposeBindings, createSignalText, updateSignalText, placedSignalText, hydrateSignalText, foldNativeSets} = require('./LoomBind');
+const {
+  resolveProps,
+  disposeBindings,
+  createSignalText,
+  updateSignalText,
+  placedSignalText,
+  hydrateSignalText,
+  foldNativeSets,
+  setSubtreeHidden,
+  takePausedProps,
+} = require('./LoomBind');
 const Snapshot = require('./LoomSnapshot');
 const {registerHostBind, flushLists, inBoundUpdates, setBoundUpdates} = require('./LoomListHost');
 
@@ -432,7 +442,7 @@ function commitUpdate(instance, type, oldProps, newProps) {
   if (newProps.loomBind != null || newProps.loomProps != null || newProps.loomCell != null) {
     bindToCell(instance, newProps);
   }
-  const previous = instance.currentProps;
+  const previous = takePausedProps(instance);
   const resolved = resolveProps(instance, newProps);
   if (sameProps(previous, resolved, instance.propCount)) {
     instance.currentProps = resolved;
@@ -458,6 +468,7 @@ function hide(node) {
     node.children.forEach(hide);
     return;
   }
+  setSubtreeHidden(node, true);
   if (node.placed) {
     writeOp(OP_HIDE, node.nativeTag);
   } else {
@@ -475,6 +486,7 @@ function unhide(node) {
   } else {
     node.hidden = false;
   }
+  setSubtreeHidden(node, false);
 }
 
 /**
