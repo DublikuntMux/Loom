@@ -26,6 +26,7 @@ const Snapshot = require('../Renderer/loom/LoomSnapshot');
 const {LoomShell} = require('../Renderer/loom/LoomShell');
 const {LoomSnapshotSplash} = require('../Renderer/loom/LoomSnapshotSplash');
 const {LoomDevOverlay} = require('../Renderer/loom/LoomDevOverlay');
+const {measureText} = require('../Renderer/loom/LoomMeasureText');
 const React = require('react');
 
 // Development only: the event stream the DevTools panel and the overlay read. Production bundles drop it.
@@ -110,4 +111,5 @@ module.exports = {
   LoomDevtools,
   LoomSnapshot,
   LoomSnapshotSplash,
+  measureText,
 };
