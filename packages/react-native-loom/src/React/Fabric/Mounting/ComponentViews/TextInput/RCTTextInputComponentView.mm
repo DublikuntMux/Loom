@@ -86,6 +86,35 @@ using namespace facebook::react;
 
 static NSSet<NSNumber *> *returnKeyTypesSet;
 
+static NSString *RCTLoomFilterText(NSString *text, const std::string &allow, const std::string &textCase)
+{
+  NSCharacterSet *allowed = nil;
+  if (allow == "digits") {
+    allowed = [NSCharacterSet decimalDigitCharacterSet];
+  } else if (allow == "letters") {
+    allowed = [NSCharacterSet letterCharacterSet];
+  } else if (allow == "alphanumeric") {
+    allowed = [NSCharacterSet alphanumericCharacterSet];
+  }
+  if (allowed != nil) {
+    NSMutableString *kept = [NSMutableString stringWithCapacity:text.length];
+    [text enumerateSubstringsInRange:NSMakeRange(0, text.length)
+                             options:NSStringEnumerationByComposedCharacterSequences
+                          usingBlock:^(NSString *character, NSRange, NSRange, BOOL *) {
+                            if ([character rangeOfCharacterFromSet:allowed.invertedSet].location == NSNotFound) {
+                              [kept appendString:character];
+                            }
+                          }];
+    text = kept;
+  }
+  if (textCase == "upper") {
+    text = [text uppercaseString];
+  } else if (textCase == "lower") {
+    text = [text lowercaseString];
+  }
+  return text;
+}
+
 @implementation RCTTextInputComponentView {
   TextInputShadowNode::ConcreteState::Shared _state;
   UIView<RCTBackedTextInputViewProtocol> *_backedTextInputView;
@@ -515,6 +544,17 @@ static NSSet<NSNumber *> *returnKeyTypesSet;
           .text = RCTStringFromNSString(text),
           .eventCount = static_cast<int>(_mostRecentEventCount),
       });
+    }
+  }
+
+  // Loom: `loomAllow` / `loomTextCase` filter the typed or pasted text here, so the field never shows a character
+  // it would drop and JS only hears the result. Composed input (marked text) is filtered once it is committed.
+  if (!props.loomAllow.empty() || !props.loomTextCase.empty()) {
+    if (_backedTextInputView.markedTextRange == nil) {
+      text = RCTLoomFilterText(text, props.loomAllow, props.loomTextCase);
+      if (text.length == 0 && range.length == 0) {
+        return nil;
+      }
     }
   }
 

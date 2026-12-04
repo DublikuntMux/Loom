@@ -151,3 +151,27 @@ effect(() => {
 ```
 
 `JSON.stringify` reads every field, so the effect runs after any change to the settings.
+
+## Hidden screens
+
+Inside `<Activity mode="hidden">` (or a suspended boundary), Loom holds the signal writes that would
+re-render or commit a hidden view. When the subtree shows again, each view gets its latest value in
+one write. Signals that update natively keep updating, since they cost no commit.
+
+## Filtering what's typed
+
+`textCase` and `allowedCharacters` filter typed and pasted text natively, before it shows. JavaScript
+only hears the result, so a signal `value` never has to undo a keystroke:
+
+```tsx
+<TextInput value={code} onChangeText={t => (code.value = t)} textCase="upper" allowedCharacters="alphanumeric" maxLength={6} />
+```
+
+`textCase` is `'upper'` or `'lower'`; `allowedCharacters` is `'digits'`, `'letters'` or
+`'alphanumeric'`. It works on iOS today; Android is coming.
+
+::: tip TypeScript
+Loom's additions to React Native's types are opt-in. Add them in `tsconfig.json`:
+`"compilerOptions": {"types": ["react-native-loom/props"]}` (keep the other entries you list there).
+Without it, React Native's types stay as they are.
+:::

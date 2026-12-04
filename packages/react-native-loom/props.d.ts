@@ -6,6 +6,12 @@
 import type {LoomTransition, LoomWhen} from './index';
 
 declare module 'react-native' {
+  interface TextInputProps {
+    /** Typed and pasted text is changed to this case natively, before it shows (iOS; Android is coming). */
+    textCase?: 'upper' | 'lower';
+    /** Typed and pasted characters outside this set are dropped natively, before they show (iOS; Android is coming). */
+    allowedCharacters?: 'digits' | 'letters' | 'alphanumeric';
+  }
   interface ViewStyle {
     transition?: LoomTransition;
     /** Styles by the parent's laid-out size, applied in the same frame as the layout. */
