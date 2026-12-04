@@ -43,6 +43,8 @@ struct HostState {
   /** A finger is on the list (a drag in progress, moving or held still): the list is never at rest then. */
   std::atomic<bool> touching{false};
   std::atomic<uint32_t> seq{0};
+  /** The newest offset command (set, animate or shift) sent to the host: an offset published before the host applied it is stale. */
+  std::atomic<int64_t> required{-1};
   /** A step is queued: the host does not queue another until it ran. */
   std::atomic<bool> queued{false};
   /** Drag: 0 none, 1 begin, 2 move, 3 end, 4 cancel. */
@@ -81,7 +83,7 @@ class ListInbox {
   std::shared_ptr<HostState> add(Tag tag);
   void remove(Tag tag);
   /** Any thread. Stores the offset and queues one step when none is queued. */
-  void publish(Tag tag, double offset, double velocity, bool touching);
+  void publish(Tag tag, double offset, double velocity, bool touching, int64_t applied = INT64_MAX);
   void publishDrag(Tag tag, int phase, uint64_t key, double center);
   /** A pull-to-refresh gesture completed on the host. */
   void publishRefresh(Tag tag);
@@ -286,6 +288,11 @@ class ListController {
 
   // host props bookkeeping
   uint32_t offsetSeq_{0};
+  /** The next offset command's sequence number, recorded as the one the host must apply before its offset counts. */
+  int64_t sentSeq() {
+    host_->required.store(++offsetSeq_, std::memory_order_relaxed);
+    return offsetSeq_;
+  }
   float lastContentSize_{-1};
   OffsetMap lastMap_;
   bool mapSent_{false};
@@ -298,6 +305,11 @@ class ListController {
   bool overlayWaiting_{false};
   double lastScroll_{0};
   float lastViewport_{0};
+ public:
+  /** True when the list's laid-out size differs from the one its last step planned for. */
+  bool sizeChanged(LoomRenderer& renderer) const;
+
+ private:
   float lastCross_{0};
   /** `onItemsShown`: keys that entered the viewport since the scroll last settled. */
   std::vector<Key> shownPending_;
@@ -346,6 +358,8 @@ class ListManager : public std::enable_shared_from_this<ListManager> {
 
   /** Applies the list ops of a commit and runs one step for each list they touched. */
   void process(LoomRenderer& renderer, loom_commit::Commit& commit);
+  /** After a commit: steps the lists whose laid-out size changed (a parent or an `env()` value resized them). */
+  void resized(LoomRenderer& renderer);
   /** Nodes the renderer dropped: their lists are disposed. */
   void forget(const std::vector<Tag>& tags);
   /** Tests. */

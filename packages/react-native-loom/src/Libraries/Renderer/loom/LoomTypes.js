@@ -54,6 +54,7 @@ function getType(name) {
       attrs: Object.create(null),
       process: Object.create(null),
       diffs: Object.create(null),
+      nested: Object.create(null),
     };
     types.set(name, type);
   }

@@ -41,6 +41,7 @@ const {
   takePausedProps,
 } = require('./LoomBind');
 const Snapshot = require('./LoomSnapshot');
+const {timingOfClass} = require('./LoomViewTransitionClasses');
 const {registerHostBind, flushLists, inBoundUpdates, setBoundUpdates} = require('./LoomListHost');
 
 // Development only (LoomDevtools.js); production bundles drop the require.
@@ -145,8 +146,11 @@ function createInstance(type, props, container, hostContext, fiber) {
   // A text view reserves a second tag: its single raw-text child can be created by the view's own CREATE.
   const instance = new Instance(allocateTags(TEXT_TYPES.has(type) ? 2 : 1), getType(type), props, fiber, container);
   instance.hostType = type;
-  if (__DEV__ && props.style != null) {
-    PropCheck.checkStyle(props.style, instance.type, fiber);
+  if (__DEV__) {
+    require('./LoomNativeProblems').track(instance);
+    if (props.style != null) {
+      PropCheck.checkStyle(props.style, instance.type, fiber);
+    }
   }
   instance.currentProps = resolveProps(instance, props);
   if (props.loomCell != null || props.loomBind != null || props.loomProps != null) {
@@ -341,7 +345,25 @@ function dropStaleRoots(container) {
   container.staleRoots = null;
 }
 
+// The root whose commit is running: a container append into another root is a portal there, which Loom can't mount.
+let committingContainer = null;
+const warnedPortalRoots = new Set();
+function checkPortalRoot(container) {
+  const tag = containerTag(container);
+  if (committingContainer !== null && tag !== containerTag(committingContainer) && !warnedPortalRoots.has(tag)) {
+    warnedPortalRoots.add(tag);
+    console.error(
+      `Loom: a portal renders into root ${String(tag)} from root ` +
+        `${String(containerTag(committingContainer))}. Portals into another root are not supported, and its ` +
+        'children are not shown. Render them in that root instead, or portal into a view of this root.',
+    );
+  }
+}
+
 function appendChildToContainer(container, child) {
+  if (__DEV__) {
+    checkPortalRoot(container);
+  }
   dropStaleRoots(container);
   if (!child.placed) {
     place(child, containerTag(container));
@@ -373,6 +395,9 @@ function insertBefore(parent, child, before) {
 }
 
 function insertInContainerBefore(container, child, before) {
+  if (__DEV__) {
+    checkPortalRoot(container);
+  }
   dropStaleRoots(container);
   if (!child.placed) {
     place(child, 0);
@@ -1102,6 +1127,75 @@ function onBoundariesClaimed(handler) {
 // launch-module polyfill (integration/launchModules.js) saves what this launch evaluated.
 let ttiReported = false;
 
+// `<ViewTransition>`: names applied before the commit are the old side, after it the new side.
+let viewTransitionOld = [];
+let viewTransitionNew = null;
+
+function applyViewTransitionName(instance, name, className) {
+  const classes = className == null ? null : String(className);
+  const entry = [name, instance.nativeTag, classes, timingOfClass(classes)];
+  (viewTransitionNew !== null ? viewTransitionNew : viewTransitionOld).push(entry);
+}
+
+function cancelViewTransitionName(instance) {
+  if (viewTransitionNew !== null) {
+    viewTransitionNew = viewTransitionNew.filter(entry => entry[1] !== instance.nativeTag);
+  }
+}
+
+function startViewTransition(
+  suspendedState,
+  container,
+  types,
+  mutationCallback,
+  layoutCallback,
+  afterMutationCallback,
+  spawnedWorkCallback,
+  passiveCallback,
+  errorCallback,
+) {
+  const ui = global.nativeFabricUIManager;
+  const surface = container.containerTag;
+  const old = viewTransitionOld;
+  viewTransitionOld = [];
+  const native = ui != null && typeof ui.loomViewTransitionBegin === 'function';
+  if (native) {
+    ui.loomViewTransitionBegin(surface, old);
+  }
+  viewTransitionNew = [];
+  try {
+    mutationCallback();
+    layoutCallback();
+    afterMutationCallback();
+  } catch (error) {
+    errorCallback(error);
+  } finally {
+    const next = viewTransitionNew;
+    viewTransitionNew = null;
+    if (native) {
+      ui.loomViewTransitionEnd(surface, next);
+    }
+  }
+  spawnedWorkCallback();
+  passiveCallback();
+  return {surface};
+}
+
+// `<LoomScreenSnapshot>`: a placeholder view to fill with a stored screen, or a screen to capture, after this commit.
+const screenSnapshotCalls = [];
+
+// `LoomPerformance` profiling: the commit's duration (mutation through the native commit), only while recording.
+let commitStartedAt = 0;
+function prepareForCommit(container) {
+  if (__DEV__) {
+    committingContainer = container;
+  }
+  if (global.__loomCommitRecorder !== undefined) {
+    commitStartedAt = performance.now();
+  }
+  return null;
+}
+
 function resetAfterCommit(container) {
   flushLists(container);
   if (hasOps()) {
@@ -1112,6 +1206,19 @@ function resetAfterCommit(container) {
       global.HermesInternal?.ttiReached?.();
       global.__loomLaunchCommitted?.();
     }
+  }
+  if (screenSnapshotCalls.length > 0) {
+    const ui = global.nativeFabricUIManager;
+    for (const [method, surface, tag, id] of screenSnapshotCalls.splice(0)) {
+      if (ui != null && typeof ui[method] === 'function') {
+        ui[method](surface, tag, String(id));
+      }
+    }
+  }
+  const recordCommit = global.__loomCommitRecorder;
+  if (recordCommit !== undefined && commitStartedAt > 0) {
+    recordCommit(commitStartedAt, performance.now());
+    commitStartedAt = 0;
   }
   // A catch-up mutes only its own commit: what its effects update afterwards is written as usual.
   setBoundUpdates(false);
@@ -1148,6 +1255,9 @@ function getPublicTextInstance(instance) {
 }
 
 function detachDeletedInstance(instance) {
+  if (__DEV__ && instance.nativeTag !== undefined) {
+    require('./LoomNativeProblems').untrack(instance);
+  }
   if (instance.list !== undefined) {
     instance.list.disposed();
     instance.list = undefined;
@@ -1180,9 +1290,15 @@ const hostConfig = {
   getPublicInstance,
   getRootHostContext: () => ROOT_CONTEXT,
   getChildHostContext,
-  prepareForCommit: returnNull,
+  prepareForCommit,
   resetAfterCommit,
-  createInstance,
+  createInstance: (type, props, container, hostContext, fiber) => {
+    const instance = createInstance(type, props, container, hostContext, fiber);
+    if (props.loomScreenShow != null) {
+      screenSnapshotCalls.push(['loomScreenSnapshotShow', container.containerTag, instance.nativeTag, props.loomScreenShow]);
+    }
+    return instance;
+  },
   createTextInstance,
   appendInitialChild,
   finalizeInitialChildren: returnFalse,
@@ -1193,7 +1309,12 @@ const hostConfig = {
   insertInContainerBefore,
   removeChild,
   removeChildFromContainer,
-  commitUpdate,
+  commitUpdate: (instance, type, oldProps, newProps) => {
+    commitUpdate(instance, type, oldProps, newProps);
+    if (newProps.loomScreenCapture != null && newProps.loomScreenCapture !== oldProps.loomScreenCapture) {
+      screenSnapshotCalls.push(['loomScreenSnapshotCapture', instance.container.containerTag, instance.nativeTag, newProps.loomScreenCapture]);
+    }
+  },
   commitTextUpdate,
   commitMount: noop,
   resetTextContent: noop,
@@ -1233,9 +1354,25 @@ const hostConfig = {
   getNextHydratableInstanceAfterActivityInstance: returnNull,
   hideDehydratedBoundary: noop,
   unhideDehydratedBoundary: noop,
-  // View transitions read these; there is no instance measurement to compare.
-  hasInstanceChanged: returnFalse,
+  // `<ViewTransition>` (LoomViewTransitions): names are collected here and the platform measures, snapshots and
+  // animates in the commit's frame, so React never waits for a layout.
+  applyViewTransitionName,
+  restoreViewTransitionName: noop,
+  cancelViewTransitionName,
+  cancelRootViewTransitionName: noop,
+  restoreRootViewTransitionName: noop,
+  cloneRootViewTransitionContainer: returnNull,
+  removeRootViewTransitionClone: noop,
+  measureInstance: instance => instance,
+  measureClonedInstance: instance => instance,
+  wasInstanceInViewport: () => true,
+  hasInstanceChanged: () => true,
   hasInstanceAffectedParent: returnFalse,
+  createViewTransitionInstance: name => ({name}),
+  startViewTransition,
+  startGestureTransition: returnNull,
+  stopViewTransition: noop,
+  addViewTransitionFinishedListener: (transition, callback) => setTimeout(callback, 250),
   getFirstHydratableChildWithinSuspenseInstance,
   getNextHydratableInstanceAfterSuspenseInstance,
   canHydrateInstance,

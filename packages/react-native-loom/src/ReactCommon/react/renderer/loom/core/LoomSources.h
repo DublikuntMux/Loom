@@ -1,0 +1,200 @@
+/* Copyright (c) Meta Platforms, Inc. and affiliates. */
+
+#pragma once
+
+#include <react/renderer/core/ReactPrimitives.h>
+#include <react/renderer/loom/props/LoomProps.h>
+
+#include <folly/dynamic.h>
+
+#include <atomic>
+#include <cstdint>
+#include <functional>
+#include <mutex>
+#include <optional>
+#include <string>
+#include <unordered_map>
+#include <unordered_set>
+#include <utility>
+#include <vector>
+
+namespace facebook::react {
+
+/**
+ * Native signal sources: values produced on the UI thread (a scroll offset, a pan translation, the keyboard height)
+ * and the styles computed from them, written to the views in the same UI frame without JavaScript or a commit.
+ *
+ * JavaScript binds a view's paint keys (`opacity`, transform operations) to expressions over sources
+ * (`scroll.y.interpolate([0, 100], [1, 0])`); the platform reports source changes (`scrolled`, `setValue`) and each
+ * bound view's new paint is evaluated and applied at once. `position: 'sticky'` views use the same path: the renderer
+ * hands over their laid-out geometry after each commit, and the scroll offset of their scroll view pins them.
+ *
+ * Process-wide, any thread. With nothing bound every producer call is one relaxed load.
+ */
+class LoomSources {
+ public:
+  enum class Kind : uint8_t { Scroll = 1, Pan = 2 };
+
+  /** The keyboard: a global source (channel 0 height in points, 1 progress 0..1 of the final height). */
+  static constexpr uint32_t kKeyboardSource = 1;
+  /** The window's safe area: a global source (channels 0..3 top, right, bottom, left), stored even before use. */
+  static constexpr uint32_t kEnvSource = 2;
+
+  /** Where a sticky view sits in its scroll view's content, laid out (no transform, no scroll). */
+  struct StickyGeometry {
+    Tag scrollTag{0};
+    bool vertical{true};
+    /** The view's start and size along the scroll axis, in content coordinates. */
+    double start{0};
+    double size{0};
+    /** Its parent's content box along the axis: the view stays inside it. */
+    double parentStart{0};
+    double parentEnd{0};
+    /** The scroll view's own size along the axis. */
+    double viewport{0};
+    /** `top`/`left` (pins to the viewport start) and `bottom`/`right` (pins to its end). */
+    std::optional<double> inset;
+    std::optional<double> endInset;
+    bool operator==(const StickyGeometry& other) const;
+  };
+
+  using Frame = std::vector<std::pair<Tag, LoomProps>>;
+  /** Writes a frame of paint. `onUIThread` false: the caller is not the UI thread and the platform must hop. */
+  using Applier = std::function<void(Frame frame, bool onUIThread)>;
+  /** Adds (true) or removes (false) the platform's pan recognizer of a view. */
+  using PanAttacher = std::function<void(Tag tag, bool attach)>;
+  /** Starts (true) or stops (false) the platform's keyboard tracking. */
+  using KeyboardTracker = std::function<void(bool track)>;
+  /** A view crossed into or out of its pinned position (`:stuck`). */
+  using StuckReporter = std::function<void(Tag tag, bool stuck)>;
+
+  static LoomSources& shared();
+  /** True once anything was attached, bound or made sticky. */
+  static bool used() {
+    return used_.load(std::memory_order_relaxed);
+  }
+
+  static void setApplier(Applier applier);
+  static void setPanAttacher(PanAttacher attacher);
+  static void setKeyboardTracker(KeyboardTracker tracker);
+  static void setStuckReporter(StuckReporter reporter);
+
+  // JavaScript (any thread).
+  /** `tag` produces `sourceId` (a ScrollView's `scrollSource`, a View's `panSource`). */
+  void attach(Tag tag, uint32_t sourceId, Kind kind);
+  void detach(Tag tag);
+  /**
+   * Binds `tag`'s paint to expressions: `{props: {opacity: expr}, transform: [[operation, expr], ...]}`. An expression
+   * is a number, `['source', id, channel]`, `['add'|'sub'|'mul'|'div'|'min'|'max', a, b]`, `['clamp', a, lo, hi]` or
+   * `['interpolate', a, [inputs], [outputs], clampStart, clampEnd]`, or `'interpolateColor'` with host colors as
+   * outputs (only as a color key's whole expression). Throws `std::invalid_argument` with what was
+   * wrong for a malformed spec (JavaScript validates first, so this is a Loom bug).
+   */
+  void bind(Tag tag, const folly::dynamic& spec);
+  void unbind(Tag tag);
+  /** A node was deleted: everything about it goes. */
+  void dropTag(Tag tag);
+
+  // The renderer, after a commit (worker thread). The new pin is applied by `flushSticky` with that commit's batch.
+  void setSticky(Tag tag, const StickyGeometry& geometry);
+  /** UI thread, right after a batch is mounted: pins the sticky views whose geometry changed, in the same frame. */
+  void flushSticky();
+  void clearSticky(Tag tag);
+
+  // The platform (UI thread).
+  void scrolled(Tag scrollTag, double x, double y);
+  void setValue(uint32_t sourceId, uint8_t channel, double value);
+  /** The safe area changed: kept for bindings made later, re-applied to those bound now. */
+  void setSafeArea(double top, double right, double bottom, double left);
+  /**
+   * The pan of a view: translation, whether a finger is down, and the finger's velocity (points per second). With a
+   * release spring (`setRelease`) the value springs from there on release instead of returning to 0 at once.
+   */
+  void panned(Tag tag, double x, double y, bool active, double vx = 0, double vy = 0);
+
+  /** A pan source's release: a spring to 0 or to the snap point the release velocity points at. */
+  struct Release {
+    double stiffness{170};
+    double damping{26};
+    double mass{1};
+    std::vector<double> snapX;
+    std::vector<double> snapY;
+  };
+  void setRelease(uint32_t sourceId, Release release);
+  /** UI thread, every frame while a spring runs; false when every spring settled. */
+  bool stepSprings(double dt);
+  /** Starts the platform's frame loop, which calls `stepSprings` until it returns false. */
+  using SpringDriver = std::function<void()>;
+  static void setSpringDriver(SpringDriver driver);
+  /** True when native sources write `key` of `tag` (a sticky view's transform, a bound key): no style transition animates it. */
+  bool owns(Tag tag, LoomPropKey key) const;
+  /** Starts the platform's keyboard tracking (a style reads `env(keyboard-inset-height)`). */
+  void trackKeyboard() {
+    markKeyboard();
+  }
+  /** True when some binding reads the keyboard, so the platform tracks it. */
+  bool keyboardUsed();
+
+ private:
+  struct Expr {
+    enum class Op : uint8_t { Const, Source, Add, Sub, Mul, Div, Min, Max, Clamp, Interpolate };
+    Op op{Op::Const};
+    double value{0};
+    uint64_t source{0};
+    std::vector<uint32_t> args;
+    std::vector<double> inputs;
+    std::vector<double> outputs;
+    bool clampStart{true};
+    bool clampEnd{true};
+    /** `interpolateColor`: the outputs are host colors (ARGB), mixed per channel. */
+    bool color{false};
+  };
+  struct Binding {
+    std::vector<Expr> nodes;
+    std::vector<std::pair<LoomPropKey, uint32_t>> props;
+    std::vector<std::pair<std::string, uint32_t>> transform;
+    std::vector<uint64_t> sources;
+  };
+  struct Sticky {
+    StickyGeometry geometry;
+    double translate{0};
+    bool stuck{false};
+  };
+
+  static uint64_t keyOf(uint32_t sourceId, uint8_t channel) {
+    return (uint64_t{sourceId} << 8) | channel;
+  }
+  static uint32_t parse(const folly::dynamic& value, std::vector<Expr>& nodes, std::vector<uint64_t>& sources);
+  double evaluate(const std::vector<Expr>& nodes, uint32_t index) const;
+  /** The paint of `tag` now (its bindings and sticky offset). */
+  LoomProps paintOf(Tag tag) const;
+  double stickyTranslate(const Sticky& sticky) const;
+  /** Recomputes the views that depend on `keys` and the stickies of `scrollTag` (0: none); takes the lock. */
+  void update(const std::vector<uint64_t>& keys, Tag scrollTag, bool onUIThread);
+  void markKeyboard();
+
+  static std::atomic<bool> used_;
+  mutable std::mutex mutex_;
+  std::unordered_map<uint64_t, double> values_;
+  std::unordered_map<Tag, Binding> bindings_;
+  std::unordered_map<uint64_t, std::unordered_set<Tag>> dependents_;
+  std::unordered_map<Tag, std::pair<uint32_t, Kind>> producers_;
+  struct Spring {
+    Release release;
+    bool running{false};
+    double x{0}, y{0}, vx{0}, vy{0}, tx{0}, ty{0};
+    /** Where a pan that grabs the view mid-spring starts from. */
+    double grabX{0}, grabY{0};
+    bool dragging{false};
+  };
+  std::unordered_map<uint32_t, Spring> springs_;
+  std::unordered_map<Tag, Sticky> stickies_;
+  /** The last offset of each scroll view that holds a sticky view or produces a source. */
+  std::unordered_map<Tag, std::pair<double, double>> scrollOffsets_;
+  std::unordered_map<Tag, std::unordered_set<Tag>> stickiesByScroll_;
+  std::unordered_set<Tag> dirtySticky_;
+  std::atomic<bool> stickyDirty_{false};
+  bool keyboardTracked_{false};
+};
+
+} // namespace facebook::react

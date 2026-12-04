@@ -551,6 +551,12 @@ void LoomAndroidHost::setIsJSResponder(
 
 #undef LOOM_ANDROID_FORWARD
 
+size_t LoomAndroidHost::pooledViewCount() {
+  static auto cls = facebook::jni::findClassStatic("com/facebook/react/uimanager/ViewManager");
+  static auto count = cls->getStaticMethod<jint()>("loomPooledViews");
+  return static_cast<size_t>(std::max<jint>(0, count(cls)));
+}
+
 std::pair<float, float> LoomAndroidHost::getScrollOffset(SurfaceId surfaceId, Tag tag) {
   auto* binding = binding_.load();
   return binding == nullptr ? std::pair<float, float>{0, 0}

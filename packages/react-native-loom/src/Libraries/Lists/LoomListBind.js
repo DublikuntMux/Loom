@@ -688,11 +688,14 @@ function keep(h: ?Array<any>, i: number, value: any): any {
   return value;
 }
 
-/** The render records each compared hook's arguments too (`h.a[i][j]`), for the getter to check per item (`hv`). */
-function ka(h: ?Array<any>, i: number, j: number, value: any): any {
+/**
+ * The render records each compared hook's arguments too (`h.a[i][j]`), for the getter to check per item (`hv`). An
+ * inline callback is recorded as the values it captures (`captures`, `{$c: [...]}`), as the getter passes it.
+ */
+function ka(h: ?Array<any>, i: number, j: number, value: any, captures?: any): any {
   if (h !== undefined && h !== null) {
     const all = ((h: any).a ??= []);
-    (all[i] ??= [])[j] = value;
+    (all[i] ??= [])[j] = captures !== undefined ? captures : value;
   }
   return value;
 }
@@ -997,6 +1000,15 @@ function glp(G: any, k: number, Comp: any, flags: number, names: Array<string>):
     // A native component: its props are host props (style keys one by one), found as items show them.
     const found = G.list.getterNames(G.key, k);
     siteNames(site, found);
+    const rewrites = typeof Comp === 'string' ? null : (Comp.loomHostRewrites ?? Comp.render?.loomHostRewrites);
+    if (rewrites != null) {
+      for (const name of found) {
+        if (rewrites[name] === true) {
+          G.cell.fail('`' + nameOf(Comp) + '` rewrites `' + name + '` before its native view, so it cannot be bound per item');
+          return undefined;
+        }
+      }
+    }
     const args: {[string]: any} = {};
     for (const name of found) {
       args[name] = siteProgram(G.key, k, name);

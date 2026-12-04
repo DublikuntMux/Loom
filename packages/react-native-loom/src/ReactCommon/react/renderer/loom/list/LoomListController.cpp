@@ -67,12 +67,16 @@ std::optional<double> ListInbox::offsetOf(Tag tag) {
   return state->offset.load(std::memory_order_relaxed);
 }
 
-void ListInbox::publish(Tag tag, double offset, double velocity, bool touching) {
+void ListInbox::publish(Tag tag, double offset, double velocity, bool touching, int64_t applied) {
   const auto state = find(tag);
   if (state == nullptr) {
     return;
   }
-  state->offset.store(offset, std::memory_order_relaxed);
+  // The host's offset from before it applied the core's newest command (a layout or viewport change it scrolled
+  // for): the core already moved past it.
+  if (applied >= state->required.load(std::memory_order_relaxed)) {
+    state->offset.store(offset, std::memory_order_relaxed);
+  }
   state->velocity.store(velocity, std::memory_order_relaxed);
   state->touching.store(touching, std::memory_order_relaxed);
   state->seq.fetch_add(1, std::memory_order_relaxed);
@@ -166,15 +170,17 @@ Config ListController::makeConfig(const std::vector<double>& w) const {
   cfg.padCrossEnd = static_cast<float>(word(7, 0));
   cfg.estimated = static_cast<float>(word(8, 64));
   cfg.alignAtEnd = word(9, 0) != 0;
-  cfg.keepEdgesWarm = word(10, 1) != 0;
   cfg.startThreshold = static_cast<float>(word(11, 1));
   cfg.endThreshold = static_cast<float>(word(12, 1));
   cfg.maintainThreshold = static_cast<float>(word(20, -1));
+  cfg.viewabilityMode = static_cast<int>(word(26, 0));
+  cfg.viewabilityThreshold = static_cast<float>(word(27, 0));
   return cfg;
 }
 
 // The words (LoomList.js `configWords`): 0-12 layout, 13 horizontal, 14 reserved, 15 lead binds per step,
-// 16 reorderable, 17 reorder scope, 18 sticky headers, 19 list id, 20 maintain threshold, 21 hold, 22 test hooks.
+// 16 reorderable, 17 reorder scope, 18 sticky headers, 19 list id, 20 maintain threshold, 21 hold, 22 test hooks,
+// 23-25 row transition, 26-27 viewability mode and threshold.
 void ListController::configure(const std::vector<double>& words) {
   config_ = makeConfig(words);
   horizontal_ = words.size() > 13 && words[13] != 0;
@@ -1102,17 +1108,17 @@ void ListController::publishHostProps(LoomRenderer& renderer, const Frame& frame
       lastScroll_ = offset;
       host_->offset.store(offset, std::memory_order_relaxed);
     }
-    patch.set(kOffset, array({offset, static_cast<int64_t>(++offsetSeq_)}));
+    patch.set(kOffset, array({offset, static_cast<int64_t>(sentSeq())}));
   } else if (frame.hasOffset()) {
-    patch.set(kOffset, array({static_cast<double>(frame.setOffset), static_cast<int64_t>(++offsetSeq_)}));
+    patch.set(kOffset, array({static_cast<double>(frame.setOffset), static_cast<int64_t>(sentSeq())}));
   } else if (pendingOffset_.set) {
     patch.set(
         pendingOffset_.animated ? kAnimateTo : kOffset,
-        array({static_cast<double>(pendingOffset_.offset), static_cast<int64_t>(++offsetSeq_)}));
+        array({static_cast<double>(pendingOffset_.offset), static_cast<int64_t>(sentSeq())}));
     pendingOffset_.set = false;
     animated_ = {};
   } else if (frame.shift != 0) {
-    patch.set(kShift, array({static_cast<double>(frame.shift), static_cast<int64_t>(++offsetSeq_)}));
+    patch.set(kShift, array({static_cast<double>(frame.shift), static_cast<int64_t>(sentSeq())}));
   }
   if (releasing) {
     offsetHeld_ = false;
@@ -1467,6 +1473,13 @@ void ListManager::stepFromHost(Tag tag) {
 }
 
 void ListManager::process(LoomRenderer& renderer, loom_commit::Commit& commit) {
+  if (renderer_ != &renderer) {
+    renderer.setAfterCommit([weak = weak_from_this(), &renderer] {
+      if (auto self = weak.lock()) {
+        self->resized(renderer);
+      }
+    });
+  }
   renderer_ = &renderer;
   std::vector<Tag> touched;
   for (auto& op : commit.listOps) {
@@ -1502,6 +1515,25 @@ void ListManager::process(LoomRenderer& renderer, loom_commit::Commit& commit) {
   }
   for (const Tag tag : touched) {
     controllers_[tag]->step(renderer);
+  }
+}
+
+bool ListController::sizeChanged(LoomRenderer& renderer) const {
+  float width = 0;
+  float height = 0;
+  if (!configured_ || lastViewport_ <= 0 || !renderer.layoutSizeOf(tag_, width, height) || width <= 0 || height <= 0) {
+    return false;
+  }
+  const float main = horizontal_ ? width : height;
+  const float cross = horizontal_ ? height : width;
+  return main != lastViewport_ || cross != lastCross_;
+}
+
+void ListManager::resized(LoomRenderer& renderer) {
+  for (auto& [tag, controller] : controllers_) {
+    if (controller->sizeChanged(renderer)) {
+      controller->step(renderer);
+    }
   }
 }
 

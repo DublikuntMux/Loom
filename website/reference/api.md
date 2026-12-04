@@ -105,7 +105,6 @@ import {LoomList, type LoomListHandle} from 'react-native-loom';
 | `refreshControl` | a `RefreshControl` element | |
 | `extraData` | anything; a change renders the cells again | |
 | `listId` | `string`: remembers the measured average row size across mounts | |
-| `keepEdgesWarm` | `boolean`: accepted, has no effect in this version | |
 
 `LoomListHandle`: `scrollToIndex({index, animated?, align?, offset?})`, `scrollToKey({key, animated?,
 align?, offset?})`, `scrollToOffset({offset, animated?})`, `scrollToEnd({animated?})`,
@@ -217,12 +216,23 @@ or without the Loom renderer. See [Measuring text](/guide/measure-text).
 | `isRunning()` | |
 | `takeLongFrames()` | `{frames, dropped}`; each frame is `{at, duration, phases: {javascript, commit, mount, replay, other}}` in ms. |
 | `launchTimings()` | Milliseconds from process start to each launch point reached. |
+| `memoryCounters()` | `{views, pooledViews, nodes, textAttributes, snapshotFiles, snapshotBytes}`, counted when called: native views mounted, views in the platform's recycle pool, renderer nodes and shared text attributes as of the last commit, stored snapshot files and their bytes. |
 
 See [Finding main-thread jank](/guide/jank-reporter#in-release-builds).
 
 ## `transition` style
 
-`number | {duration?, delay?, easing?, properties?}`. See [Animating style changes](/guide/transition-style).
+`number | {duration?, delay?, easing?, properties?} | Array<{...}>`. See [Animating style changes](/guide/transition-style).
+
+## State style keys
+
+`':pressed'`, `':focused'`, `':focusWithin'`, `':hovered'`, `':disabled'`, `':selected'`, `':checked'`,
+`':placeholderShown'`, `':stuck'`. See [Interaction states](/guide/interaction-states).
+
+## Native sources
+
+`useScrollSource()`, `usePanSource()`, `createScrollSource()`, `createPanSource()`, `keyboard`, and the
+`scrollSource` / `panSource` props. See [Scroll, pan and keyboard values](/guide/native-sources). `useEnv(name)` gives an `env()` value the same way; see [Viewport units, `calc()` and `env()`](/guide/style-math#useenv).
 
 ## `when` style and `useLayout`
 
@@ -230,9 +240,12 @@ See [Finding main-thread jank](/guide/jank-reporter#in-release-builds).
 content size, in the layout's frame. `useLayout()` returns `[layout, onLayout]`. See
 [Styles by available space](/guide/layout-styles).
 
-## LoomList `itemTransition`
+## `<ViewTransition>`
 
-`boolean | number | {duration?, delay?, easing?}`. See [Rows](/guide/loomlist/rows#animating-inserts-and-removals).
+React's `ViewTransition`, animated natively in the commit's frame. See [View transitions](/guide/view-transitions).
+
+`registerViewTransitionClass(name, {duration?, delay?, easing?})` gives a class its timing; throws a
+`TypeError` for an invalid one. See [Timing with classes](/guide/view-transitions#timing-with-classes).
 
 ## TextInput `textCase`, `allowedCharacters`
 

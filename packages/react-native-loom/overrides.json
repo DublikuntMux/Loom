@@ -52,6 +52,20 @@
     },
     {
       "type": "patch",
+      "file": "Libraries/Components/TextInput/AndroidTextInputNativeComponent.js",
+      "area": "text",
+      "layer": "core",
+      "baseHash": "a03d66daa33d1d13a6ad741416fe156807288b60aa75c09940b9ec98afbba484"
+    },
+    {
+      "type": "patch",
+      "file": "Libraries/Components/TextInput/RCTTextInputViewConfig.js",
+      "area": "text",
+      "layer": "core",
+      "baseHash": "60e2c626a30e4ecb476afc5d44277eb95b42be0bcd132a50e711704140fa46a1"
+    },
+    {
+      "type": "patch",
       "file": "Libraries/Components/TextInput/TextInput.js",
       "area": "signals",
       "baseHash": "cfefbcdf85a37abc29ca51aa09b12f066078b1000307e25ca22a921a4cf3f833",
@@ -202,11 +216,37 @@
       "layer": "core"
     },
     {
+      "type": "platform",
+      "file": "Libraries/Loom/LoomScreenSnapshot.js",
+      "area": "js-renderer",
+      "layer": "core"
+    },
+    {
+      "type": "platform",
+      "file": "Libraries/Loom/LoomScreenPrerender.js",
+      "area": "js-renderer",
+      "layer": "core"
+    },
+    {
       "type": "patch",
       "file": "Libraries/Performance/Systrace.js",
       "area": "profiling",
       "layer": "core",
       "baseHash": "80e101c7265f79d029f408fd1f702431d9e1dabd898928a881cff2ebd791b8f0"
+    },
+    {
+      "type": "patch",
+      "file": "Libraries/ReactNative/AppContainer-dev.js",
+      "area": "performance",
+      "baseHash": "68f70e057c9141ace040064307e1c021a6437356f8ce630c6725c3e224957b5e",
+      "layer": "core"
+    },
+    {
+      "type": "patch",
+      "file": "Libraries/ReactNative/AppContainer-prod.js",
+      "area": "performance",
+      "baseHash": "903202935c83a515ec3c70de813fbc65ba0891262a532c0faf63e5866a47700e",
+      "layer": "core"
     },
     {
       "type": "patch",
@@ -320,6 +360,36 @@
     },
     {
       "type": "platform",
+      "file": "Libraries/Renderer/loom/LoomMeasureText.js",
+      "area": "js-renderer",
+      "layer": "core"
+    },
+    {
+      "type": "platform",
+      "file": "Libraries/Renderer/loom/LoomViewTransitionClasses.js",
+      "area": "js-renderer",
+      "layer": "core"
+    },
+    {
+      "type": "platform",
+      "file": "Libraries/Renderer/loom/LoomNativeProblems.js",
+      "area": "js-renderer",
+      "layer": "core"
+    },
+    {
+      "type": "platform",
+      "file": "Libraries/Renderer/loom/LoomPerformance.js",
+      "area": "js-renderer",
+      "layer": "core"
+    },
+    {
+      "type": "platform",
+      "file": "Libraries/Renderer/loom/LoomPropCheck.js",
+      "area": "js-renderer",
+      "layer": "core"
+    },
+    {
+      "type": "platform",
       "file": "Libraries/Renderer/loom/LoomReactVersion.js",
       "area": "js-renderer",
       "layer": "core"
@@ -332,6 +402,12 @@
     },
     {
       "type": "platform",
+      "file": "Libraries/Renderer/loom/LoomReporter.js",
+      "area": "performance",
+      "layer": "core"
+    },
+    {
+      "type": "platform",
       "file": "Libraries/Renderer/loom/LoomResponder.js",
       "area": "js-renderer",
       "layer": "core"
@@ -339,6 +415,12 @@
     {
       "type": "platform",
       "file": "Libraries/Renderer/loom/LoomRNContract.js",
+      "area": "js-renderer",
+      "layer": "core"
+    },
+    {
+      "type": "platform",
+      "file": "Libraries/Renderer/loom/LoomRoots.js",
       "area": "js-renderer",
       "layer": "core"
     },
@@ -356,42 +438,6 @@
     },
     {
       "type": "platform",
-      "file": "Libraries/Renderer/loom/LoomSnapshotSplash.js",
-      "area": "js-renderer",
-      "layer": "core"
-    },
-    {
-      "type": "platform",
-      "file": "Libraries/Renderer/loom/LoomPropCheck.js",
-      "area": "js-renderer",
-      "layer": "core"
-    },
-    {
-      "type": "platform",
-      "file": "Libraries/Renderer/loom/LoomMeasureText.js",
-      "area": "js-renderer",
-      "layer": "core"
-    },
-    {
-      "type": "platform",
-      "file": "Libraries/Renderer/loom/LoomRoots.js",
-      "area": "js-renderer",
-      "layer": "core"
-    },
-    {
-      "type": "platform",
-      "file": "Libraries/Renderer/loom/LoomPerformance.js",
-      "area": "js-renderer",
-      "layer": "core"
-    },
-    {
-      "type": "platform",
-      "file": "Libraries/Renderer/loom/LoomSplashPresets.js",
-      "area": "js-renderer",
-      "layer": "core"
-    },
-    {
-      "type": "platform",
       "file": "Libraries/Renderer/loom/LoomSignals.js",
       "area": "js-renderer",
       "layer": "core"
@@ -399,6 +445,24 @@
     {
       "type": "platform",
       "file": "Libraries/Renderer/loom/LoomSnapshot.js",
+      "area": "js-renderer",
+      "layer": "core"
+    },
+    {
+      "type": "platform",
+      "file": "Libraries/Renderer/loom/LoomSnapshotSplash.js",
+      "area": "js-renderer",
+      "layer": "core"
+    },
+    {
+      "type": "platform",
+      "file": "Libraries/Renderer/loom/LoomSources.js",
+      "area": "js-renderer",
+      "layer": "core"
+    },
+    {
+      "type": "platform",
+      "file": "Libraries/Renderer/loom/LoomSplashPresets.js",
       "area": "js-renderer",
       "layer": "core"
     },
@@ -514,31 +578,17 @@
     },
     {
       "type": "patch",
+      "file": "React/Fabric/Mounting/ComponentViews/ScrollView/RCTScrollViewComponentView.mm",
+      "area": "styles",
+      "layer": "ios",
+      "baseHash": "4a2397eddabbd1943f5a01723d911519b9fa56b33dd88488badb23a3e343c514"
+    },
+    {
+      "type": "patch",
       "file": "React/Fabric/Mounting/ComponentViews/Text/RCTParagraphComponentView.mm",
       "area": "text",
       "layer": "ios",
       "baseHash": "1e03416893ae2f937fac1a40acd441d18b67abb40ac5b5a46bfc95b073b888ee"
-    },
-    {
-      "type": "patch",
-      "file": "Libraries/Components/TextInput/RCTTextInputViewConfig.js",
-      "area": "text",
-      "layer": "core",
-      "baseHash": "60e2c626a30e4ecb476afc5d44277eb95b42be0bcd132a50e711704140fa46a1"
-    },
-    {
-      "type": "patch",
-      "file": "ReactCommon/react/renderer/components/textinput/BaseTextInputProps.h",
-      "area": "text",
-      "layer": "core",
-      "baseHash": "086e4baebeab82eeb6786f1980a33725a38ed94681427f9985087471bd9767eb"
-    },
-    {
-      "type": "patch",
-      "file": "ReactCommon/react/renderer/components/textinput/BaseTextInputProps.cpp",
-      "area": "text",
-      "layer": "core",
-      "baseHash": "865ec215d8017e4b994f1d975e2751b9c1d0374d1ea59c82e30f2c7d2f86b5ec"
     },
     {
       "type": "patch",
@@ -549,26 +599,6 @@
     },
     {
       "type": "patch",
-      "file": "React/Fabric/Mounting/ComponentViews/View/RCTViewComponentView.mm",
-      "area": "views",
-      "layer": "ios",
-      "baseHash": "c49f92978a47faca89dbc387534caf535853fe596a2a8eac0b9a2fccc91c82cc"
-    },
-    {
-      "type": "platform",
-      "file": "ReactCommon/callinvoker/ReactCommon/LoomUICallFence.h",
-      "area": "mounting",
-      "layer": "core"
-    },
-    {
-      "type": "patch",
-      "file": "ReactCommon/react/nativemodule/core/platform/ios/ReactCommon/RCTTurboModule.mm",
-      "area": "mounting",
-      "layer": "ios",
-      "baseHash": "5bf5920f281a5065af0b56d17346c7ff9b6162b57375c5d1200727dc4c0bde4a"
-    },
-    {
-      "type": "patch",
       "file": "React/Fabric/Mounting/ComponentViews/TextInput/RCTTextInputUtils.mm",
       "area": "mounting",
       "layer": "ios",
@@ -576,10 +606,10 @@
     },
     {
       "type": "patch",
-      "file": "React/Runtime/RCTHermesInstanceFactory.mm",
-      "area": "misc",
+      "file": "React/Fabric/Mounting/ComponentViews/View/RCTViewComponentView.mm",
+      "area": "views",
       "layer": "ios",
-      "baseHash": "0c7827e2984c4ed22fade3569f6b8f2c9fe9497c8a197570f09accc142a96303"
+      "baseHash": "c49f92978a47faca89dbc387534caf535853fe596a2a8eac0b9a2fccc91c82cc"
     },
     {
       "type": "patch",
@@ -594,6 +624,48 @@
       "area": "mounting",
       "layer": "ios",
       "baseHash": "4f1ad241fe512bddf4226b1d8c7838c09dcc374b8c52ac32328454f4686c23e5"
+    },
+    {
+      "type": "platform",
+      "file": "React/Fabric/RCTLoomDisplayLink.mm",
+      "area": "performance",
+      "layer": "ios"
+    },
+    {
+      "type": "platform",
+      "file": "React/Fabric/RCTLoomMedia.mm",
+      "area": "styles",
+      "layer": "ios"
+    },
+    {
+      "type": "platform",
+      "file": "React/Fabric/RCTLoomSources.mm",
+      "area": "styles",
+      "layer": "ios"
+    },
+    {
+      "type": "platform",
+      "file": "React/Fabric/RCTLoomSplash.h",
+      "area": "snapshots",
+      "layer": "ios"
+    },
+    {
+      "type": "platform",
+      "file": "React/Fabric/RCTLoomSplash.mm",
+      "area": "snapshots",
+      "layer": "ios"
+    },
+    {
+      "type": "platform",
+      "file": "React/Fabric/RCTLoomViewTransition.h",
+      "area": "styles",
+      "layer": "ios"
+    },
+    {
+      "type": "platform",
+      "file": "React/Fabric/RCTLoomViewTransition.mm",
+      "area": "styles",
+      "layer": "ios"
     },
     {
       "type": "patch",
@@ -623,22 +695,11 @@
       "layer": "ios"
     },
     {
-      "type": "platform",
-      "file": "React/Fabric/RCTLoomDisplayLink.mm",
-      "area": "performance",
-      "layer": "ios"
-    },
-    {
-      "type": "platform",
-      "file": "React/Fabric/RCTLoomSplash.h",
-      "area": "snapshots",
-      "layer": "ios"
-    },
-    {
-      "type": "platform",
-      "file": "React/Fabric/RCTLoomSplash.mm",
-      "area": "snapshots",
-      "layer": "ios"
+      "type": "patch",
+      "file": "React/Fabric/RCTSurfaceTouchHandler.mm",
+      "area": "events",
+      "layer": "ios",
+      "baseHash": "7a3f2f2598c72902e4488b0853aa6e4538c5cb23954c56348d54e354e9e5a7dc"
     },
     {
       "type": "patch",
@@ -653,6 +714,13 @@
       "area": "build",
       "layer": "ios",
       "baseHash": "8801d287a7944cbff5680261041d2e87f7245b009cd7950aa2e8db27912030a4"
+    },
+    {
+      "type": "patch",
+      "file": "React/Runtime/RCTHermesInstanceFactory.mm",
+      "area": "misc",
+      "layer": "ios",
+      "baseHash": "0c7827e2984c4ed22fade3569f6b8f2c9fe9497c8a197570f09accc142a96303"
     },
     {
       "type": "platform",
@@ -720,6 +788,13 @@
     },
     {
       "type": "patch",
+      "file": "ReactAndroid/src/main/java/com/facebook/react/defaults/DefaultNewArchitectureEntryPoint.kt",
+      "area": "startup",
+      "layer": "android",
+      "baseHash": "54d56f97f7a3b68d2b715967e2be6c05877b9cdb481088d9ef093908ec4f2dba"
+    },
+    {
+      "type": "patch",
       "file": "ReactAndroid/src/main/java/com/facebook/react/fabric/FabricUIManager.java",
       "area": "mounting",
       "layer": "android",
@@ -740,7 +815,19 @@
     },
     {
       "type": "platform",
+      "file": "ReactAndroid/src/main/java/com/facebook/react/fabric/LoomPlatform.kt",
+      "area": "sources",
+      "layer": "android"
+    },
+    {
+      "type": "platform",
       "file": "ReactAndroid/src/main/java/com/facebook/react/fabric/LoomSnapshotEvents.java",
+      "area": "snapshots",
+      "layer": "android"
+    },
+    {
+      "type": "platform",
+      "file": "ReactAndroid/src/main/java/com/facebook/react/fabric/LoomSplash.java",
       "area": "snapshots",
       "layer": "android"
     },
@@ -828,6 +915,13 @@
       "baseHash": "5d2b286c7365cb16e874ee2eda7597b2551df8035623d8f8b310cbb07bc7fbd8"
     },
     {
+      "type": "patch",
+      "file": "ReactAndroid/src/main/java/com/facebook/react/runtime/hermes/HermesInstance.kt",
+      "area": "startup",
+      "layer": "android",
+      "baseHash": "8af00a07a4469795edfe897f6d53ce4898f0a1199715d1162b571d79555c814a"
+    },
+    {
       "type": "platform",
       "file": "ReactAndroid/src/main/java/com/facebook/react/runtime/LoomNativePreload.kt",
       "area": "misc",
@@ -884,34 +978,6 @@
     },
     {
       "type": "patch",
-      "file": "ReactAndroid/src/main/java/com/facebook/react/defaults/DefaultNewArchitectureEntryPoint.kt",
-      "area": "startup",
-      "layer": "android",
-      "baseHash": "54d56f97f7a3b68d2b715967e2be6c05877b9cdb481088d9ef093908ec4f2dba"
-    },
-    {
-      "type": "patch",
-      "file": "ReactAndroid/src/main/java/com/facebook/react/runtime/hermes/HermesInstance.kt",
-      "area": "startup",
-      "layer": "android",
-      "baseHash": "8af00a07a4469795edfe897f6d53ce4898f0a1199715d1162b571d79555c814a"
-    },
-    {
-      "type": "patch",
-      "file": "ReactAndroid/src/main/java/com/facebook/react/views/textinput/ReactTextInputManager.kt",
-      "area": "mounting",
-      "layer": "android",
-      "baseHash": "163585065c98c571f4d4635bb9824f2b57ef4a65547ef100f8e9053d71e9d6a2"
-    },
-    {
-      "type": "patch",
-      "file": "ReactAndroid/src/main/java/com/facebook/react/views/imagehelper/ResourceDrawableIdHelper.kt",
-      "area": "startup",
-      "layer": "android",
-      "baseHash": "20f32e08785612b7b05f3e1ea0618f105ee7459f3e6017ba4b70f4141dfa4db9"
-    },
-    {
-      "type": "patch",
       "file": "ReactAndroid/src/main/java/com/facebook/react/views/image/ReactImageManager.kt",
       "area": "views",
       "layer": "android",
@@ -923,6 +989,13 @@
       "area": "views",
       "layer": "android",
       "baseHash": "64645cbb61997c604a55196dc1946f200236b4df5777498799f2b14c2c1d3de3"
+    },
+    {
+      "type": "patch",
+      "file": "ReactAndroid/src/main/java/com/facebook/react/views/imagehelper/ResourceDrawableIdHelper.kt",
+      "area": "startup",
+      "layer": "android",
+      "baseHash": "20f32e08785612b7b05f3e1ea0618f105ee7459f3e6017ba4b70f4141dfa4db9"
     },
     {
       "type": "platform",
@@ -944,10 +1017,23 @@
     },
     {
       "type": "patch",
+      "file": "ReactAndroid/src/main/java/com/facebook/react/views/scroll/ReactHorizontalScrollView.kt",
+      "area": "views",
+      "layer": "android",
+      "baseHash": "2d1acea22e48c8bd04331a8d0009066caaabb75504d88461ebdeefe897c32b88"
+    },
+    {
+      "type": "patch",
       "file": "ReactAndroid/src/main/java/com/facebook/react/views/scroll/ReactScrollView.kt",
       "area": "views",
       "layer": "android",
       "baseHash": "376a84619ca97de0d5f87f75902b69f342ac24dad8cf4b2a39eaf883a7f1d9e6"
+    },
+    {
+      "type": "platform",
+      "file": "ReactAndroid/src/main/java/com/facebook/react/views/text/LoomAsyncText.kt",
+      "area": "text",
+      "layer": "android"
     },
     {
       "type": "patch",
@@ -1004,6 +1090,13 @@
       "area": "text",
       "layer": "android",
       "baseHash": "cdeadb01db69b382c7cd66b5a50b708a023320c8e55f6a30bad9e8224e00c095"
+    },
+    {
+      "type": "patch",
+      "file": "ReactAndroid/src/main/java/com/facebook/react/views/textinput/ReactTextInputManager.kt",
+      "area": "mounting",
+      "layer": "android",
+      "baseHash": "163585065c98c571f4d4635bb9824f2b57ef4a65547ef100f8e9053d71e9d6a2"
     },
     {
       "type": "platform",
@@ -1087,6 +1180,12 @@
     },
     {
       "type": "platform",
+      "file": "ReactAndroid/src/main/jni/react/fabric/LoomPlatformJni.cpp",
+      "area": "sources",
+      "layer": "android"
+    },
+    {
+      "type": "platform",
       "file": "ReactAndroid/src/main/jni/react/fabric/LoomPropsWire.cpp",
       "area": "mounting",
       "layer": "android"
@@ -1142,6 +1241,12 @@
       "layer": "android"
     },
     {
+      "type": "platform",
+      "file": "ReactCommon/callinvoker/ReactCommon/LoomUICallFence.h",
+      "area": "mounting",
+      "layer": "core"
+    },
+    {
       "type": "patch",
       "file": "ReactCommon/cmake-utils/react-native-flags.cmake",
       "area": "build",
@@ -1193,6 +1298,13 @@
       "area": "fabric-compat",
       "layer": "android",
       "baseHash": "66cf1008629cc19ae6181f99ddecc88ac126ce5ea4b92ee7aa87d48406989245"
+    },
+    {
+      "type": "patch",
+      "file": "ReactCommon/react/nativemodule/core/platform/ios/ReactCommon/RCTTurboModule.mm",
+      "area": "mounting",
+      "layer": "ios",
+      "baseHash": "5bf5920f281a5065af0b56d17346c7ff9b6162b57375c5d1200727dc4c0bde4a"
     },
     {
       "type": "patch",
@@ -1310,6 +1422,20 @@
       "area": "text",
       "layer": "core",
       "baseHash": "48faaa4a4cc592aba7e185480783b576ab8eb9afbf8521fd9c121ffb906f3654"
+    },
+    {
+      "type": "patch",
+      "file": "ReactCommon/react/renderer/components/textinput/BaseTextInputProps.cpp",
+      "area": "text",
+      "layer": "core",
+      "baseHash": "865ec215d8017e4b994f1d975e2751b9c1d0374d1ea59c82e30f2c7d2f86b5ec"
+    },
+    {
+      "type": "patch",
+      "file": "ReactCommon/react/renderer/components/textinput/BaseTextInputProps.h",
+      "area": "text",
+      "layer": "core",
+      "baseHash": "086e4baebeab82eeb6786f1980a33725a38ed94681427f9985087471bd9767eb"
     },
     {
       "type": "patch",
@@ -1475,6 +1601,18 @@
     },
     {
       "type": "platform",
+      "file": "ReactCommon/react/renderer/loom/binding/LoomTransitions.cpp",
+      "area": "animation",
+      "layer": "core"
+    },
+    {
+      "type": "platform",
+      "file": "ReactCommon/react/renderer/loom/binding/LoomTransitions.h",
+      "area": "animation",
+      "layer": "core"
+    },
+    {
+      "type": "platform",
       "file": "ReactCommon/react/renderer/loom/CMakeLists.txt",
       "area": "build",
       "layer": "core"
@@ -1494,6 +1632,12 @@
     {
       "type": "platform",
       "file": "ReactCommon/react/renderer/loom/core/LoomGeometry.cpp",
+      "area": "renderer-core",
+      "layer": "core"
+    },
+    {
+      "type": "platform",
+      "file": "ReactCommon/react/renderer/loom/core/LoomInteraction.h",
       "area": "renderer-core",
       "layer": "core"
     },
@@ -1643,7 +1787,43 @@
     },
     {
       "type": "platform",
+      "file": "ReactCommon/react/renderer/loom/core/LoomSources.cpp",
+      "area": "renderer-core",
+      "layer": "core"
+    },
+    {
+      "type": "platform",
+      "file": "ReactCommon/react/renderer/loom/core/LoomSources.h",
+      "area": "renderer-core",
+      "layer": "core"
+    },
+    {
+      "type": "platform",
+      "file": "ReactCommon/react/renderer/loom/core/LoomStyleMath.cpp",
+      "area": "renderer-core",
+      "layer": "core"
+    },
+    {
+      "type": "platform",
+      "file": "ReactCommon/react/renderer/loom/core/LoomStyleMath.h",
+      "area": "renderer-core",
+      "layer": "core"
+    },
+    {
+      "type": "platform",
       "file": "ReactCommon/react/renderer/loom/core/LoomViewClassification.h",
+      "area": "renderer-core",
+      "layer": "core"
+    },
+    {
+      "type": "platform",
+      "file": "ReactCommon/react/renderer/loom/core/LoomViewTransitions.cpp",
+      "area": "renderer-core",
+      "layer": "core"
+    },
+    {
+      "type": "platform",
+      "file": "ReactCommon/react/renderer/loom/core/LoomViewTransitions.h",
       "area": "renderer-core",
       "layer": "core"
     },
@@ -1895,14 +2075,14 @@
     },
     {
       "type": "platform",
-      "file": "ReactCommon/react/renderer/loom/binding/LoomTransitions.cpp",
-      "area": "animation",
+      "file": "ReactCommon/react/renderer/runtimescheduler/JankReporter.cpp",
+      "area": "threading",
       "layer": "core"
     },
     {
       "type": "platform",
-      "file": "ReactCommon/react/renderer/loom/binding/LoomTransitions.h",
-      "area": "animation",
+      "file": "ReactCommon/react/renderer/runtimescheduler/JankReporter.h",
+      "area": "threading",
       "layer": "core"
     },
     {
@@ -1915,18 +2095,6 @@
       "type": "platform",
       "file": "ReactCommon/react/renderer/runtimescheduler/LoomFrameMonitor.h",
       "area": "performance",
-      "layer": "core"
-    },
-    {
-      "type": "platform",
-      "file": "ReactCommon/react/renderer/runtimescheduler/JankReporter.cpp",
-      "area": "threading",
-      "layer": "core"
-    },
-    {
-      "type": "platform",
-      "file": "ReactCommon/react/renderer/runtimescheduler/JankReporter.h",
-      "area": "threading",
       "layer": "core"
     },
     {

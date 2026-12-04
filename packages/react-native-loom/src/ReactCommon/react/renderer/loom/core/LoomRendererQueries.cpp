@@ -2,8 +2,12 @@
 
 #ifdef LOOM_RENDERER
 #include "LoomRenderer.h"
+#include "LoomSources.h"
 
 #include <yoga/Yoga.h>
+
+#include <limits>
+#include <optional>
 
 namespace facebook::react {
 
@@ -21,7 +25,65 @@ LoomPropKey loomWhenKey() {
 
 namespace {
 
-constexpr size_t kMaxEntries = 64;
+constexpr const char* kStateKeyNames[kLoomStateCount] = {
+    ":hovered",
+    ":focusWithin",
+    ":focused",
+    ":pressed",
+    ":checked",
+    ":selected",
+    ":placeholderShown",
+    ":stuck",
+    ":disabled",
+};
+
+std::atomic<LoomPropKey> gStateKeys[kLoomStateCount];
+std::atomic<bool> gStateKeysUsed{false};
+std::atomic<uint8_t> gColorScheme{0};
+std::atomic<bool> gReduceMotion{false};
+
+} // namespace
+
+LoomPropKey loomStateKey(LoomStateKind kind) {
+  auto& cached = gStateKeys[static_cast<size_t>(kind)];
+  auto key = cached.load(std::memory_order_relaxed);
+  if (key == 0) {
+    key = LoomPropKeys::find(kStateKeyNames[static_cast<size_t>(kind)]);
+    if (key != 0) {
+      cached.store(key, std::memory_order_relaxed);
+      gStateKeysUsed.store(true, std::memory_order_relaxed);
+    }
+  }
+  return key;
+}
+
+bool loomQueryKeysUsed() {
+  if (gStateKeysUsed.load(std::memory_order_relaxed) || loomWhenKey() != 0) {
+    return true;
+  }
+  // A state key is registered by the first style that writes it: look once per kind until one is.
+  for (size_t i = 0; i < kLoomStateCount; ++i) {
+    if (loomStateKey(static_cast<LoomStateKind>(i)) != 0) {
+      return true;
+    }
+  }
+  return false;
+}
+
+LoomMediaState LoomMediaState::current() {
+  return LoomMediaState{gColorScheme.load(std::memory_order_relaxed), gReduceMotion.load(std::memory_order_relaxed)};
+}
+
+bool LoomMediaState::set(LoomMediaState state) {
+  const bool changed = gColorScheme.exchange(state.colorScheme, std::memory_order_relaxed) != state.colorScheme;
+  return (gReduceMotion.exchange(state.reduceMotion, std::memory_order_relaxed) != state.reduceMotion) || changed;
+}
+
+namespace {
+
+/** `when` entries take the low bits of the match mask, states the bits from `kStateBit`. */
+constexpr size_t kMaxEntries = 48;
+constexpr size_t kStateBit = 48;
 
 bool matches(const LoomValue& entry, float width, float height) {
   const auto bound = [&](const char* name, float size, bool minimum) {
@@ -34,32 +96,96 @@ bool matches(const LoomValue& entry, float width, float height) {
     }
     return minimum ? size >= value->asDouble() : size <= value->asDouble();
   };
-  return bound("minWidth", width, true) && bound("maxWidth", width, false) && bound("minHeight", height, true) &&
-      bound("maxHeight", height, false);
+  if (!(bound("minWidth", width, true) && bound("maxWidth", width, false) && bound("minHeight", height, true) &&
+        bound("maxHeight", height, false))) {
+    return false;
+  }
+  const auto media = LoomMediaState::current();
+  if (const auto* scheme = entry.get("colorScheme"); scheme != nullptr && !scheme->isNull()) {
+    if (!scheme->isString()) {
+      return false;
+    }
+    const bool dark = media.colorScheme == 2;
+    if (scheme->getString() != (dark ? "dark" : "light")) {
+      return false;
+    }
+  }
+  if (const auto* reduce = entry.get("reduceMotion"); reduce != nullptr && !reduce->isNull()) {
+    if (!reduce->isBool() || reduce->asBool() != media.reduceMotion) {
+      return false;
+    }
+  }
+  return true;
 }
 
-/** The matched entries' style as props, later entries winning. */
-LoomProps overlayOf(const LoomValue& spec, uint64_t mask) {
-  LoomProps overlay;
-  const auto* entries = spec.array();
-  if (entries == nullptr) {
-    return overlay;
+/** True when `entries` names a size bound, so it needs a laid-out parent to match. */
+bool needsParentSize(const LoomValue& entry) {
+  for (const char* name : {"minWidth", "maxWidth", "minHeight", "maxHeight"}) {
+    if (const auto* value = entry.get(name); value != nullptr && !value->isNull()) {
+      return true;
+    }
   }
-  for (size_t i = 0; i < entries->items.size() && i < kMaxEntries; ++i) {
-    if ((mask & (uint64_t{1} << i)) == 0) {
-      continue;
+  return false;
+}
+
+bool flagOf(const LoomProps& props, const char* aria, const char* state) {
+  if (const auto* value = props.get(aria); value != nullptr && value->isBool() && value->asBool()) {
+    return true;
+  }
+  const auto* accessibility = props.get("accessibilityState");
+  if (accessibility == nullptr) {
+    return false;
+  }
+  const auto* value = accessibility->get(state);
+  return value != nullptr && value->isBool() && value->asBool();
+}
+
+/** The states read from the node's own props (`Checked`, `Selected`, `Disabled`), as `LoomStateKind` bits. */
+uint16_t propStates(const LoomProps& props) {
+  uint16_t bits = 0;
+  if (flagOf(props, "aria-checked", "checked")) {
+    bits |= 1u << static_cast<size_t>(LoomStateKind::Checked);
+  }
+  if (flagOf(props, "aria-selected", "selected")) {
+    bits |= 1u << static_cast<size_t>(LoomStateKind::Selected);
+  }
+  const auto* editable = props.get("editable");
+  if (flagOf(props, "aria-disabled", "disabled") || (editable != nullptr && editable->isBool() && !editable->asBool())) {
+    bits |= 1u << static_cast<size_t>(LoomStateKind::Disabled);
+  }
+  return bits;
+}
+
+void appendStyle(LoomProps& overlay, const LoomValue& style) {
+  const auto* object = style.object();
+  if (object == nullptr) {
+    return;
+  }
+  for (const auto& [name, value] : object->items) {
+    const auto key = LoomPropKeys::find(name);
+    if (key == 0) {
+      continue; // never registered: no view takes it (development reports it)
     }
-    const auto* style = entries->items[i].get("style");
-    const auto* object = style != nullptr ? style->object() : nullptr;
-    if (object == nullptr) {
-      continue;
-    }
-    for (const auto& [name, value] : object->items) {
-      const auto key = LoomPropKeys::find(name);
-      if (key == 0) {
-        continue; // never registered: no view takes it (development reports it)
+    overlay.set(key, key == LoomKey::Transform ? LoomValue::fromDynamic(value.toDynamic(), true) : value);
+  }
+}
+
+/** The matched entries' style as props, later entries winning, then the active states' in state order. */
+LoomProps overlayOf(const LoomQueryState& query, uint64_t mask) {
+  LoomProps overlay;
+  if (const auto* entries = query.spec.array()) {
+    for (size_t i = 0; i < entries->items.size() && i < kMaxEntries; ++i) {
+      if ((mask & (uint64_t{1} << i)) == 0) {
+        continue;
       }
-      overlay.set(key, key == LoomKey::Transform ? LoomValue::fromDynamic(value.toDynamic(), true) : value);
+      if (const auto* style = entries->items[i].get("style")) {
+        appendStyle(overlay, *style);
+      }
+    }
+  }
+  for (size_t i = 0; i < kLoomStateCount; ++i) {
+    if ((mask & (uint64_t{1} << (kStateBit + i))) != 0) {
+      appendStyle(overlay, query.states[i]);
     }
   }
   return overlay;
@@ -82,21 +208,75 @@ bool parentContentSize(YGNodeConstRef node, float& width, float& height) {
 
 } // namespace
 
+void LoomRenderer::initQuery(Node& node) {
+  if (const auto whenKey = loomWhenKey(); whenKey != 0) {
+    if (const auto* spec = node.props.get(whenKey); spec != nullptr && !spec->isNull()) {
+      node.query = std::make_unique<LoomQueryState>();
+      node.query->spec = *spec;
+    }
+  }
+  for (size_t i = 0; i < kLoomStateCount; ++i) {
+    const auto key = loomStateKey(static_cast<LoomStateKind>(i));
+    const auto* style = key != 0 ? node.props.get(key) : nullptr;
+    if (style == nullptr || style->isNull()) {
+      continue;
+    }
+    if (node.query == nullptr) {
+      node.query = std::make_unique<LoomQueryState>();
+    }
+    node.query->states[i] = *style;
+    node.query->declared |= 1u << i;
+  }
+  if (node.query != nullptr) {
+    if ((node.query->declared & (1u << static_cast<size_t>(LoomStateKind::PlaceholderShown))) != 0) {
+      const auto* value = node.props.get("value");
+      const auto* initial = node.props.get("defaultValue");
+      const auto empty = [](const LoomValue* text) {
+        return text == nullptr || text->isNull() || (text->isString() && text->getString().empty());
+      };
+      if (empty(value) && empty(initial)) {
+        node.query->active |= 1u << static_cast<size_t>(LoomStateKind::PlaceholderShown);
+      }
+    }
+    queryNodes_.insert(node.tag);
+  }
+}
+
 bool LoomRenderer::mergeQueryProps(Node& node, const LoomProps& patch) {
-  const auto whenKey = loomWhenKey();
-  if (whenKey != 0) {
+  const auto ensure = [&]() -> LoomQueryState& {
+    if (node.query == nullptr) {
+      node.query = std::make_unique<LoomQueryState>();
+    }
+    queryNodes_.insert(node.tag);
+    return *node.query;
+  };
+  if (const auto whenKey = loomWhenKey(); whenKey != 0) {
     if (const auto* spec = patch.get(whenKey)) {
       if (!spec->isNull()) {
-        if (node.query == nullptr) {
-          node.query = std::make_unique<LoomQueryState>();
-        }
-        node.query->spec = *spec;
-        node.query->force = true;
-        queryNodes_.insert(node.tag);
+        auto& query = ensure();
+        query.spec = *spec;
+        query.force = true;
       } else if (node.query != nullptr) {
         node.query->spec = LoomValue();
         node.query->force = true; // restores what it overrode, then goes
       }
+    }
+  }
+  for (size_t i = 0; i < kLoomStateCount; ++i) {
+    const auto key = loomStateKey(static_cast<LoomStateKind>(i));
+    const auto* style = key != 0 ? patch.get(key) : nullptr;
+    if (style == nullptr) {
+      continue;
+    }
+    if (!style->isNull()) {
+      auto& query = ensure();
+      query.states[i] = *style;
+      query.declared |= 1u << i;
+      query.force = true;
+    } else if (node.query != nullptr) {
+      node.query->states[i] = LoomValue();
+      node.query->declared &= ~(1u << i);
+      node.query->force = true;
     }
   }
   if (node.query == nullptr || node.query->applied.empty()) {
@@ -135,19 +315,24 @@ bool LoomRenderer::resolveQueries() {
     uint64_t mask = 0;
     float width = 0;
     float height = 0;
-    if (const auto* entries = query.spec.array();
-        entries != nullptr && node->yogaNode != nullptr && parentContentSize(node->yogaNode, width, height)) {
+    if (const auto* entries = query.spec.array()) {
+      const bool sized = node->yogaNode != nullptr && parentContentSize(node->yogaNode, width, height);
       for (size_t i = 0; i < entries->items.size() && i < kMaxEntries; ++i) {
-        if (matches(entries->items[i], width, height)) {
+        const auto& entry = entries->items[i];
+        if ((sized || !needsParentSize(entry)) && matches(entry, width, height)) {
           mask |= uint64_t{1} << i;
         }
       }
+    }
+    if (query.declared != 0) {
+      const uint16_t on = (query.active | propStates(node->props)) & query.declared;
+      mask |= uint64_t{on} << kStateBit;
     }
     if (mask == query.mask && !query.force) {
       ++it;
       continue;
     }
-    const auto overlay = overlayOf(query.spec, mask);
+    const auto overlay = overlayOf(query, mask);
     LoomProps patch;
     LoomProps base;
     for (const auto& entry : overlay) {
@@ -181,7 +366,7 @@ bool LoomRenderer::resolveQueries() {
       markTextDirty(node->tag);
       changed = true;
     }
-    if (query.spec.isNull() && query.applied.empty()) {
+    if (query.spec.isNull() && query.declared == 0 && query.applied.empty()) {
       node->query.reset();
       it = queryNodes_.erase(it);
     } else {
@@ -189,6 +374,157 @@ bool LoomRenderer::resolveQueries() {
     }
   }
   return changed;
+}
+
+void LoomRenderer::setInteraction(Tag tag, LoomStateKind kind, bool on) {
+  const auto index = static_cast<size_t>(kind);
+  const uint16_t bit = 1u << index;
+  bool changed = false;
+  const auto setOn = [&](Node& node, LoomStateKind state) {
+    if (node.query == nullptr) {
+      return;
+    }
+    const auto stateIndex = static_cast<size_t>(state);
+    const uint16_t stateBit = 1u << stateIndex;
+    if ((node.query->active & stateBit) != 0) {
+      return;
+    }
+    node.query->active |= stateBit;
+    interactionNodes_[stateIndex].push_back(node.tag);
+    changed = changed || (node.query->declared & stateBit) != 0;
+  };
+  const auto clear = [&](LoomStateKind state) {
+    const auto stateIndex = static_cast<size_t>(state);
+    const uint16_t stateBit = 1u << stateIndex;
+    for (const Tag held : interactionNodes_[stateIndex]) {
+      if (auto* node = find(held); node != nullptr && node->query != nullptr && (node->query->active & stateBit) != 0) {
+        node->query->active &= ~stateBit;
+        changed = changed || (node->query->declared & stateBit) != 0;
+      }
+    }
+    interactionNodes_[stateIndex].clear();
+  };
+  switch (kind) {
+    case LoomStateKind::Pressed:
+    case LoomStateKind::Hovered:
+      // One pointer: a new press or hover target replaces the previous one.
+      clear(kind);
+      if (on) {
+        for (auto* node = find(tag); node != nullptr; node = node->parent != 0 ? find(node->parent) : nullptr) {
+          setOn(*node, kind);
+        }
+      }
+      break;
+    case LoomStateKind::Focused:
+      clear(LoomStateKind::Focused);
+      clear(LoomStateKind::FocusWithin);
+      if (on) {
+        if (auto* node = find(tag)) {
+          setOn(*node, LoomStateKind::Focused);
+          for (auto* parent = node->parent != 0 ? find(node->parent) : nullptr; parent != nullptr;
+               parent = parent->parent != 0 ? find(parent->parent) : nullptr) {
+            setOn(*parent, LoomStateKind::FocusWithin);
+          }
+        }
+      }
+      break;
+    default:
+      if (auto* node = find(tag); node != nullptr && node->query != nullptr) {
+        const bool was = (node->query->active & bit) != 0;
+        if (was != on) {
+          node->query->active = on ? (node->query->active | bit) : (node->query->active & ~bit);
+          changed = (node->query->declared & bit) != 0;
+        }
+      }
+      break;
+  }
+  if (changed) {
+    commit();
+  }
+}
+
+void LoomRenderer::publishStickyGeometry() {
+  for (auto it = stickyNodes_.begin(); it != stickyNodes_.end();) {
+    const auto* node = find(*it);
+    if (node == nullptr || node->yogaNode == nullptr) {
+      LoomSources::shared().clearSticky(*it);
+      it = stickyNodes_.erase(it);
+      continue;
+    }
+    // The nearest scroll view: the view pins inside it.
+    const Node* scroll = nullptr;
+    for (auto* parent = node->parent != 0 ? find(node->parent) : nullptr; parent != nullptr;
+         parent = parent->parent != 0 ? find(parent->parent) : nullptr) {
+      if (isScrollViewName(parent->componentName)) {
+        scroll = parent;
+        break;
+      }
+    }
+    const auto* parent = node->parent != 0 ? find(node->parent) : nullptr;
+    Metrics own;
+    Metrics container;
+    if (scroll == nullptr || scroll->yogaNode == nullptr || parent == nullptr ||
+        !metricsRelativeTo(node->tag, scroll->tag, own, false, false)) {
+      LoomSources::shared().clearSticky(*it);
+      ++it;
+      continue;
+    }
+    // A scroll view's children sit in its content container: the parent is measured the same way unless it is the
+    // scroll view itself.
+    if (parent == scroll) {
+      container = Metrics{0, 0, YGNodeLayoutGetWidth(scroll->yogaNode), YGNodeLayoutGetHeight(scroll->yogaNode)};
+    } else if (!metricsRelativeTo(parent->tag, scroll->tag, container, false, false)) {
+      ++it;
+      continue;
+    }
+    const auto number = [&](const char* name) -> std::optional<double> {
+      const auto* value = node->props.get(name);
+      return value != nullptr && value->isNumber() ? std::optional<double>(value->asDouble()) : std::nullopt;
+    };
+    const auto* horizontal = scroll->props.get("horizontal");
+    LoomSources::StickyGeometry geometry;
+    geometry.scrollTag = scroll->tag;
+    geometry.vertical = horizontal == nullptr || !horizontal->isBool() || !horizontal->asBool();
+    const auto padding = [&](YGEdge edge) {
+      return parent->yogaNode != nullptr && parent != scroll ? YGNodeLayoutGetPadding(parent->yogaNode, edge) : 0.0f;
+    };
+    if (geometry.vertical) {
+      geometry.start = own.y;
+      geometry.size = own.height;
+      geometry.parentStart = container.y + padding(YGEdgeTop);
+      geometry.parentEnd = parent == scroll ? std::numeric_limits<double>::max()
+                                            : container.y + container.height - padding(YGEdgeBottom);
+      geometry.viewport = YGNodeLayoutGetHeight(scroll->yogaNode);
+      geometry.inset = number("top");
+      geometry.endInset = number("bottom");
+    } else {
+      geometry.start = own.x;
+      geometry.size = own.width;
+      geometry.parentStart = container.x + padding(YGEdgeLeft);
+      geometry.parentEnd = parent == scroll ? std::numeric_limits<double>::max()
+                                            : container.x + container.width - padding(YGEdgeRight);
+      geometry.viewport = YGNodeLayoutGetWidth(scroll->yogaNode);
+      geometry.inset = number("left");
+      geometry.endInset = number("right");
+    }
+    if (!geometry.inset && !geometry.endInset) {
+      geometry.inset = 0.0; // CSS needs an inset; `position: 'sticky'` alone pins to the top here
+    }
+    LoomSources::shared().setSticky(node->tag, geometry);
+    ++it;
+  }
+}
+
+void LoomRenderer::refreshQueries() {
+  if (queryNodes_.empty()) {
+    return;
+  }
+  for (const Tag tag : queryNodes_) {
+    if (auto* node = find(tag); node != nullptr && node->query != nullptr) {
+      node->query->force = true;
+    }
+  }
+  commit();
 }
 
 } // namespace facebook::react

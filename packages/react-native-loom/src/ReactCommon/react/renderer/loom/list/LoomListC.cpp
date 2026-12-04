@@ -8,8 +8,8 @@ using facebook::react::loom_list::ListInbox;
 
 extern "C" {
 
-void LoomListPublish(int tag, double offset, double velocity, int touching) {
-  ListInbox::get().publish(static_cast<facebook::react::Tag>(tag), offset, velocity, touching != 0);
+void LoomListPublish(int tag, double offset, double velocity, int touching, long long applied) {
+  ListInbox::get().publish(static_cast<facebook::react::Tag>(tag), offset, velocity, touching != 0, applied);
 }
 
 void LoomListPublishDrag(int tag, int phase, int rowTag, double center) {

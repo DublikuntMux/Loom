@@ -5,6 +5,7 @@
  * LICENSE file in the root directory of this source tree.
  */
 
+#import "RCTLoomViewTransition.h"
 #import "RCTSurfacePresenter.h"
 #import "RCTSurfacePresenter+Loom.h"
 #include <chrono>
@@ -78,6 +79,9 @@
 #import <objc/runtime.h>
 #import <react/renderer/loom/binding/LoomEventManager.h>
 #import <react/renderer/loom/core/LoomRenderer.h>
+#import <react/renderer/loom/core/LoomInteraction.h>
+
+size_t RCTLoomPooledViewCount(void);
 #import <react/renderer/loom/core/LoomSnapshot.h>
 #import <react/renderer/loom/core/LoomMarks.h>
 #import <react/renderer/loom/host/LoomHost.h>
@@ -507,6 +511,11 @@ class LoomIOSTextServices final : public LoomTextLayoutManagerServices {
 /** The iOS `LoomHost`: the main queue is the UI thread, and the presenter owns the views. */
 class LoomIOSHost final : public LoomHost {
  public:
+  size_t pooledViewCount() override
+  {
+    return RCTLoomPooledViewCount();
+  }
+
   LoomIOSHost(RCTSurfacePresenter *presenter, std::shared_ptr<const ContextContainer> contextContainer)
       : presenter_(presenter), text_(std::move(contextContainer), presenter)
   {
@@ -1184,6 +1193,10 @@ static char kLoomInputFrameSyncKey;
         }
       });
     });
+    RCTLoomInstallViewTransitions(^UIView *(NSInteger tag) {
+      RCTSurfacePresenter *strongSelf = weakSelf;
+      return strongSelf == nil ? nil : [strongSelf->_mountingManager.componentViewRegistry findComponentViewWithTag:tag];
+    });
     LoomHost::registerIn(*_contextContainer, std::make_shared<LoomIOSHost>(self, _contextContainer));
 #endif
 
@@ -1749,7 +1762,15 @@ static void RCTLoomNoteFirstMount()
           } else if constexpr (std::is_same_v<Operation, DirectUpdatePropsOperation>) {
             auto *view = [registry findComponentViewWithTag:operation.tag];
             if (!view) {
-              RCTLogError(@"Loom renderer props update references missing iOS component view tag %d", operation.tag);
+              if (!loom_diagnostics::reportViewProblem(
+                      operation.tag,
+                      "a props update reached view " + std::to_string(operation.tag) +
+                          ", which has no native view (it was never created or was already removed). Loom skipped "
+                          "the update; the view keeps its old props. This is a Loom bug: please report it with this "
+                          "component path.",
+                      true)) {
+                RCTLogError(@"Loom renderer props update references missing iOS component view tag %d", operation.tag);
+              }
               return;
             }
             const auto handle = [view.class componentDescriptorProvider].handle;
@@ -1764,7 +1785,17 @@ static void RCTLoomNoteFirstMount()
               }
             }
             if (!componentDescriptor) {
-              RCTLogError(@"Loom renderer has no component descriptor for iOS view tag %d", operation.tag);
+              const auto name = _directComponentNames.find(operation.tag);
+              const std::string component = name != _directComponentNames.end() ? name->second : std::string("?");
+              if (!loom_diagnostics::reportViewProblem(
+                      operation.tag,
+                      "native component \"" + component +
+                          "\" has no registered component descriptor, so its props cannot be updated. Loom skipped "
+                          "the update. Check that the library providing \"" + component +
+                          "\" is installed and linked (pod install), and that its codegen ran.",
+                      true)) {
+                RCTLogError(@"Loom renderer has no component descriptor for iOS view tag %d", operation.tag);
+              }
               return;
             }
             auto oldProps = [view props];
@@ -1792,9 +1823,17 @@ static void RCTLoomNoteFirstMount()
             if (parent && child) {
               [parent mountChildComponentView:child index:static_cast<NSInteger>(operation.index)];
             } else {
-              RCTLogError(@"Loom renderer insert references an unmounted iOS view (parent=%d child=%d)",
-                          operation.parentTag,
-                          operation.tag);
+              if (!loom_diagnostics::reportViewProblem(
+                      parent ? operation.tag : operation.parentTag,
+                      std::string("inserting view ") + std::to_string(operation.tag) + " into view " +
+                          std::to_string(operation.parentTag) + " failed: the " + (parent ? "child" : "parent") +
+                          " has no native view. Loom skipped the insert, so this view is not on screen. This is a "
+                          "Loom bug: please report it with this component path.",
+                      true)) {
+                RCTLogError(@"Loom renderer insert references an unmounted iOS view (parent=%d child=%d)",
+                            operation.parentTag,
+                            operation.tag);
+              }
             }
           } else if constexpr (std::is_same_v<Operation, DirectPaddingOperation>) {
             _directContentInsets[operation.tag] = operation.insets;

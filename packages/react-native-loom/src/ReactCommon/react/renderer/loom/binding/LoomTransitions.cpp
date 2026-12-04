@@ -2,7 +2,11 @@
 
 #include "LoomTransitions.h"
 
+#include <react/renderer/loom/core/LoomSources.h>
+
+#include <react/renderer/loom/core/LoomRenderer.h>
 #include <react/renderer/runtimescheduler/LoomFrameMonitor.h>
+#include <react/renderer/runtimescheduler/LoomSettings.h>
 
 #include <algorithm>
 #include <array>
@@ -10,18 +14,32 @@
 #include <chrono>
 #include <cmath>
 #include <string>
+#include <tuple>
 #include <variant>
 
 namespace facebook::react {
 
 namespace {
 
-constexpr std::array<LoomPropKey, 4> kPaintKeys = {
+/** `Color` is a paragraph's text color: it animates through `textColor`, not the view's props. */
+constexpr std::array<LoomPropKey, 6> kPaintKeys = {
     LoomKey::Opacity,
     LoomKey::BackgroundColor,
     LoomKey::BorderRadius,
     LoomKey::Transform,
+    LoomKey::BorderColor,
+    LoomKey::Color,
 };
+constexpr size_t kTextColorIndex = 5;
+
+bool isColorKey(LoomPropKey key) {
+  return key == LoomKey::BackgroundColor || key == LoomKey::BorderColor || key == LoomKey::Color;
+}
+
+/** Every transition applies at once: the `transitions` setting is off, or the system asks for reduced motion. */
+bool instant() {
+  return !LoomSettings::enabled(LoomSettingId::Transitions) || LoomMediaState::current().reduceMotion;
+}
 
 double nowSeconds() {
   return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
@@ -106,7 +124,7 @@ LoomValue interpolate(LoomPropKey key, const LoomValue& from, const LoomValue& t
     }
     return LoomValue::adopt(result);
   }
-  if (key == LoomKey::BackgroundColor) {
+  if (isColorKey(key)) {
     const uint32_t a = colorOf(from);
     const uint32_t b = colorOf(to);
     uint32_t out = 0;
@@ -124,25 +142,92 @@ LoomValue interpolate(LoomPropKey key, const LoomValue& from, const LoomValue& t
 } // namespace
 
 struct LoomTransitions::Config {
+  struct Timing {
+    double duration{0.25};
+    double delay{0};
+    std::array<double, 4> easing{0.25, 0.1, 0.25, 1.0};
+    bool linear{false};
+
+    double progress(double elapsed) const {
+      if (duration <= 0) {
+        return 1;
+      }
+      const double t = std::clamp(elapsed / duration, 0.0, 1.0);
+      return linear ? t : cubicBezier(easing, t);
+    }
+  };
+
   double duration{0.25};
   double delay{0};
   std::array<double, 4> easing{0.25, 0.1, 0.25, 1.0};
   bool linear{false};
   bool layout{true};
-  std::array<bool, kPaintKeys.size()> paint{true, true, true, true};
+  std::array<bool, kPaintKeys.size()> paint{true, true, true, true, true, true};
+  /** The array form: each paint key's own timing (`keyTimings`) instead of the shared one. */
+  bool perKey{false};
+  std::array<Timing, kPaintKeys.size()> keyTimings{};
   /** A different `id` starts over: the view takes its new values at once (a recycled list cell). */
   double id{-1};
 
-  double progress(double elapsed) const {
-    if (duration <= 0) {
-      return 1;
-    }
-    const double t = std::clamp(elapsed / duration, 0.0, 1.0);
-    return linear ? t : cubicBezier(easing, t);
+  Timing shared() const {
+    return Timing{duration, delay, easing, linear};
   }
 
-  /** Reads `transition`: a duration in ms, or `{duration, delay, easing, properties}`. Invalid parts keep defaults. */
+  /** The timing of paint key `index`. */
+  Timing timingOf(size_t index) const {
+    return perKey ? keyTimings[index] : shared();
+  }
+
+  double progress(double elapsed) const {
+    return shared().progress(elapsed);
+  }
+
+  /**
+   * Reads `transition`: a duration in ms, `{duration, delay, easing, properties}`, or an array of those objects
+   * (each property takes the first entry that names it; the frame takes the first naming `layout` or `all`).
+   * Invalid parts keep defaults.
+   */
   static Config parse(const LoomValue& value) {
+    auto config = parseOne(value);
+    if (instant()) {
+      config.duration = 0;
+      config.delay = 0;
+      for (auto& timing : config.keyTimings) {
+        timing.duration = 0;
+        timing.delay = 0;
+      }
+    }
+    return config;
+  }
+
+  static Config parseOne(const LoomValue& value) {
+    if (const auto* entries = value.array(); entries != nullptr) {
+      Config merged;
+      merged.layout = false;
+      merged.paint.fill(false);
+      merged.perKey = true;
+      for (const auto& item : entries->items) {
+        if (!item.isObject()) {
+          continue;
+        }
+        const auto entry = parseOne(item);
+        for (size_t i = 0; i < kPaintKeys.size(); ++i) {
+          if (entry.paint[i] && !merged.paint[i]) {
+            merged.paint[i] = true;
+            merged.keyTimings[i] = entry.shared();
+          }
+        }
+        if (entry.layout && !merged.layout) {
+          merged.layout = true;
+          merged.duration = entry.duration;
+          merged.delay = entry.delay;
+          merged.easing = entry.easing;
+          merged.linear = entry.linear;
+          merged.id = entry.id;
+        }
+      }
+      return merged;
+    }
     Config config;
     if (value.isNumber()) {
       if (value.asDouble() >= 0) {
@@ -235,7 +320,8 @@ struct LoomTransitions::ViewState {
     if (!animation.running) {
       return values[index];
     }
-    return interpolate(kPaintKeys[index], animation.from, animation.to, config.progress(now - animation.start));
+    return interpolate(
+        kPaintKeys[index], animation.from, animation.to, config.timingOf(index).progress(now - animation.start));
   }
 
   DirectLayoutOperation currentFrame(double now) const {
@@ -286,6 +372,18 @@ struct LoomTransitions::ViewState {
         known[i] = true;
       }
     }
+  }
+};
+
+struct LoomTransitions::TextAnimation {
+  SurfaceId surface{};
+  PropAnimation animation;
+  Config::Timing timing;
+
+  LoomValue current(double now) const {
+    return animation.running
+        ? interpolate(LoomKey::Color, animation.from, animation.to, timing.progress(now - animation.start))
+        : animation.to;
   }
 };
 
@@ -378,12 +476,12 @@ void LoomTransitions::processBatch(
             LoomProps rewritten = op.props;
             bool changed = false;
             for (size_t i = 0; i < kPaintKeys.size(); ++i) {
-              const auto* next = op.props.get(kPaintKeys[i]);
+              const auto* next = i == kTextColorIndex ? nullptr : op.props.get(kPaintKeys[i]);
               if (next == nullptr) {
                 continue;
               }
               auto& animation = state.animations[i];
-              if (!state.config.paint[i] || !state.known[i]) {
+              if (!state.config.paint[i] || !state.known[i] || LoomSources::shared().owns(op.tag, kPaintKeys[i])) {
                 animation.running = false;
                 state.values[i] = *next;
                 state.known[i] = true;
@@ -402,7 +500,7 @@ void LoomTransitions::processBatch(
                 animation.running = false;
                 continue;
               }
-              animation = PropAnimation{true, from, *next, now + state.config.delay};
+              animation = PropAnimation{true, from, *next, now + state.config.timingOf(i).delay};
               rewritten.set(kPaintKeys[i], from);
               changed = true;
               started = true;
@@ -479,6 +577,33 @@ void LoomTransitions::processBatch(
   }
 }
 
+std::optional<LoomValue> LoomTransitions::textColor(
+    SurfaceId surfaceId,
+    Tag tag,
+    const LoomValue& from,
+    const LoomValue& to,
+    const LoomValue& transition) {
+  const auto config = Config::parse(transition);
+  const auto timing = config.timingOf(kTextColorIndex);
+  std::lock_guard<std::mutex> lock(mutex_);
+  const double now = nowSeconds();
+  auto found = texts_.find(tag);
+  // From the color on screen: a change during an animation continues from where it is.
+  const auto shown = found != texts_.end() && found->second.surface == surfaceId && found->second.animation.running
+      ? found->second.current(now)
+      : from;
+  if (!config.paint[kTextColorIndex] || (timing.duration <= 0 && timing.delay <= 0) ||
+      !interpolatable(LoomKey::Color, shown, to)) {
+    if (found != texts_.end()) {
+      texts_.erase(found);
+    }
+    return std::nullopt;
+  }
+  texts_[tag] = TextAnimation{surfaceId, PropAnimation{true, shown, to, now + timing.delay}, timing};
+  ensureRunning();
+  return shown;
+}
+
 bool LoomTransitions::follow(
     Surface& surface,
     std::vector<std::pair<DirectLayoutOperation*, std::optional<DirectLayoutOperation>>>& moved,
@@ -502,6 +627,12 @@ bool LoomTransitions::follow(
       container = containers.find(geometry.parentOf(op->tag));
     }
     if (container == containers.end()) {
+      surface.followers.erase(op->tag);
+      continue;
+    }
+    // An absolutely positioned view is never pushed by a sibling's size: it moved on its own (a recycled list cell
+    // placed by FlashList or LegendList) and takes its new frame at once.
+    if (const auto* props = geometry.propsOf(op->tag); props != nullptr && props->stringAt(LoomKey::Position) == "absolute") {
       surface.followers.erase(op->tag);
       continue;
     }
@@ -551,6 +682,7 @@ bool LoomTransitions::stepFrame(ViewState& state, LoomMountBatch& batch, double 
 void LoomTransitions::frame() {
   std::vector<std::pair<Tag, LoomProps>> paint;
   std::vector<std::pair<SurfaceId, LoomMountBatch>> frames;
+  std::vector<std::tuple<SurfaceId, Tag, LoomProps>> texts;
   bool running = false;
   {
     std::lock_guard<std::mutex> lock(mutex_);
@@ -571,7 +703,7 @@ void LoomTransitions::frame() {
             running = running || animation.running;
             continue;
           }
-          const bool done = now - animation.start >= state.config.duration;
+          const bool done = now - animation.start >= state.config.timingOf(i).duration;
           props.set(kPaintKeys[i], done ? animation.to : state.currentValue(i, now));
           animation.running = !done;
           running = running || !done;
@@ -595,6 +727,24 @@ void LoomTransitions::frame() {
       }
       ++surface;
     }
+    for (auto text = texts_.begin(); text != texts_.end();) {
+      auto& animation = text->second.animation;
+      if (now < animation.start) {
+        running = true;
+        ++text;
+        continue;
+      }
+      const bool done = now - animation.start >= text->second.timing.duration;
+      LoomProps props;
+      props.set(LoomKey::Color, done ? animation.to : text->second.current(now));
+      texts.emplace_back(text->second.surface, text->first, std::move(props));
+      if (done) {
+        text = texts_.erase(text);
+      } else {
+        running = true;
+        ++text;
+      }
+    }
     if (!running && subscription_ != 0) {
       LoomDisplayLink::remove(subscription_);
       subscription_ = 0;
@@ -605,6 +755,18 @@ void LoomTransitions::frame() {
   }
   for (auto& [surfaceId, batch] : frames) {
     host_.applyBatch(surfaceId, std::move(batch));
+  }
+  std::vector<Tag> gone;
+  for (auto& [surfaceId, tag, props] : texts) {
+    if (!host_.applyText || !host_.applyText(surfaceId, tag, std::move(props))) {
+      gone.push_back(tag);
+    }
+  }
+  if (!gone.empty()) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    for (const auto tag : gone) {
+      texts_.erase(tag);
+    }
   }
 }
 

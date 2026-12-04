@@ -223,6 +223,24 @@ class LoomBinding final : public UIManagerBinding {
    */
   static void recordAnimatedText(Tag tag, std::string text);
   /**
+   * A native interaction state of a mounted view changed (`:pressed`, `:hovered`, `:focused`, `:placeholderShown`,
+   * `:stuck`): the binding that has `tag` mounted swaps the declared styles in a renderer job, without React.
+   * Any thread. A view no binding has mounted is ignored.
+   */
+  static void recordInteraction(Tag tag, LoomStateKind kind, bool on);
+  /** The device media state changed (`colorScheme`, `reduceMotion`): every query matches again. Any thread. */
+  static void recordMediaState(LoomMediaState state);
+  /** Env values changed (`loom_style_math::Dependency` bits): each live surface re-resolves the styles reading them. */
+  static void recordEnv(uint8_t changed);
+  /** Runs `work` with the surface's renderer on its worker, in order with commits (nothing when it is gone). */
+  void onSurfaceWorker(SurfaceId surface, std::function<void(LoomRenderer&)> work);
+  /** Once per process: `LoomSources` writes its paint through the bindings and reports `:stuck` to them. */
+  void installSourceHooks();
+  /** `loom_diagnostics::reportViewProblem`: hands the problem to development JavaScript, which names the component. */
+  static bool reportViewProblem(Tag tag, const std::string& message, bool isError);
+  /** Set by development JavaScript (`loomEnableProblemReports`). */
+  static std::atomic<bool> problemReports_;
+  /**
    * Writes an animation frame's paint to the views now, in one host call per binding (UI thread).
    * The lane records the same props with `viewApplied`.
    */
@@ -632,6 +650,7 @@ class LoomBinding final : public UIManagerBinding {
       bool* ranSynchronously = nullptr);
   /** `recordAnimatedText` for the binding that has `tag` mounted; false when it has not. */
   bool recordAnimatedTextHere(Tag tag, std::string& text);
+  bool recordInteractionHere(Tag tag, LoomStateKind kind, bool on);
   void submitWorkerOperation(
       std::shared_ptr<SurfaceToken>,
       LoomWorker::Task,

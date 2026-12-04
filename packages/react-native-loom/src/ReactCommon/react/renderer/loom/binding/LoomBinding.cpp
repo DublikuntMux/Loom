@@ -16,6 +16,8 @@
 
 #include <ReactCommon/LoomUICallFence.h>
 #include "LoomTransitions.h"
+#include <react/renderer/loom/core/LoomSources.h>
+#include <react/renderer/loom/core/LoomViewTransitions.h>
 #include "LoomBindingInternals.h"
 
 #include "../core/LoomMarks.h"
@@ -57,6 +59,7 @@ LoomBinding::LoomBinding(
   }
   text_ = host_->textServices();
   installLoomFabricBridge();
+  installSourceHooks();
   // A surface that started before this binding existed (iOS bridgeless) is replayed lazily, from
   // `snapshotReplayed`: the worker_/renderer this call needs do not exist yet in the constructor.
   // Power-of-two bucket counts keep these on mask indexing (see LoomTagHash).
@@ -710,6 +713,25 @@ std::shared_ptr<LoomRenderer> LoomBinding::renderer(SurfaceId surfaceId) {
                               SurfaceId surface,
                               LoomMountBatch batch) {
     LOOM_TRACE("loom.ui.applyBatch");
+    // `<ViewTransition>`: the old views are captured before this batch changes them.
+    std::shared_ptr<LoomViewTransitions::Pending> viewTransition;
+    if (LoomViewTransitions::armed() && !batch.animationFrame) {
+      std::vector<Tag> tags;
+      for (const auto& operation : batch.operations) {
+        std::visit(
+            [&](const auto& op) {
+              using T = std::decay_t<decltype(op)>;
+              if constexpr (
+                  std::is_same_v<T, DirectCreateOperation> || std::is_same_v<T, DirectDeleteOperation> ||
+                  std::is_same_v<T, DirectLayoutOperation> || std::is_same_v<T, DirectRemoveOperation> ||
+                  std::is_same_v<T, DirectInsertOperation> || std::is_same_v<T, DirectUpdatePropsOperation>) {
+                tags.push_back(op.tag);
+              }
+            },
+            operation);
+      }
+      viewTransition = LoomViewTransitions::beforeBatch(surface, tags);
+    }
     // `transition` styles: one key lookup per batch until a view uses one.
     if (LoomTransitions::used()) {
       if (auto liveRenderer = findRenderer(surface)) {
@@ -802,6 +824,13 @@ std::shared_ptr<LoomRenderer> LoomBinding::renderer(SurfaceId surfaceId) {
       }
       replayingNativePropsTag_ = previousTag;
       replayingNativeProps_ = previousProps;
+    }
+    // Sticky views laid out again by this batch get their pin now, before the frame is drawn.
+    if (LoomSources::used()) {
+      LoomSources::shared().flushSticky();
+    }
+    if (viewTransition != nullptr) {
+      LoomViewTransitions::afterBatch(viewTransition);
     }
   };
   operations.registerEventTarget =
@@ -1070,6 +1099,9 @@ std::shared_ptr<LoomRenderer> LoomBinding::renderer(SurfaceId surfaceId) {
   operations.updateScrollContentBounds =
       worker_->defer(std::move(operations.updateScrollContentBounds));
   operations.commitFinished = {};
+  operations.textTransition = [this, surfaceId](Tag tag, const LoomValue& from, const LoomValue& to, const LoomValue& transition) {
+    return transitions().textColor(surfaceId, tag, from, to, transition);
+  };
   auto created =
       std::make_shared<LoomRenderer>(surfaceId, std::move(operations));
   created->setPointScaleFactor(directPointScaleFactorValue());
@@ -1232,6 +1264,13 @@ LoomTransitions& LoomBinding::transitions() {
     };
     host.applyPaint = [withBinding](const std::vector<std::pair<Tag, LoomProps>>& updates) {
       withBinding([&](LoomBinding& binding) { binding.host()->updateViewPropsBatch(updates); });
+    };
+    host.applyText = [withBinding](SurfaceId surfaceId, Tag tag, LoomProps props) {
+      bool applied = false;
+      withBinding([&](LoomBinding& binding) {
+        applied = binding.apiRecordNativeProps(surfaceId, tag, std::move(props), /*knownPaint=*/false, /*viewApplied=*/false);
+      });
+      return applied;
     };
     host.isSurfaceActive = [withBinding](SurfaceId surfaceId) {
       bool active = false;

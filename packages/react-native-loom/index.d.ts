@@ -45,6 +45,8 @@ export interface LoomSettings {
   presentFirst: boolean;
   /** Development builds: report style values native would drop or misread, with the JSX line. Default false. */
   propCheck: boolean;
+  /** `transition` styles animate. `false`: every transition applies at once (tests, app-level reduce-animations). Default true. */
+  transitions: boolean;
 }
 
 export interface LoomBuildInfo {
@@ -229,14 +231,6 @@ export interface LoomListSection<T> {
 }
 
 export interface LoomListProps<T, S extends LoomListSection<T> = LoomListSection<T>> extends ViewProps {
-  /**
-   * Rows move to their new place natively when items are inserted, removed or resized: `true` (250 ms, 'ease'), a
-   * duration in milliseconds, or `{duration, delay, easing}`. New rows appear at once.
-   */
-  itemTransition?:
-    | boolean
-    | number
-    | {duration?: number; delay?: number; easing?: 'linear' | 'ease' | 'ease-in' | 'ease-out' | 'ease-in-out'};
   data?: ReadonlyArray<T>;
   /** Sections instead of `data`: each has its own `data`. */
   sections?: ReadonlyArray<S>;
@@ -249,8 +243,16 @@ export interface LoomListProps<T, S extends LoomListSection<T> = LoomListSection
   /** In a grid or masonry layout, `'full'` makes the item span every column. */
   getItemSpan?: (item: T, index: number) => 'full' | 1;
   isStickyItem?: (item: T, index: number) => boolean;
+  /** FlatList's form of `isStickyItem`: row indices, with ListHeaderComponent as 0 when there is one. */
+  stickyHeaderIndices?: number[];
+  /** Accepted for FlatList code: LoomList always keeps what the user sees in place when rows are added above. */
+  maintainVisibleContentPosition?: {minIndexForVisible: number; autoscrollToTopThreshold?: number | null} | null;
+  /** Accepted for FlatList code: LoomList measures rows natively as it places them. */
+  getItemLayout?: (data: ArrayLike<T> | null | undefined, index: number) => {length: number; offset: number; index: number};
   stickySectionHeaders?: boolean;
   horizontal?: boolean;
+  /** As FlatList: the list is flipped, so the first item sits at the bottom (the end, horizontally). Not with sticky rows or `reorderable`. */
+  inverted?: boolean;
   /** The size used for rows not yet measured. Default 64. */
   estimatedItemSize?: number;
   /** Space between rows. */
@@ -268,8 +270,6 @@ export interface LoomListProps<T, S extends LoomListSection<T> = LoomListSection
   initialScrollKey?: string;
   initialScrollAlign?: 'start' | 'center' | 'end';
   initialScrollOffset?: number;
-  /** Accepted for compatibility with the list plan; it has no effect in this version. */
-  keepEdgesWarm?: boolean;
   /** Content shorter than the list sits at its end (a chat). */
   alignItemsAtEnd?: boolean;
   /** Stay at the end when items are added there, while the user is within `threshold` (in viewports) of it. */
@@ -282,6 +282,12 @@ export interface LoomListProps<T, S extends LoomListSection<T> = LoomListSection
     viewableItems: Array<{key: string; index: number; item: T; isViewable: boolean}>;
     changed: Array<{key: string; index: number; item: T; isViewable: boolean}>;
   }) => void;
+  /** When an item counts as viewable, as in FlatList: a share of the item or of the viewport, and how long it must stay. */
+  viewabilityConfig?: {
+    itemVisiblePercentThreshold?: number;
+    viewAreaCoveragePercentThreshold?: number;
+    minimumViewTime?: number;
+  };
   /** The keys that came into view, batched once a scroll settles: for async work per item. */
   onItemsShown?: (keys: string[]) => void;
   /** Long-press and drag to reorder; `onReorder` reports the move, and `settleReorder` accepts or undoes it. */
@@ -477,6 +483,30 @@ export type LoomSplashTarget =
   | {keyframes: LoomSplashKeyframes; duration?: number; delay?: number}
   | {definitions: LoomSplashKeyframes; durationV?: number; delayV?: number};
 
+/**
+ * A screen that opens at once from a picture of its last visit (native views laid out again), while its children
+ * render in a transition. `sensitive` never stores it. Needs the Loom JS renderer.
+ */
+export interface LoomScreenSnapshotProps extends ViewProps {
+  /** Names the screen: one snapshot per id. */
+  id: string;
+  sensitive?: boolean;
+}
+export const LoomScreenSnapshot: React.ComponentType<LoomScreenSnapshotProps>;
+
+/**
+ * Renders screens the user has not opened yet, hidden and one at a time once the app is idle, so each
+ * `<LoomScreenSnapshot id>` is stored before the first visit. Place it inside the providers the screens need.
+ * Screens with a snapshot are skipped. Needs the Loom JS renderer.
+ */
+export interface LoomScreenPrerenderProps {
+  /** The screens to prerender, in order. `render` returns the screen's content, without its `LoomScreenSnapshot`. */
+  screens: ReadonlyArray<{id: string; render: () => React.ReactNode}>;
+  /** Pause prerendering, for example while the user is scrolling or on a slow network. Default true. */
+  enabled?: boolean;
+}
+export const LoomScreenPrerender: React.ComponentType<LoomScreenPrerenderProps>;
+
 export interface LoomSnapshotSplashProps {
   /**
    * What a replayed launch plays, by target: `root` is the splash itself, any other key is the `nativeID` of a view
@@ -553,6 +583,22 @@ export function measureText(
   options?: MeasureTextOptions,
 ): TextMeasurement;
 
+/**
+ * Gives a `<ViewTransition>` class its timing: `<ViewTransition update="slow">` then animates with it. Unregistered
+ * classes use 250 ms `'ease'`; `'none'` turns the animation off. Throws a `TypeError` for an invalid timing.
+ */
+export function registerViewTransitionClass(
+  name: string,
+  timing: {
+    /** Milliseconds (default 250). */
+    duration?: number;
+    /** Milliseconds before it starts (default 0). */
+    delay?: number;
+    /** A CSS easing name or a cubic-bezier `[x1, y1, x2, y2]` (default `'ease'`). */
+    easing?: 'linear' | 'ease' | 'ease-in' | 'ease-out' | 'ease-in-out' | [number, number, number, number];
+  },
+): void;
+
 export interface LoomLongFrame {
   /** Milliseconds since `LoomPerformance.start`, at the end of the frame. */
   at: number;
@@ -574,24 +620,154 @@ export const LoomPerformance: {
    * snapshots `snapshot_replay_begin`, `snapshot_replay_end`, `snapshot_first_frame`, `snapshot_hydrate_end`.
    */
   launchTimings(): Record<string, number>;
+  /**
+   * What Loom holds now, counted only when asked: native views mounted, views in the platform's recycle pool (iOS),
+   * renderer nodes and shared text attributes (as of the last commit), stored snapshot files and their bytes.
+   */
+  memoryCounters(): LoomMemoryCounters;
+  /** Records a launch point in ms since process start (first call per name wins). */
+  mark(name: string): void;
+  /** The app is interactive: the reporter's time to interactive is this mark instead of the first mount. */
+  markReady(): void;
+  /**
+   * Starts a profiling session in any build: Hermes samples JavaScript (`sampleHz`, default 1000), frames longer than
+   * `budgetMs` are recorded by phase, and commit durations are kept. `report()` ends it. True when sampling runs.
+   */
+  startProfiling(options?: {sampleHz?: number; budgetMs?: number}): boolean;
+  isProfiling(): boolean;
+  /** Ends the session: launch waterfall and TTI, long frames, commits, JavaScript hotspots, ranked targets. */
+  report(): LoomPerformanceReport;
+  /**
+   * The in-app reporter, like LogBox: once the app is ready a bar shows TTI and long frames; drag it, shrink it to a
+   * button, tap it for the report (Targets, Launch, Jank, Profiler). Call once before the root registers. Opt-in.
+   */
+  enableReporter(options?: {sampleHz?: number; budgetMs?: number}): void;
+};
+
+export interface LoomPerformanceHotspot {
+  name: string;
+  /** `file:line:column`, empty for native frames. */
+  source: string;
+  ms: number;
+  /** Share of the time JavaScript was running (0..1). */
+  share: number;
+}
+
+export interface LoomPerformanceReport {
+  durationMs: number;
+  launch: {marks: {name: string; at: number; gap: number}[]; tti: number | null};
+  frames: {
+    count: number;
+    dropped: number;
+    worstMs: number;
+    byPhase: Record<'javascript' | 'commit' | 'mount' | 'replay' | 'other', number>;
+    list: LoomLongFrame[];
+  };
+  commits: {count: number; totalMs: number; worstMs: number; slow: {at: number; duration: number}[]};
+  js: {busyMs: number; sampledMs: number; self: LoomPerformanceHotspot[]; total: LoomPerformanceHotspot[]} | null;
+  targets: {ms: number; severity: 'high' | 'medium' | 'low'; title: string; detail: string}[];
+  /** The JavaScript samples as a Chrome DevTools `.cpuprofile` JSON string, when sampling ran. */
+  cpuProfile: string | null;
+}
+
+/**
+ * A value the UI thread computes from a native source each frame, without JavaScript. Use it for paint that changes
+ * without a layout pass: `opacity`, border radii, `shadowOpacity`, `shadowRadius`, `elevation`, a transform operation
+ * (`translateX`, `translateY`, `scale`, `scaleX`, `scaleY`, `rotate` in degrees), or, interpolated to colors,
+ * `backgroundColor`, `borderColor` (and its sides), `shadowColor` and `tintColor`.
+ */
+export interface LoomNativeValue {
+  /** Maps through the ranges (inputs ascending). `extrapolate` 'clamp' (default) holds the end values. */
+  interpolate(
+    input: ReadonlyArray<number>,
+    output: ReadonlyArray<number>,
+    options?: {extrapolate?: 'clamp' | 'extend'},
+  ): LoomNativeValue;
+  /** Maps through the ranges to colors, mixed per channel: a native color for a color style key. */
+  interpolate(
+    input: ReadonlyArray<number>,
+    output: ReadonlyArray<string>,
+    options?: {extrapolate?: 'clamp' | 'extend'},
+  ): LoomNativeValue;
+  add(other: number | LoomNativeValue): LoomNativeValue;
+  subtract(other: number | LoomNativeValue): LoomNativeValue;
+  multiply(other: number | LoomNativeValue): LoomNativeValue;
+  divide(other: number | LoomNativeValue): LoomNativeValue;
+  min(other: number | LoomNativeValue): LoomNativeValue;
+  max(other: number | LoomNativeValue): LoomNativeValue;
+  clamp(low: number | LoomNativeValue, high: number | LoomNativeValue): LoomNativeValue;
+}
+
+/** A scroll view's content offset; give it to a ScrollView (FlashList, LegendList, FlatList pass it on) as `scrollSource`. */
+export interface LoomScrollSource {
+  readonly x: LoomNativeValue;
+  readonly y: LoomNativeValue;
+}
+
+/** A finger's translation on a view; give it to the View as `panSource`. `active` is 1 while the finger is down. */
+export interface LoomPanSource {
+  readonly x: LoomNativeValue;
+  readonly y: LoomNativeValue;
+  readonly active: LoomNativeValue;
+}
+
+export function useScrollSource(): LoomScrollSource;
+/** How a pan source's `x`/`y` behave on release. */
+export interface LoomPanSourceOptions {
+  /**
+   * `'snap'` (default) returns to 0 at once; `'spring'` or a spring config springs natively from the finger's
+   * velocity to 0, or to the snap point it was heading for.
+   */
+  release?:
+    | 'snap'
+    | 'spring'
+    | {stiffness?: number; damping?: number; mass?: number; snapX?: number[]; snapY?: number[]};
+}
+export function usePanSource(options?: LoomPanSourceOptions): LoomPanSource;
+export function createScrollSource(): LoomScrollSource;
+export function createPanSource(options?: LoomPanSourceOptions): LoomPanSource;
+/** The keyboard, followed every frame (interactive dismiss too): `height` in points, `progress` 0 hidden to 1 shown. */
+export const keyboard: {readonly height: LoomNativeValue; readonly progress: LoomNativeValue};
+
+/** An `env()` value as a read-only native value (opacity, transforms), starting at the current value. */
+export function useEnv(
+  name:
+    | 'safe-area-inset-top'
+    | 'safe-area-inset-right'
+    | 'safe-area-inset-bottom'
+    | 'safe-area-inset-left'
+    | 'keyboard-inset-height',
+): LoomNativeValue;
+
+export type LoomMemoryCounters = {
+  views: number;
+  pooledViews: number;
+  nodes: number;
+  textAttributes: number;
+  snapshotFiles: number;
+  snapshotBytes: number;
 };
 
 /**
  * The `transition` style: changes to `opacity`, `backgroundColor`, `borderRadius`, `transform` and the view's layout
  * frame animate natively from the value on screen to the new one. A number is the duration in milliseconds.
  */
-export type LoomTransition =
-  | number
-  | {
-      /** Milliseconds (default 250). */
-      duration?: number;
-      /** Milliseconds before it starts (default 0). */
-      delay?: number;
-      /** A CSS easing name or a cubic-bezier `[x1, y1, x2, y2]` (default `'ease'`). */
-      easing?: 'linear' | 'ease' | 'ease-in' | 'ease-out' | 'ease-in-out' | [number, number, number, number];
-      /** What animates (default all). `'layout'` is the frame: position and size. */
-      properties?: Array<'all' | 'layout' | 'opacity' | 'backgroundColor' | 'borderRadius' | 'transform'>;
-    };
+export type LoomTransitionTiming = {
+  /** Milliseconds (default 250). */
+  duration?: number;
+  /** Milliseconds before it starts (default 0). */
+  delay?: number;
+  /** A CSS easing name or a cubic-bezier `[x1, y1, x2, y2]` (default `'ease'`). */
+  easing?: 'linear' | 'ease' | 'ease-in' | 'ease-out' | 'ease-in-out' | [number, number, number, number];
+  /** What animates (default all). `'layout'` is the frame: position and size. */
+  properties?: Array<'all' | 'layout' | 'opacity' | 'backgroundColor' | 'borderRadius' | 'borderColor' | 'transform' | 'color'>;
+};
+
+/**
+ * A duration in ms, one timing, or an array of timings (each property takes the first entry that names it). `0`
+ * applies changes at once; inside a state style (`':pressed'`) it times entering that state.
+ */
+export type LoomTransition = number | LoomTransitionTiming | ReadonlyArray<LoomTransitionTiming>;
 
 /**
  * One `when` entry: `style` applies while the parent's content size is within every bound given (in points).
@@ -602,8 +778,36 @@ export type LoomWhen<S> = {
   maxWidth?: number;
   minHeight?: number;
   maxHeight?: number;
+  /** The system appearance. */
+  colorScheme?: 'light' | 'dark';
+  /** The system's reduce motion setting. */
+  reduceMotion?: boolean;
   style: import('react-native').StyleProp<S>;
 };
+
+/**
+ * The style keys Loom applies while a view is in a state, swapped natively without a React render and animated by
+ * `transition`. `:pressed` (touch down on the view or a child, released like Pressable), `:focused` (TextInput),
+ * `:focusWithin` (a focused descendant), `:hovered` (pointer), `:disabled` / `:selected` / `:checked`
+ * (`accessibilityState` or `aria-*`; `:disabled` also `editable={false}`), `:placeholderShown` (empty TextInput),
+ * `:stuck` (a `position: 'sticky'` view while pinned).
+ */
+export type LoomStateStyles = {
+  ':pressed'?: LoomStateStyle;
+  ':focused'?: LoomStateStyle;
+  ':focusWithin'?: LoomStateStyle;
+  ':hovered'?: LoomStateStyle;
+  ':disabled'?: LoomStateStyle;
+  ':selected'?: LoomStateStyle;
+  ':checked'?: LoomStateStyle;
+  ':placeholderShown'?: LoomStateStyle;
+  ':stuck'?: LoomStateStyle;
+};
+
+/** A state's style: any key the view takes (a Text's state may set `color`, an Image's `tintColor`). */
+export type LoomStateStyle =
+  | import('react-native').StyleProp<import('react-native').TextStyle>
+  | import('react-native').StyleProp<import('react-native').ImageStyle>;
 
 export type LoomLayout = {x: number; y: number; width: number; height: number};
 

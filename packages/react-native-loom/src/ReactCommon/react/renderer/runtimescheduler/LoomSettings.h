@@ -129,6 +129,11 @@ enum class LoomSettingId : uint8_t {
    * that passed them. Off by default.
    */
   PropCheck,
+  /**
+   * `transition` styles animate. Off: every transition applies at once (tests, an app-level reduce-animations
+   * switch). On by default.
+   */
+  Transitions,
   /** Read-only build info. */
   JsOnMainThread,
   Worker,
@@ -203,6 +208,7 @@ class LoomSettings {
       {"snapshotTrace", LoomSettingType::Bool, kAll, false, 0, 0, 0, 0, 0, "LoomSnapshotTrace", "debug.loom.snapshot_trace"},
       {"snapshotIgnoreSystemScheme", LoomSettingType::Bool, kAll, false, 0, 0, 0, 0, 0, "LoomSnapshotIgnoreSystemScheme", "debug.loom.snapshot_ignore_system_scheme"},
       {"propCheck", LoomSettingType::Bool, kAll, false, 0, 0, 0, 0, 0, "LoomPropCheck", "debug.loom.prop_check"},
+      {"transitions", LoomSettingType::Bool, kAll, false, 1, 1, 1, 1, 0, "LoomTransitions", "debug.loom.transitions"},
       {"jsOnMainThread", LoomSettingType::Bool, kAll, true, 1, 1, 1, 1, 0, nullptr, nullptr},
       {"worker", LoomSettingType::Bool, kAll, true, 0, 0, 0, 0, 0, nullptr, nullptr},
   };

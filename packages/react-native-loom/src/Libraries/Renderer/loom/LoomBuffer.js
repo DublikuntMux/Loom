@@ -82,8 +82,22 @@ let inStyleDefinition = false;
 // first use from the style attribute sets of the registered types (`sources`).
 // Loom's own style keys, taken by every view: `transition` (LoomTransitions.cpp) animates its changes natively;
 // `when` (LoomRendererQueries.cpp) applies styles by the parent's laid-out size.
-const LOOM_STYLE = {transition: true, when: {process: processWhen}};
+// `':pressed'` and the other state keys (LoomRendererQueries.cpp) apply a style while the view is in that state.
+const LOOM_STYLE = {
+  transition: true,
+  when: {process: processWhen},
+  ':pressed': {process: processStateStyle},
+  ':focused': {process: processStateStyle},
+  ':hovered': {process: processStateStyle},
+  ':focusWithin': {process: processStateStyle},
+  ':disabled': {process: processStateStyle},
+  ':selected': {process: processStateStyle},
+  ':checked': {process: processStateStyle},
+  ':placeholderShown': {process: processStateStyle},
+  ':stuck': {process: processStateStyle},
+};
 const processedWhen = new WeakMap();
+const processedState = new WeakMap();
 const styleTable = {attrs: Object.create(null), process: Object.create(null), sources: [{valid: LOOM_STYLE, owner: 'Loom'}]};
 
 const colorCache = new Map();
@@ -137,25 +151,31 @@ function defineKey(name) {
 
 // A type's attribute tables (LoomTypes.js `getType`) start empty: each prop name is looked up in the view config
 // the first time it is written, so only the keys a screen sets are defined. 0 marks a name that is not an attribute.
-const warned = new Set();
 
-/** The attribute's `config`, or null for one this renderer does not take (a nested attribute set). */
+/** True for a nested attribute set: an object of attributes rather than one attribute's options. */
+function isNestedSet(config) {
+  return typeof config === 'object' && config !== null && typeof config.process !== 'function' && typeof config.diff !== 'function';
+}
+
+/** The attribute's `config`, or null for one this renderer does not take. */
 function usableConfig(config, owner, name) {
-  if (!config) {
-    return null;
-  }
-  if (typeof config === 'object' && typeof config.process !== 'function' && typeof config.diff !== 'function') {
-    if (__DEV__ && !warned.has(owner + name)) {
-      warned.add(owner + name);
-      console.error(`Loom: "${owner}" has a nested attribute set "${name}", which this renderer does not support.`);
-    }
+  if (!config || isNestedSet(config)) {
     return null;
   }
   return config;
 }
 
-/** Resolves a prop name of `type`; returns its key ID, or 0. */
+/** The key ID marking a nested attribute set: its value's keys are props of their own (`writeNested`). */
+const NESTED = -1;
+
+/** Resolves a prop name of `type`; returns its key ID, 0, or NESTED. */
 function resolveKey(type, name) {
+  if (name !== 'style' && isNestedSet(type.valid[name])) {
+    // As in Fabric: the set's keys go to the native view as top-level props, each with the set's own options.
+    type.nested[name] = {valid: type.valid[name], attrs: Object.create(null), process: Object.create(null)};
+    type.attrs[name] = NESTED;
+    return NESTED;
+  }
   const config = name === 'style' ? null : usableConfig(type.valid[name], type.name, name);
   let id = 0;
   if (config !== null) {
@@ -250,8 +270,6 @@ function processWhen(when) {
     return processed;
   }
   const flattenStyle = require('../../StyleSheet/flattenStyle').default;
-  const attrs = styleTable.attrs;
-  const processes = styleTable.process;
   processed = [];
   for (let i = 0; i < when.length; i++) {
     const entry = when[i];
@@ -259,36 +277,58 @@ function processWhen(when) {
       processed.push(null);
       continue;
     }
-    const style = flattenStyle(entry.style) ?? {};
-    const out = {};
-    for (const key in style) {
-      if (key === 'when' || key === 'transition') {
-        continue;
-      }
-      let keyId = attrs[key];
-      if (keyId === undefined) {
-        keyId = resolveStyleKey(key);
-      }
-      if (keyId === 0) {
-        continue;
-      }
-      let value = unwrapSignal(style[key]);
-      const process = processes[key];
-      if (process !== undefined && value != null) {
-        value = processValue(process, value);
-      }
-      out[key] = value === undefined ? null : value;
-    }
     processed.push({
       minWidth: entry.minWidth,
       maxWidth: entry.maxWidth,
       minHeight: entry.minHeight,
       maxHeight: entry.maxHeight,
-      style: out,
+      colorScheme: entry.colorScheme,
+      reduceMotion: entry.reduceMotion,
+      style: processNestedStyle(flattenStyle(entry.style) ?? {}, false),
     });
   }
   processedWhen.set(when, processed);
   return processed;
+}
+
+/** A state style (`':pressed': {...}`) flattened, its values processed as the same keys at the top level. */
+function processStateStyle(style) {
+  if (style == null || typeof style !== 'object') {
+    return style; // development reports it (LoomPropCheck)
+  }
+  let processed = processedState.get(style);
+  if (processed === undefined) {
+    const flattenStyle = require('../../StyleSheet/flattenStyle').default;
+    processed = processNestedStyle(flattenStyle(style) ?? {}, true);
+    processedState.set(style, processed);
+  }
+  return processed;
+}
+
+/** Processes the values of a nested style. `transition` is kept for a state (the timing of entering it). */
+function processNestedStyle(style, keepTransition) {
+  const attrs = styleTable.attrs;
+  const processes = styleTable.process;
+  const out = {};
+  for (const key in style) {
+    if (key === 'when' || key.charCodeAt(0) === 58 /* ':' */ || (key === 'transition' && !keepTransition)) {
+      continue;
+    }
+    let keyId = attrs[key];
+    if (keyId === undefined) {
+      keyId = resolveStyleKey(key);
+    }
+    if (keyId === 0) {
+      continue;
+    }
+    let value = unwrapSignal(style[key]);
+    const process = processes[key];
+    if (process !== undefined && value != null) {
+      value = processValue(process, value);
+    }
+    out[key] = value === undefined ? null : value;
+  }
+  return out;
 }
 
 function processValue(process, value) {
@@ -433,6 +473,9 @@ function writePropEntry(type, key, value) {
   if (keyId === 0) {
     return 0;
   }
+  if (keyId === NESTED) {
+    return writeNested(type, key, value, undefined);
+  }
   const process = type.process[key];
   writeEntry(keyId, process !== undefined && typeof value !== 'function' ? processValue(process, value) : value);
   return 1;
@@ -528,7 +571,9 @@ function writeProps(type, props) {
     if (keyId === undefined) {
       keyId = resolveKey(type, key);
     }
-    if (keyId !== 0) {
+    if (keyId === NESTED) {
+      written += writeNested(type, key, value, undefined);
+    } else if (keyId !== 0) {
       const process = type.process[key];
       if (process !== undefined && typeof value !== 'function') {
         value = processValue(process, value);
@@ -540,6 +585,84 @@ function writeProps(type, props) {
   buf[countSlot] = written;
   writeStyle(props.style);
   return total;
+}
+
+/** A nested set's value as one object (an array of objects merges like a style). */
+function flattenNested(value) {
+  value = unwrapSignal(value);
+  if (value == null || typeof value !== 'object') {
+    return null;
+  }
+  if (!Array.isArray(value)) {
+    return value;
+  }
+  const out = {};
+  for (let i = 0; i < value.length; i++) {
+    const part = flattenNested(value[i]);
+    if (part != null) {
+      Object.assign(out, part);
+    }
+  }
+  return out;
+}
+
+/** An inner key of a nested set: its key ID (0 when the set does not list it). */
+function nestedKey(set, name) {
+  let id = set.attrs[name];
+  if (id === undefined) {
+    const config = usableConfig(set.valid[name], 'nested', name);
+    id = config !== null ? defineKey(name) : 0;
+    if (config !== null && typeof config === 'object' && typeof config.process === 'function') {
+      set.process[name] = config.process;
+    }
+    set.attrs[name] = id;
+  }
+  return id;
+}
+
+function writeNestedEntry(set, name, value) {
+  const id = nestedKey(set, name);
+  if (id === 0) {
+    return 0;
+  }
+  value = unwrapSignal(value);
+  if (value === undefined) {
+    putEntry(id, K_RESET, 0);
+    return 1;
+  }
+  const process = set.process[name];
+  writeEntry(id, process !== undefined && value != null && typeof value !== 'function' ? processValue(process, value) : value);
+  return 1;
+}
+
+/** The entries of a nested set's value; with `oldValue`, only the keys that changed (and resets for removed ones). */
+function writeNested(type, name, newValue, oldValue) {
+  const set = type.nested[name];
+  const next = flattenNested(newValue);
+  const prev = oldValue === undefined ? null : flattenNested(oldValue);
+  let written = 0;
+  if (next != null) {
+    for (const key in next) {
+      const value = next[key];
+      if (prev != null && key in prev) {
+        const before = prev[key];
+        if (before === value || (typeof value === 'object' && value !== null && !deepDiffer(before, value, diffOptions))) {
+          continue;
+        }
+      }
+      if (value !== undefined || (prev != null && key in prev)) {
+        written += writeNestedEntry(set, key, value);
+      }
+    }
+  }
+  if (prev != null) {
+    for (const key in prev) {
+      if (next == null || !(key in next)) {
+        written += writeNestedEntry(set, key, undefined);
+      }
+    }
+  }
+  return written;
 }
 
 /** Writes the entry for a changed prop; false when an object or function didn't change. */
@@ -691,7 +814,9 @@ function writeUpdate(instance, oldProps, newProps) {
       if (keyId === undefined) {
         keyId = resolveKey(type, key);
       }
-      if (keyId !== 0 && writeChanged(type, key, keyId, oldValue, newValue)) {
+      if (keyId === NESTED) {
+        written += writeNested(type, key, newValue, oldValue === undefined ? {} : oldValue);
+      } else if (keyId !== 0 && writeChanged(type, key, keyId, oldValue, newValue)) {
         written++;
       }
     }
@@ -705,7 +830,9 @@ function writeUpdate(instance, oldProps, newProps) {
       if (keyId === undefined) {
         keyId = resolveKey(type, key);
       }
-      if (keyId !== 0) {
+      if (keyId === NESTED) {
+        written += writeNested(type, key, undefined, oldProps[key]);
+      } else if (keyId !== 0) {
         putEntry(keyId, K_RESET, 0);
         written++;
       }

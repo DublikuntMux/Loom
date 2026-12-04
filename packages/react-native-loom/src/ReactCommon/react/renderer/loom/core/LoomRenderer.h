@@ -8,6 +8,7 @@
 #include <react/renderer/runtimescheduler/LoomSettings.h>
 
 #include <array>
+#include <react/renderer/loom/core/LoomInteraction.h>
 #include <chrono>
 #include <cstdint>
 #include <functional>
@@ -385,6 +386,12 @@ class LoomComponentName {
  */
 struct LoomQueryState {
   LoomValue spec;
+  /** The style of each declared state (null: not declared). */
+  std::array<LoomValue, kLoomStateCount> states;
+  /** Bits of `states` that hold a style. */
+  uint16_t declared{0};
+  /** Event states active on this node (`LoomStateKind` bits). */
+  uint16_t active{0};
   uint64_t mask{0};
   bool force{true};
   LoomProps applied;
@@ -393,6 +400,10 @@ struct LoomQueryState {
 
 /** The `when` style key, or 0 until JavaScript first sends one. */
 LoomPropKey loomWhenKey();
+/** The style key of a state (`':pressed'`), or 0 until JavaScript first sends one. */
+LoomPropKey loomStateKey(LoomStateKind kind);
+/** True once JavaScript has sent `when` or any state key: until then no node has a query. */
+bool loomQueryKeysUsed();
 
 class LoomRenderer final {
  public:
@@ -423,6 +434,12 @@ class LoomRenderer final {
     std::function<void(SurfaceId, const std::string&)> failSurface;
     /** Applies one flat, ordered operation batch to the host view hierarchy. */
     std::function<void(SurfaceId, LoomMountBatch)> applyBatch;
+    /**
+     * Optional. A paragraph's `color` changes while it has `transition`: returns the color to commit now (the one
+     * on screen) and animates to `to` with later native writes, or nothing to commit `to` at once.
+     */
+    std::function<std::optional<LoomValue>(Tag, const LoomValue& from, const LoomValue& to, const LoomValue& transition)>
+        textTransition;
     /**
      * Optional. Like `applyBatch`, but may reach the UI thread while this
      * commit is still computing; always before the commit's own batch.
@@ -757,6 +774,10 @@ class LoomRenderer final {
   bool isCommitting() const;
   /** LoomList: a node's laid-out size (its Yoga box), or false when it has none yet. */
   bool layoutSizeOf(Tag tag, float& width, float& height) const;
+  /** Called after each commit's layout is applied (LoomList re-plans a list whose size changed). Worker thread. */
+  void setAfterCommit(std::function<void()> callback) {
+    afterCommit_ = std::move(callback);
+  }
   /**
    * LoomList (v2 plan 7.2): lays out one cell subtree on its own, at `crossSize` on the cross axis, and reads its
    * size. The props patched since the last commit are synced into Yoga and its texts are rebuilt first, so the size
@@ -922,6 +943,15 @@ class LoomRenderer final {
    */
   void replaySnapshot(const Snapshot& snapshot, Tag tagOffset, Tag rootTag);
   /**
+   * `<LoomScreenSnapshot>`: shows a stored screen as the children of `parent` (a view React gave no children) until
+   * React deletes it. The nodes have no instance handles and are never hydrated. False when it cannot be shown.
+   */
+  bool showScreenSnapshot(Tag parent, const Snapshot& snapshot);
+  /** The screen under `tag` as a snapshot (its children, laid out now), for `showScreenSnapshot` later. */
+  Snapshot exportScreen(Tag tag) const {
+    return exportSnapshot(tag, {}, {});
+  }
+  /**
    * `replaySnapshot` in two steps. The first builds the nodes and the hydration mirror, which is all JS needs
    * to start hydrating; the second is the surface's first commit (layout and mount), which JS's own commits
    * queue behind on the worker, so JS renders while it runs.
@@ -941,6 +971,23 @@ class LoomRenderer final {
   /** Replayed tags start here: even, far above anything the JS allocator hands out. */
   static constexpr Tag kReplayTagOffset = 1000000000;
 
+  /**
+   * Turns an event state on or off for `tag` (`Pressed`, `Hovered`: the view and every ancestor that declares it;
+   * `Focused`: the view, with `FocusWithin` on its ancestors; `PlaceholderShown`, `Stuck`: the view) and commits
+   * when a declared style changes. No React render: the style swaps through the `when` override path.
+   */
+  void setInteraction(Tag tag, LoomStateKind kind, bool on);
+  /** Matches every query again (the media state changed). */
+  void refreshQueries();
+  /** Env values (`loom_style_math::Dependency` bits) changed: re-resolves the styles that read them and commits. */
+  void refreshEnv(uint8_t changed);
+  /** `LoomPerformance` memory counters, as of the last commit (any thread). */
+  size_t nodeCountStat() const {
+    return statNodes_.load(std::memory_order_relaxed);
+  }
+  size_t textAttributesStat() const {
+    return statTextAttributes_.load(std::memory_order_relaxed);
+  }
   void bindSignal(Tag tag, const std::string& key, uint32_t signalId);
   void unbindSignals(Tag tag);
   void setSignals(uint32_t signalId, LoomValue value);
@@ -1361,6 +1408,8 @@ class LoomRenderer final {
     /** The selected child order or host-child representation changed. */
     bool childrenDirty : 1 {true};
     bool styleDirty : 1 {true};
+    /** What its layout style reads (`loom_style_math::Dependency`): a change re-resolves it. */
+    uint8_t envDependencies{0};
     bool hasEventTarget : 1 {false};
     bool hostCreated : 1 {false};
     bool hostLayoutable : 1 {false};
@@ -1576,6 +1625,18 @@ class LoomRenderer final {
   bool mergeQueryProps(Node& node, const LoomProps& patch);
   /** Applies the `when` entries that match each parent's laid-out size; true if any props changed. */
   bool resolveQueries();
+  /** Reads `when` and the state keys of a node's initial props into its query. */
+  void initQuery(Node& node);
+  /** `position: 'sticky'` nodes (`applyYogaProps`): their geometry goes to `LoomSources` after layout. */
+  std::unordered_set<Tag> stickyNodes_;
+  /** Nodes whose layout style reads the viewport or env values. */
+  std::unordered_set<Tag> envNodes_;
+  /** Re-resolves the styles of `envNodes_` that read `changed`; true when any did. */
+  bool restyleEnv(uint8_t changed);
+  /** Hands each sticky node's laid-out place in its scroll view to `LoomSources`. */
+  void publishStickyGeometry();
+  /** Nodes holding each event state (`LoomStateKind` index), so the state is cleared where it was set. */
+  std::array<std::vector<Tag>, kLoomStateCount> interactionNodes_;
   /** Nodes with a `when` style (or that still have to restore what one overrode). */
   std::unordered_set<Tag> queryNodes_;
   bool queryWrite_{false};
@@ -1597,7 +1658,15 @@ class LoomRenderer final {
   };
   /** Applies a props patch to a live node and re-derives everything from it. */
   void patchProps(Node& node, const LoomProps& propsPatch);
+  /** The color a paragraph's patch should commit while `transition` animates its `color`, or nothing. */
+  std::optional<LoomValue> textColorTransition(const Node& node, const LoomProps& patch);
   void refreshStyle(Node& node);
+  uint8_t resolveMath(
+      const Node& node,
+      LoomStyleKey key,
+      const char* name,
+      const std::string& text,
+      LayoutStyle& next);
   void applyYogaProps(Node& node);
 
   /** Marks the paragraph this node belongs to as needing a rebuild. */
@@ -1818,6 +1887,8 @@ class LoomRenderer final {
   /** `internTextAttributes`, by hash. Bounded; clearing it only stops sharing. */
   std::unordered_multimap<size_t, std::shared_ptr<const TextAttributes>>
       textAttributesCache_;
+  std::atomic<size_t> statNodes_{0};
+  std::atomic<size_t> statTextAttributes_{0};
 
   SurfaceId surfaceId_;
   NativeOperations operations_;
@@ -2037,6 +2108,8 @@ class LoomRenderer final {
   std::vector<Node*> commitNodes_;
   std::vector<LayoutParent> commitLayoutParents_;
   bool commitPrepared_{false};
+  std::function<void()> afterCommit_;
+  bool inAfterCommit_{false};
   LoomWorkerProfile::Clock::time_point workerCommitStart_{};
   LoomWorkerProfile::Clock::time_point workerPreparedAt_{};
   LoomWorkerProfile::Clock::time_point workerLaidOutAt_{};

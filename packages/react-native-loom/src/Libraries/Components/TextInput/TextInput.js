@@ -679,7 +679,7 @@ function InternalTextInput(props: TextInputProps): React.Node {
         {...otherProps}
         {...eventHandlers}
         acceptDragAndDropTypes={props.experimental_acceptDragAndDropTypes}
-        // Loom: filtered natively on each keystroke (iOS).
+        // Loom: filtered natively on each keystroke.
         loomTextCase={props.textCase}
         loomAllow={props.allowedCharacters}
         accessibilityLabel={_accessibilityLabel}
@@ -757,6 +757,8 @@ function InternalTextInput(props: TextInputProps): React.Node {
           accessibilityState={_accessibilityState}
           accessible={accessible}
           acceptDragAndDropTypes={props.experimental_acceptDragAndDropTypes}
+          loomTextCase={props.textCase}
+          loomAllow={props.allowedCharacters}
           autoCapitalize={autoCapitalize}
           submitBehavior={submitBehavior}
           caretHidden={caretHidden}

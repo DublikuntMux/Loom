@@ -313,5 +313,11 @@ const View: component(
 ) = React.forwardRef(View_withRef) as $FlowFixMe;
 
 View.displayName = 'View';
+// Loom: in a LoomList row, a View reached at runtime (`const Wrapper = cond ? Animated.View : View`) binds like
+// `<View>` written out: its props reach the native view as they are, except the ones it rewrites.
+// $FlowFixMe[prop-missing]
+View.loomBindable = 'host';
+// $FlowFixMe[prop-missing]
+View.loomHostRewrites = VIEW_OWN_PROPS;
 
 export default View;

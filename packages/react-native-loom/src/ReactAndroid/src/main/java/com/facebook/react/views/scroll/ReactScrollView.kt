@@ -541,6 +541,7 @@ constructor(context: Context, private val fpsListener: FpsListener? = null) :
     Systrace.beginSection(Systrace.TRACE_TAG_REACT, "ReactScrollView.onScrollChanged")
     try {
       super.onScrollChanged(x, y, oldX, oldY)
+      com.facebook.react.fabric.LoomPlatform.scrolled(this, x, y)
       activelyScrolling = true
       if (onScrollDispatchHelper.onScrollChanged(x, y)) {
         if (_removeClippedSubviews) {

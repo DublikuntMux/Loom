@@ -12,6 +12,10 @@
 
 #include "../core/LoomMarks.h"
 #include "../core/LoomSnapshot.h"
+#include "../core/LoomSources.h"
+#include "../core/LoomStyleMath.h"
+#include "../core/LoomViewTransitions.h"
+#include <jsi/JSIDynamic.h>
 #include "../list/LoomListController.h"
 #include <react/renderer/runtimescheduler/LoomFrameMonitor.h>
 #include <react/renderer/runtimescheduler/LoomSettings.h>
@@ -1204,6 +1208,234 @@ jsi::Value LoomBinding::get(
           result.setProperty(rt, "frames", list);
           result.setProperty(rt, "dropped", static_cast<double>(dropped));
           return result;
+        });
+  }
+  // Native signal sources (LoomSources): a view that produces one, and a view whose paint is computed from them.
+  if (method == "loomSourceAttach") {
+    return jsi::Function::createFromHostFunction(
+        runtime, name, 3, [](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) -> jsi::Value {
+          if (count < 3 || !args[0].isNumber() || !args[1].isNumber() || !args[2].isNumber()) {
+            throw jsi::JSError(rt, "loomSourceAttach: expected (tag, sourceId, kind) numbers");
+          }
+          LoomSources::shared().attach(
+              static_cast<Tag>(args[0].asNumber()),
+              static_cast<uint32_t>(args[1].asNumber()),
+              static_cast<LoomSources::Kind>(static_cast<int>(args[2].asNumber())));
+          return jsi::Value::undefined();
+        });
+  }
+  if (method == "loomSourceDetach") {
+    return jsi::Function::createFromHostFunction(
+        runtime, name, 1, [](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) -> jsi::Value {
+          if (count < 1 || !args[0].isNumber()) {
+            throw jsi::JSError(rt, "loomSourceDetach: expected a tag");
+          }
+          LoomSources::shared().detach(static_cast<Tag>(args[0].asNumber()));
+          return jsi::Value::undefined();
+        });
+  }
+  if (method == "loomSourceBind") {
+    return jsi::Function::createFromHostFunction(
+        runtime, name, 2, [](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) -> jsi::Value {
+          if (count < 2 || !args[0].isNumber() || !args[1].isObject()) {
+            throw jsi::JSError(rt, "loomSourceBind: expected (tag, {props, transform})");
+          }
+          try {
+            LoomSources::shared().bind(static_cast<Tag>(args[0].asNumber()), jsi::dynamicFromValue(rt, args[1]));
+          } catch (const std::invalid_argument& error) {
+            throw jsi::JSError(rt, std::string("Loom: a native value expression is malformed: ") + error.what());
+          }
+          return jsi::Value::undefined();
+        });
+  }
+  if (method == "loomViewTransitionBegin" || method == "loomViewTransitionEnd") {
+    const bool begin = method == "loomViewTransitionBegin";
+    return jsi::Function::createFromHostFunction(
+        runtime, name, 2, [begin](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) -> jsi::Value {
+          if (count < 2 || !args[0].isNumber() || !args[1].isObject()) {
+            throw jsi::JSError(rt, "loomViewTransition: expected (surfaceId, [[name, tag, className], ...])");
+          }
+          auto list = args[1].asObject(rt).asArray(rt);
+          std::vector<LoomViewTransitions::Entry> entries;
+          entries.reserve(list.size(rt));
+          for (size_t i = 0; i < list.size(rt); i++) {
+            auto item = list.getValueAtIndex(rt, i).asObject(rt).asArray(rt);
+            LoomViewTransitions::Entry entry;
+            entry.name = item.getValueAtIndex(rt, 0).asString(rt).utf8(rt);
+            entry.tag = static_cast<Tag>(item.getValueAtIndex(rt, 1).asNumber());
+            const auto className = item.getValueAtIndex(rt, 2);
+            if (className.isString()) {
+              entry.className = className.asString(rt).utf8(rt);
+            }
+            if (item.size(rt) > 3) {
+              if (const auto timing = item.getValueAtIndex(rt, 3); timing.isObject()) {
+                auto values = timing.asObject(rt).asArray(rt);
+                if (values.size(rt) == 6) {
+                  entry.duration = values.getValueAtIndex(rt, 0).asNumber() / 1000.0;
+                  entry.delay = values.getValueAtIndex(rt, 1).asNumber() / 1000.0;
+                  for (size_t k = 0; k < 4; k++) {
+                    entry.easing[k] = values.getValueAtIndex(rt, 2 + k).asNumber();
+                  }
+                }
+              }
+            }
+            entries.push_back(std::move(entry));
+          }
+          const auto surface = static_cast<SurfaceId>(args[0].asNumber());
+          if (begin) {
+            LoomViewTransitions::begin(surface, std::move(entries));
+          } else {
+            LoomViewTransitions::end(surface, std::move(entries));
+          }
+          return jsi::Value::undefined();
+        });
+  }
+  if (method == "loomScreenSnapshotHas") {
+    return jsi::Function::createFromHostFunction(
+        runtime, name, 1, [](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) -> jsi::Value {
+          if (count < 1 || !args[0].isString()) {
+            throw jsi::JSError(rt, "loomScreenSnapshotHas: expected a screen id");
+          }
+          auto& store = LoomSnapshotStore::shared();
+          const auto key = "screen:" + args[0].asString(rt).utf8(rt);
+          return jsi::Value(!store.disabled(key) && store.load(key, store.env()).has_value());
+        });
+  }
+  if (method == "loomScreenSnapshotShow" || method == "loomScreenSnapshotCapture") {
+    const bool show = method == "loomScreenSnapshotShow";
+    return jsi::Function::createFromHostFunction(
+        runtime, name, 3, [this, show](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) -> jsi::Value {
+          if (count < 3 || !args[0].isNumber() || !args[1].isNumber() || !args[2].isString()) {
+            throw jsi::JSError(rt, "loomScreenSnapshot: expected (surfaceId, tag, screen id)");
+          }
+          const auto surface = static_cast<SurfaceId>(args[0].asNumber());
+          const auto tag = static_cast<Tag>(args[1].asNumber());
+          const auto key = "screen:" + args[2].asString(rt).utf8(rt);
+          onSurfaceWorker(surface, [show, tag, key](LoomRenderer& renderer) {
+            auto& store = LoomSnapshotStore::shared();
+            if (show) {
+              if (const auto snapshot = store.load(key, store.env())) {
+                renderer.showScreenSnapshot(tag, *snapshot);
+              }
+              return;
+            }
+            auto snapshot = renderer.exportScreen(tag);
+            if (snapshot.nodes.empty()) {
+              return;
+            }
+            const auto env = store.env();
+            snapshot.routeKey = key;
+            snapshot.appVersion = env.appVersion;
+            snapshot.buildNumber = env.buildNumber;
+            snapshot.scheme = env.scheme;
+            snapshot.variant = store.effectiveVariant();
+            snapshot.locale = env.locale;
+            snapshot.width = env.width;
+            snapshot.height = env.height;
+            snapshot.fontScale = env.fontScale;
+            snapshot.osVersion = env.osVersion;
+            snapshot.capturedAtMs = snapshotNowMs();
+            store.save(snapshot, key);
+          });
+          return jsi::Value::undefined();
+        });
+  }
+  if (method == "loomEnv") {
+    return jsi::Function::createFromHostFunction(
+        runtime, name, 0, [](jsi::Runtime& rt, const jsi::Value&, const jsi::Value*, size_t) -> jsi::Value {
+          const auto env = loom_style_math::Env::current();
+          auto values = jsi::Array(rt, 5);
+          values.setValueAtIndex(rt, 0, env.safeTop);
+          values.setValueAtIndex(rt, 1, env.safeRight);
+          values.setValueAtIndex(rt, 2, env.safeBottom);
+          values.setValueAtIndex(rt, 3, env.safeLeft);
+          values.setValueAtIndex(rt, 4, env.keyboard);
+          return values;
+        });
+  }
+  if (method == "loomSourceRelease") {
+    return jsi::Function::createFromHostFunction(
+        runtime, name, 2, [](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) -> jsi::Value {
+          if (count < 2 || !args[0].isNumber() || !args[1].isObject()) {
+            throw jsi::JSError(rt, "loomSourceRelease: expected (sourceId, {stiffness, damping, mass, snapX, snapY})");
+          }
+          const auto spec = jsi::dynamicFromValue(rt, args[1]);
+          LoomSources::Release release;
+          const auto number = [&spec](const char* key, double fallback) {
+            const auto* value = spec.get_ptr(key);
+            return value != nullptr && value->isNumber() ? value->asDouble() : fallback;
+          };
+          const auto points = [&spec](const char* key) {
+            std::vector<double> out;
+            if (const auto* value = spec.get_ptr(key); value != nullptr && value->isArray()) {
+              for (const auto& item : *value) {
+                if (item.isNumber()) {
+                  out.push_back(item.asDouble());
+                }
+              }
+            }
+            return out;
+          };
+          release.stiffness = number("stiffness", release.stiffness);
+          release.damping = number("damping", release.damping);
+          release.mass = number("mass", release.mass);
+          release.snapX = points("snapX");
+          release.snapY = points("snapY");
+          LoomSources::shared().setRelease(static_cast<uint32_t>(args[0].asNumber()), std::move(release));
+          return jsi::Value::undefined();
+        });
+  }
+  if (method == "loomSourceUnbind") {
+    return jsi::Function::createFromHostFunction(
+        runtime, name, 1, [](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) -> jsi::Value {
+          if (count < 1 || !args[0].isNumber()) {
+            throw jsi::JSError(rt, "loomSourceUnbind: expected a tag");
+          }
+          LoomSources::shared().unbind(static_cast<Tag>(args[0].asNumber()));
+          return jsi::Value::undefined();
+        });
+  }
+  if (method == "loomEnableProblemReports") {
+    return jsi::Function::createFromHostFunction(
+        runtime, name, 0, [](jsi::Runtime&, const jsi::Value&, const jsi::Value*, size_t) -> jsi::Value {
+          LoomBinding::problemReports_.store(true, std::memory_order_relaxed);
+          return jsi::Value::undefined();
+        });
+  }
+  if (method == "loomMemoryCounters") {
+    return jsi::Function::createFromHostFunction(
+        runtime, name, 0, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value*, size_t) -> jsi::Value {
+          size_t views = 0;
+          size_t nodes = 0;
+          size_t textAttributes = 0;
+          {
+            std::lock_guard state(stateMutex_);
+            views = mounted_.size();
+            for (const auto& [surfaceId, renderer] : renderers_) {
+              nodes += renderer->nodeCountStat();
+              textAttributes += renderer->textAttributesStat();
+            }
+          }
+          const auto [snapshotFiles, snapshotBytes] = LoomSnapshotStore::shared().storedSize();
+          auto result = jsi::Object(rt);
+          result.setProperty(rt, "views", static_cast<double>(views));
+          result.setProperty(rt, "pooledViews", static_cast<double>(host_ != nullptr ? host_->pooledViewCount() : 0));
+          result.setProperty(rt, "nodes", static_cast<double>(nodes));
+          result.setProperty(rt, "textAttributes", static_cast<double>(textAttributes));
+          result.setProperty(rt, "snapshotFiles", static_cast<double>(snapshotFiles));
+          result.setProperty(rt, "snapshotBytes", static_cast<double>(snapshotBytes));
+          return result;
+        });
+  }
+  if (method == "loomLaunchMark") {
+    return jsi::Function::createFromHostFunction(
+        runtime, name, 1, [](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) -> jsi::Value {
+          if (count < 1 || !args[0].isString()) {
+            throw jsi::JSError(rt, "loomLaunchMark: expected (name: string)");
+          }
+          const auto mark = args[0].asString(rt).utf8(rt);
+          LoomLaunchTimings::record(mark.c_str());
+          return jsi::Value::undefined();
         });
   }
   if (method == "loomLaunchTimings") {

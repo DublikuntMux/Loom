@@ -99,7 +99,7 @@ has loaded. More in [First-screen snapshots](/guide/snapshots/).
 ## Loom's additions are opt-in
 
 Everything Loom adds on top of React Native is off until you use it. A `transition` or `when` style,
-LoomList's `itemTransition` and TextInput's `textCase` act only where you write them; leave them
+`<ViewTransition>` and TextInput's `textCase` act only where you write them; leave them
 out and components behave as in stock React Native. Under stock React Native, or the Fabric JS
 renderer, they are ignored.
 

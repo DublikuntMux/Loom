@@ -375,6 +375,21 @@ TEST_F(LoomListControllerTest, ScrollingRecyclesCellsAndBindsNewItemsWithNoJs) {
   }
 }
 
+TEST_F(LoomListControllerTest, AnOffsetPublishedBeforeTheHostAppliedTheCoresOffsetIsIgnored) {
+  std::vector<loom_commit::ListOp> ops = {config(), splice(0, 0, keys(1, 200)), templates(), fields(keys(1, 200))};
+  for (uint32_t slot = 0; slot < 20; ++slot) {
+    ops.push_back(addCell(slot, slot + 1));
+  }
+  process(std::move(ops));
+  loom_list::ListInbox::get().publish(kList, 3000, 0, false);
+  // The first frame sent the host an offset command (sequence 1 or later); a host that has not applied it yet
+  // reports an offset from before it, which the core ignores.
+  loom_list::ListInbox::get().publish(kList, 9000, 0, false, 0);
+  EXPECT_LT(loom_list::ListInbox::get().offsetOf(kList).value_or(-1), 4000);
+  loom_list::ListInbox::get().publish(kList, 9000, 0, false);
+  EXPECT_EQ(loom_list::ListInbox::get().offsetOf(kList).value_or(-1), 9000);
+}
+
 TEST_F(LoomListControllerTest, ACellScrolledAwayStaysWhereItIsUntilItsPlaceCouldShowIt) {
   std::vector<loom_commit::ListOp> ops = {config(), splice(0, 0, keys(1, 200)), templates(), fields(keys(1, 200))};
   for (uint32_t slot = 0; slot < 20; ++slot) {
