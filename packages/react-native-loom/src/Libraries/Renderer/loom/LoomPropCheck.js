@@ -169,6 +169,39 @@ function transitionProblem(value) {
   return null;
 }
 
+const WHEN_BOUNDS = ['minWidth', 'maxWidth', 'minHeight', 'maxHeight'];
+
+/** Why a `when` value is invalid (its shape; nested style values are checked as styles), or null. */
+function whenProblem(value) {
+  if (!Array.isArray(value)) {
+    return 'an array of {minWidth, maxWidth, minHeight, maxHeight, style}';
+  }
+  if (value.length > 64) {
+    return `at most 64 entries (got ${value.length})`;
+  }
+  for (let i = 0; i < value.length; i++) {
+    const entry = value[i];
+    if (entry == null || typeof entry !== 'object' || Array.isArray(entry)) {
+      return `entry ${i} as {minWidth, maxWidth, minHeight, maxHeight, style} (got ${describe(entry)})`;
+    }
+    for (const key in entry) {
+      if (key !== 'style' && !WHEN_BOUNDS.includes(key)) {
+        return `entry ${i} with only minWidth, maxWidth, minHeight, maxHeight and style (not "${key}")`;
+      }
+      if (key !== 'style' && entry[key] !== undefined && !(typeof entry[key] === 'number' && Number.isFinite(entry[key]))) {
+        return `entry ${i} ${key} as a number of points (got ${describe(entry[key])})`;
+      }
+    }
+    if (entry.style == null) {
+      return `entry ${i} with a style to apply`;
+    }
+    if (!WHEN_BOUNDS.some(key => entry[key] !== undefined)) {
+      return `entry ${i} with at least one of minWidth, maxWidth, minHeight, maxHeight (without one it always applies)`;
+    }
+  }
+  return null;
+}
+
 /** Why `value` is invalid for `key`, or null. */
 function problem(key, value) {
   if (value == null) {
@@ -176,6 +209,9 @@ function problem(key, value) {
   }
   if (key === 'transition') {
     return transitionProblem(value);
+  }
+  if (key === 'when') {
+    return whenProblem(value);
   }
   const kind = KINDS[key];
   if (kind === COLOR) {
@@ -339,12 +375,30 @@ function checkStyle(style, type, fiber) {
   const site = owner !== null ? `<${owner}>` : 'A component';
   const host = type.name;
   checkFlat(flat, type, fiber, site, owner, host, '');
+  const when = flat.when;
+  if (Array.isArray(when) && whenProblem(when) === null) {
+    for (let i = 0; i < when.length; i++) {
+      const nested = flattenStyle(when[i].style);
+      if (nested != null) {
+        checkFlat(nested, type, fiber, site, owner, host, `when[${i}].style.`);
+      }
+    }
+  }
 }
 
 function checkFlat(flat, type, fiber, site, owner, host, path) {
   for (const key in flat) {
     const value = flat[key];
-    if (key !== 'transition' && StyleAttributes[key] === undefined && !takes(type.valid, key)) {
+    if (path !== '' && (key === 'when' || key === 'transition')) {
+      report(
+        (owner || '') + '|' + host + '|' + path + key,
+        `Loom: ${site} puts "${key}" inside "${path.slice(0, -1)}" on <${host}>. ` +
+          `It only works at the top level of the style, so Loom ignores it there. Move it out of "when".`,
+        fiber,
+      );
+      continue;
+    }
+    if (key !== 'transition' && key !== 'when' && StyleAttributes[key] === undefined && !takes(type.valid, key)) {
       const near = suggestion(key);
       report(
         (owner || '') + '|' + host + '|?' + path + key,
@@ -364,7 +418,9 @@ function checkFlat(flat, type, fiber, site, owner, host, path) {
       `Loom: ${site} passes style "${path}${key}": ${describe(value)} to <${host}>, which expects ${expected}. ` +
         (key === 'transition'
           ? "Loom uses the default for the invalid part (250 ms, 'ease', every property)."
-          : `Native ignores the value and keeps "${key}" at its default.`) +
+          : key === 'when'
+            ? 'Loom ignores the invalid entries (a value that is not an array: all of "when").'
+            : `Native ignores the value and keeps "${key}" at its default.`) +
         hint(key, value),
       fiber,
     );

@@ -224,6 +224,12 @@ See [Finding main-thread jank](/guide/jank-reporter#in-release-builds).
 
 `number | {duration?, delay?, easing?, properties?}`. See [Animating style changes](/guide/transition-style).
 
+## `when` style and `useLayout`
+
+`when: Array<{minWidth?, maxWidth?, minHeight?, maxHeight?, style}>` applies `style` by the parent's
+content size, in the layout's frame. `useLayout()` returns `[layout, onLayout]`. See
+[Styles by available space](/guide/layout-styles).
+
 ## LoomDevOverlay
 
 `LoomDevOverlay: React.ComponentType<{bottom?: number}>`. The in-app devtools for apps without the

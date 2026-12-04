@@ -131,6 +131,7 @@ module.exports = {
   useLoomComputed: api.useLoomComputed,
   useLoomEffect: api.useLoomEffect,
   useLoomLayoutEffect: api.useLoomLayoutEffect,
+  useLayout: api.useLayout,
   useLoomMount: api.useLoomMount,
   useLoomStore: api.useLoomStore,
   // What code compiled by react-native-loom/babel calls (`reactive`): not an API for apps.

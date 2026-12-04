@@ -584,3 +584,23 @@ export type LoomTransition =
       /** What animates (default all). `'layout'` is the frame: position and size. */
       properties?: Array<'all' | 'layout' | 'opacity' | 'backgroundColor' | 'borderRadius' | 'transform'>;
     };
+
+/**
+ * One `when` entry: `style` applies while the parent's content size is within every bound given (in points).
+ * Later entries win over earlier ones.
+ */
+export type LoomWhen<S> = {
+  minWidth?: number;
+  maxWidth?: number;
+  minHeight?: number;
+  maxHeight?: number;
+  style: import('react-native').StyleProp<S>;
+};
+
+export type LoomLayout = {x: number; y: number; width: number; height: number};
+
+/**
+ * `[layout, onLayout]`: a signal of the view's layout and the handler to pass as its `onLayout`. Binding the signal
+ * (or a computed of it) to a prop or text updates only that, without re-rendering.
+ */
+export function useLayout(): [Signal<LoomLayout>, (event: import('react-native').LayoutChangeEvent) => void];

@@ -250,6 +250,14 @@ void LoomRenderer::createNode(
     props.erase(LoomKey::Style);
   }
   node->props = std::move(props);
+  node->query.reset();
+  if (const auto whenKey = loomWhenKey(); whenKey != 0) {
+    if (const auto* spec = node->props.get(whenKey); spec != nullptr && !spec->isNull()) {
+      node->query = std::make_unique<LoomQueryState>();
+      node->query->spec = *spec;
+      queryNodes_.insert(node->tag);
+    }
+  }
   if (!propsDeltas_.empty()) {
     propsDeltas_.erase(node->tag);
   }

@@ -211,7 +211,38 @@ function useLoomTrack(component, place) {
   return tracker;
 }
 
+const NO_LAYOUT = Object.freeze({x: 0, y: 0, width: 0, height: 0});
+
+/**
+ * `[layout, onLayout]`: a signal of the view's layout (`{x, y, width, height}`, zeros until the first layout) and the
+ * handler to pass as its `onLayout`. Reading `layout.value` in render re-renders on change; binding it (or a computed
+ * of it) to a prop or a text child updates only that, without re-rendering.
+ */
+function useLayout() {
+  const layout = useLoomSignal(NO_LAYOUT);
+  const handler = useRef(null);
+  if (handler.current === null) {
+    handler.current = event => {
+      const next = event?.nativeEvent?.layout;
+      if (next == null) {
+        return;
+      }
+      const previous = layout.peek();
+      if (
+        previous.x !== next.x ||
+        previous.y !== next.y ||
+        previous.width !== next.width ||
+        previous.height !== next.height
+      ) {
+        layout.value = {x: next.x, y: next.y, width: next.width, height: next.height};
+      }
+    };
+  }
+  return [layout, handler.current];
+}
+
 module.exports = {
+  useLayout,
   useLoomSignal,
   useLoomComputed,
   useLoomEffect,

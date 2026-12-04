@@ -93,6 +93,7 @@ module.exports = {
   snapshot: stores.snapshot,
   setKey: stores.setKey,
   deleteKey: stores.deleteKey,
+  useLayout: hooks.useLayout,
   useLoomSignal: hooks.useLoomSignal,
   useLoomComputed: hooks.useLoomComputed,
   useLoomEffect: hooks.useLoomEffect,

@@ -378,6 +378,22 @@ class LoomComponentName {
   const std::string* value_;
 };
 
+/**
+ * A node's `when` style: entries `{minWidth?, maxWidth?, minHeight?, maxHeight?, style}` matched against its
+ * layout parent's content size after layout. The matched entries' style overrides the node's props (later entries
+ * win); React's own value of an overridden key is kept in `base` and comes back when no entry sets it.
+ */
+struct LoomQueryState {
+  LoomValue spec;
+  uint64_t mask{0};
+  bool force{true};
+  LoomProps applied;
+  LoomProps base;
+};
+
+/** The `when` style key, or 0 until JavaScript first sends one. */
+LoomPropKey loomWhenKey();
+
 class LoomRenderer final {
  public:
   struct TextMeasurement {
@@ -1041,6 +1057,8 @@ class LoomRenderer final {
      * set it. Null until the first such write. A snapshot exports these, not the animated values.
      */
     LoomProps reactBaseline;
+    /** The `when` style: its entries and the keys they override now. Null without one. */
+    std::unique_ptr<LoomQueryState> query;
     /**
      * Bumped whenever `props` changes. Two funnels mutate props — `mergeProps`
      * for a patch and `createNode` for the initial set — so this is a reliable
@@ -1553,6 +1571,14 @@ class LoomRenderer final {
   ShadowView shadowView(Tag tag) const;
 
   void mergeProps(Node& node, const LoomProps& patch);
+  void mergePropsNow(Node& node, const LoomProps& patch);
+  /** Takes in a React write of `when`, and diverts React's writes of keys a matched entry overrides. */
+  bool mergeQueryProps(Node& node, const LoomProps& patch);
+  /** Applies the `when` entries that match each parent's laid-out size; true if any props changed. */
+  bool resolveQueries();
+  /** Nodes with a `when` style (or that still have to restore what one overrode). */
+  std::unordered_set<Tag> queryNodes_;
+  bool queryWrite_{false};
   /**
    * True while a non-React writer (animation frame, native props) merges: `mergeProps` then keeps
    * React's value of each key in `Node::reactBaseline`; any other write is React's and clears it.

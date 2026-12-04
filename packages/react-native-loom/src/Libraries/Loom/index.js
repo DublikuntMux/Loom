@@ -33,6 +33,7 @@ const React = require('react');
 // Development only: the event stream the DevTools panel and the overlay read. Production bundles drop it.
 const LoomDevtools = __DEV__ ? require('../Renderer/loom/LoomDevtools') : null;
 const {
+  useLayout,
   useLoomSignal,
   useLoomComputed,
   useLoomEffect,
@@ -97,6 +98,7 @@ module.exports = {
   snapshot,
   setKey,
   deleteKey,
+  useLayout,
   useLoomSignal,
   useLoomComputed,
   useLoomEffect,

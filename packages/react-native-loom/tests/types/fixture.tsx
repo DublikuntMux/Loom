@@ -2,6 +2,7 @@ import {Text, View} from 'react-native';
 import {
   Loom,
   LoomPerformance,
+  useLayout,
   measureText,
   LoomShell,
   LoomList,
@@ -202,4 +203,14 @@ export function Phase1Features() {
   const {frames} = LoomPerformance.takeLongFrames();
   const js: number = frames[0].phases.javascript;
   return <View style={{opacity: 1, transition: {duration: 200, easing: 'ease-out', properties: ['opacity', 'layout']}}}><Text>{String(t) + js}</Text></View>;
+}
+
+export function Phase2Features() {
+  const [layout, onLayout] = useLayout();
+  const w: number = layout.value.width;
+  return (
+    <View onLayout={onLayout} style={{flexDirection: 'row', when: [{maxWidth: 400, style: {flexDirection: 'column'}}]}}>
+      <Text style={{fontSize: 14, when: [{minWidth: 600, style: {fontSize: 18}}]}}>{w}</Text>
+    </View>
+  );
 }
