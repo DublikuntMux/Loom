@@ -24,8 +24,9 @@ plugin wraps it in a small computed value that the view follows. If the expressi
 read any Loom state (for example `option.value` on a plain object), it is passed exactly as written.
 
 Only `View` and `Text` from React Native (and `LoomShell`) bind this way, because their props reach a
-native view unchanged. A read passed to any other component is a read in the component's body,
-described next.
+native view unchanged. `TextInput` and `Switch` are the exception for `value`: they take the signal
+itself, and a write reaches the native control without a render. A read passed to any other component
+is a read in the component's body, described next.
 
 ## In the component body: a tracked render
 
