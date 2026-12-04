@@ -9,6 +9,7 @@
 // LoomBinding: the JavaScript host object (`nativeFabricUIManager`).
 
 #include "LoomBindingInternals.h"
+#include "LoomCommitFormat.h"
 
 #include "../core/LoomMarks.h"
 #include "../core/LoomSnapshot.h"
@@ -2177,6 +2178,10 @@ jsi::Value LoomBinding::get(
           loomCommit(rt, arguments, count);
           return jsi::Value::undefined();
         });
+  }
+
+  if (method == "loomProtocolVersion") {
+    return jsi::Value(loom_commit::kProtocolVersion);
   }
 
   // Per-commit numbers of the recent loomCommit calls; only filled when the

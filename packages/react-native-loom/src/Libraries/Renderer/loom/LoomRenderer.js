@@ -33,7 +33,7 @@ const reconciler = createReconciler(
   __DEV__ ? {...hostConfig, extraDevToolsConfig: require('./LoomInspector')} : hostConfig,
 );
 reconciler.injectIntoDevTools();
-UIManager.registerEventHandler(createDispatch(reconciler));
+require('./LoomHost').setDefaultEventHandler(createDispatch(reconciler));
 require('./LoomListHost').setSyncFlush(reconciler.flushSyncFromReconciler ?? reconciler.flushSync);
 
 const roots = require('./LoomRoots'); // root tag -> {container, root}

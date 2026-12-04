@@ -420,6 +420,12 @@
     },
     {
       "type": "platform",
+      "file": "Libraries/Renderer/loom/LoomHost.js",
+      "area": "js-renderer",
+      "layer": "core"
+    },
+    {
+      "type": "platform",
       "file": "Libraries/Renderer/loom/LoomRoots.js",
       "area": "js-renderer",
       "layer": "core"
