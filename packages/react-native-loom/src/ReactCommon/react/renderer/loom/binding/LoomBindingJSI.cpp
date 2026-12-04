@@ -14,6 +14,7 @@
 #include "../core/LoomMarks.h"
 #include "../core/LoomSnapshot.h"
 #include "../list/LoomListController.h"
+#include <react/renderer/runtimescheduler/LoomFrameMonitor.h>
 #include <react/renderer/runtimescheduler/LoomSettings.h>
 
 #include <cstdio>
@@ -1158,6 +1159,70 @@ jsi::Value LoomBinding::get(
         });
   }
 
+  // LoomPerformance (LoomPerformance.js): the release frame monitor and launch timings.
+  if (method == "loomFrameMonitor") {
+    return jsi::Function::createFromHostFunction(
+        runtime,
+        name,
+        1,
+        [](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* arguments, size_t count) -> jsi::Value {
+          if (count < 1 || !arguments[0].isNumber()) {
+            throw jsi::JSError(rt, "loomFrameMonitor: expected a budget in milliseconds (0 stops it)");
+          }
+          if (!LoomDisplayLink::hasDriver()) {
+            return jsi::Value(false);
+          }
+          LoomFrameMonitor::shared().configure(arguments[0].asNumber());
+          return jsi::Value(true);
+        });
+  }
+  if (method == "loomTakeLongFrames") {
+    return jsi::Function::createFromHostFunction(
+        runtime,
+        name,
+        0,
+        [](jsi::Runtime& rt, const jsi::Value&, const jsi::Value*, size_t) -> jsi::Value {
+          uint32_t dropped = 0;
+          const auto frames = LoomFrameMonitor::shared().take(dropped);
+          static const char* kPhases[] = {"javascript", "commit", "mount", "replay"};
+          auto list = jsi::Array(rt, frames.size());
+          for (size_t i = 0; i < frames.size(); ++i) {
+            const auto& frame = frames[i];
+            auto entry = jsi::Object(rt);
+            entry.setProperty(rt, "at", frame.atMs);
+            entry.setProperty(rt, "duration", frame.durationMs);
+            auto phases = jsi::Object(rt);
+            double attributed = 0;
+            for (int p = 0; p < static_cast<int>(LoomPhase::Count); ++p) {
+              phases.setProperty(rt, kPhases[p], frame.phaseMs[p]);
+              attributed += frame.phaseMs[p];
+            }
+            phases.setProperty(rt, "other", std::max(0.0, frame.durationMs - attributed));
+            entry.setProperty(rt, "phases", phases);
+            list.setValueAtIndex(rt, i, entry);
+          }
+          auto result = jsi::Object(rt);
+          result.setProperty(rt, "frames", list);
+          result.setProperty(rt, "dropped", static_cast<double>(dropped));
+          return result;
+        });
+  }
+  if (method == "loomLaunchTimings") {
+    return jsi::Function::createFromHostFunction(
+        runtime,
+        name,
+        0,
+        [](jsi::Runtime& rt, const jsi::Value&, const jsi::Value*, size_t) -> jsi::Value {
+          auto result = jsi::Object(rt);
+          for (const auto& [mark, ms] : LoomLaunchTimings::all()) {
+            if (ms >= 0) {
+              result.setProperty(rt, mark.c_str(), ms);
+            }
+          }
+          return result;
+        });
+  }
+
   if (method == "unstable_forceNextCommitSync") {
     return jsi::Function::createFromHostFunction(
         runtime,
@@ -1873,6 +1938,11 @@ jsi::Value LoomBinding::get(
             const jsi::Value&,
             const jsi::Value* arguments,
             size_t count) -> jsi::Value {
+          static bool firstCommit = true;
+          if (firstCommit) {
+            firstCommit = false;
+            LoomLaunchTimings::record("first_commit");
+          }
           loomCommit(rt, arguments, count);
           return jsi::Value::undefined();
         });

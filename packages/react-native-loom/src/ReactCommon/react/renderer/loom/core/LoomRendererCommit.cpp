@@ -3,6 +3,7 @@
 // LoomRenderer: the commit pipeline. Preparing nodes, layout, building the mount batch
 // (finishCommitAfterLayout, flush), surface failure, and constraints.
 
+#include <react/renderer/runtimescheduler/LoomFrameMonitor.h>
 #include "LoomRendererShared.h"
 #include "../binding/LoomCommitProfile.h"
 
@@ -373,6 +374,7 @@ bool LoomRenderer::wasVisitedThisCommit(Tag tag) const {
 }
 
 void LoomRenderer::commit() {
+  LoomFramePhase framePhase(LoomPhase::Commit);
   // A commit requested while one is already running is deferred, not nested: the
   // running commit drains it (see the `commitPending_` handling in
   // `finishCommitAfterLayout`) so the reentrant work is coalesced into a single

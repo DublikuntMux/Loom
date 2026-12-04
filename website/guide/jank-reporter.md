@@ -31,3 +31,30 @@ adb shell setprop debug.loom.jank 0               # turn it off
 
 The default budget is 50 ms rather than one frame because debug builds run JavaScript and
 native code several times slower than release.
+
+## In release builds
+
+`LoomPerformance` records long frames in any build, release included. It's off until you start it,
+and then costs one display-link callback per frame.
+
+```tsx
+import {LoomPerformance} from 'react-native-loom';
+
+LoomPerformance.start({budgetMs: 32}); // record frames longer than 32 ms
+
+// Later, for example when the app goes to the background:
+const {frames, dropped} = LoomPerformance.takeLongFrames();
+// [{at: 5120, duration: 141, phases: {javascript: 118, commit: 9, mount: 6, replay: 0, other: 8}}]
+
+LoomPerformance.launchTimings();
+// {first_commit: 123.5, first_mount: 127.0} — ms since the process started
+```
+
+- `phases` splits the frame's main-thread time between JavaScript tasks, Loom's commit, mounting,
+  snapshot replay, and `other` (your native code and the platform).
+- Up to 64 frames are kept until you take them; `dropped` counts the older ones that were lost.
+- With snapshots, `launchTimings` also has `snapshot_replay_begin`, `snapshot_replay_end`,
+  `snapshot_first_frame` and `snapshot_hydrate_end`.
+- Send these to your own analytics to see what users see.
+
+It works on iOS today; Android is coming.

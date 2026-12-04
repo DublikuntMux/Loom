@@ -82,6 +82,7 @@
 #import <react/renderer/loom/core/LoomSnapshot.h>
 #import <react/renderer/loom/core/LoomMarks.h>
 #import <react/renderer/loom/host/LoomHost.h>
+#import <react/renderer/runtimescheduler/LoomFrameMonitor.h>
 #import <react/renderer/loom/text/LoomTextLayoutManagerServices.h>
 #import <react/renderer/loom/host/LoomViewManagerNames.h>
 #import <dispatch/dispatch.h>
@@ -1607,6 +1608,12 @@ static void RCTLoomNoteFirstMount()
 - (void)schedulerDirectRendererApplyBatch:(SurfaceId)surfaceId batch:(LoomMountBatch)batch
 {
   RCTAssertMainQueue();
+  LoomFramePhase framePhase(LoomPhase::Mount);
+  static bool firstMountRecorded = false;
+  if (!firstMountRecorded && !batch.operations.empty()) {
+    firstMountRecorded = true;
+    LoomLaunchTimings::record("first_mount");
+  }
   const bool rootMissing = [_mountingManager.componentViewRegistry findComponentViewWithTag:surfaceId] == nil;
   // Replay batches still waiting (the root is missing, or the replay mount is queued): later batches
   // queue behind them, so a JS commit never reaches views the replay has not created yet.
