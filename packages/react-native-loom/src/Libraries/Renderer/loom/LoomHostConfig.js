@@ -35,6 +35,7 @@ const {registerHostBind, flushLists, inBoundUpdates, setBoundUpdates} = require(
 
 // Development only (LoomDevtools.js); production bundles drop the require.
 const Devtools = __DEV__ ? require('./LoomDevtools') : null;
+const PropCheck = __DEV__ ? require('./LoomPropCheck') : null;
 const {digestProps, setHydrating, isHydrating, boundaryClaimed, boundaryResolved, trace: snapshotTrace, tracing} = Snapshot;
 
 // Hydration counters and trace state (snapshot trace only; no effect on behaviour). `misses` counts probes
@@ -134,6 +135,9 @@ function createInstance(type, props, container, hostContext, fiber) {
   // A text view reserves a second tag: its single raw-text child can be created by the view's own CREATE.
   const instance = new Instance(allocateTags(TEXT_TYPES.has(type) ? 2 : 1), getType(type), props, fiber, container);
   instance.hostType = type;
+  if (__DEV__ && props.style != null) {
+    PropCheck.checkStyle(props.style, instance.type, fiber);
+  }
   instance.currentProps = resolveProps(instance, props);
   if (props.loomCell != null || props.loomBind != null || props.loomProps != null) {
     bindToCell(instance, props);
@@ -412,6 +416,9 @@ function commitUpdate(instance, type, oldProps, newProps) {
   }
   if (__DEV__) {
     deepFreezeAndThrowOnMutationInDev(newProps);
+    if (newProps.style !== oldProps.style && newProps.style != null) {
+      PropCheck.checkStyle(newProps.style, instance.type, instance.internalInstanceHandle);
+    }
   }
   if (instance.list !== undefined) {
     instance.list.updated(instance, newProps);
