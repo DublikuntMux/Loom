@@ -124,6 +124,11 @@ enum class LoomSettingId : uint8_t {
    * theme. Off by default (each scheme keeps its own snapshot). A startup setting.
    */
   SnapshotIgnoreSystemScheme,
+  /**
+   * Development builds: report style values native would drop or misread, with the component and JSX line
+   * that passed them. Off by default.
+   */
+  PropCheck,
   /** Read-only build info. */
   JsOnMainThread,
   Worker,
@@ -197,6 +202,7 @@ class LoomSettings {
       {"snapshot", LoomSettingType::Bool, kAll, false, 0, 0, 0, 0, 0, "LoomSnapshot", "debug.loom.snapshot"},
       {"snapshotTrace", LoomSettingType::Bool, kAll, false, 0, 0, 0, 0, 0, "LoomSnapshotTrace", "debug.loom.snapshot_trace"},
       {"snapshotIgnoreSystemScheme", LoomSettingType::Bool, kAll, false, 0, 0, 0, 0, 0, "LoomSnapshotIgnoreSystemScheme", "debug.loom.snapshot_ignore_system_scheme"},
+      {"propCheck", LoomSettingType::Bool, kAll, false, 0, 0, 0, 0, 0, "LoomPropCheck", "debug.loom.prop_check"},
       {"jsOnMainThread", LoomSettingType::Bool, kAll, true, 1, 1, 1, 1, 0, nullptr, nullptr},
       {"worker", LoomSettingType::Bool, kAll, true, 0, 0, 0, 0, 0, nullptr, nullptr},
   };

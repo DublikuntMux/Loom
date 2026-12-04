@@ -363,6 +363,24 @@
     },
     {
       "type": "platform",
+      "file": "Libraries/Renderer/loom/LoomSnapshotSplash.js",
+      "area": "js-renderer",
+      "layer": "core"
+    },
+    {
+      "type": "platform",
+      "file": "Libraries/Renderer/loom/LoomPropCheck.js",
+      "area": "js-renderer",
+      "layer": "core"
+    },
+    {
+      "type": "platform",
+      "file": "Libraries/Renderer/loom/LoomSplashPresets.js",
+      "area": "js-renderer",
+      "layer": "core"
+    },
+    {
+      "type": "platform",
       "file": "Libraries/Renderer/loom/LoomSignals.js",
       "area": "js-renderer",
       "layer": "core"
@@ -437,6 +455,13 @@
       "area": "js-renderer",
       "layer": "core",
       "baseHash": "a8f6a4ca58c67f8f295d195f80b176ec2ac35c4419b1bb35c1b2825b3c916fc6"
+    },
+    {
+      "type": "patch",
+      "file": "React/Base/RCTBridgeModule.h",
+      "area": "fabric-compat",
+      "layer": "ios",
+      "baseHash": "39282de9df5a305f11e4e4d17337a89d0d2632729b7b815cd78bf5976c7bb5ab"
     },
     {
       "type": "patch",
@@ -555,6 +580,18 @@
     {
       "type": "platform",
       "file": "React/Fabric/RCTSurfacePresenter+Loom.h",
+      "area": "snapshots",
+      "layer": "ios"
+    },
+    {
+      "type": "platform",
+      "file": "React/Fabric/RCTLoomSplash.h",
+      "area": "snapshots",
+      "layer": "ios"
+    },
+    {
+      "type": "platform",
+      "file": "React/Fabric/RCTLoomSplash.mm",
       "area": "snapshots",
       "layer": "ios"
     },
@@ -678,6 +715,12 @@
     },
     {
       "type": "platform",
+      "file": "ReactAndroid/src/main/java/com/facebook/react/fabric/LoomTextWarm.kt",
+      "area": "misc",
+      "layer": "android"
+    },
+    {
+      "type": "platform",
       "file": "ReactAndroid/src/main/java/com/facebook/react/fabric/mounting/LoomPropApplier.kt",
       "area": "mounting",
       "layer": "android"
@@ -789,6 +832,13 @@
     },
     {
       "type": "patch",
+      "file": "ReactAndroid/src/main/java/com/facebook/react/uimanager/DisplayMetricsHolder.kt",
+      "area": "misc",
+      "baseHash": "cde625e5942c79b4a3ac2045e483e286763b5928946870079128745c6377e8a3",
+      "layer": "android"
+    },
+    {
+      "type": "patch",
       "file": "ReactAndroid/src/main/java/com/facebook/react/uimanager/JSTouchDispatcher.kt",
       "area": "views",
       "layer": "android",
@@ -800,6 +850,34 @@
       "area": "mounting",
       "layer": "android",
       "baseHash": "0f5ff6079bdef12b51971f74315e4ead78f9986f65530d5f834931f2ae2ecf51"
+    },
+    {
+      "type": "patch",
+      "file": "ReactAndroid/src/main/java/com/facebook/react/defaults/DefaultNewArchitectureEntryPoint.kt",
+      "area": "startup",
+      "layer": "android",
+      "baseHash": "54d56f97f7a3b68d2b715967e2be6c05877b9cdb481088d9ef093908ec4f2dba"
+    },
+    {
+      "type": "patch",
+      "file": "ReactAndroid/src/main/java/com/facebook/react/runtime/hermes/HermesInstance.kt",
+      "area": "startup",
+      "layer": "android",
+      "baseHash": "8af00a07a4469795edfe897f6d53ce4898f0a1199715d1162b571d79555c814a"
+    },
+    {
+      "type": "patch",
+      "file": "ReactAndroid/src/main/java/com/facebook/react/views/textinput/ReactTextInputManager.kt",
+      "area": "mounting",
+      "layer": "android",
+      "baseHash": "163585065c98c571f4d4635bb9824f2b57ef4a65547ef100f8e9053d71e9d6a2"
+    },
+    {
+      "type": "patch",
+      "file": "ReactAndroid/src/main/java/com/facebook/react/views/imagehelper/ResourceDrawableIdHelper.kt",
+      "area": "startup",
+      "layer": "android",
+      "baseHash": "20f32e08785612b7b05f3e1ea0618f105ee7459f3e6017ba4b70f4141dfa4db9"
     },
     {
       "type": "patch",
@@ -1077,6 +1155,13 @@
       "file": "ReactCommon/react/loom/Loom.h",
       "area": "misc",
       "layer": "core"
+    },
+    {
+      "type": "patch",
+      "file": "ReactCommon/react/nativemodule/core/platform/android/ReactCommon/JavaTurboModule.h",
+      "area": "fabric-compat",
+      "layer": "android",
+      "baseHash": "66cf1008629cc19ae6181f99ddecc88ac126ce5ea4b92ee7aa87d48406989245"
     },
     {
       "type": "patch",
@@ -1855,6 +1940,18 @@
       "area": "delegate-plumbing",
       "layer": "core",
       "baseHash": "d62b19359bf1c99f583a7c600eac0e13c47cf7d9e76280602a05d1ae1f2bcd6d"
+    },
+    {
+      "type": "platform",
+      "file": "ReactCommon/react/renderer/textlayoutmanager/platform/android/react/renderer/textlayoutmanager/LoomTextWarm.cpp",
+      "area": "text",
+      "layer": "android"
+    },
+    {
+      "type": "platform",
+      "file": "ReactCommon/react/renderer/textlayoutmanager/platform/android/react/renderer/textlayoutmanager/LoomTextWarm.h",
+      "area": "text",
+      "layer": "android"
     },
     {
       "type": "patch",

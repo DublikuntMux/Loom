@@ -43,6 +43,8 @@ export interface LoomSettings {
   inlineCommits: boolean;
   /** Commit the frame to the render server right after results are applied (iOS). Default true; only iOS acts on it. */
   presentFirst: boolean;
+  /** Development builds: report style values native would drop or misread, with the JSX line. Default false. */
+  propCheck: boolean;
 }
 
 export interface LoomBuildInfo {

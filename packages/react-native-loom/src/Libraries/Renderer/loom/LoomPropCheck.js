@@ -1,0 +1,326 @@
+/**
+ * Development only: style values native would drop or misread, reported with the component that passed them and
+ * the line of its JSX. Fabric and Loom drop an invalid value silently; this names it once per site.
+ */
+'use strict';
+
+const {processColor} = require('./LoomRNContract');
+// Loaded on the first check: the style attribute table reads native view configs.
+let flattenStyle = null;
+let StyleAttributes = null;
+function load() {
+  if (StyleAttributes === null) {
+    flattenStyle = require('../../StyleSheet/flattenStyle').default;
+    StyleAttributes = require('../../Components/View/ReactNativeStyleAttributes').default;
+  }
+}
+
+const COLOR = 1;
+const NUMBER = 2;
+const LENGTH = 3; // a number, a percentage or 'auto'
+
+const KINDS = Object.create(null);
+for (const key of [
+  'color',
+  'backgroundColor',
+  'borderColor',
+  'borderTopColor',
+  'borderRightColor',
+  'borderBottomColor',
+  'borderLeftColor',
+  'borderStartColor',
+  'borderEndColor',
+  'borderBlockColor',
+  'borderBlockStartColor',
+  'borderBlockEndColor',
+  'tintColor',
+  'overlayColor',
+  'shadowColor',
+  'textShadowColor',
+  'textDecorationColor',
+  'outlineColor',
+]) {
+  KINDS[key] = COLOR;
+}
+for (const key of [
+  'opacity',
+  'zIndex',
+  'elevation',
+  'flexGrow',
+  'flexShrink',
+  'borderWidth',
+  'borderTopWidth',
+  'borderRightWidth',
+  'borderBottomWidth',
+  'borderLeftWidth',
+  'borderStartWidth',
+  'borderEndWidth',
+  'fontSize',
+  'lineHeight',
+  'letterSpacing',
+  'shadowOpacity',
+  'shadowRadius',
+  'textShadowRadius',
+  'outlineWidth',
+  'outlineOffset',
+]) {
+  KINDS[key] = NUMBER;
+}
+for (const key of [
+  'width',
+  'height',
+  'minWidth',
+  'minHeight',
+  'maxWidth',
+  'maxHeight',
+  'top',
+  'right',
+  'bottom',
+  'left',
+  'start',
+  'end',
+  'inset',
+  'flexBasis',
+  'margin',
+  'marginTop',
+  'marginRight',
+  'marginBottom',
+  'marginLeft',
+  'marginStart',
+  'marginEnd',
+  'marginHorizontal',
+  'marginVertical',
+  'padding',
+  'paddingTop',
+  'paddingRight',
+  'paddingBottom',
+  'paddingLeft',
+  'paddingStart',
+  'paddingEnd',
+  'paddingHorizontal',
+  'paddingVertical',
+  'gap',
+  'rowGap',
+  'columnGap',
+  'borderRadius',
+  'borderTopLeftRadius',
+  'borderTopRightRadius',
+  'borderBottomLeftRadius',
+  'borderBottomRightRadius',
+]) {
+  KINDS[key] = LENGTH;
+}
+
+const ENUMS = {
+  position: ['absolute', 'relative', 'static'],
+  display: ['flex', 'none', 'contents'],
+  flexDirection: ['row', 'column', 'row-reverse', 'column-reverse'],
+  flexWrap: ['wrap', 'nowrap', 'wrap-reverse'],
+  justifyContent: ['flex-start', 'flex-end', 'center', 'space-between', 'space-around', 'space-evenly'],
+  alignItems: ['flex-start', 'flex-end', 'center', 'stretch', 'baseline'],
+  alignSelf: ['auto', 'flex-start', 'flex-end', 'center', 'stretch', 'baseline'],
+  alignContent: ['flex-start', 'flex-end', 'center', 'stretch', 'space-between', 'space-around', 'space-evenly'],
+  overflow: ['visible', 'hidden', 'scroll'],
+  textAlign: ['auto', 'left', 'right', 'center', 'justify'],
+};
+
+const LENGTH_STRING = /^-?(\d+\.?\d*|\.\d+)(%|px)?$/;
+
+/** Why `value` is invalid for `key`, or null. */
+function problem(key, value) {
+  if (value == null) {
+    return null;
+  }
+  const kind = KINDS[key];
+  if (kind === COLOR) {
+    if ((typeof value === 'string' || typeof value === 'number') && processColor(value) == null) {
+      return 'a color';
+    }
+    return null;
+  }
+  if (kind === NUMBER) {
+    return typeof value === 'number' && Number.isFinite(value) ? null : 'a number';
+  }
+  if (kind === LENGTH) {
+    if (typeof value === 'number') {
+      return Number.isFinite(value) ? null : 'a finite number';
+    }
+    if (typeof value === 'string' && (value === 'auto' || LENGTH_STRING.test(value))) {
+      return null;
+    }
+    return typeof value === 'object' ? null : "a number, a percentage or 'auto'";
+  }
+  const allowed = ENUMS[key];
+  if (allowed !== undefined && !allowed.includes(value)) {
+    return 'one of ' + allowed.map(v => `'${v}'`).join(', ');
+  }
+  return null;
+}
+
+function nameOf(type) {
+  if (type == null) {
+    return null;
+  }
+  if (typeof type === 'string') {
+    return type;
+  }
+  return type.displayName || type.name || (type.render != null ? type.render.displayName || type.render.name : null);
+}
+
+/** The JSX site of `fiber`'s element, as React formats an owner stack (`at Component (file:line:col)`). */
+function jsxSite(fiber) {
+  const error = fiber != null ? fiber._debugStack : null;
+  if (error == null || typeof error.stack !== 'string') {
+    return '';
+  }
+  let stack = error.stack;
+  if (stack.startsWith('Error: react-stack-top-frame\n')) {
+    stack = stack.slice(29);
+  }
+  let index = stack.indexOf('\n');
+  if (index !== -1) {
+    stack = stack.slice(index + 1);
+  }
+  index = stack.indexOf('react_stack_bottom_frame');
+  if (index !== -1) {
+    stack = stack.slice(0, stack.lastIndexOf('\n', index));
+  }
+  return stack.length > 0 ? '\n' + stack : '';
+}
+
+const reported = new Set();
+
+function describe(value) {
+  if (typeof value === 'string') {
+    return JSON.stringify(value);
+  }
+  if (typeof value === 'number') {
+    return String(value);
+  }
+  if (Array.isArray(value)) {
+    return 'an array';
+  }
+  return value === null ? 'null' : typeof value === 'object' ? 'an object' : `a ${typeof value}`;
+}
+
+/** How to fix `value` for `key`, when there is a likely mistake. */
+function hint(key, value) {
+  const kind = KINDS[key];
+  if (typeof value === 'string' && (kind === NUMBER || kind === LENGTH) && /^-?[\d.]+\s*[a-z]+$/i.test(value)) {
+    return ` Pass a number of density-independent pixels instead: ${key}: ${parseFloat(value)}.`;
+  }
+  if (typeof value === 'string' && kind === NUMBER && LENGTH_STRING.test(value)) {
+    return ` Pass the number itself: ${key}: ${parseFloat(value)}.`;
+  }
+  if (kind === COLOR) {
+    return " Use a named color, '#rgb', '#rrggbb', '#rrggbbaa', 'rgb()', 'rgba()', 'hsl()', 'hwb()' or PlatformColor().";
+  }
+  return '';
+}
+
+function distance(a, b) {
+  if (Math.abs(a.length - b.length) > 2) {
+    return 3;
+  }
+  const row = new Array(b.length + 1);
+  for (let j = 0; j <= b.length; j++) {
+    row[j] = j;
+  }
+  for (let i = 1; i <= a.length; i++) {
+    let previous = row[0];
+    row[0] = i;
+    for (let j = 1; j <= b.length; j++) {
+      const current = row[j];
+      row[j] = Math.min(row[j] + 1, row[j - 1] + 1, previous + (a[i - 1] === b[j - 1] ? 0 : 1));
+      previous = current;
+    }
+  }
+  return row[b.length];
+}
+
+/** The known style key closest to `key` (case-insensitive match first, then up to 2 edits), or null. */
+function suggestion(key) {
+  load();
+  const lower = key.toLowerCase();
+  let best = null;
+  let bestDistance = 3;
+  for (const known in StyleAttributes) {
+    if (known.toLowerCase() === lower) {
+      return known;
+    }
+    const d = distance(key, known);
+    if (d < bestDistance) {
+      best = known;
+      bestDistance = d;
+    }
+  }
+  return best;
+}
+
+function takes(valid, key) {
+  return valid != null && (valid[key] !== undefined || (valid.style != null && valid.style[key] !== undefined));
+}
+
+function report(id, message, fiber) {
+  if (reported.has(id)) {
+    return;
+  }
+  reported.add(id);
+  console.error(message + jsxSite(fiber));
+}
+
+/**
+ * Checks `style` of a host view of type `type` (Loom's type: `name`, `valid` attributes) that `fiber` rendered:
+ * values native would drop, and keys no view takes.
+ */
+/** Opt-in: the `propCheck` setting (`Loom.propCheck = true`, or the native config key). */
+function enabled() {
+  const ui = global.nativeFabricUIManager;
+  const settings = ui != null ? ui.loomSettings : null;
+  return settings != null && settings.propCheck === true;
+}
+
+function checkStyle(style, type, fiber) {
+  if (style == null || !enabled()) {
+    return;
+  }
+  load();
+  const flat = flattenStyle(style);
+  if (flat == null) {
+    return;
+  }
+  const owner = nameOf(fiber != null && fiber._debugOwner != null ? fiber._debugOwner.type : null);
+  const site = owner !== null ? `<${owner}>` : 'A component';
+  const host = type.name;
+  checkFlat(flat, type, fiber, site, owner, host, '');
+}
+
+function checkFlat(flat, type, fiber, site, owner, host, path) {
+  for (const key in flat) {
+    const value = flat[key];
+    if (StyleAttributes[key] === undefined && !takes(type.valid, key)) {
+      const near = suggestion(key);
+      report(
+        (owner || '') + '|' + host + '|?' + path + key,
+        `Loom: ${site} passes an unknown style key "${path}${key}" to <${host}>. ` +
+          'No view takes it, so native ignores it.' +
+          (near !== null ? ` Did you mean "${near}"?` : ''),
+        fiber,
+      );
+      continue;
+    }
+    const expected = problem(key, value);
+    if (expected === null) {
+      continue;
+    }
+    report(
+      (owner || '') + '|' + host + '|' + path + key + '|' + describe(value),
+      `Loom: ${site} passes style "${path}${key}": ${describe(value)} to <${host}>, which expects ${expected}. ` +
+        `Native ignores the value and keeps "${key}" at its default.` +
+        hint(key, value),
+      fiber,
+    );
+  }
+}
+
+module.exports = {checkStyle, problem, suggestion};

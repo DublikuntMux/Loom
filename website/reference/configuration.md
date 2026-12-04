@@ -112,6 +112,7 @@ Defaults are per platform: iOS / Android. "Native key" is the key in the `Loom` 
 | [`snapshot`](#snapshot)                                     | boolean                                   | `false` / `false`                              | both                | `LoomSnapshot` / `debug.loom.snapshot`                                        |
 | [`snapshotTrace`](#snapshottrace)                           | boolean                                   | `false` / `false`                              | both                | `LoomSnapshotTrace` / `debug.loom.snapshot_trace`                             |
 | [`snapshotIgnoreSystemScheme`](#snapshotignoresystemscheme) | boolean                                   | `false` / `false`                              | both                | `LoomSnapshotIgnoreSystemScheme` / `debug.loom.snapshot_ignore_system_scheme` |
+| [`propCheck`](#propcheck)                                   | boolean                                   | `false` / `false`                              | both, debug builds  | `LoomPropCheck` / `debug.loom.prop_check`                                     |
 | [`parallelText`](#compile-time-options)                     | boolean                                   | compile-time option, `false` unless built in   | both, desktop hosts | `LoomParallelText` / `debug.loom.paralleltext`                                |
 | [`inlineCommits`](#compile-time-options)                    | boolean                                   | compile-time option, `false` unless built in   | both, desktop hosts | `LoomInlineCommits` / `debug.loom.inlinecommits`                              |
 | [`asyncMeasure`](#compile-time-options)                     | boolean                                   | compile-time option, `false` unless built in   | both, desktop hosts | `LoomAsyncMeasure` / none                                                     |
@@ -348,6 +349,18 @@ narrows what `snapshot` already enables. See [Debugging](/guide/snapshots/debugg
 
 Snapshots ignore the system light/dark scheme, so one file serves both. Use it when the app draws
 its own theme. It is a startup setting.
+
+### `propCheck`
+
+|                      |                                                           |
+| -------------------- | --------------------------------------------------------- |
+| Type, default        | boolean, `false`                                          |
+| Platforms            | iOS, Android (development builds)                         |
+| Native config key    | `propCheck` (Android: `loom.propCheck`)                   |
+| Override (debugging) | `NSUserDefaults` `LoomPropCheck`; `debug.loom.prop_check` |
+
+Report style values native would drop or misread (`color: 'reed'`, `width: '10px'`) as a warning,
+with the component and the JSX line that passed them. Set `Loom.propCheck = true` at runtime.
 
 ### Compile-time options
 

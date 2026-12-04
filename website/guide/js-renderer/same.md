@@ -84,3 +84,10 @@ a precise message if one is malformed; release builds skip the check.
 - [Differences from Fabric](/guide/js-renderer/differences): the deliberate changes, all in one
   table.
 - [Folding](/guide/js-renderer/folding): one fiber for a whole tree of views.
+
+## Style mistakes
+
+In development, Loom checks each view's style values and logs an error for one that native would
+drop: a color it can't read, a string where a number goes, an unknown key ("did you mean
+`backgroundColor`?"), a value outside an enum. The error names the component, the file and line of
+its JSX, what was expected, and how to fix it. Release builds don't include the check.
