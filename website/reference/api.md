@@ -234,6 +234,10 @@ content size, in the layout's frame. `useLayout()` returns `[layout, onLayout]`.
 
 `boolean | number | {duration?, delay?, easing?}`. See [Rows](/guide/loomlist/rows#animating-inserts-and-removals).
 
+## TextInput `textCase`, `allowedCharacters`
+
+Native filters for typed text. See [Filtering what's typed](/guide/signals/patterns#filtering-what-s-typed).
+
 ## LoomDevOverlay
 
 `LoomDevOverlay: React.ComponentType<{bottom?: number}>`. The in-app devtools for apps without the

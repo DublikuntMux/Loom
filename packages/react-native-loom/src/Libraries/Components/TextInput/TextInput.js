@@ -667,6 +667,19 @@ function InternalTextInput(props: TextInputProps): React.Node {
     const _accessibilityElementsHidden =
       props['aria-hidden'] ?? props.accessibilityElementsHidden;
 
+    if (__DEV__) {
+      if (props.textCase != null && props.textCase !== 'upper' && props.textCase !== 'lower') {
+        console.error(
+          `TextInput: textCase must be 'upper' or 'lower' (got ${JSON.stringify(props.textCase)}); the text is left as typed.`,
+        );
+      }
+      const allowed = props.allowedCharacters;
+      if (allowed != null && allowed !== 'digits' && allowed !== 'letters' && allowed !== 'alphanumeric') {
+        console.error(
+          `TextInput: allowedCharacters must be 'digits', 'letters' or 'alphanumeric' (got ${JSON.stringify(allowed)}); every character is allowed.`,
+        );
+      }
+    }
     textInput = (
       <RCTTextInputView
         // Figure out imperative + forward refs.
@@ -674,6 +687,9 @@ function InternalTextInput(props: TextInputProps): React.Node {
         {...otherProps}
         {...eventHandlers}
         acceptDragAndDropTypes={props.experimental_acceptDragAndDropTypes}
+        // Loom: filtered natively on each keystroke (iOS).
+        loomTextCase={props.textCase}
+        loomAllow={props.allowedCharacters}
         accessibilityLabel={_accessibilityLabel}
         accessibilityState={_accessibilityState}
         accessibilityElementsHidden={_accessibilityElementsHidden}
