@@ -54,7 +54,7 @@ differs.
 
 Loom runs JavaScript on the **main thread**, like a native app, or on its **own thread**, as React
 Native does by default. On the main thread, a tap is handled and drawn in the next frame. On its own
-thread, heavy JavaScript never blocks a frame. In both, a worker thread does layout and text
-measuring.
+thread, heavy JavaScript never blocks a frame, and the JS thread runs only your JavaScript and React.
+In both, a worker thread does layout, text measuring and diffing.
 
 <LoomDiagram name="jsmain" />

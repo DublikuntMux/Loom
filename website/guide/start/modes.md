@@ -1,7 +1,7 @@
 # Choosing a mode
 
-Loom runs your JavaScript in one of two places: on the **main thread**, the thread that
-handles touches and draws the screen, or on a **background JS thread** of its own. Both use the
+Loom runs your JavaScript in one of two places: on a **background JS thread** of its own (the
+default), or on the **main thread**, the thread that handles touches and draws the screen. Both use the
 Loom renderer and run the same JavaScript. The choice decides one thing: what the user sees
 when your JavaScript is slower than a frame.
 
@@ -11,29 +11,28 @@ loom.js=background   # default
 loom.js=main
 ```
 
-## The short version
+## Loom's JS thread mode
 
-|                                                          | Main thread (`loom.js=main`)                            | Background JS thread (`loom.js=background`)                      |
-| -------------------------------------------------------- | ------------------------------------------------------- | ---------------------------------------------------------------- |
-| Tap to visible change                                    | Same frame, like a native app | Usually one frame later                         |
-| When JavaScript is slower than a frame                   | The frame waits: **jank**                               | Frames stay on time, content is late: **stale or blank content** |
-| What the screen shows                                    | Always consistent with your state                       | Can trail your state by a frame or more                          |
-| Scrolling and native animations while JavaScript is busy | Pause with it                                           | Keep running                                                     |
-| Large `startTransition` renders                          | Sliced around frames, never late                        | Run beside frames                                                |
-| Large urgent renders, long handlers                      | Block frames until done                                 | Never block frames                                               |
-| `setState` vs `setNativeProps`                           | Same speed                                              | `setNativeProps` is faster                                       |
-| Native code calling React synchronously                  | Yes                                                     | No                                                               |
-| Closest to                                               | A native app                                            | React Native's default threading                                 |
+Background mode keeps React Native's threading, but most of what makes React Native's JS thread slow
+is gone:
 
-::: tip Think of a café
-**Main-thread mode** is a café where the barista also takes the orders. Your coffee is made the
-moment you ask, and nothing is ever out of sync. But while the barista works on a big order, the
-queue doesn't move. That's a dropped frame.
+- **The JS thread only runs your JavaScript and React.** Reconciling commits, layout and text
+  measuring run on Loom's worker thread, not on the JS thread. With Fabric they run on the JS thread,
+  after every render.
+- **A commit costs less JavaScript.** The [Loom JS renderer](/guide/rendering/js-renderer) sends one
+  buffer per commit instead of a host call per node.
+- **Results don't wait for a frame.** Events reach JavaScript as soon as they happen, and finished
+  commits are posted to the main thread as messages that a pending frame can't hold back.
+- **Many updates skip the JS thread.** [Loom state](/guide/state/) updates bound views without
+  a render, [native values](/guide/motion/native-values) and [transitions](/guide/motion/style-transitions)
+  animate on the UI thread, and [LoomList](/guide/lists/) binds recycled rows on the worker.
 
-**Background mode** has a cashier in front and a barista in the back. The queue always moves,
-because the cashier keeps smiling and taking orders. When the back is slow, though, people stand
-at the counter with an empty cup for a moment. That's stale or blank content.
-:::
+On a low-end Android phone this makes large updates about three times faster than stock React Native,
+and scrolling while JavaScript is busy drops 0.3% of frames instead of 8.2%
+([Benchmarks](/benchmarks#low-end-android)). Slow JavaScript of your own can still show as late
+content, as the next sections explain, but much less JavaScript runs per frame.
+
+## Late frames or late content
 
 Neither mode makes slow JavaScript free. Main-thread mode shows it as **late frames**,
 background mode as **late content**. The rest of this page shows why, and how to keep
@@ -103,7 +102,7 @@ In main-thread mode Loom's scheduler knows when the next refresh is due:
 - **The renderer's own work moves off.** Loom's worker thread does layout, text measurement
   and diffing for large commits (small ones run inline, where a handoff would cost more). The
   main thread is left with your JavaScript and applying views. See
-  [What is Loom?](/guide/start/what-is-loom#threads).
+  [What is Loom?](/guide/start/what-is-loom#where-javascript-runs).
 - **Android debug builds report blocks.** The [jank reporter](/guide/tools/jank-reporter) names every task
   that blocked the main thread, with sampled JavaScript stacks, and shows them as `longtask`
   entries in React Native DevTools.
@@ -203,8 +202,10 @@ debug render is often under a frame in release.
 
 ## Tricks for background mode
 
-The same work that causes jank on the main thread causes stale content here, so most of the
-tricks above apply too. Specific to background mode:
+Loom already takes layout, text and diffing off the JS thread (see
+[Loom's JS thread mode](#loom-s-js-thread-mode)), so what is left there is your own JavaScript. The work
+that causes jank on the main thread causes stale content here, so most of the tricks above apply too.
+Specific to background mode:
 
 - **Render lists further ahead.** A larger `windowSize` or `drawDistance` gives the JS thread
   time to fill rows before they scroll in. Placeholders or skeleton rows hide what is still
@@ -216,19 +217,17 @@ tricks above apply too. Specific to background mode:
 
 ## Which to pick
 
+**Background mode** (the default) for most apps. Scrolling and animations stay smooth whatever
+JavaScript does, and with Loom's worker, renderer and native-driven features, content trails behind
+far less than on stock React Native. It suits apps with long synchronous JavaScript they can't split
+or move to a worker, and libraries that do heavy JavaScript during interactions.
+
 **Main-thread mode** when your app should feel like a native one: taps that answer in the same
 frame, content that is never stale, native components that call into React synchronously. It
 asks for discipline about main-thread work, which the slicing, the workers and the jank
-reporter help with.
-
-**Background mode** (the default) when your app runs long synchronous JavaScript you can't
-split or move to a worker, or depends on libraries that do heavy JavaScript during
-interactions. Scrolling and animations stay smooth no matter what JavaScript does; content can
-trail behind.
-
-The full native-style setup is main-thread mode with the Loom worker on (the default) and heavy
-logic in JavaScript workers: the main thread only renders and applies views, the Loom worker
-lays out, and workers do the rest.
+reporter help with. The full native-style setup is main-thread mode with heavy logic in JavaScript
+workers: the main thread only renders and applies views, the Loom worker lays out, and workers do the
+rest.
 
 ## Switching
 
@@ -243,3 +242,29 @@ JavaScript runs in both modes.
 Measured on a low-end Android phone and on an iPhone, background mode is faster for large
 updates and keeps scrolling smooth; main-thread mode gives the fastest taps. See
 [Benchmarks](/benchmarks).
+
+## The short version
+
+|                                                          | Main thread (`loom.js=main`)                            | Background JS thread (`loom.js=background`)                      |
+| -------------------------------------------------------- | ------------------------------------------------------- | ---------------------------------------------------------------- |
+| Tap to visible change                                    | Same frame, like a native app | Usually one frame later                         |
+| When JavaScript is slower than a frame                   | The frame waits: **jank**                               | Frames stay on time, content is late: **stale or blank content** |
+| What the screen shows                                    | Always consistent with your state                       | Can trail your state by a frame or more                          |
+| Scrolling and native animations while JavaScript is busy | Pause with it                                           | Keep running                                                     |
+| Layout, text measuring, diffing                          | Loom's worker thread                                    | Loom's worker thread (stock React Native: the JS thread)         |
+| Large `startTransition` renders                          | Sliced around frames, never late                        | Run beside frames                                                |
+| Large urgent renders, long handlers                      | Block frames until done                                 | Never block frames                                               |
+| `setState` vs `setNativeProps`                           | Same speed                                              | `setNativeProps` is faster                                       |
+| Native code calling React synchronously                  | Yes                                                     | No                                                               |
+| Closest to                                               | A native app                                            | React Native's default threading                                 |
+
+::: tip Think of a café
+**Main-thread mode** is a café where the barista also takes the orders. Your coffee is made the
+moment you ask, and nothing is ever out of sync. But while the barista works on a big order, the
+queue doesn't move. That's a dropped frame.
+
+**Background mode** has a cashier in front and a barista in the back. The queue always moves,
+because the cashier keeps smiling and taking orders. When the back is slow, though, people stand
+at the counter with an empty cup for a moment. That's stale or blank content.
+:::
+

@@ -7,6 +7,31 @@ bundled snapshots; Loom's maintainers use it to manage the overrides. Run it wit
 
 Run these from your app's root.
 
+### `loom setup`
+
+Configures a bare React Native app for Loom: the Android, iOS, Metro, React Native CLI and Babel
+files, the build switches and the JS renderer setting, then optionally `pod install`. Expo apps use the
+[config plugin](/reference/expo-plugin) instead.
+
+```sh
+npx react-native-loom setup
+```
+
+It first checks that the installed `react-native` minor matches this Loom release, then asks where
+JavaScript should run. Each edit looks for one anchor in its file (the `react {}` block, the
+`module.exports` statement, `</application>`, and so on) and changes only that, so files that differ
+from React Native's template work too. A step whose anchor is missing changes nothing and prints the
+edit to make by hand with a docs link. Every step is idempotent. It exits with 0 when everything is set
+up, and 2 when a step needs a manual edit.
+
+Options:
+
+- **`--js main|background`**: where JavaScript runs, without asking.
+- **`--js-renderer loom|fabric`**: the JS renderer. Default `loom`.
+- **`--yes`**: take the defaults without asking, and run `pod install`.
+- **`--skip-pods`**: don't run `pod install`.
+- **`--dry-run`**: report what would change, and write nothing.
+
 ### `loom validate`
 
 Checks Loom's overrides against the installed `react-native`: the version matches, and every file
@@ -31,15 +56,15 @@ $ npx loom materialize
 loom: node_modules/.loom/react-native is up to date
 ```
 
-| Option | Effect |
-|---|---|
-| `--force` | Rebuild even when the tree is up to date |
-| `--out <dir>` | Write the tree somewhere else |
+Options:
+
+- **`--force`**: rebuild even when the tree is up to date.
+- **`--out <dir>`**: write the tree somewhere else.
 
 ### `loom snapshot pull`
 
 Copies the snapshots a debug build captured and writes the `manifest.json` that bundled snapshots
-need ([Bundled snapshots](/guide/snapshots/bundled)).
+need ([Bundled snapshots](/guide/startup/bundled)).
 
 ```sh
 npx loom snapshot pull --platform android --out loom-snapshots
@@ -47,13 +72,15 @@ npx loom snapshot pull --platform ios --out loom-snapshots --app-id com.example.
 npx loom snapshot pull --platform android --out loom-snapshots --sizes 360x800,411x915
 ```
 
-| Option | Effect |
-|---|---|
-| `--platform android\|ios` | Required. Android reads the files with `adb run-as`, so the build must be debuggable; iOS reads the booted simulator's app container |
-| `--out <dir>` | Required. Where the files and `manifest.json` go |
-| `--device <id>` | The device or simulator, when more than one is connected |
-| `--app-id <id>` | The application ID or bundle ID, when it can't be read from the project |
-| `--sizes WxH,...` | Android only: capture at each window size first, and warn about props that depend on the window |
+Options:
+
+- **`--platform android|ios`**, required: Android reads the files with `adb run-as`, so the build must
+  be debuggable; iOS reads the booted simulator's app container.
+- **`--out <dir>`**, required: where the files and `manifest.json` go.
+- **`--device <id>`**: the device or simulator, when more than one is connected.
+- **`--app-id <id>`**: the application ID or bundle ID, when it can't be read from the project.
+- **`--sizes WxH,...`**, Android only: capture at each window size first, and warn about props that
+  depend on the window.
 
 It warns about every plain snapshot it finds, because a plain snapshot shows the content of the
 account it was captured on.
@@ -70,11 +97,10 @@ npx loom snapshot diff loom-snapshots/360x800 loom-snapshots/411x915
 
 ## Other entry points
 
-| Entry | Use |
-|---|---|
-| `react-native-loom/integration/metro` | `withLoom(config, __dirname)` in `metro.config.js`: materializes, maps `react-native` to the materialized tree, resolves the JS renderer's own `react-reconciler`, and indexes your app for the compiler |
-| `react-native-loom/babel` | The Babel plugin: Loom state reads, folding, signal names, LoomList rows ([The compiler](/guide/signals/compiler)) |
-| `react-native-loom` (Expo config plugin) | `plugins: [["react-native-loom", {...}]]` ([Expo plugin options](/reference/expo-plugin)) |
+- **`react-native-loom/integration/metro`**: `withLoom` for `metro.config.js`. See
+  [Babel and Metro](/reference/build-tools#metro).
+- **`react-native-loom/babel`**: the Babel plugin. See [Babel and Metro](/reference/build-tools#babel-plugin).
+- **`react-native-loom`** as an Expo config plugin: see [Expo plugin](/reference/expo-plugin).
 
 ```js
 // metro.config.js
