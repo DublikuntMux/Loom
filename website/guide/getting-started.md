@@ -96,6 +96,18 @@ import {LoomSnapshot} from 'react-native-loom';
 Launch the app twice from cold. The second launch shows the saved screen before your JavaScript
 has loaded. More in [First-screen snapshots](/guide/snapshots/).
 
+## Loom's additions are opt-in
+
+Everything Loom adds on top of React Native is off until you use it. A `transition` or `when` style,
+LoomList's `itemTransition` and TextInput's `textCase` act only where you write them; leave them
+out and components behave as in stock React Native. Under stock React Native, or the Fabric JS
+renderer, they are ignored.
+
+- **Types:** add `"react-native-loom/props"` to `compilerOptions.types` in `tsconfig.json` to see
+  the new props and style keys. Without it, React Native's types are unchanged.
+- **Style checks:** set `Loom.propCheck = true` at the top of `index.js` (development builds) to
+  have invalid style values reported with the JSX line that passed them.
+
 ## Next
 
 - [What is Loom?](/guide/what-is-loom) and [Choosing a mode](/guide/modes)

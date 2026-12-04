@@ -521,6 +521,27 @@
     },
     {
       "type": "patch",
+      "file": "Libraries/Components/TextInput/RCTTextInputViewConfig.js",
+      "area": "text",
+      "layer": "core",
+      "baseHash": "60e2c626a30e4ecb476afc5d44277eb95b42be0bcd132a50e711704140fa46a1"
+    },
+    {
+      "type": "patch",
+      "file": "ReactCommon/react/renderer/components/textinput/BaseTextInputProps.h",
+      "area": "text",
+      "layer": "core",
+      "baseHash": "086e4baebeab82eeb6786f1980a33725a38ed94681427f9985087471bd9767eb"
+    },
+    {
+      "type": "patch",
+      "file": "ReactCommon/react/renderer/components/textinput/BaseTextInputProps.cpp",
+      "area": "text",
+      "layer": "core",
+      "baseHash": "865ec215d8017e4b994f1d975e2751b9c1d0374d1ea59c82e30f2c7d2f86b5ec"
+    },
+    {
+      "type": "patch",
       "file": "React/Fabric/Mounting/ComponentViews/TextInput/RCTTextInputComponentView.mm",
       "area": "text",
       "layer": "ios",

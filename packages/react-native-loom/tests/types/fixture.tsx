@@ -1,4 +1,4 @@
-import {Text, View} from 'react-native';
+import {Text, TextInput, View} from 'react-native';
 import {
   Loom,
   LoomPerformance,
@@ -214,3 +214,5 @@ export function Phase2Features() {
     </View>
   );
 }
+
+export const codeInput = <TextInput textCase="upper" allowedCharacters="alphanumeric" maxLength={6} />;
