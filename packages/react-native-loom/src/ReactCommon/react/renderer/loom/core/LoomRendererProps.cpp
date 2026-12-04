@@ -5,6 +5,8 @@
 
 #include "LoomRendererShared.h"
 #include "LoomSignalTable.h"
+#include "LoomSources.h"
+#include "LoomStyleMath.h"
 #include "LoomViewClassification.h"
 
 #include <react/renderer/components/view/HostPlatformViewTraitsInitializer.h>
@@ -523,7 +525,7 @@ void LoomRenderer::mergeProps(Node& node, const LoomProps& patch) {
   if (patch.empty()) {
     return;
   }
-  if ((node.query != nullptr || loomWhenKey() != 0) && !queryWrite_ && !nativeWrite_ &&
+  if ((node.query != nullptr || loomQueryKeysUsed()) && !queryWrite_ && !nativeWrite_ &&
       mergeQueryProps(node, patch)) {
     return;
   }
@@ -623,6 +625,81 @@ void LoomRenderer::mergePropsNow(Node& node, const LoomProps& patch) {
  * Always derived from the full prop set, never from a diff, so a key that a
  * previous patch happened to set cannot linger in the Yoga node.
  */
+/**
+ * Style math (`'50vw'`, `'max(env(safe-area-inset-bottom), 12)'`, `'clamp(200, 50%, 600)'`) for `key` into `next`.
+ * Returns what it reads. A percent with bounds maps to Yoga's own min/max keys, so only width and height take one.
+ */
+uint8_t LoomRenderer::resolveMath(
+    const Node& node,
+    LoomStyleKey key,
+    const char* name,
+    const std::string& text,
+    LayoutStyle& next) {
+  const auto parsed = loom_style_math::parse(text);
+  std::string error = parsed->error;
+  const bool width = key == LoomStyleKey::Width;
+  const bool height = key == LoomStyleKey::Height;
+  if (error.empty() && parsed->percent && (parsed->lower != nullptr || parsed->upper != nullptr) && !width && !height) {
+    error = std::string("Loom: ") + name + ": '" + text +
+        "' bounds a percentage, which only width and height can (as their min and max). Use a plain percentage, or "
+        "set min" + name + " / max" + name + " separately.";
+  }
+  if (!error.empty()) {
+    loom_diagnostics::reportViewProblem(node.tag, error, true);
+    return 0;
+  }
+  const double viewportWidth = maxWidth_ > 0 ? maxWidth_ : minWidth_;
+  const double viewportHeight = maxHeight_ > 0 ? maxHeight_ : minHeight_;
+  const auto set = [&next](LoomStyleKey slot, float value, StyleValue::Unit unit) {
+    StyleValue styleValue;
+    styleValue.value = value;
+    styleValue.unit = unit;
+    next.values[size_t(slot)] = styleValue;
+    next.autoFlags[size_t(slot)] = false;
+  };
+  if (parsed->percent) {
+    set(key, parsed->percentValue, StyleValue::Unit::Percent);
+    // Set before any explicit min/max of the style: those come later in key order and win.
+    if (parsed->lower != nullptr) {
+      set(width ? LoomStyleKey::MinWidth : LoomStyleKey::MinHeight,
+          static_cast<float>(loom_style_math::resolve(*parsed->lower, viewportWidth, viewportHeight)),
+          StyleValue::Unit::Point);
+    }
+    if (parsed->upper != nullptr) {
+      set(width ? LoomStyleKey::MaxWidth : LoomStyleKey::MaxHeight,
+          static_cast<float>(loom_style_math::resolve(*parsed->upper, viewportWidth, viewportHeight)),
+          StyleValue::Unit::Point);
+    }
+  } else {
+    set(key,
+        static_cast<float>(loom_style_math::resolve(*parsed->expression, viewportWidth, viewportHeight)),
+        StyleValue::Unit::Point);
+  }
+  return parsed->dependencies;
+}
+
+bool LoomRenderer::restyleEnv(uint8_t changed) {
+  bool any = false;
+  for (const Tag tag : envNodes_) {
+    auto* node = find(tag);
+    if (node == nullptr || (node->envDependencies & changed) == 0) {
+      continue;
+    }
+    refreshStyle(*node);
+    if (node->styleDirty) {
+      markNeedsPrepare(*node);
+      any = true;
+    }
+  }
+  return any;
+}
+
+void LoomRenderer::refreshEnv(uint8_t changed) {
+  if (!envNodes_.empty() && restyleEnv(changed)) {
+    commit();
+  }
+}
+
 void LoomRenderer::refreshStyle(Node& node) {
   static_assert(
       size_t(LoomStyleKey::Count) == 50,
@@ -632,6 +709,7 @@ void LoomRenderer::refreshStyle(Node& node) {
       "Style prop table and LoomStyleKey are out of sync");
 
   LayoutStyle next;
+  uint8_t envDependencies = 0;
   // Props are sorted by key, and the Yoga keys are one contiguous id range in `kStyleProps` order,
   // so an alias still comes after its base prop and wins.
   for (const auto& prop : node.props) {
@@ -644,6 +722,9 @@ void LoomRenderer::refreshStyle(Node& node) {
     const auto& entry = kStyleProps[prop.key - LoomKey::Width];
     const auto parsed = parseLength(prop.value);
     if (!parsed.ok) {
+      if (prop.value.isString() && loom_style_math::looksLikeMath(prop.value.getString())) {
+        envDependencies |= resolveMath(node, entry.key, entry.name, prop.value.getString(), next);
+      }
       continue;
     }
     StyleValue styleValue;
@@ -668,6 +749,17 @@ void LoomRenderer::refreshStyle(Node& node) {
     measure(LoomStyleKey::Width, node.cold->measured->width);
     measure(LoomStyleKey::Height, node.cold->measured->height);
     measure(LoomStyleKey::MinWidth, node.cold->measured->minWidth);
+  }
+  if (envDependencies != node.envDependencies) {
+    node.envDependencies = envDependencies;
+    if (envDependencies != 0) {
+      envNodes_.insert(node.tag);
+    } else {
+      envNodes_.erase(node.tag);
+    }
+  }
+  if (envDependencies != 0) {
+    node.shape.reset(); // a shape's cached Yoga style holds values resolved for another viewport or env
   }
   if (*node.style != next) {
     node.style = next == *emptyLayoutStyle()
@@ -861,6 +953,7 @@ void LoomRenderer::applyYogaProps(Node& node) {
     }
   };
 
+  const bool sticky = node.props.stringAt(LoomKey::Position) == "sticky";
   const auto setEdge = [&](LoomStyleKey key, YGEdge edge, int kind) {
     const auto [value, isAuto] = at(key);
     const auto percent =
@@ -892,7 +985,8 @@ void LoomRenderer::applyYogaProps(Node& node) {
             yogaNode, edge, value == nullptr ? YGUndefined : value->value);
         break;
       default:
-        if (value == nullptr) {
+        if (value == nullptr || sticky) {
+          // A sticky view's insets are where it pins while scrolling (LoomSources), not a layout offset.
           YGNodeStyleSetPosition(yogaNode, edge, YGUndefined);
         } else if (isAuto) {
           YGNodeStyleSetPositionAuto(yogaNode, edge);
@@ -1261,6 +1355,16 @@ void LoomRenderer::refreshRoleFlags(Node& node) {
   const auto previousZIndex = node.roleZIndex;
   node.roleZIndex = useShape ? node.shape->zIndex
                              : numberProp(node.props, LoomKey::ZIndex).value_or(0);
+  // Registered here, not in applyYogaProps: views sharing a shape copy its Yoga template and skip that.
+  if (const auto* position = node.props.get(LoomKey::Position); position != nullptr && position->isString() &&
+      position->getString() == "sticky") {
+    stickyNodes_.insert(node.tag);
+    if (node.props.get(LoomKey::ZIndex) == nullptr) {
+      node.roleZIndex = 1; // a pinned view stays over the content scrolling under it, as a sticky header does
+    }
+  } else if (!stickyNodes_.empty() && stickyNodes_.erase(node.tag) != 0) {
+    LoomSources::shared().clearSticky(node.tag);
+  }
   if (node.roleZIndex != previousZIndex) {
     // The host list this node is mounted in is ordered by it. The parent is
     // that host, or a flattened or hoisting node that dirties its host.

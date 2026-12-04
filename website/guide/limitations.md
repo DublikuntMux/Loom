@@ -16,8 +16,8 @@ feature. Each item links to the page that explains it.
 
 ## Threads and text
 
-- Asynchronous text is iOS only. Text that changes size, selectable text, a pressed link, text with
-  inline views and text redrawn by UIKit draw on the main thread. See
+- Text that changes size, selectable text, clickable text and text with spans that draw themselves
+  draw on the main thread; on Android, asynchronous text needs Android 10 (API 29). See
   [Asynchronous text](/guide/async-text).
 - Background mode can show stale or blank content when JavaScript is slower than a frame; main-thread
   mode drops frames instead. See [Choosing a mode](/guide/modes).
@@ -42,9 +42,7 @@ feature. Each item links to the page that explains it.
 
 See [Differences from Fabric](/guide/js-renderer/differences).
 
-- Portals into another root are not supported.
-- Nested attribute sets in a view config other than `style` are not supported.
-- Style attribute preprocessors added after a host type's first use are missed.
+- Portals into another root are not supported; development builds log an error naming both roots.
 - A registered style mutated after `StyleSheet.create` is not re-sent in production.
 - `concurrentRoot` is ignored: every root is concurrent.
 
@@ -61,15 +59,13 @@ See [Differences from Fabric](/guide/js-renderer/differences).
   tracked as a whole, not per element, and a store's root must be an object.
 - Native signals take values native can represent. A function, a host object or a platform color
   uses the JavaScript binding ([Native updates](/guide/signals/native)).
-- Native signal sources (scroll offset, gesture, keyboard) and native computed expressions are not
-  built.
+- Native sources drive paint only (opacity, colors, radii, shadows, transforms), not layout keys
+  ([Scroll, pan and keyboard values](/guide/native-sources)).
 
 ## LoomList
 
-- `keepEdgesWarm` is accepted but has no effect.
-- `inverted`, `getItemLayout`, `stickyHeaderIndices`, `maintainVisibleContentPosition` and
-  `viewabilityConfig` are not supported (development builds warn); see
-  [Coming from FlatList](/guide/loomlist/migrating).
+- `inverted` can't be combined with sticky rows or `reorderable` (development builds warn); for a
+  chat, `alignItemsAtEnd` covers both ([Coming from FlatList](/guide/loomlist/migrating)).
 - Masonry layouts and full-width grid items can't be reordered, and rows can't be dragged between
   lists.
 - `registerListAdapter` and `registerListProcessor`, which bind library components in rows, are

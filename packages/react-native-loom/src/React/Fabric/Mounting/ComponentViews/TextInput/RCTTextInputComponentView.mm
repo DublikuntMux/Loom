@@ -26,6 +26,7 @@
 #import "RCTFabricComponentsPlugins.h"
 
 #if LOOM_RENDERER
+#import <react/renderer/loom/core/LoomInteraction.h>
 // RCTSurfacePresenter.mm: hands the dispatched change to JavaScript and applies its answer now.
 void RCTLoomAnswerTextInputNow(BOOL waitInEdit);
 #endif
@@ -115,6 +116,10 @@ static NSString *RCTLoomFilterText(NSString *text, const std::string &allow, con
 }
 
 @implementation RCTTextInputComponentView {
+#if LOOM_RENDERER
+  // `:placeholderShown`: the emptiness last reported (a new view starts empty, as Loom assumes from empty props).
+  BOOL _loomEmpty;
+#endif
   TextInputShadowNode::ConcreteState::Shared _state;
   UIView<RCTBackedTextInputViewProtocol> *_backedTextInputView;
   NSUInteger _mostRecentEventCount;
@@ -164,6 +169,9 @@ static NSString *RCTLoomFilterText(NSString *text, const std::string &allow, con
   if (self = [super initWithFrame:frame]) {
     const auto &defaultProps = TextInputShadowNode::defaultSharedProps();
     _props = defaultProps;
+#if LOOM_RENDERER
+    _loomEmpty = YES;
+#endif
 
     _backedTextInputView = defaultProps->multiline ? [RCTUITextView new] : [RCTUITextField new];
     _backedTextInputView.textInputDelegate = self;
@@ -452,6 +460,9 @@ static NSString *RCTLoomFilterText(NSString *text, const std::string &allow, con
 - (void)prepareForRecycle
 {
   [super prepareForRecycle];
+#if LOOM_RENDERER
+  _loomEmpty = YES;
+#endif
   _state.reset();
   _backedTextInputView.attributedText = nil;
   _mostRecentEventCount = 0;
@@ -472,8 +483,25 @@ static NSString *RCTLoomFilterText(NSString *text, const std::string &allow, con
   return YES;
 }
 
+#if LOOM_RENDERER
+/** `:placeholderShown`: told when the text becomes empty or stops being empty (Loom starts from the props). */
+- (void)_loomReportEmpty
+{
+  const BOOL empty = _backedTextInputView.attributedText.length == 0;
+  if (empty != _loomEmpty) {
+    _loomEmpty = empty;
+    facebook::react::loom_interaction::setState(
+        (facebook::react::Tag)self.tag, facebook::react::LoomStateKind::PlaceholderShown, empty);
+  }
+}
+#endif
+
 - (void)textInputDidBeginEditing
 {
+#if LOOM_RENDERER
+  facebook::react::loom_interaction::setState(
+      (facebook::react::Tag)self.tag, facebook::react::LoomStateKind::Focused, true);
+#endif
   if (_eventEmitter) {
     static_cast<const TextInputEventEmitter &>(*_eventEmitter).onFocus([self _textInputMetrics]);
   }
@@ -486,6 +514,10 @@ static NSString *RCTLoomFilterText(NSString *text, const std::string &allow, con
 
 - (void)textInputDidEndEditing
 {
+#if LOOM_RENDERER
+  facebook::react::loom_interaction::setState(
+      (facebook::react::Tag)self.tag, facebook::react::LoomStateKind::Focused, false);
+#endif
   if (_eventEmitter) {
     static_cast<const TextInputEventEmitter &>(*_eventEmitter).onEndEditing([self _textInputMetrics]);
     static_cast<const TextInputEventEmitter &>(*_eventEmitter).onBlur([self _textInputMetrics]);
@@ -588,6 +620,9 @@ static NSString *RCTLoomFilterText(NSString *text, const std::string &allow, con
   }
 
   [self _updateState];
+#if LOOM_RENDERER
+  [self _loomReportEmpty];
+#endif
 
   if (_eventEmitter) {
     const auto &textInputEventEmitter = static_cast<const TextInputEventEmitter &>(*_eventEmitter);
@@ -877,19 +912,29 @@ static NSString *RCTLoomFilterText(NSString *text, const std::string &allow, con
   if (![self _replaceTextInPlace:attributedString]) {
     _backedTextInputView.attributedText = attributedString;
   }
-  // Updating the UITextView attributedText, for example changing the lineHeight, the color or adding
-  // a new paragraph with \n, causes the cursor to move to the end of the Text and scroll.
-  // This is fixed by restoring the cursor position and scrolling to that position (iOS issue 652653).
-  // Maintaining a cursor position relative to the end of the old text.
-  NSInteger offsetStart = [_backedTextInputView offsetFromPosition:_backedTextInputView.beginningOfDocument
-                                                        toPosition:selectedRange.start];
-  NSInteger offsetFromEnd = oldTextLength - offsetStart;
-  NSInteger newOffset = attributedString.string.length - offsetFromEnd;
-  UITextPosition *position = [_backedTextInputView positionFromPosition:_backedTextInputView.beginningOfDocument
-                                                                 offset:newOffset];
-  [_backedTextInputView setSelectedTextRange:[_backedTextInputView textRangeFromPosition:position toPosition:position]
-                              notifyDelegate:YES];
-  [_backedTextInputView scrollRangeToVisible:NSMakeRange(offsetStart, 0)];
+#if LOOM_RENDERER
+  [self _loomReportEmpty];
+#endif
+  // A single-line input that is not being edited has no cursor to keep: UIKit places one when editing begins.
+  // Restoring it anyway makes UIKit scroll the field editor to it when the text doesn't fit, and the editor keeps
+  // that offset after the text fits again, so text typed later in this view (also after recycling) is drawn too high.
+  BOOL isMultiline = _props ? static_cast<const TextInputProps &>(*_props).multiline
+                            : [_backedTextInputView isKindOfClass:[UITextView class]];
+  if (isMultiline || _backedTextInputView.isFirstResponder) {
+    // Updating the UITextView attributedText, for example changing the lineHeight, the color or adding
+    // a new paragraph with \n, causes the cursor to move to the end of the Text and scroll.
+    // This is fixed by restoring the cursor position and scrolling to that position (iOS issue 652653).
+    // Maintaining a cursor position relative to the end of the old text.
+    NSInteger offsetStart = [_backedTextInputView offsetFromPosition:_backedTextInputView.beginningOfDocument
+                                                          toPosition:selectedRange.start];
+    NSInteger offsetFromEnd = oldTextLength - offsetStart;
+    NSInteger newOffset = attributedString.string.length - offsetFromEnd;
+    UITextPosition *position = [_backedTextInputView positionFromPosition:_backedTextInputView.beginningOfDocument
+                                                                   offset:newOffset];
+    [_backedTextInputView setSelectedTextRange:[_backedTextInputView textRangeFromPosition:position toPosition:position]
+                                notifyDelegate:YES];
+    [_backedTextInputView scrollRangeToVisible:NSMakeRange(offsetStart, 0)];
+  }
 
   // A zero-length selection range can cause the caret position to change on iOS,
   // and we have already updated the caret position, so we can safely ignore caret changing in this place.

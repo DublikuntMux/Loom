@@ -9,7 +9,9 @@
 // LoomBinding: native props, the animation lane (per-frame animated writes) and layout
 // animation frames.
 
+#include <react/renderer/loom/core/LoomStyleMath.h>
 #include "LoomBindingInternals.h"
+#include <react/renderer/loom/core/LoomSources.h>
 
 #include <react/renderer/runtimescheduler/RuntimeScheduler.h>
 
@@ -76,6 +78,198 @@ void LoomBinding::recordAnimationProps(
     bool viewApplied) {
   recordNativePropsImpl(tag, std::move(props), viewApplied, viewApplied);
 }
+
+void LoomBinding::recordInteraction(Tag tag, LoomStateKind kind, bool on) {
+  if (!loomQueryKeysUsed()) {
+    return; // no style declares a state
+  }
+  for (const auto& lifetime : bindingSnapshot()) {
+    std::shared_lock lock(lifetime->gate);
+    auto* binding = lifetime->binding;
+    if (binding != nullptr && binding->recordInteractionHere(tag, kind, on)) {
+      return;
+    }
+  }
+}
+
+bool LoomBinding::recordInteractionHere(Tag tag, LoomStateKind kind, bool on) {
+  std::shared_ptr<SurfaceToken> token;
+  std::shared_ptr<LoomRenderer> renderer;
+  {
+    std::lock_guard state(stateMutex_);
+    const auto mounted = mounted_.find(tag);
+    if (mounted == mounted_.end() || !mounted->second.token->active) {
+      return false;
+    }
+    token = mounted->second.token;
+    const auto owner = renderers_.find(token->surfaceId);
+    if (owner == renderers_.end()) {
+      return false;
+    }
+    renderer = owner->second;
+  }
+  submitWorkerOperation(std::move(token), [renderer, tag, kind, on]() { renderer->setInteraction(tag, kind, on); });
+  return true;
+}
+
+void LoomBinding::recordMediaState(LoomMediaState media) {
+  if (!LoomMediaState::set(media) || !loomQueryKeysUsed()) {
+    return;
+  }
+  for (const auto& lifetime : bindingSnapshot()) {
+    std::shared_lock lock(lifetime->gate);
+    auto* binding = lifetime->binding;
+    if (binding == nullptr) {
+      continue;
+    }
+    std::vector<std::pair<std::shared_ptr<SurfaceToken>, std::shared_ptr<LoomRenderer>>> targets;
+    {
+      std::lock_guard state(binding->stateMutex_);
+      for (const auto& [surfaceId, renderer] : binding->renderers_) {
+        const auto token = binding->surfaceTokens_.find(surfaceId);
+        if (token != binding->surfaceTokens_.end() && token->second->active) {
+          targets.emplace_back(token->second, renderer);
+        }
+      }
+    }
+    for (auto& [token, renderer] : targets) {
+      binding->submitWorkerOperation(std::move(token), [renderer = renderer]() { renderer->refreshQueries(); });
+    }
+  }
+}
+
+void LoomBinding::recordEnv(uint8_t changed) {
+  for (const auto& lifetime : bindingSnapshot()) {
+    std::shared_lock lock(lifetime->gate);
+    auto* binding = lifetime->binding;
+    if (binding == nullptr) {
+      continue;
+    }
+    std::vector<std::pair<std::shared_ptr<SurfaceToken>, std::shared_ptr<LoomRenderer>>> targets;
+    {
+      std::lock_guard state(binding->stateMutex_);
+      for (const auto& [surfaceId, renderer] : binding->renderers_) {
+        const auto token = binding->surfaceTokens_.find(surfaceId);
+        if (token != binding->surfaceTokens_.end() && token->second->active) {
+          targets.emplace_back(token->second, renderer);
+        }
+      }
+    }
+    for (auto& [token, renderer] : targets) {
+      binding->submitWorkerOperation(
+          std::move(token), [renderer = renderer, changed]() { renderer->refreshEnv(changed); });
+    }
+  }
+}
+
+void LoomBinding::onSurfaceWorker(SurfaceId surface, std::function<void(LoomRenderer&)> work) {
+  std::shared_ptr<SurfaceToken> token;
+  std::shared_ptr<LoomRenderer> renderer;
+  {
+    std::lock_guard state(stateMutex_);
+    const auto found = renderers_.find(surface);
+    const auto surfaceToken = surfaceTokens_.find(surface);
+    if (found == renderers_.end() || surfaceToken == surfaceTokens_.end() || !surfaceToken->second->active) {
+      return;
+    }
+    renderer = found->second;
+    token = surfaceToken->second;
+  }
+  submitWorkerOperation(std::move(token), [renderer, work = std::move(work)]() { work(*renderer); });
+}
+
+std::atomic<bool> LoomBinding::problemReports_{false};
+
+void LoomBinding::installSourceHooks() {
+  static std::once_flag once;
+  std::call_once(once, [] {
+    LoomSources::setApplier([](LoomSources::Frame frame, bool onUIThread) {
+      if (onUIThread) {
+        LoomBinding::recordPaintFrame(frame);
+        LoomBinding::applyPaintFrame(std::move(frame));
+        return;
+      }
+      // From the worker (a sticky view laid out again): the UI thread applies it.
+      for (const auto& lifetime : bindingSnapshot()) {
+        std::shared_lock lock(lifetime->gate);
+        if (auto* binding = lifetime->binding; binding != nullptr && binding->host_ != nullptr) {
+          if (auto executor = binding->host_->uiExecutor()) {
+            executor([frame = std::move(frame)]() mutable {
+              LoomBinding::recordPaintFrame(frame);
+              LoomBinding::applyPaintFrame(std::move(frame));
+            });
+          }
+          return;
+        }
+      }
+    });
+    loom_style_math::Env::setListener([](uint8_t changed) { LoomBinding::recordEnv(changed); });
+    loom_style_math::Env::setKeyboardRequester([] { LoomSources::shared().trackKeyboard(); });
+    LoomSources::setStuckReporter(
+        [](Tag tag, bool stuck) { LoomBinding::recordInteraction(tag, LoomStateKind::Stuck, stuck); });
+  });
+}
+
+bool LoomBinding::reportViewProblem(Tag tag, const std::string& message, bool isError) {
+  if (!problemReports_.load(std::memory_order_relaxed)) {
+    return false;
+  }
+  const auto bindings = bindingSnapshot();
+  LoomBinding* target = nullptr;
+  for (const auto& lifetime : bindings) {
+    std::shared_lock lock(lifetime->gate);
+    auto* binding = lifetime->binding;
+    if (binding == nullptr || !binding->runtimeExecutor_) {
+      continue;
+    }
+    std::lock_guard state(binding->stateMutex_);
+    if (target == nullptr || binding->mounted_.count(tag) != 0) {
+      target = binding;
+    }
+  }
+  if (target == nullptr) {
+    return false;
+  }
+  for (const auto& lifetime : bindings) {
+    std::shared_lock lock(lifetime->gate);
+    if (lifetime->binding != target) {
+      continue;
+    }
+    target->runtimeExecutor_([tag, message, isError](jsi::Runtime& runtime) {
+      auto hook = runtime.global().getProperty(runtime, "__loomReportNativeProblem");
+      if (hook.isObject() && hook.asObject(runtime).isFunction(runtime)) {
+        hook.asObject(runtime).asFunction(runtime).call(
+            runtime, jsi::Value(static_cast<double>(tag)), jsi::String::createFromUtf8(runtime, message), isError);
+      }
+    });
+    return true;
+  }
+  return false;
+}
+
+namespace loom_diagnostics {
+bool reportViewProblem(Tag tag, const std::string& message, bool isError) {
+  return LoomBinding::reportViewProblem(tag, message, isError);
+}
+} // namespace loom_diagnostics
+
+namespace loom_interaction {
+void setState(Tag tag, LoomStateKind kind, bool on) {
+  LoomBinding::recordInteraction(tag, kind, on);
+}
+void setMedia(LoomMediaState state) {
+  LoomBinding::recordMediaState(state);
+}
+void setSafeArea(double top, double right, double bottom, double left) {
+  auto env = loom_style_math::Env::current();
+  env.safeTop = top;
+  env.safeRight = right;
+  env.safeBottom = bottom;
+  env.safeLeft = left;
+  loom_style_math::Env::set(env);
+  LoomSources::shared().setSafeArea(top, right, bottom, left);
+}
+} // namespace loom_interaction
 
 void LoomBinding::applyPaintFrame(std::vector<std::pair<Tag, LoomProps>> frame) {
   const auto bindings = bindingSnapshot();

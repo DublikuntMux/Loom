@@ -2112,6 +2112,7 @@ public class FabricUIManager
           mReactApplicationContext.getCurrentActivity());
     }
     mDispatchUIFrameCallback.resume();
+    LoomPlatform.onHostResume(mReactApplicationContext.getCurrentActivity(), mMountingManager);
   }
 
   @Override

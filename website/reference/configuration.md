@@ -113,6 +113,7 @@ Defaults are per platform: iOS / Android. "Native key" is the key in the `Loom` 
 | [`snapshotTrace`](#snapshottrace)                           | boolean                                   | `false` / `false`                              | both                | `LoomSnapshotTrace` / `debug.loom.snapshot_trace`                             |
 | [`snapshotIgnoreSystemScheme`](#snapshotignoresystemscheme) | boolean                                   | `false` / `false`                              | both                | `LoomSnapshotIgnoreSystemScheme` / `debug.loom.snapshot_ignore_system_scheme` |
 | [`propCheck`](#propcheck)                                   | boolean                                   | `false` / `false`                              | both, debug builds  | `LoomPropCheck` / `debug.loom.prop_check`                                     |
+| [`transitions`](#transitions)                               | boolean                                   | `true` / `true`                                | both                | `LoomTransitions` / `debug.loom.transitions`                                  |
 | [`parallelText`](#compile-time-options)                     | boolean                                   | compile-time option, `false` unless built in   | both, desktop hosts | `LoomParallelText` / `debug.loom.paralleltext`                                |
 | [`inlineCommits`](#compile-time-options)                    | boolean                                   | compile-time option, `false` unless built in   | both, desktop hosts | `LoomInlineCommits` / `debug.loom.inlinecommits`                              |
 | [`asyncMeasure`](#compile-time-options)                     | boolean                                   | compile-time option, `false` unless built in   | both, desktop hosts | `LoomAsyncMeasure` / none                                                     |
@@ -361,6 +362,19 @@ its own theme. It is a startup setting.
 
 Report style values native would drop or misread (`color: 'reed'`, `width: '10px'`) as a warning,
 with the component and the JSX line that passed them. Set `Loom.propCheck = true` at runtime.
+
+### `transitions`
+
+|                      |                                                            |
+| -------------------- | ---------------------------------------------------------- |
+| Type, default        | boolean, `true`                                            |
+| Platforms            | iOS, Android                                               |
+| Native config key    | `transitions` (Android: `loom.transitions`)                |
+| Override (debugging) | `NSUserDefaults` `LoomTransitions`; `debug.loom.transitions` |
+
+`false` makes every `transition` style apply at once: for tests and screenshots, or an app's own
+reduce-animations switch. The system's reduce motion setting does the same while it is on.
+Set `Loom.transitions = false` at runtime.
 
 ### Compile-time options
 

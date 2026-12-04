@@ -177,6 +177,12 @@ export default {
     }
 
     ReactNativeStyleAttributes[property] = value;
+    if (loomSelect.isEnabled()) {
+      // The renderer resolves a style attribute once: forget it, so the next use takes the new preprocessor.
+      const {styleTable} = require('../Renderer/loom/LoomBuffer');
+      delete styleTable.attrs[property];
+      delete styleTable.process[property];
+    }
   },
 
   /**

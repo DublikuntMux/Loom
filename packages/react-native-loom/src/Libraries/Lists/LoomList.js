@@ -34,8 +34,12 @@ export type LoomListProps = {
   getItemType?: ?(item: any, index: number) => string | number,
   getItemSpan?: ?(item: any, index: number) => 'full' | 1,
   isStickyItem?: ?(item: any, index: number) => boolean,
+  stickyHeaderIndices?: ?$ReadOnlyArray<number>,
+  maintainVisibleContentPosition?: ?{...},
+  getItemLayout?: ?(data: any, index: number) => {...},
   stickySectionHeaders?: boolean,
   horizontal?: boolean,
+  inverted?: boolean,
   estimatedItemSize?: number,
   itemGap?: number,
   numColumns?: number,
@@ -49,7 +53,6 @@ export type LoomListProps = {
   initialScrollKey?: string,
   initialScrollAlign?: 'start' | 'center' | 'end',
   initialScrollOffset?: number,
-  keepEdgesWarm?: boolean,
   alignItemsAtEnd?: boolean,
   maintainScrollAtEnd?: boolean | {threshold?: number},
   onStartReached?: ?(info: {distanceFromStart: number}) => void,
@@ -92,25 +95,32 @@ function hashId(id: ?string): number {
 /** The numbers the list core reads as its settings: the order is LoomListController.cpp `configure`. */
 const ITEM_EASINGS = ['ease', 'linear', 'ease-in', 'ease-out', 'ease-in-out'];
 
-/** `itemTransition` as `[duration, easing, delay]`; `[0, 0, 0]` when off. */
-function itemTransitionWords(value: mixed): Array<number> {
-  if (value == null || value === false) {
+const VIEW_TRANSITION: mixed = (React: any).ViewTransition ?? (React: any).unstable_ViewTransition;
+
+/**
+ * A row `renderItem` wrapped in `<ViewTransition>`: the row moves to its new place natively on insert, remove and
+ * resize, as `[duration ms, easing, delay ms]`; `default="none"` (or no wrapper) is `[0, 0, 0]`.
+ */
+function rowTransitionWords(element: any): Array<number> {
+  if (element == null || VIEW_TRANSITION == null || element.type !== VIEW_TRANSITION) {
     return [0, 0, 0];
   }
-  const config: any = value === true ? {} : typeof value === 'number' ? {duration: value} : value;
-  const duration = config.duration ?? 250;
-  const delay = config.delay ?? 0;
-  const easing = ITEM_EASINGS.indexOf(config.easing ?? 'ease');
-  if (typeof duration !== 'number' || !(duration >= 0) || typeof delay !== 'number' || !(delay >= 0) || easing < 0) {
-    throw new TypeError(
-      `LoomList: itemTransition must be true, a duration in milliseconds, or {duration, delay, easing} with ` +
-        `durations of 0 or more and easing one of ${ITEM_EASINGS.map(e => `'${e}'`).join(', ')}; got ${JSON.stringify(value)}.`,
-    );
-  }
-  return [Math.max(duration, 1), easing, delay];
+  const kind = element.props.update ?? element.props.default;
+  return kind === 'none' ? [0, 0, 0] : [250, ITEM_EASINGS.indexOf('ease'), 0];
 }
 
-function configWords(props: LoomListProps, hasSections: boolean): Array<number> {
+/** `viewabilityConfig` as [mode, percent]: 0 any pixel, 1 the item's share, 2 the viewport's. */
+function viewabilityWords(config: ?{itemVisiblePercentThreshold?: number, viewAreaCoveragePercentThreshold?: number, ...}): Array<number> {
+  if (config == null) {
+    return [0, 0];
+  }
+  if (config.viewAreaCoveragePercentThreshold != null) {
+    return [2, config.viewAreaCoveragePercentThreshold];
+  }
+  return config.itemVisiblePercentThreshold != null ? [1, config.itemVisiblePercentThreshold] : [0, 0];
+}
+
+function configWords(props: LoomListProps, hasSections: boolean, rowTransition: Array<number>): Array<number> {
   const columns = Math.max(1, props.numColumns || 1);
   const kind = columns > 1 ? (props.masonry === true ? KIND.masonry : KIND.grid) : KIND.list;
   const padding = StyleSheet.flatten(props.contentContainerStyle) || {};
@@ -132,7 +142,7 @@ function configWords(props: LoomListProps, hasSections: boolean): Array<number> 
     padCrossEnd, // 7
     props.estimatedItemSize ?? 64, // 8
     props.alignItemsAtEnd === true ? 1 : 0, // 9
-    props.keepEdgesWarm === false ? 0 : 1, // 10
+    0, // 10: reserved
     props.onStartReachedThreshold ?? 1, // 11
     props.onEndReachedThreshold ?? 1, // 12
     horizontal ? 1 : 0, // 13
@@ -145,7 +155,8 @@ function configWords(props: LoomListProps, hasSections: boolean): Array<number> 
     maintainThreshold, // 20
     1, // 21: hold the list's content until the first frame is complete (plan 9.2)
     props.loomTestHooks === true ? 1 : 0, // 22: bench-only stale-frame check (LoomListController publishes loomRows)
-    ...itemTransitionWords(props.itemTransition), // 23-25: duration ms (0: off), easing, delay ms
+    ...rowTransition, // 23-25: a `<ViewTransition>` row: duration ms (0: off), easing, delay ms
+    ...viewabilityWords(props.viewabilityConfig), // 26-27: viewability mode and threshold
   ];
 }
 
@@ -175,14 +186,22 @@ const SECTION_EDGE_ARGS = {section: ['p', 0, ['section']]};
  * One cell. It renders the item native shows in it now when the list comes to rest (the catch-up render), and
  * otherwise only when the list's render version changes (`extraData`, a new `renderItem`).
  */
-const LoomCell = React.memo(function LoomCell({cell, version}: {cell: any, version: number}): React.Node {
+const LoomCell = React.memo(function LoomCell({
+  cell,
+  version,
+  flip,
+}: {
+  cell: any,
+  version: number,
+  flip: any,
+}): React.Node {
   const [, force] = React.useReducer(x => x + 1, 0);
   cell.force = force;
   void version;
   noteList();
   const element = cell.list.renderCell(cell);
   return (
-    <View style={styles.cell} collapsable={false} loomCell={cell}>
+    <View style={flip === null ? styles.cell : [styles.cell, flip]} collapsable={false} loomCell={cell}>
       <ItemScope.Provider value={cell}>{element}</ItemScope.Provider>
     </View>
   );
@@ -211,6 +230,7 @@ function LoomListImpl(props: LoomListProps, ref: any): React.Node {
   const keyExtractor = hasHeader || hasFooter || hasEmpty ? (row: any, index: number) => (isChrome(row) ? '__loom_' + row.loomChrome : baseKey(row, index)) : baseKey;
   const propsRef = React.useRef<LoomListProps>(props);
   propsRef.current = props;
+  const viewability = React.useRef<{now: Set<string>, reported: Set<string>, timer: ?TimeoutID}>({now: new Set(), reported: new Set(), timer: null});
   const anchorRef = React.useRef<any>(null);
 
   // Keys, key ids, types and flags of the data, once per data version (the cells look items up by key id).
@@ -222,6 +242,8 @@ function LoomListImpl(props: LoomListProps, ref: any): React.Node {
     const getType = props.getItemType;
     const getSpan = props.getItemSpan;
     const isSticky = props.isStickyItem;
+    // FlatList's `stickyHeaderIndices` count rows as the scroll view's children: ListHeaderComponent is 0.
+    const stickyIndices = props.stickyHeaderIndices != null ? new Set(props.stickyHeaderIndices) : null;
     for (let i = 0; i < keys.length; i++) {
       const row: any = data[i];
       keyIds[i] = controller.interner.intern(keys[i]);
@@ -244,13 +266,16 @@ function LoomListImpl(props: LoomListProps, ref: any): React.Node {
           flag |= FLAG_STICKY;
         }
       }
+      if (stickyIndices != null && stickyIndices.has(i)) {
+        flag |= FLAG_STICKY;
+      }
       types[i] = controller.typeIdOf(typeName);
       flags[i] = flag;
     }
     return {keys, keyIds, types, flags};
     // keyExtractor identity is ignored on purpose (an inline arrow is new on every render).
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [data, props.getItemType, props.getItemSpan, props.isStickyItem, flat, controller]);
+  }, [data, props.getItemType, props.getItemSpan, props.isStickyItem, props.stickyHeaderIndices, flat, controller]);
 
   const onEvent = React.useCallback(
     (event: any) => {
@@ -269,24 +294,54 @@ function LoomListImpl(props: LoomListProps, ref: any): React.Node {
           current.onItemsShown?.(event.keys);
           break;
         case 'viewable': {
-          if (current.onViewableItemsChanged != null) {
+          const viewable = viewability.current;
+          for (const name of (event.left: Array<string>)) {
+            viewable.now.delete(name);
+          }
+          for (const name of (event.entered: Array<string>)) {
+            viewable.now.add(name);
+          }
+          if (current.onViewableItemsChanged == null) {
+            break;
+          }
+          // FlatList's contract: every viewable item, and what changed since the last call. With `minimumViewTime`,
+          // an item counts once it stayed viewable that long (the report waits, and compares then).
+          const report = () => {
+            viewable.timer = null;
+            const latest = propsRef.current;
             const state = controller.state;
-            const toItem = (name: string) => {
+            const toItem = (name: string, isViewable: boolean) => {
               const index = state == null ? -1 : controller.indexOfStateKey(controller.interner.intern(name));
-              return index < 0 || state == null ? null : {key: name, index, item: (state.data: any)[index], isViewable: true};
+              return index < 0 || state == null ? null : {key: name, index, item: (state.data: any)[index], isViewable};
             };
-            current.onViewableItemsChanged({
-              viewableItems: (event.entered: Array<string>).map(toItem).filter(Boolean),
-              changed: [
-                ...(event.entered: Array<string>).map(toItem).filter(Boolean),
-                ...(event.left: Array<string>)
-                  .map(name => {
-                    const row = toItem(name);
-                    return row == null ? null : {...row, isViewable: false};
-                  })
-                  .filter(Boolean),
-              ],
-            });
+            const changed = [];
+            for (const name of viewable.now) {
+              if (!viewable.reported.has(name)) {
+                changed.push(toItem(name, true));
+              }
+            }
+            for (const name of viewable.reported) {
+              if (!viewable.now.has(name)) {
+                changed.push(toItem(name, false));
+              }
+            }
+            viewable.reported = new Set(viewable.now);
+            const rows = changed.filter(Boolean);
+            rows.sort((a: any, b: any) => a.index - b.index);
+            if (rows.length > 0 && latest.onViewableItemsChanged != null) {
+              const items = [...viewable.now].map(name => toItem(name, true)).filter(Boolean);
+              items.sort((a: any, b: any) => a.index - b.index);
+              latest.onViewableItemsChanged({viewableItems: items, changed: rows});
+            }
+          };
+          const wait = current.viewabilityConfig?.minimumViewTime ?? 0;
+          if (wait > 0) {
+            if (viewable.timer != null) {
+              clearTimeout(viewable.timer);
+            }
+            viewable.timer = setTimeout(report, wait);
+          } else {
+            report();
           }
           break;
         }
@@ -309,8 +364,23 @@ function LoomListImpl(props: LoomListProps, ref: any): React.Node {
     [controller],
   );
 
+  // Rows wrapped in `<ViewTransition>` are found as they render; the first one turns the native row moves on.
+  const [rowTransition, setRowTransition] = React.useState<Array<number>>([0, 0, 0]);
+  const rowTransitionRef = React.useRef(rowTransition);
+  const unwrapRow = (element: any): React.Node => {
+    if (element == null || VIEW_TRANSITION == null || element.type !== VIEW_TRANSITION) {
+      return element;
+    }
+    const words = rowTransitionWords(element);
+    if (words[0] !== rowTransitionRef.current[0]) {
+      rowTransitionRef.current = words;
+      queueMicrotask(() => setRowTransition(words));
+    }
+    return element.props.children;
+  };
+
   const config = React.useMemo(
-    () => configWords(props, hasSections),
+    () => configWords(props, hasSections, rowTransition),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [
       props.numColumns,
@@ -321,7 +391,6 @@ function LoomListImpl(props: LoomListProps, ref: any): React.Node {
       props.horizontal,
       props.estimatedItemSize,
       props.alignItemsAtEnd,
-      props.keepEdgesWarm,
       props.onStartReachedThreshold,
       props.onEndReachedThreshold,
       props.reorderable,
@@ -329,7 +398,8 @@ function LoomListImpl(props: LoomListProps, ref: any): React.Node {
       props.stickySectionHeaders,
       props.listId,
       props.maintainScrollAtEnd,
-      props.itemTransition,
+      props.viewabilityConfig,
+      rowTransition,
       hasSections,
     ],
   );
@@ -356,24 +426,24 @@ function LoomListImpl(props: LoomListProps, ref: any): React.Node {
         return render({section: row.section, loomProps: bound ? provenance(cell, render, SECTION_EDGE_ARGS) : undefined});
       }
       const neighbour = (other: any) => (other != null && other.loomSection === 'item' ? other.item : undefined);
-      return current.renderItem({
+      return unwrapRow(current.renderItem({
         item: row.item,
         index: row.indexInSection,
         previous: neighbour(data[index - 1]),
         next: neighbour(data[index + 1]),
         section: row.section,
         loomProps: bound ? provenance(cell, current.renderItem, SECTION_ROW_ARGS) : undefined,
-      });
+      }));
     }
     const previous = index > 0 && !isChrome(data[index - 1]) ? data[index - 1] : undefined;
     const next = index + 1 < data.length && !isChrome(data[index + 1]) ? data[index + 1] : undefined;
-    return current.renderItem({
+    return unwrapRow(current.renderItem({
       item: row,
       index,
       previous,
       next,
       loomProps: bound ? provenance(cell, current.renderItem, ROW_ARGS) : undefined,
-    });
+    }));
   };
 
   const state = React.useMemo(
@@ -426,10 +496,12 @@ function LoomListImpl(props: LoomListProps, ref: any): React.Node {
     }
   }, [hydrating, revealed]);
   controller.ensureInitialCells(state, initialCount(props.estimatedItemSize ?? 64, props.horizontal === true));
+  // `inverted`, as FlatList: the list is flipped along its axis and each cell flipped back.
+  const flip = props.inverted === true ? (props.horizontal === true ? styles.flipX : styles.flipY) : null;
   const children: Array<React.Node> = [];
   for (let i = 0; i < (hydrating === true && revealed === false ? 0 : controller.cells.length); i++) {
     const cell = controller.cells[i];
-    children.push(<LoomCell key={cell.slot} cell={cell} version={version} />);
+    children.push(<LoomCell key={cell.slot} cell={cell} version={version} flip={flip} />);
   }
 
   React.useImperativeHandle(
@@ -458,7 +530,7 @@ function LoomListImpl(props: LoomListProps, ref: any): React.Node {
   return (
     <LoomListNativeComponent
       {...(props: any)}
-      style={[styles.list, horizontal ? styles.horizontal : null, props.style]}
+      style={[styles.list, horizontal ? styles.horizontal : null, props.style, flip]}
       horizontal={horizontal}
       decelerationRate={decelerationRate}
       loomListController={controller}
@@ -504,17 +576,20 @@ const EMPTY: $ReadOnlyArray<any> = [];
 
 // Props a LoomList does not have: a dev warning beats a prop that silently does nothing.
 const UNSUPPORTED_PROPS = [
-  'stickyHeaderIndices',
-  'viewabilityConfig',
-  'maintainVisibleContentPosition',
-  'inverted',
-  'getItemLayout',
   'nativeRows',
   'recycleItems',
 ];
 const warnedUnsupported = new Set<string>();
 
 function warnUnsupportedProps(props: any): void {
+  if (
+    props.inverted === true &&
+    (props.reorderable === true || props.isStickyItem != null || props.stickyHeaderIndices != null) &&
+    !warnedUnsupported.has('inverted')
+  ) {
+    warnedUnsupported.add('inverted');
+    console.warn('LoomList: `inverted` cannot be combined with sticky rows or `reorderable`; use `alignItemsAtEnd` instead.');
+  }
   for (const key of UNSUPPORTED_PROPS) {
     if (props[key] != null && !warnedUnsupported.has(key)) {
       warnedUnsupported.add(key);
@@ -538,6 +613,8 @@ function warnUnsupportedProps(props: any): void {
 const styles = StyleSheet.create({
   list: {flexGrow: 1, flexShrink: 1, overflow: 'hidden'},
   horizontal: {flexDirection: 'row'},
+  flipY: {transform: [{scaleY: -1}]},
+  flipX: {transform: [{scaleX: -1}]},
   // Mounted hidden: native shows a cell when it places an item in it.
   cell: {position: 'absolute', left: 0, top: 0, display: 'none'},
 });

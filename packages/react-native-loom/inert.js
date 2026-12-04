@@ -57,6 +57,16 @@ LoomSnapshotSplash.Target = function Target(props) {
   const {View} = require('react-native');
   return React.createElement(View, {nativeID: props.id, style: props.style, pointerEvents: props.pointerEvents}, props.children);
 };
+function LoomScreenPrerender() {
+  return null;
+}
+
+function LoomScreenSnapshot(props) {
+  const {id, sensitive, ...rest} = props;
+  const {View} = require('react-native');
+  return React.createElement(View, rest);
+}
+
 LoomSnapshotSplash.presets = require('./src/Libraries/Renderer/loom/LoomSplashPresets');
 
 function measureText() {
@@ -75,11 +85,46 @@ const LoomPerformance = {
   isRunning: () => false,
   takeLongFrames: () => ({frames: [], dropped: 0}),
   launchTimings: needsLoom('launchTimings'),
+  memoryCounters: needsLoom('memoryCounters'),
+  mark: () => {},
+  markReady: () => {},
+  startProfiling: () => false,
+  isProfiling: () => false,
+  report: needsLoom('report'),
+  enableReporter: () => {},
 };
+
+// Without the Loom renderer nothing produces native values: every source stays at 0, so an expression is its
+// first-frame number (`scroll.y.interpolate([0, 100], [1, 0])` is 1).
+function inertValue(value) {
+  const number = () => value;
+  return {
+    interpolate: (input, output) => (value <= input[0] ? output[0] : output[output.length - 1]),
+    add: other => value + (typeof other === 'number' ? other : 0),
+    subtract: other => value - (typeof other === 'number' ? other : 0),
+    multiply: other => value * (typeof other === 'number' ? other : 0),
+    divide: other => (typeof other === 'number' && other !== 0 ? value / other : 0),
+    min: other => Math.min(value, typeof other === 'number' ? other : 0),
+    max: other => Math.max(value, typeof other === 'number' ? other : 0),
+    clamp: (low, high) => Math.min(Math.max(value, low), high),
+    valueOf: number,
+  };
+}
+const createScrollSource = () => ({x: inertValue(0), y: inertValue(0)});
+const createPanSource = () => ({x: inertValue(0), y: inertValue(0), active: inertValue(0)});
+const keyboard = {height: inertValue(0), progress: inertValue(0)};
+const useEnv = () => inertValue(0);
 
 module.exports = {
   measureText,
+  registerViewTransitionClass: () => {},
   LoomPerformance,
+  createScrollSource,
+  createPanSource,
+  useScrollSource: () => require('react').useState(createScrollSource)[0],
+  usePanSource: () => require('react').useState(createPanSource)[0],
+  keyboard,
+  useEnv,
   IS_SIGNAL: signals.IS_SIGNAL,
   signal: signals.signal,
   computed: signals.computed,
@@ -116,4 +161,6 @@ module.exports = {
   LoomDevtools: null,
   LoomSnapshot,
   LoomSnapshotSplash,
+  LoomScreenSnapshot,
+  LoomScreenPrerender,
 };

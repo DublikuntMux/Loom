@@ -135,13 +135,22 @@ item data falls back to values mode.
 
 ## Animating inserts and removals
 
-`itemTransition` moves rows to their new place natively when items are inserted, removed or change
-size, instead of jumping:
+Wrap the row in React's `<ViewTransition>` and rows move to their new place natively when items are
+inserted, removed or change size, instead of jumping. It is the same API every list uses (see
+[View transitions](/guide/view-transitions)):
 
 ```tsx
-<LoomList data={messages} renderItem={renderMessage} itemTransition={{duration: 200, easing: 'ease-out'}} />
+import {ViewTransition} from 'react';
+
+<LoomList
+  data={messages}
+  renderItem={({item}) => (
+    <ViewTransition>
+      <Message item={item} />
+    </ViewTransition>
+  )}
+/>
 ```
 
-It takes `true` (250 ms, `'ease'`), a duration in milliseconds, or `{duration, delay, easing}`.
-Only rows that stay move; new rows appear at once, and scrolling never animates. An invalid value
-throws a `TypeError` that says what it got. It works on iOS today; Android is coming.
+Only rows that stay move (250 ms, `'ease'`); new rows appear at once, and scrolling never animates.
+`<ViewTransition default="none">` turns it off. A reused cell that takes another item snaps.

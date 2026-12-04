@@ -16,6 +16,7 @@ import android.graphics.Paint
 import android.graphics.PorterDuff
 import android.os.Build
 import android.text.InputFilter
+import android.text.Spanned
 import android.text.InputFilter.LengthFilter
 import android.text.InputType
 import android.text.Layout
@@ -623,6 +624,26 @@ public open class ReactTextInputManager public constructor() :
     view.setLines(numLines)
   }
 
+  @ReactProp(name = "loomTextCase")
+  public fun setLoomTextCase(view: ReactEditText, textCase: String?) {
+    val current = view.filters.firstNotNullOfOrNull { it as? LoomCharacterFilter }
+    setLoomFilter(view, LoomCharacterFilter(current?.allow, textCase))
+  }
+
+  @ReactProp(name = "loomAllow")
+  public fun setLoomAllow(view: ReactEditText, allow: String?) {
+    val current = view.filters.firstNotNullOfOrNull { it as? LoomCharacterFilter }
+    setLoomFilter(view, LoomCharacterFilter(allow, current?.textCase))
+  }
+
+  private fun setLoomFilter(view: ReactEditText, filter: LoomCharacterFilter) {
+    val others = view.filters.filter { it !is LoomCharacterFilter }
+    // First, so a LengthFilter counts the filtered text.
+    view.filters =
+        if (filter.allow == null && filter.textCase == null) others.toTypedArray()
+        else (listOf<InputFilter>(filter) + others).toTypedArray()
+  }
+
   @ReactProp(name = "maxLength")
   public fun setMaxLength(view: ReactEditText, maxLength: Int?) {
     val currentFilters = view.filters
@@ -930,6 +951,7 @@ public open class ReactTextInputManager public constructor() :
     editText.onFocusChangeListener = OnFocusChangeListener { _: View?, hasFocus: Boolean ->
       val surfaceId = reactContext.surfaceId
       val eventDispatcher = getEventDispatcher(reactContext, editText)
+      com.facebook.react.fabric.LoomPlatform.focused(editText.id, hasFocus)
       if (hasFocus) {
         eventDispatcher?.dispatchEvent(FocusEvent(surfaceId, editText.id))
       } else {
@@ -1224,5 +1246,48 @@ public open class ReactTextInputManager public constructor() :
         reactContext: ReactContext,
         editText: ReactEditText,
     ): EventDispatcher? = UIManagerHelper.getEventDispatcher(reactContext)
+  }
+}
+
+/** Drops characters outside `allow` ("digits", "letters", "alphanumeric") and applies `textCase` ("upper", "lower"). */
+internal class LoomCharacterFilter(val allow: String?, val textCase: String?) : InputFilter {
+  override fun filter(source: CharSequence, start: Int, end: Int, dest: Spanned, dstart: Int, dend: Int): CharSequence? {
+    var out: StringBuilder? = null
+    var i = start
+    while (i < end) {
+      val cp = Character.codePointAt(source, i)
+      val n = Character.charCount(cp)
+      val keep =
+          when (allow) {
+            "digits" -> Character.isDigit(cp)
+            "letters" -> Character.isLetter(cp)
+            "alphanumeric" -> Character.isLetterOrDigit(cp)
+            else -> true
+          }
+      if (!keep && out == null) {
+        out = StringBuilder(source.subSequence(start, i))
+      } else if (keep && out != null) {
+        out.appendCodePoint(cp)
+      }
+      i += n
+    }
+    val kept: CharSequence = out ?: source.subSequence(start, end)
+    val cased =
+        when (textCase) {
+          "upper" -> kept.toString().uppercase()
+          "lower" -> kept.toString().lowercase()
+          else -> kept.toString()
+        }
+    if (out == null && cased.contentEquals(source.subSequence(start, end))) {
+      return null
+    }
+    if (source is Spanned) {
+      val s = android.text.SpannableString(cased)
+      if (cased.length == end - start) {
+        android.text.TextUtils.copySpansFrom(source, start, end, null, s, 0)
+      }
+      return s
+    }
+    return cased
   }
 }

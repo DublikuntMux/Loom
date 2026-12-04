@@ -168,7 +168,7 @@ only hears the result, so a signal `value` never has to undo a keystroke:
 ```
 
 `textCase` is `'upper'` or `'lower'`; `allowedCharacters` is `'digits'`, `'letters'` or
-`'alphanumeric'`. It works on iOS today; Android is coming.
+`'alphanumeric'`.
 
 ::: tip TypeScript
 Loom's additions to React Native's types are opt-in. Add them in `tsconfig.json`:

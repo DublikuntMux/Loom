@@ -24,6 +24,7 @@
 
 #include <folly/json.h>
 #include <gtest/gtest.h>
+#include <react/renderer/loom/core/LoomSources.h>
 #include <react/renderer/components/view/ViewComponentDescriptor.h>
 #include <react/renderer/components/view/ConcreteViewShadowNode.h>
 #include <react/renderer/core/ConcreteComponentDescriptor.h>
@@ -5507,6 +5508,48 @@ TEST(LoomRendererTest, SignalsWrittenTogetherApplyAsOneBatch) {
   }
   EXPECT_TRUE(opacity);
   EXPECT_TRUE(width);
+}
+
+TEST(LoomSourcesSpring, ReleaseSpringsToTheSnapPointTheVelocityPointsAt) {
+  auto& sources = LoomSources::shared();
+  constexpr Tag kTag = 9901;
+  constexpr uint32_t kSource = 9902;
+  sources.attach(kTag, kSource, LoomSources::Kind::Pan);
+  LoomSources::Release release;
+  release.snapX = {-300, 0, 300};
+  sources.setRelease(kSource, release);
+  folly::dynamic spec = folly::dynamic::object("transform", folly::dynamic::array(
+      folly::dynamic::array("translateX", folly::dynamic::array("source", kSource, 0))));
+  double shown = 0;
+  LoomSources::setApplier([&shown](LoomSources::Frame frame, bool) {
+    for (const auto& [tag, props] : frame) {
+      if (const auto* transform = props.get(LoomKey::Transform); transform != nullptr && transform->isTransform() &&
+          !transform->transform()->operations.empty()) {
+        shown = transform->transform()->operations[0].value;
+      }
+    }
+  });
+  sources.bind(kTag, spec);
+  sources.panned(kTag, 40, 0, true);
+  // Released at 40 moving right fast: it heads for 300, not back to 0.
+  sources.panned(kTag, 40, 0, false, 1500, 0);
+  bool running = true;
+  for (int frame = 0; frame < 600 && running; frame++) {
+    running = sources.stepSprings(1.0 / 60);
+  }
+  EXPECT_FALSE(running);
+  EXPECT_NEAR(shown, 300, 0.5);
+  sources.panned(kTag, 0, 0, true);
+  sources.panned(kTag, -20, 0, false, 0, 0);
+  // A new drag starts where the spring left it (300): released at 280 with no speed, it settles back on 300.
+  running = true;
+  for (int frame = 0; frame < 600 && running; frame++) {
+    running = sources.stepSprings(1.0 / 60);
+  }
+  EXPECT_FALSE(running);
+  EXPECT_NEAR(shown, 300, 0.5);
+  LoomSources::setApplier(nullptr);
+  sources.dropTag(kTag);
 }
 
 } // namespace facebook::react

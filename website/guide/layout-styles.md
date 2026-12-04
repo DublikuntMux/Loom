@@ -51,5 +51,4 @@ const [layout, onLayout] = useLayout();
 Binding the signal, or a computed value of it, updates only what shows it. The component doesn't
 render again. It's zeros until the first layout.
 
-`when` needs the Loom JS renderer. It works on iOS today; Android is coming. `useLayout` works
-everywhere.
+`when` needs the Loom JS renderer. `useLayout` works everywhere.

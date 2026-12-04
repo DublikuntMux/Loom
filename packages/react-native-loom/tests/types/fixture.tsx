@@ -1,6 +1,9 @@
-import {Text, TextInput, View} from 'react-native';
+import {ScrollView, Text, TextInput, View} from 'react-native';
 import {
   Loom,
+  useScrollSource,
+  usePanSource,
+  keyboard,
   LoomPerformance,
   useLayout,
   measureText,
@@ -216,3 +219,29 @@ export function Phase2Features() {
 }
 
 export const codeInput = <TextInput textCase="upper" allowedCharacters="alphanumeric" maxLength={6} />;
+
+export function Phase3Features() {
+  const scroll = useScrollSource();
+  const pan = usePanSource();
+  const counters = LoomPerformance.memoryCounters();
+  const views: number = counters.views + counters.pooledViews;
+  return (
+    <ScrollView scrollSource={scroll}>
+      <View
+        panSource={pan}
+        style={{
+          backgroundColor: 'white',
+          transition: [{properties: ['backgroundColor'], duration: 120}, {properties: ['transform'], duration: 200}],
+          ':pressed': {backgroundColor: 'gray', transition: 0},
+          ':hovered': {opacity: 0.9},
+          ':focusWithin': {borderColor: 'blue'},
+          ':disabled': {opacity: 0.4},
+          when: [{colorScheme: 'dark', style: {backgroundColor: 'black'}}, {reduceMotion: true, style: {transition: 0}}],
+        }}>
+        <Text style={{color: 'black', ':pressed': {color: 'white'}}}>{views}</Text>
+      </View>
+      <TextInput style={{':focused': {borderColor: 'blue'}, ':placeholderShown': {opacity: 0.6}}} />
+      {void scroll.y.interpolate([0, 100], [1, 0], {extrapolate: 'clamp'}).add(pan.x).multiply(keyboard.progress)}
+    </ScrollView>
+  );
+}

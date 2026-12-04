@@ -58,6 +58,23 @@ public abstract class ViewManager<T extends View, C extends ReactShadowNode>
    */
   @Nullable private Map<Integer, Stack<T>> mRecyclableViews = null;
 
+  // Loom: views waiting in every manager's recycle stacks (`LoomPerformance.memoryCounters().pooledViews`).
+  private static final java.util.concurrent.atomic.AtomicInteger sLoomPooledViews =
+      new java.util.concurrent.atomic.AtomicInteger();
+
+  @com.facebook.proguard.annotations.DoNotStrip
+  public static int loomPooledViews() {
+    return sLoomPooledViews.get();
+  }
+
+  private static void loomDropPooled(@Nullable Map<Integer, ? extends Stack<?>> stacks) {
+    if (stacks != null) {
+      for (Stack<?> stack : stacks.values()) {
+        sLoomPooledViews.addAndGet(-stack.size());
+      }
+    }
+  }
+
   public ViewManager() {
     super(null);
   }
@@ -257,6 +274,7 @@ public abstract class ViewManager<T extends View, C extends ReactShadowNode>
     @Nullable Stack<T> recyclableViews = getRecyclableViewStack(reactContext.getSurfaceId(), true);
     if (recyclableViews != null && !recyclableViews.empty()) {
       T recyclableView = recyclableViews.pop();
+      sLoomPooledViews.decrementAndGet();
 
       // When view recycling isn't enabled for all components, a recyclable view could still be
       // attached to a non-recyclable view. This guarantees that recycled view have been removed
@@ -327,6 +345,7 @@ public abstract class ViewManager<T extends View, C extends ReactShadowNode>
       T recyclableView = prepareToRecycleView(themedReactContext, view);
       if (recyclableView != null) {
         recyclableViews.push(recyclableView);
+        sLoomPooledViews.incrementAndGet();
       }
     }
   }
@@ -524,7 +543,10 @@ public abstract class ViewManager<T extends View, C extends ReactShadowNode>
    */
   public void onSurfaceStopped(int surfaceId) {
     if (mRecyclableViews != null) {
-      mRecyclableViews.remove(surfaceId);
+      @Nullable Stack<T> stack = mRecyclableViews.remove(surfaceId);
+      if (stack != null) {
+        sLoomPooledViews.addAndGet(-stack.size());
+      }
     }
   }
 
@@ -533,6 +555,7 @@ public abstract class ViewManager<T extends View, C extends ReactShadowNode>
     // Wipe out all existing recyclable Views, but do not disable View Recycling entirely.
     // We only take any action if View Recycling is already enabled.
     if (mRecyclableViews != null) {
+      loomDropPooled(mRecyclableViews);
       mRecyclableViews = new HashMap<>();
     }
   }

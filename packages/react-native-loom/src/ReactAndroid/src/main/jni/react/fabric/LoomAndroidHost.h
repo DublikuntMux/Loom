@@ -133,6 +133,7 @@ class LoomAndroidHost final : public LoomHost {
       const std::string& eventType) override;
   void setIsJSResponder(SurfaceId, Tag, bool, bool) override;
   std::pair<float, float> getScrollOffset(SurfaceId, Tag) override;
+  size_t pooledViewCount() override;
   LoomLiveReads getLiveReads(
       SurfaceId,
       const std::vector<Tag>& scrollTags,

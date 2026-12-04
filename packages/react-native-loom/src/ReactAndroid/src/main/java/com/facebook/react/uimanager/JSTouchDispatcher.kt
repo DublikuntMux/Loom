@@ -58,6 +58,7 @@ public class JSTouchDispatcher(private val viewGroup: ViewGroup) {
     }
 
     dispatchCancelEvent(androidEvent, eventDispatcher)
+    com.facebook.react.fabric.LoomPlatform.releasePress()
     childIsHandlingNativeGesture = true
 
     if (targetTag != -1) {
@@ -105,6 +106,7 @@ public class JSTouchDispatcher(private val viewGroup: ViewGroup) {
       childIsHandlingNativeGesture = false
       gestureStartTime = ev.eventTime
       targetTag = findTargetTagAndSetCoordinates(ev)
+      com.facebook.react.fabric.LoomPlatform.touch(viewGroup, ev, targetTag)
       val surfaceId = UIManagerHelper.getSurfaceId(viewGroup)
       logTouch("DOWN", surfaceId, targetTag, ev)
       markActiveTouchForTag(surfaceId, targetTag, reactContext)
@@ -134,6 +136,7 @@ public class JSTouchDispatcher(private val viewGroup: ViewGroup) {
               "gesture before",
       )
     } else if (action == MotionEvent.ACTION_UP) {
+      com.facebook.react.fabric.LoomPlatform.releasePress()
       // End of the gesture. We reset target tag to -1 and expect no further event associated with
       // this gesture.
       findTargetTagAndSetCoordinates(ev)
@@ -157,6 +160,7 @@ public class JSTouchDispatcher(private val viewGroup: ViewGroup) {
     } else if (action == MotionEvent.ACTION_MOVE) {
       // Update pointer position for current gesture
       findTargetTagAndSetCoordinates(ev)
+      com.facebook.react.fabric.LoomPlatform.touch(viewGroup, ev, targetTag)
       logTouch("MOVE", UIManagerHelper.getSurfaceId(viewGroup), targetTag, ev)
       eventDispatcher.dispatchEvent(
           TouchEvent.obtain(
@@ -199,6 +203,7 @@ public class JSTouchDispatcher(private val viewGroup: ViewGroup) {
           )
       )
     } else if (action == MotionEvent.ACTION_CANCEL) {
+      com.facebook.react.fabric.LoomPlatform.releasePress()
       if (touchEventCoalescingKeyHelper.hasCoalescingKey(ev.downTime)) {
         dispatchCancelEvent(ev, eventDispatcher)
       } else {

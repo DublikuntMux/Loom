@@ -17,6 +17,9 @@
 #include <unistd.h>
 #elif defined(__ANDROID__) || defined(__linux__)
 #include <fstream>
+#include <iterator>
+#include <string>
+#include <time.h>
 #include <unistd.h>
 #endif
 
@@ -228,6 +231,34 @@ double LoomLaunchTimings::sinceProcessStartMs() {
   gettimeofday(&now, nullptr);
   const auto& start = info.kp_proc.p_starttime;
   return (now.tv_sec - start.tv_sec) * 1000.0 + (now.tv_usec - start.tv_usec) / 1000.0;
+#elif defined(__ANDROID__)
+  // Field 22 of /proc/self/stat: the process start in clock ticks since boot (CLOCK_BOOTTIME), read once.
+  static const double startMs = [] {
+    std::ifstream stat("/proc/self/stat");
+    std::string content((std::istreambuf_iterator<char>(stat)), std::istreambuf_iterator<char>());
+    const auto close = content.rfind(')');
+    if (close == std::string::npos) {
+      return -1.0;
+    }
+    size_t field = 2; // `at` is the space before field `field + 1`
+    size_t at = close + 1;
+    while (field < 21 && at < content.size()) {
+      at = content.find(' ', at + 1);
+      if (at == std::string::npos) {
+        return -1.0;
+      }
+      field++;
+    }
+    const double ticks = std::strtod(content.c_str() + at + 1, nullptr);
+    const long hz = sysconf(_SC_CLK_TCK);
+    return hz > 0 ? ticks * 1000.0 / static_cast<double>(hz) : -1.0;
+  }();
+  if (startMs < 0) {
+    return -1;
+  }
+  struct timespec now;
+  clock_gettime(CLOCK_BOOTTIME, &now);
+  return now.tv_sec * 1000.0 + now.tv_nsec / 1e6 - startMs;
 #else
   return -1;
 #endif

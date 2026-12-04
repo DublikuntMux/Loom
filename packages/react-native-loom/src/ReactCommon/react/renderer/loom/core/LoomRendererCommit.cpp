@@ -5,6 +5,7 @@
 
 #include <react/renderer/runtimescheduler/LoomFrameMonitor.h>
 #include "LoomRendererShared.h"
+#include "LoomStyleMath.h"
 #include "../binding/LoomCommitProfile.h"
 
 #if LOOM_RENDERER
@@ -393,6 +394,11 @@ void LoomRenderer::commit() {
     return;
   calculateCommitLayout();
   finishCommitAfterLayout();
+  if (afterCommit_ && !inAfterCommit_) {
+    inAfterCommit_ = true;
+    afterCommit_();
+    inAfterCommit_ = false;
+  }
 }
 
 namespace {
@@ -1021,6 +1027,11 @@ void LoomRenderer::finishCommitAfterLayout() {
     removedNodeTags_.clear();
     removedNodeTagSet_.clear();
     releaseSlack();
+    if (!stickyNodes_.empty()) {
+      publishStickyGeometry();
+    }
+    statNodes_.store(nodes_.size(), std::memory_order_relaxed);
+    statTextAttributes_.store(textAttributesCache_.size(), std::memory_order_relaxed);
 #if LOOM_PROFILE
     const auto profileAfterDiff = std::chrono::steady_clock::now();
     const auto profileOperationCount = pendingOperations_.operations.size();
@@ -1361,6 +1372,9 @@ void LoomRenderer::setConstraints(
   maxWidth_ = maxWidth;
   maxHeight_ = maxHeight;
   isRTL_ = isRTL;
+  if (!envNodes_.empty()) {
+    restyleEnv(loom_style_math::kViewport); // the reflow below lays them out with the new viewport
+  }
 #if LOOM_PROFILE
   if (LoomWorkerProfile::enabled()) {
     // TEMPORARY DIAGNOSTIC: what viewport did the host actually hand us?

@@ -497,11 +497,10 @@ internal class LoomViewApplier(
       }
       val operation = next.first
       if (next.second) {
-        FLog.e(
-            "LoomViewApplier",
-            "Dropping imperative operation for unmounted direct tag ${operation.reactTag} " +
-                "on surface $surfaceId",
-        )
+        val message = "Dropping imperative operation for unmounted direct tag ${operation.reactTag} on surface $surfaceId"
+        if (!com.facebook.react.fabric.LoomPlatform.reportViewProblem(operation.reactTag, message, false)) {
+          FLog.e("LoomViewApplier", message)
+        }
         continue
       }
       applyImperative(manager, surfaceId, operation)
@@ -971,6 +970,10 @@ internal class LoomViewApplier(
         drainScheduled.remove(surfaceId)
       }
       FLog.e("LoomViewApplier", diagnostic, failure)
+      if (failingTag != null) {
+        com.facebook.react.fabric.LoomPlatform.reportViewProblem(
+            failingTag, diagnostic.removePrefix("Loom renderer "), true)
+      }
       try {
         onFailure.accept(surfaceId, diagnostic)
       } catch (stopFailure: Throwable) {

@@ -1218,9 +1218,18 @@ void ListCore::computeViewable(double scroll, float viewport, Frame& frame) {
   for (const auto& row : placed_) {
     const double start = row.p.start + insetStart_;
     const double end = start + row.p.size;
-    if (end > scroll && start < scroll + viewport) {
-      now.insert(row.p.key);
+    if (end <= scroll || start >= scroll + viewport) {
+      continue;
     }
+    // FlatList's rule: a fully visible item is viewable; otherwise its visible part must reach the threshold.
+    if (cfg_.viewabilityMode != 0 && !(start >= scroll && end <= scroll + viewport)) {
+      const double shown = std::min(end, scroll + viewport) - std::max(start, scroll);
+      const double whole = cfg_.viewabilityMode == 2 ? static_cast<double>(viewport) : static_cast<double>(row.p.size);
+      if (whole <= 0 || 100.0 * shown / whole < cfg_.viewabilityThreshold) {
+        continue;
+      }
+    }
+    now.insert(row.p.key);
   }
   for (const Key key : now) {
     if (visible_.count(key) == 0) {
@@ -1464,6 +1473,15 @@ Frame ListCore::plan(const PlanInput& input) {
       if (input.scroll >= oldMax - threshold) {
         jumpToEnd();
       }
+    }
+  }
+  // A list resting at its end stays there when its viewport changes (a keyboard or composer pushing it up), in the
+  // same frame as the resize.
+  if (cfg_.maintainThreshold >= 0 && !jump_.active && planViewport_ > 0 && input.viewport != planViewport_ &&
+      lastPlannedSize_ > 0) {
+    const double oldMax = std::max(0.0, lastPlannedSize_ - static_cast<double>(planViewport_));
+    if (planScroll_ >= oldMax - 1) {
+      jumpToEnd();
     }
   }
 

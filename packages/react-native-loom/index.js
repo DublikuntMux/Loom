@@ -143,8 +143,17 @@ module.exports = {
   LoomDevtools: api.LoomDevtools,
   LoomSnapshot: api.LoomSnapshot,
   LoomSnapshotSplash: api.LoomSnapshotSplash,
+  LoomScreenSnapshot: api.LoomScreenSnapshot,
+  LoomScreenPrerender: api.LoomScreenPrerender,
   measureText: api.measureText,
+  registerViewTransitionClass: api.registerViewTransitionClass,
   LoomPerformance: api.LoomPerformance,
+  useScrollSource: api.useScrollSource,
+  usePanSource: api.usePanSource,
+  createScrollSource: api.createScrollSource,
+  createPanSource: api.createPanSource,
+  keyboard: api.keyboard,
+  useEnv: api.useEnv,
   // LoomList: the list primitive (needs the Loom renderer; stock React Native has no native component for it, and this
   // is null there).
   get LoomList() {

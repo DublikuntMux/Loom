@@ -9,6 +9,7 @@
 //   LoomRendererText.cpp, LoomRendererTree.cpp, LoomRendererDOM.cpp, LoomRendererMetrics.cpp
 
 #include "LoomRendererShared.h"
+#include "LoomSources.h"
 
 #if LOOM_RENDERER
 namespace facebook::react {
@@ -167,6 +168,14 @@ void LoomRenderer::dropSubtree(Tag tag) {
     deferredByHider_.erase(tag);
   }
   signalTable_.unbindTag(tag);
+  if (LoomSources::used()) {
+    LoomSources::shared().dropTag(tag);
+    stickyNodes_.erase(tag);
+    envNodes_.erase(tag);
+  }
+  if (node->query != nullptr) {
+    queryNodes_.erase(tag);
+  }
   nodes_.erase(tag);
 }
 
@@ -251,12 +260,8 @@ void LoomRenderer::createNode(
   }
   node->props = std::move(props);
   node->query.reset();
-  if (const auto whenKey = loomWhenKey(); whenKey != 0) {
-    if (const auto* spec = node->props.get(whenKey); spec != nullptr && !spec->isNull()) {
-      node->query = std::make_unique<LoomQueryState>();
-      node->query->spec = *spec;
-      queryNodes_.insert(node->tag);
-    }
+  if (loomQueryKeysUsed()) {
+    initQuery(*node);
   }
   if (!propsDeltas_.empty()) {
     propsDeltas_.erase(node->tag);
@@ -594,6 +599,16 @@ void LoomRenderer::patchProps(
   const bool paintOnly = !node.virtualNode && !node.layoutOnlyNode &&
       !node.componentRoles.isParagraph() &&
       isConservativePaintOnlyPatch(hoisted);
+  if (!nativeWrite_ && operations_.textTransition && node.componentRoles.isParagraph()) {
+    if (auto shown = textColorTransition(node, hoisted)) {
+      LoomProps rewritten = hoisted;
+      rewritten.set(LoomKey::Color, std::move(*shown));
+      mergeProps(node, rewritten);
+      refreshStyle(node);
+      markTextDirty(node.tag);
+      return;
+    }
+  }
   mergeProps(node, hoisted);
   if (!paintOnly) {
     refreshStyle(node);
@@ -601,6 +616,23 @@ void LoomRenderer::patchProps(
   }
 }
 
+
+std::optional<LoomValue> LoomRenderer::textColorTransition(const Node& node, const LoomProps& patch) {
+  const auto* next = patch.get(LoomKey::Color);
+  const auto* previous = node.props.get(LoomKey::Color);
+  if (next == nullptr || previous == nullptr || !next->isNumber() || !previous->isNumber() || *next == *previous) {
+    return std::nullopt;
+  }
+  static const auto transitionKey = LoomPropKeys::idOf("transition");
+  const auto* transition = patch.get(transitionKey);
+  if (transition == nullptr) {
+    transition = node.props.get(transitionKey);
+  }
+  if (transition == nullptr || transition->isNull()) {
+    return std::nullopt;
+  }
+  return operations_.textTransition(node.tag, *previous, *next, *transition);
+}
 
 void LoomRenderer::setChildren(
     Tag parentTag,
