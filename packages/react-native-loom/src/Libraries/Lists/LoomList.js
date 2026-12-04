@@ -90,6 +90,26 @@ function hashId(id: ?string): number {
 }
 
 /** The numbers the list core reads as its settings: the order is LoomListController.cpp `configure`. */
+const ITEM_EASINGS = ['ease', 'linear', 'ease-in', 'ease-out', 'ease-in-out'];
+
+/** `itemTransition` as `[duration, easing, delay]`; `[0, 0, 0]` when off. */
+function itemTransitionWords(value: mixed): Array<number> {
+  if (value == null || value === false) {
+    return [0, 0, 0];
+  }
+  const config: any = value === true ? {} : typeof value === 'number' ? {duration: value} : value;
+  const duration = config.duration ?? 250;
+  const delay = config.delay ?? 0;
+  const easing = ITEM_EASINGS.indexOf(config.easing ?? 'ease');
+  if (typeof duration !== 'number' || !(duration >= 0) || typeof delay !== 'number' || !(delay >= 0) || easing < 0) {
+    throw new TypeError(
+      `LoomList: itemTransition must be true, a duration in milliseconds, or {duration, delay, easing} with ` +
+        `durations of 0 or more and easing one of ${ITEM_EASINGS.map(e => `'${e}'`).join(', ')}; got ${JSON.stringify(value)}.`,
+    );
+  }
+  return [Math.max(duration, 1), easing, delay];
+}
+
 function configWords(props: LoomListProps, hasSections: boolean): Array<number> {
   const columns = Math.max(1, props.numColumns || 1);
   const kind = columns > 1 ? (props.masonry === true ? KIND.masonry : KIND.grid) : KIND.list;
@@ -125,6 +145,7 @@ function configWords(props: LoomListProps, hasSections: boolean): Array<number> 
     maintainThreshold, // 20
     1, // 21: hold the list's content until the first frame is complete (plan 9.2)
     props.loomTestHooks === true ? 1 : 0, // 22: bench-only stale-frame check (LoomListController publishes loomRows)
+    ...itemTransitionWords(props.itemTransition), // 23-25: duration ms (0: off), easing, delay ms
   ];
 }
 
@@ -307,6 +328,7 @@ function LoomListImpl(props: LoomListProps, ref: any): React.Node {
       props.stickySectionHeaders,
       props.listId,
       props.maintainScrollAtEnd,
+      props.itemTransition,
       hasSections,
     ],
   );

@@ -147,6 +147,9 @@ class ListController {
   };
 
   struct Cell {
+    /** The `transition` id the cell's view has (`itemTransition`); a new id snaps instead of animating. */
+    double transitionId{-1};
+    Key transitionKey{kNoKey};
     bool live{false};
     Tag tag{0};
     uint32_t type{0};
@@ -204,7 +207,12 @@ class ListController {
   void publishCellKey(uint32_t slot, Key key);
   /** The core's measurer: bind a cell for `key`, lay it out at `width`, report its size. */
   bool measure(LoomRenderer& renderer, Key key, float width, bool mustFill, float& size);
-  void applyPlacement(LoomRenderer& renderer, Cell& cell, const Placement& placement);
+  void applyPlacement(LoomRenderer& renderer, Cell& cell, const Placement& placement, bool animate = false);
+  /** `itemTransition`: duration (s, 0 off), easing name, delay (s); ids for the cells' `transition`. */
+  double itemDuration_{0};
+  double itemDelay_{0};
+  const char* itemEasing_{"ease"};
+  double nextTransitionId_{0};
   void applyCross(LoomRenderer& renderer, Cell& cell, float width);
 
   // frame handling

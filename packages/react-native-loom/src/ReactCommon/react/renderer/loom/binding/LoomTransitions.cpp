@@ -130,6 +130,8 @@ struct LoomTransitions::Config {
   bool linear{false};
   bool layout{true};
   std::array<bool, kPaintKeys.size()> paint{true, true, true, true};
+  /** A different `id` starts over: the view takes its new values at once (a recycled list cell). */
+  double id{-1};
 
   double progress(double elapsed) const {
     if (duration <= 0) {
@@ -150,6 +152,9 @@ struct LoomTransitions::Config {
     }
     if (!value.isObject()) {
       return config;
+    }
+    if (const auto* id = value.get("id"); id != nullptr && id->isNumber()) {
+      config.id = id->asDouble();
     }
     if (const auto* duration = value.get("duration");
         duration != nullptr && duration->isNumber() && duration->asDouble() >= 0) {
@@ -358,6 +363,16 @@ void LoomTransitions::processBatch(
               return; // the first commit with `transition` has no previous value to animate from
             }
             auto config = Config::parse(*value);
+            if (config.id != found->second->config.id) {
+              auto state = std::make_unique<ViewState>();
+              state->config = config;
+              if (const auto* full = geometry.propsOf(op.tag)) {
+                state->record(*full);
+              }
+              state->record(op.props);
+              found->second = std::move(state);
+              return; // a new id: this commit's values apply at once
+            }
             auto& state = *found->second;
             state.config = config;
             LoomProps rewritten = op.props;

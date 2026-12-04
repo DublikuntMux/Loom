@@ -229,6 +229,14 @@ export interface LoomListSection<T> {
 }
 
 export interface LoomListProps<T, S extends LoomListSection<T> = LoomListSection<T>> extends ViewProps {
+  /**
+   * Rows move to their new place natively when items are inserted, removed or resized: `true` (250 ms, 'ease'), a
+   * duration in milliseconds, or `{duration, delay, easing}`. New rows appear at once.
+   */
+  itemTransition?:
+    | boolean
+    | number
+    | {duration?: number; delay?: number; easing?: 'linear' | 'ease' | 'ease-in' | 'ease-out' | 'ease-in-out'};
   data?: ReadonlyArray<T>;
   /** Sections instead of `data`: each has its own `data`. */
   sections?: ReadonlyArray<S>;
