@@ -438,4 +438,90 @@ export interface LoomSnapshotApi {
   isReplayed(): boolean;
 }
 
-export const LoomSnapshot: LoomSnapshotApi;
+export interface LoomSnapshotProps extends LoomSnapshotCaptureOptions {
+  /** The route the screen is stored and replayed under. */
+  route: string;
+  /** Milliseconds after mount before the capture, so the screen has settled. Default 500. */
+  delay?: number;
+  children?: React.ReactNode;
+}
+
+/**
+ * Captures the screen under `route` once, `delay` ms after it mounts; the next launch of that route replays it, with
+ * every `LoomShell` inside shown as placeholders. Renders only its children. Its methods are the imperative API.
+ * Does nothing when snapshots are off.
+ */
+export const LoomSnapshot: React.FunctionComponent<LoomSnapshotProps> & LoomSnapshotApi;
+
+/** One keyframe: opacity, scale, translation and rotation, flat or in Reanimated's `transform` form. */
+export interface LoomSplashKeyframe {
+  opacity?: number;
+  scale?: number;
+  translateX?: number;
+  translateY?: number;
+  rotate?: string | number;
+  transform?: Array<{scale?: number} | {translateX?: number} | {translateY?: number} | {rotate?: string} | {rotateZ?: string}>;
+  /** The easing of the segment that ends at this keyframe: any `(t: number) => number` (React Native or Reanimated `Easing`). */
+  easing?: ((t: number) => number) | {factory: () => (t: number) => number};
+}
+
+/** Keyframes by percentage (`0`..`100`, or `from`/`to`). */
+export type LoomSplashKeyframes = {[percent: string]: LoomSplashKeyframe};
+
+/** A target's animation: keyframes, a `{keyframes, duration, delay}` object, or a Reanimated `Keyframe`. */
+export type LoomSplashTarget =
+  | LoomSplashKeyframes
+  | {keyframes: LoomSplashKeyframes; duration?: number; delay?: number}
+  | {definitions: LoomSplashKeyframes; durationV?: number; delayV?: number};
+
+export interface LoomSnapshotSplashProps {
+  /**
+   * What a replayed launch plays, by target: `root` is the splash itself, any other key is the `nativeID` of a view
+   * inside it. Each target is drawn without the targets inside it, so nested parts animate on their own.
+   * `{duration, targets}` sets a default duration (500 ms) for targets that give none.
+   */
+  animation: {[target: string]: LoomSplashTarget} | {duration?: number; targets: {[target: string]: LoomSplashTarget}};
+  /** Milliseconds after mount before native draws the splash (images loaded, layout settled). Default 300. */
+  captureDelay?: number;
+  /**
+   * Plays `animation` on a normal launch too (native driver, the same samples a replay plays), moving the root and
+   * each `LoomSnapshotSplash.Target`, then unmounts. Without it the app animates the children itself.
+   */
+  play?: boolean;
+  /** With `play`: milliseconds a normal launch shows the splash before playing. A replay never holds. */
+  hold?: number;
+  /** Once the splash is gone: after `play` finishes, or at mount on a replayed launch. */
+  onFinish?: () => void;
+  onLayout?: ViewProps['onLayout'];
+  style?: ViewProps['style'];
+  children?: React.ReactNode;
+}
+
+export interface LoomSnapshotSplashTargetProps {
+  /** The key of this part in `animation`; also its `nativeID`. */
+  id: string;
+  style?: ViewProps['style'];
+  pointerEvents?: ViewProps['pointerEvents'];
+  children?: React.ReactNode;
+}
+
+export interface LoomSplashPresetOptions {
+  /** The `id` of the logo's `LoomSnapshotSplash.Target`. Default `logo`. */
+  logo?: string;
+  duration?: number;
+}
+
+export type LoomSplashPreset = (options?: LoomSplashPresetOptions) => {[target: string]: LoomSplashTarget};
+
+/**
+ * The app's splash. A normal launch renders the children over the app (they animate the app's own way) and native
+ * draws the splash once. A replayed launch renders nothing: native shows the drawn splash over the replayed screen
+ * on its first frame and plays `animation`, before any JavaScript runs (iOS and Android). Without the Loom renderer
+ * it renders the children.
+ */
+export const LoomSnapshotSplash: React.FunctionComponent<LoomSnapshotSplashProps> & {
+  /** A part of the splash that `animation` moves by `id`. */
+  Target: React.FunctionComponent<LoomSnapshotSplashTargetProps>;
+  /** Short ready-made animations: `fade` (250 ms), `zoom`, `reveal` (450 ms) and `slideUp` (500 ms). */
+  presets: {fade: LoomSplashPreset; zoom: LoomSplashPreset; reveal: LoomSplashPreset; slideUp: LoomSplashPreset};
+};

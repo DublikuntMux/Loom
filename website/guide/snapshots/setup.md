@@ -29,15 +29,20 @@ Save the screen once it shows its content, on every launch:
 ```js
 import {LoomSnapshot} from 'react-native-loom';
 
-// For example in an effect that runs when the first screen has its data.
-LoomSnapshot.capture('home');
+<LoomSnapshot route="home">
+  <HomeScreen />
+</LoomSnapshot>
 ```
 
-The argument names the screen (the route key). Call `capture` unconditionally. On a launch that was
-replayed, it does nothing. On any other launch it saves the screen, which refreshes a snapshot that
+`route` names the screen (the route key). The component captures the screen once, `delay` ms after
+it mounts (default 500), and renders only its children. Every `LoomShell` inside it shows as
+placeholders on the replayed launch. For full control, call `LoomSnapshot.capture('home')` yourself,
+for example in an effect that runs when the first screen has its data.
+
+Render it (or call `capture`) unconditionally. On a launch that was replayed, it does nothing. On any other launch it saves the screen, which refreshes a snapshot that
 expired, was dropped, or belongs to another environment.
 
-| Option            | Effect                                                                                                               |
+| Prop or option    | Effect                                                                                                               |
 | ----------------- | -------------------------------------------------------------------------------------------------------------------- |
 | `maxAgeMs`        | How long the snapshot stays valid. Default 24 hours (`0` also means 24 hours). An older one is a miss and is deleted |
 | `sensitive: true` | Do not save this screen                                                                                              |

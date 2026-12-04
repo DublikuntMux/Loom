@@ -37,6 +37,7 @@
 #import <React/RCTUtils.h>
 #import <React/RCTViewComponentView.h>
 #import <react/utils/FollyConvert.h>
+#import "RCTLoomSplash.h"
 
 #import <react/featureflags/ReactNativeFeatureFlags.h>
 #import <react/renderer/animationbackend/AnimatedProps.h>
@@ -298,6 +299,21 @@ static void LoomIOSConfigureSnapshots()
     launchKey = gLoomSnapshotLaunchURL; // explicit key, then the deep link, then "default"
   }
   store.setLaunchKey(launchKey != nil ? std::string(launchKey.UTF8String) : std::string("default"));
+
+  // `<LoomSnapshotSplash>`: one drawn splash per environment (a new build, scheme or window size draws it again).
+  if (LoomSettings::get(LoomSettingId::Snapshot) != 0) {
+    const auto current = store.env();
+    NSString *environment = [NSString stringWithFormat:@"%s-%s-%s-%.0fx%.0f-%.2f",
+                                                       current.appVersion.c_str(),
+                                                       current.buildNumber.c_str(),
+                                                       current.scheme.empty() ? "any" : current.scheme.c_str(),
+                                                       current.width,
+                                                       current.height,
+                                                       current.fontScale];
+    environment = [[environment componentsSeparatedByCharactersInSet:NSCharacterSet.alphanumericCharacterSet.invertedSet]
+        componentsJoinedByString:@"_"];
+    [RCTLoomSplash configureWithDirectory:[root stringByAppendingPathComponent:@"loom-snapshots"] environment:environment];
+  }
 }
 
 static void LoomIOSLoadSettings()
@@ -1154,6 +1170,20 @@ static char kLoomInputFrameSyncKey;
     _directTextLayoutManager = std::make_shared<TextLayoutManager>(_contextContainer);
     LoomIOSLoadSettings();
     LoomIOSConfigureSnapshots();
+    __weak RCTSurfacePresenter *weakSelf = self;
+    LoomSnapshotStore::shared().setSplashCapturer([weakSelf](Tag tag, const folly::dynamic &animation) {
+      NSDictionary *spec = convertFollyDynamicToId(animation);
+      dispatch_async(dispatch_get_main_queue(), ^{
+        RCTSurfacePresenter *strongSelf = weakSelf;
+        if (strongSelf == nil) {
+          return;
+        }
+        UIView *view = [strongSelf->_mountingManager.componentViewRegistry findComponentViewWithTag:tag];
+        if (view != nil && [spec isKindOfClass:NSDictionary.class]) {
+          [RCTLoomSplash captureView:view animation:spec];
+        }
+      });
+    });
     LoomHost::registerIn(*_contextContainer, std::make_shared<LoomIOSHost>(self, _contextContainer));
 #endif
 
@@ -2942,6 +2972,9 @@ static void RCTLoomNoteFirstMount()
   static bool firstFramePosted = false;
   if (!firstFramePosted) {
     firstFramePosted = true;
+    // `<LoomSnapshotSplash>`: the stored splash goes up in the same Core Animation commit as the replayed tree.
+    UIView *rootView = [_mountingManager.componentViewRegistry findComponentViewWithTag:surfaceId];
+    [RCTLoomSplash presentInWindow:rootView.window];
     // Posted synchronously, on the main thread, in the turn that applied the last mount slice: an
     // observer that hides a splash does it in the same Core Animation commit that puts the replayed
     // tree on screen (a completion block would run a frame later, after the tree is already shown).

@@ -585,6 +585,22 @@ void LoomSnapshotStore::clearAll() {
   }
 }
 
+void LoomSnapshotStore::setSplashCapturer(SplashCapturer capturer) {
+  std::lock_guard lock(mutex_);
+  splashCapturer_ = std::move(capturer);
+}
+
+void LoomSnapshotStore::captureSplash(Tag tag, const folly::dynamic& animation) {
+  SplashCapturer capturer;
+  {
+    std::lock_guard lock(mutex_);
+    capturer = splashCapturer_;
+  }
+  if (capturer) {
+    capturer(tag, animation);
+  }
+}
+
 void LoomSnapshotStore::invalidate(const std::string& reason) {
   LoomMarks::trace("invalidate", "reason=" + reason);
   clearAll();

@@ -141,6 +141,7 @@ module.exports = {
   LoomDevOverlay: api.LoomDevOverlay,
   LoomDevtools: api.LoomDevtools,
   LoomSnapshot: api.LoomSnapshot,
+  LoomSnapshotSplash: api.LoomSnapshotSplash,
   // LoomList: the list primitive (needs the Loom renderer; stock React Native has no native component for it, and this
   // is null there).
   get LoomList() {

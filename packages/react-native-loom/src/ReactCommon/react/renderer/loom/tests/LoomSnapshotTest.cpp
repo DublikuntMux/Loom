@@ -855,6 +855,32 @@ TEST(LoomSnapshotTest, APrunedParagraphKeepsAllItsTextRuns) {
   EXPECT_EQ(paragraph->children.size(), 4u);
 }
 
+TEST(LoomSnapshotTest, AnExcludedSplashIsLeftOutWithItsSubtree) {
+  LoomRenderer source(1, testOperations());
+  makeRoot(source);
+  source.createNode(2, "RCTView", folly::dynamic::object("flex", 1.0));
+  source.createNode(4, "RCTView", folly::dynamic::object("position", "absolute")); // the splash root
+  source.createNode(6, "RCTView", folly::dynamic::object("width", 10.0));
+  source.createNode(8, "RCTView", folly::dynamic::object("flex", 1.0)); // a nested splash
+  source.createNode(10, "RCTView", folly::dynamic::object("width", 10.0));
+  source.setChildren(4, {6});
+  source.setChildren(2, {8, 10});
+  source.setChildren(1, {2, 4});
+  source.completeRoot(1, {2, 4});
+  const auto snapshot = source.exportSnapshot(1, {}, {4, 8});
+  // A replayed launch never renders a splash: neither it nor anything under it is stored, at the root or nested.
+  EXPECT_EQ(snapshot.rootChildren, std::vector<Tag>({2}));
+  std::vector<Tag> tags;
+  for (const auto& node : snapshot.nodes) {
+    tags.push_back(node.tag);
+    if (node.tag == 2) {
+      EXPECT_EQ(node.children, std::vector<Tag>({10}));
+    }
+  }
+  EXPECT_EQ(tags, std::vector<Tag>({2, 10}));
+  EXPECT_TRUE(snapshotIsSound(snapshot));
+}
+
 TEST(LoomSnapshotTest, AnimationValuesAreNotCapturedButReactsAre) {
   LoomRenderer renderer(1, testOperations());
   makeRoot(renderer);

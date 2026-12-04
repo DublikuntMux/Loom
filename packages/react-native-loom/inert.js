@@ -9,7 +9,7 @@
  *   - code compiled by react-native-loom/babel (`reactive`) reads a signal in JSX as its value, and the component
  *     re-renders when it changes (nothing binds a host prop here);
  *   - `LoomShell` is a `View` that shows its children when `ready`;
- *   - `LoomSnapshot` methods do nothing.
+ *   - `LoomSnapshot` and `LoomSnapshotSplash` render their children and the methods do nothing.
  *
  * Nothing binds a signal to a host prop here: `<Text>{sig}</Text>` needs the Loom renderer.
  */
@@ -29,15 +29,35 @@ function LoomShell(props) {
 
 const noop = () => {};
 
-const LoomSnapshot = {
-  capture: noop,
-  disable: noop,
-  clearAll: noop,
-  invalidate: noop,
-  setVariant: noop,
-  status: () => null,
-  isHydrating: () => false,
-  isReplayed: () => false,
+function LoomSnapshot(props) {
+  return props.children !== undefined ? props.children : null;
+}
+LoomSnapshot.capture = noop;
+LoomSnapshot.disable = noop;
+LoomSnapshot.clearAll = noop;
+LoomSnapshot.invalidate = noop;
+LoomSnapshot.setVariant = noop;
+LoomSnapshot.status = () => null;
+LoomSnapshot.isHydrating = () => false;
+LoomSnapshot.isReplayed = () => false;
+
+function LoomSnapshotSplash(props) {
+  // `play` needs the Loom renderer's capture-free path; here the splash simply ends.
+  React.useEffect(() => {
+    if (props.play) {
+      props.onFinish?.();
+    }
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  if (props.play) {
+    return null;
+  }
+  return props.children !== undefined ? props.children : null;
+}
+LoomSnapshotSplash.Target = function Target(props) {
+  const {View} = require('react-native');
+  return React.createElement(View, {nativeID: props.id, style: props.style, pointerEvents: props.pointerEvents}, props.children);
+};
+LoomSnapshotSplash.presets = require('./src/Libraries/Renderer/loom/LoomSplashPresets');
 };
 
 module.exports = {
@@ -75,4 +95,5 @@ module.exports = {
   LoomDevOverlay: () => null,
   LoomDevtools: null,
   LoomSnapshot,
+  LoomSnapshotSplash,
 };
