@@ -17,6 +17,9 @@ const {findInstalledReactNative, fetchUpstream} = require('../lib/upstream');
 const USAGE = `loom <command> [options]
 
 App commands (run from the app root):
+  setup [--js main|background] [--js-renderer loom|fabric] [--yes] [--dry-run] [--skip-pods]
+                                        configure a bare React Native app for Loom; a step that
+                                        cannot be applied prints the manual edit and its docs
   materialize [--force] [--out <dir>]   build node_modules/.loom/react-native
   validate                              check overrides against installed react-native
   validate --listing                    only check every file in src/ is in overrides.json
@@ -75,6 +78,8 @@ function main() {
   const [cmd, ...rest] = process.argv.slice(2);
   const args = parse(rest);
   switch (cmd) {
+    case 'setup':
+      return require('../lib/setup').setup(args).then(code => process.exit(code));
     case 'materialize':
       materialize({projectRoot: process.cwd(), force: !!args.force, out: args.out});
       break;
@@ -165,9 +170,13 @@ function main() {
   }
 }
 
-try {
-  main();
-} catch (e) {
+function fail(e) {
   console.error(`loom: ${e.message}`);
   process.exit(1);
+}
+
+try {
+  Promise.resolve(main()).catch(fail);
+} catch (e) {
+  fail(e);
 }
