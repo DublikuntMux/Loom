@@ -525,3 +525,27 @@ export const LoomSnapshotSplash: React.FunctionComponent<LoomSnapshotSplashProps
   /** Short ready-made animations: `fade` (250 ms), `zoom`, `reveal` (450 ms) and `slideUp` (500 ms). */
   presets: {fade: LoomSplashPreset; zoom: LoomSplashPreset; reveal: LoomSplashPreset; slideUp: LoomSplashPreset};
 };
+
+export interface MeasureTextOptions {
+  /** The width the text wraps at, in density-independent pixels. Omit for a single unwrapped line. */
+  width?: number;
+  /** Limits the lines, as `Text`'s `numberOfLines`; 0 or omitted means no limit. */
+  numberOfLines?: number;
+}
+
+export interface TextMeasurement {
+  width: number;
+  height: number;
+  /** True when `numberOfLines` cut the text short. */
+  truncated: boolean;
+}
+
+/**
+ * The size a `<Text style={style}>` holding `text` gets, from the platform text layout a mounted `Text` uses.
+ * Synchronous. Throws a `TypeError` naming the problem for invalid arguments, or without the Loom renderer.
+ */
+export function measureText(
+  text: string,
+  style?: import('react-native').StyleProp<import('react-native').TextStyle>,
+  options?: MeasureTextOptions,
+): TextMeasurement;
