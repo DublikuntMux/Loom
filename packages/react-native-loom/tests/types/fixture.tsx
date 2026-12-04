@@ -6,6 +6,7 @@ import {
   LoomDevOverlay,
   LoomDevtools,
   LoomSnapshot,
+  LoomSnapshotSplash,
   batch,
   computed,
   createStore,
@@ -121,6 +122,7 @@ void row;
 // Snapshots and settings.
 LoomSnapshot.capture('home', {sensitive: false, maxAgeMs: 1000});
 LoomSnapshot.disable('home');
+const snapshotElement = <LoomSnapshot route="home" delay={300} sensitive={false} maxAgeMs={1000}><LoomShell id="a" /></LoomSnapshot>;
 LoomSnapshot.clearAll();
 LoomSnapshot.setVariant('dark');
 LoomSnapshot.invalidate('logout');
@@ -175,3 +177,18 @@ function Feed({posts}: {posts: Post[]}) {
   );
 }
 void Feed;
+
+function Splash() {
+  return (
+    <LoomSnapshotSplash
+      play
+      hold={400}
+      animation={LoomSnapshotSplash.presets.zoom({logo: 'mark', duration: 400})}
+      onFinish={() => undefined}>
+      <LoomSnapshotSplash.Target id="mark" style={{width: 80}}>
+        <Text>Loom</Text>
+      </LoomSnapshotSplash.Target>
+    </LoomSnapshotSplash>
+  );
+}
+void Splash;

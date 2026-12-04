@@ -88,7 +88,9 @@ its content:
 ```js
 import {LoomSnapshot} from 'react-native-loom';
 
-LoomSnapshot.capture('home');
+<LoomSnapshot route="home">
+  <HomeScreen />
+</LoomSnapshot>
 ```
 
 Launch the app twice from cold. The second launch shows the saved screen before your JavaScript

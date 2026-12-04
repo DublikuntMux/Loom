@@ -168,6 +168,40 @@ a bundled snapshot has no age limit).
 
 Guides: [Snapshots](/guide/snapshots/), [Privacy and the lifecycle API](/guide/snapshots/privacy).
 
+## LoomSnapshotSplash
+
+```ts
+import {LoomSnapshotSplash} from 'react-native-loom';
+```
+
+The app's JavaScript splash. A replayed launch plays its exit animation natively over the replayed
+screen, before JavaScript runs.
+
+| Prop           | Type                                                  | Meaning                                                                                                  |
+| -------------- | ----------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| `animation`    | `{[target: string]: LoomSplashTarget}`                | By target: `root` is the splash, any other key a `Target` id or `nativeID` inside it. Or a preset         |
+| `play`         | `boolean`                                             | Plays `animation` on a normal launch too (native driver, the same values a replay plays), then unmounts |
+| `hold`         | `number`                                              | With `play`: ms a normal launch shows the splash first. A replay never holds                             |
+| `onFinish`     | `() => void`                                          | The splash is gone: after `play` ends, or at mount on a replayed launch                                  |
+| `captureDelay` | `number`                                              | ms after mount before native draws the splash. Default 300                                               |
+| `onLayout`, `style`, `children` |                                      | As on `View`                                                                                             |
+
+`LoomSplashTarget`: a Reanimated `Keyframe`, keyframes (`{0: {...}, 100: {...}}`), or
+`{keyframes, duration?, delay?}`. Keyframes animate `opacity`, `scale`, `translateX`, `translateY`
+and `rotate`, with an optional `easing` per keyframe.
+
+| Member                                 | Meaning                                                                                       |
+| -------------------------------------- | --------------------------------------------------------------------------------------------- |
+| `LoomSnapshotSplash.Target`            | `{id, style?, pointerEvents?, children}`: a part the animation moves by `id` (its `nativeID`) |
+| `LoomSnapshotSplash.presets.fade()`    | The splash fades out. 250 ms                                                                  |
+| `LoomSnapshotSplash.presets.zoom()`    | The logo dips, then zooms past the screen while the background fades. 450 ms                  |
+| `LoomSnapshotSplash.presets.reveal()`  | The logo shrinks and fades while the background grows and fades. 450 ms                       |
+| `LoomSnapshotSplash.presets.slideUp()` | The logo pops, then the splash slides up and away. 500 ms                                     |
+
+Presets take `{logo?: string, duration?: number}`; `logo` defaults to `logo`.
+
+Guide: [Splash screens](/guide/snapshots/splash).
+
 ## LoomDevOverlay
 
 `LoomDevOverlay: React.ComponentType<{bottom?: number}>`. The in-app devtools for apps without the

@@ -17,7 +17,7 @@ const {isSignal} = require('./LoomSignals');
 let capturing = false;
 let hydrating = false;
 let activeRootTag = 0;
-const records = new Map(); // tag -> {tag, type, nativeType, hash, text, shell, sb, se}
+const records = new Map(); // tag -> {tag, type, nativeType, hash, text, shell, sb, se, drop, splash}
 // An app that never calls `capture` must not keep recording (memory, and a digest per update): capture
 // stops itself after this many records or this long after being armed.
 const MAX_RECORDS = 20000;
@@ -363,8 +363,12 @@ function collectBoundaries(rootFiber) {
   return boundaries;
 }
 
-/** The number of native nodes `fiber` puts directly into its host parent (a `LoomTextSlot` counts what it holds). */
+/** The number of native nodes `fiber` puts directly into its host parent (a `LoomTextSlot` counts what it holds, a splash none). */
 function hostCount(fiber) {
+  // A `<LoomSnapshotSplash>` root is left out of the snapshot (a replayed launch renders nothing there).
+  if (fiber.tag === FIBER_HOST_COMPONENT && fiber.memoizedProps != null && fiber.memoizedProps.loomSplash === true) {
+    return 0;
+  }
   if (fiber.tag === FIBER_HOST_COMPONENT || fiber.tag === FIBER_HOST_TEXT) {
     const instance = fiber.stateNode;
     if (instance == null || instance.isSlot !== true) {
@@ -470,7 +474,7 @@ function record(node) {
     return;
   }
   if (node.type === undefined) {
-    records.set(node.nativeTag, {tag: node.nativeTag, type: null, nativeType: null, hash: 0, text: node.text, shell: null, sb: 0, se: 0, drop: null});
+    records.set(node.nativeTag, {tag: node.nativeTag, type: null, nativeType: null, hash: 0, text: node.text, shell: null, sb: 0, se: 0, drop: null, splash: false});
     return;
   }
   const {hash, drop} = digestOf(node);
@@ -485,6 +489,7 @@ function record(node) {
     sb: 0,
     se: 0,
     drop,
+    splash: node.currentProps != null && node.currentProps.loomSplash === true,
   });
 }
 
@@ -499,7 +504,7 @@ function refresh(node) {
       existing.text = node.text;
       return;
     }
-    records.set(node.nativeTag, {tag: node.nativeTag, type: null, nativeType: null, hash: 0, text: node.text, shell: null, sb: 0, se: 0, drop: null});
+    records.set(node.nativeTag, {tag: node.nativeTag, type: null, nativeType: null, hash: 0, text: node.text, shell: null, sb: 0, se: 0, drop: null, splash: false});
     return;
   }
   const existing = records.get(node.nativeTag);
@@ -508,6 +513,7 @@ function refresh(node) {
     existing.hash = hash;
     existing.drop = drop;
     existing.shell = shellOf(node.currentProps);
+    existing.splash = node.currentProps != null && node.currentProps.loomSplash === true;
   }
 }
 
@@ -546,7 +552,7 @@ function capture(routeKey, options) {
   }
   const list = [];
   for (const entry of records.values()) {
-    list.push([entry.tag, entry.type, entry.nativeType, entry.hash, entry.text, entry.shell, entry.sb, entry.se, entry.drop]);
+    list.push([entry.tag, entry.type, entry.nativeType, entry.hash, entry.text, entry.shell, entry.sb, entry.se, entry.drop, entry.splash]);
   }
   records.clear();
   capturing = false;
@@ -555,6 +561,17 @@ function capture(routeKey, options) {
     require('./LoomDevtools').emit('snapshot:capture', {route: routeKey, nodes: list.length});
   }
   ui.loomSnapshotCapture(activeRootTag, routeKey, list, maxAgeMs);
+}
+
+/**
+ * Stores the splash `tag` shows (`<LoomSnapshotSplash>`) with its sampled animation: native draws each animated
+ * part once, and a replayed launch plays them over the replayed screen before any JavaScript runs.
+ */
+function captureSplash(tag, animation) {
+  const ui = host();
+  if (isSnapshotEnabled() && ui != null && typeof ui.loomSnapshotSplash === 'function') {
+    ui.loomSnapshotSplash(tag, animation);
+  }
 }
 
 /** Forgets the route's snapshot now (a screen the app knows is not worth replaying). */
@@ -651,6 +668,7 @@ module.exports = {
   record,
   refresh,
   capture,
+  captureSplash,
   disable,
   clearAll,
   setVariant,

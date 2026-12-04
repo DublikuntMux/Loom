@@ -24,7 +24,9 @@ const {createStore, isStore, snapshot, setKey, deleteKey} = require('../Renderer
 const {loomComponent} = require('../Renderer/loom/LoomComponent');
 const Snapshot = require('../Renderer/loom/LoomSnapshot');
 const {LoomShell} = require('../Renderer/loom/LoomShell');
+const {LoomSnapshotSplash} = require('../Renderer/loom/LoomSnapshotSplash');
 const {LoomDevOverlay} = require('../Renderer/loom/LoomDevOverlay');
+const React = require('react');
 
 // Development only: the event stream the DevTools panel and the overlay read. Production bundles drop it.
 const LoomDevtools = __DEV__ ? require('../Renderer/loom/LoomDevtools') : null;
@@ -55,6 +57,30 @@ const __loom = {
   },
 };
 
+const DEFAULT_DELAY = 500;
+
+/**
+ * `<LoomSnapshot route="home">`: captures the screen under `route` once, `delay` ms after it mounts; the next
+ * launch of that route replays it, with every `LoomShell` in it shown as placeholders. Renders its children
+ * and no view of its own. The methods are the imperative API.
+ */
+function LoomSnapshot(props) {
+  const {route, delay, sensitive, maxAgeMs} = props;
+  React.useEffect(() => {
+    const timer = setTimeout(() => Snapshot.capture(route, {sensitive, maxAgeMs}), delay !== undefined ? delay : DEFAULT_DELAY);
+    return () => clearTimeout(timer);
+  }, [route, delay, sensitive, maxAgeMs]);
+  return props.children !== undefined ? props.children : null;
+}
+LoomSnapshot.capture = Snapshot.capture;
+LoomSnapshot.disable = Snapshot.disable;
+LoomSnapshot.clearAll = Snapshot.clearAll;
+LoomSnapshot.setVariant = Snapshot.setVariant;
+LoomSnapshot.invalidate = Snapshot.invalidate;
+LoomSnapshot.status = Snapshot.status;
+LoomSnapshot.isHydrating = Snapshot.isHydrating;
+LoomSnapshot.isReplayed = Snapshot.isReplayed;
+
 module.exports = {
   IS_SIGNAL,
   signal,
@@ -80,15 +106,6 @@ module.exports = {
   LoomShell,
   LoomDevOverlay,
   LoomDevtools,
-  LoomSnapshot: {
-    capture: Snapshot.capture,
-    disable: Snapshot.disable,
-    clearAll: Snapshot.clearAll,
-    setVariant: Snapshot.setVariant,
-    invalidate: Snapshot.invalidate,
-    status: Snapshot.status,
-    isHydrating: Snapshot.isHydrating,
-    /** True when this launch's first screen was replayed from a snapshot (read at app start). */
-    isReplayed: Snapshot.isReplayed,
-  },
+  LoomSnapshot,
+  LoomSnapshotSplash,
 };

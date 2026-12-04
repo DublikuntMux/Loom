@@ -356,6 +356,18 @@
     },
     {
       "type": "platform",
+      "file": "Libraries/Renderer/loom/LoomSnapshotSplash.js",
+      "area": "js-renderer",
+      "layer": "core"
+    },
+    {
+      "type": "platform",
+      "file": "Libraries/Renderer/loom/LoomSplashPresets.js",
+      "area": "js-renderer",
+      "layer": "core"
+    },
+    {
+      "type": "platform",
       "file": "Libraries/Renderer/loom/LoomSignals.js",
       "area": "js-renderer",
       "layer": "core"
@@ -562,6 +574,18 @@
     {
       "type": "platform",
       "file": "React/Fabric/RCTSurfacePresenter+Loom.h",
+      "area": "snapshots",
+      "layer": "ios"
+    },
+    {
+      "type": "platform",
+      "file": "React/Fabric/RCTLoomSplash.h",
+      "area": "snapshots",
+      "layer": "ios"
+    },
+    {
+      "type": "platform",
+      "file": "React/Fabric/RCTLoomSplash.mm",
       "area": "snapshots",
       "layer": "ios"
     },

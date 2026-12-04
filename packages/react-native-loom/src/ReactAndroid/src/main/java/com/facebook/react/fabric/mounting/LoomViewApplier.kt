@@ -603,6 +603,8 @@ internal class LoomViewApplier(
       // splash may hide there instead of waiting for JavaScript (LoomSnapshotEvents).
       replayBatchApplied = false
       android.view.Choreographer.getInstance().postFrameCallback {
+        // `<LoomSnapshotSplash>`: the stored splash is drawn in the same frame as the replayed tree.
+        com.facebook.react.fabric.LoomSplash.present(if (manager.getViewExists(surfaceId)) manager.getView(surfaceId) else null)
         com.facebook.react.fabric.FabricUIManager.loomMarkFirstFrame()
         com.facebook.react.fabric.LoomSnapshotEvents.fireFirstReplayedFrame()
       }

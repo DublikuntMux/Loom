@@ -148,16 +148,21 @@ describe('LoomSnapshot', () => {
       null,
     );
     const plain = hostConfig.createInstance('RCTView', {opacity: 1}, container, {isInAParentText: false}, null);
+    const splash = hostConfig.createInstance('RCTView', {loomSplash: true}, container, {isInAParentText: false}, null);
     hostConfig.appendChildToContainer(container, shell);
     hostConfig.appendChildToContainer(container, plain);
+    hostConfig.appendChildToContainer(container, splash);
     SnapshotModule.capture('chats');
     const records = capture.mock.calls[0][2];
     const byTag = new Map(records.map(row => [row[0], row]));
     // Every row has the sixth slot (shell) and the Suspense open/close counts; only the shell root
     // carries a marker, and the color is null when the app gave none (native applies the scheme default).
-    expect(records.every(row => row.length === 9)).toBe(true); // ... and the props left out (null: none)
+    expect(records.every(row => row.length === 10)).toBe(true); // ... the props left out (null: none), the splash mark
     expect(byTag.get(shell.nativeTag)[5]).toEqual({id: 'messages', color: 4293453285});
     expect(byTag.get(plain.nativeTag)[5]).toBeNull();
+    // A `<LoomSnapshotSplash>` root is marked so native leaves it out of the route snapshot.
+    expect(byTag.get(splash.nativeTag)[9]).toBe(true);
+    expect(byTag.get(plain.nativeTag)[9]).toBe(false);
     delete global.nativeFabricUIManager;
   });
 

@@ -84,7 +84,7 @@ If nothing matches the launch, it is a normal launch with no delay.
 | [Bundled snapshots](/guide/snapshots/bundled)             | Cover the first launch after an install or update                    |
 | [Misses and mismatches](/guide/snapshots/misses)          | Understand why a launch was normal, and keep the first render stable |
 | [Privacy and the lifecycle API](/guide/snapshots/privacy) | Handle logout, variants and sensitive screens                        |
-| [Splash screens](/guide/snapshots/splash)                 | Hide a native splash on the replayed frame                           |
+| [Splash screens](/guide/snapshots/splash)                 | Hide a native splash; animated splashes and presets                 |
 | [Debugging](/guide/snapshots/debugging)                   | Read the panel and the trace                                         |
 
 ## What a snapshot covers
