@@ -44,6 +44,7 @@ const RUNTIME_FILES = {
   blocks: 'Libraries/Renderer/loom/LoomBlockRuntime.js',
   signals: 'Libraries/Renderer/loom/LoomSignals.js',
   buffer: 'Libraries/Renderer/loom/LoomBuffer.js',
+  host: 'Libraries/Renderer/loom/LoomHost.js',
 };
 
 function babelPluginHash() {
