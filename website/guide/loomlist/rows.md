@@ -132,3 +132,16 @@ A ref to a view inside a row points at the cell, whichever item it shows.
 React Native's `Image` binds natively, so a `source` built from the item (`{uri: item.avatarUrl}`) changes the image as rows
 recycle. Image components from libraries need an adapter to bind; without one, a row that passes them
 item data falls back to values mode.
+
+## Animating inserts and removals
+
+`itemTransition` moves rows to their new place natively when items are inserted, removed or change
+size, instead of jumping:
+
+```tsx
+<LoomList data={messages} renderItem={renderMessage} itemTransition={{duration: 200, easing: 'ease-out'}} />
+```
+
+It takes `true` (250 ms, `'ease'`), a duration in milliseconds, or `{duration, delay, easing}`.
+Only rows that stay move; new rows appear at once, and scrolling never animates. An invalid value
+throws a `TypeError` that says what it got. It works on iOS today; Android is coming.

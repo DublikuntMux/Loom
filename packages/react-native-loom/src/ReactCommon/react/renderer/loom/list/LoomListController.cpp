@@ -185,6 +185,10 @@ void ListController::configure(const std::vector<double>& words) {
   listId_ = words.size() > 19 ? static_cast<uint32_t>(words[19]) : 0;
   hold_ = words.size() > 21 && words[21] != 0;
   testHooks_ = words.size() > 22 && words[22] != 0;
+  static constexpr const char* kEasings[] = {"ease", "linear", "ease-in", "ease-out", "ease-in-out"};
+  itemDuration_ = words.size() > 25 ? std::max(0.0, words[23]) : 0;
+  itemEasing_ = words.size() > 25 && words[24] >= 0 && words[24] < 5 ? kEasings[static_cast<int>(words[24])] : "ease";
+  itemDelay_ = words.size() > 25 ? std::max(0.0, words[25]) : 0;
   if (listId_ != 0 && !configured_) {
     std::lock_guard lock(gRememberedMutex);
     const auto found = gRemembered.find(listId_);
@@ -833,8 +837,33 @@ void ListController::releaseRow(LoomRenderer& renderer, Key key, bool linger) {
   releasedRows_ = true;
 }
 
-void ListController::applyPlacement(LoomRenderer& renderer, Cell& cell, const Placement& placement) {
+void ListController::applyPlacement(LoomRenderer& renderer, Cell& cell, const Placement& placement, bool animate) {
   auto& placed = cell.placed;
+  // `itemTransition`: a row that stays bound to its cell moves to its new place natively (LoomTransitions) when the
+  // data around it changes. Anything else (a cell bound to another row, a scroll correction, a jump) takes a new
+  // transition id, which places it at once.
+  LoomProps transition;
+  if (itemDuration_ > 0) {
+    const bool keep = animate && cell.placed.positioned && cell.transitionKey == placement.key && cell.transitionId >= 0;
+    if (!keep) {
+      static const LoomPropKey kTransition = LoomPropKeys::idOf("transition");
+      auto* object = new LoomObject();
+      object->items.emplace_back("duration", LoomValue(itemDuration_));
+      object->items.emplace_back("delay", LoomValue(itemDelay_));
+      object->items.emplace_back("easing", LoomValue(itemEasing_));
+      auto* properties = new LoomArray();
+      properties->items.emplace_back(LoomValue("layout"));
+      object->items.emplace_back("properties", LoomValue::adopt(properties));
+      cell.transitionId = ++nextTransitionId_;
+      object->items.emplace_back("id", LoomValue(cell.transitionId));
+      transition.set(kTransition, LoomValue::adopt(object));
+    }
+    cell.transitionKey = placement.key;
+  } else if (cell.transitionId >= 0) {
+    static const LoomPropKey kTransition = LoomPropKeys::idOf("transition");
+    transition.set(kTransition, LoomValue());
+    cell.transitionId = -1;
+  }
   const LoomPropKey startKey = horizontal_ ? LoomKey::Left : LoomKey::Top;
   const LoomPropKey crossKey = horizontal_ ? LoomKey::Top : LoomKey::Left;
   const LoomPropKey widthKey = horizontal_ ? LoomKey::Height : LoomKey::Width;
@@ -853,6 +882,9 @@ void ListController::applyPlacement(LoomRenderer& renderer, Cell& cell, const Pl
   }
   if (placed.width != static_cast<double>(placement.width)) {
     patch.set(widthKey, static_cast<double>(placement.width));
+  }
+  if (!transition.empty()) {
+    patch.merge(transition);
   }
   if (!patch.empty()) {
     renderer.cloneNodeWithNewProps(cell.tag, patch);
@@ -980,7 +1012,15 @@ void ListController::applyFrame(LoomRenderer& renderer, const Frame& frame) {
   for (const auto& p : frame.attach) {
     place(p);
   }
+  const bool settledMove = !frame.jump && !frame.hasOffset() && frame.shift == 0;
   for (const auto& p : frame.move) {
+    if (settledMove && itemDuration_ > 0) {
+      const auto found = rows_.find(p.key);
+      if (!p.pending && found != rows_.end() && cells_[found->second].renderedKey == p.key) {
+        applyPlacement(renderer, cells_[found->second], p, true);
+        continue;
+      }
+    }
     place(p);
   }
   if (!orphans_.empty()) {
