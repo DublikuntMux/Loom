@@ -566,6 +566,11 @@ void LoomRenderer::mergeProps(Node& node, const LoomProps& patch) {
     if (delta != nullptr) {
       delta->set(key, value);
     }
+    // Yoga reads its enum inputs (flexDirection, justifyContent, position, ...) from the props only when the style
+    // is dirty, and `refreshStyle` compares lengths alone: a change to one of them has to mark it here.
+    if (LoomPropKeys::has(key, kLoomKeyLayoutShape)) {
+      node.styleDirty = true;
+    }
     ++node.propsGeneration;
   }
   // One merged walk for the whole patch (copies props still shared with the version that created
