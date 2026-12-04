@@ -4,10 +4,10 @@ aside: false
 
 # Snapshots and hydration
 
-This page follows a [first-screen snapshot](/guide/snapshots/) through its life: what is recorded
+This page follows a [first-screen snapshot](/guide/startup/) through its life: what is recorded
 while the app runs, what the file holds, how native draws it on the next launch before JavaScript
 has loaded, and how React then takes the views over instead of creating them again. It is for
-contributors. For regions with placeholders, see [LoomShell](/guide/snapshots/loomshell).
+contributors. For regions with placeholders, see [LoomShell](/guide/startup/loomshell).
 
 ```text
 launch 1   React renders ─▶ LoomSnapshot.capture('home') ─▶ native exports the tree ─▶ file
@@ -44,7 +44,7 @@ has nothing to hydrate. From then on, the host config calls `record(node)` when 
 |---|---|
 | `type`, `nativeType` | What React passed as the host type, and what native created (an elided `Text` is `LoomText` to React and `RCTText` natively) |
 | `hash` | A digest of the props as JavaScript holds them, compared again at hydration |
-| `shell` | `{id, color}` for a [LoomShell](/guide/snapshots/loomshell) root |
+| `shell` | `{id, color}` for a [LoomShell](/guide/startup/loomshell) root |
 | `sb`, `se` | Suspense boundaries opened and closed here, read from the root fiber |
 
 The digest is a 32-bit FNV-1a over the props:

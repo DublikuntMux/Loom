@@ -1,7 +1,7 @@
 # Maintaining Loom
 
 This page is for people changing Loom itself. To use Loom in an app, see
-[Getting started](/guide/getting-started). For how the override files work, see
+[Getting started](/guide/start/getting-started). For how the override files work, see
 [Overrides model](/architecture/overrides); for the commands, [CLI](/reference/cli).
 
 ## Requirements
@@ -65,7 +65,7 @@ cd ../../website && npm run check-samples  # every TypeScript sample in the docs
 - **`loom validate`** without `--listing` also checks the overrides against the installed
   `react-native`.
 - **The core's C++ tests** run on a desktop with the headless host
-  ([Implementing a platform](/guide/platforms#building-the-core-on-a-desktop)).
+  ([Implementing a platform](/architecture/platforms#building-the-core-on-a-desktop)).
 - **Device benchmarks** use `apps/loom-bench-app/bench/run.js` ([Benchmarks](/benchmarks)).
 
 ## Licensing of the overrides
