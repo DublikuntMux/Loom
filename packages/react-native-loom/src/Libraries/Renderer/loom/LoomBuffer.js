@@ -57,6 +57,9 @@ const K_STRING = 4;
 const K_SIDE = 5;
 const K_STYLE_REF = 6;
 
+/** The buffer format's version; native's is `loomProtocolVersion` (LoomCommitFormat.h `kProtocolVersion`). */
+const PROTOCOL_VERSION = 1;
+
 const MAX_STRINGS = 4096;
 const MAX_STRING_LENGTH = 32;
 const MAX_COLORS = 512;
@@ -911,6 +914,9 @@ function commit(rootTag) {
   len = 0;
   if (loomCommit === null) {
     loomCommit = global.nativeFabricUIManager.loomCommit;
+    if (__DEV__) {
+      checkProtocol();
+    }
   }
   const devStart = __DEV__ ? now() : 0;
   try {
@@ -924,6 +930,16 @@ function commit(rootTag) {
       profile.flushMs += now() - start;
       profile.commits++;
     }
+  }
+}
+
+function checkProtocol() {
+  const version = global.nativeFabricUIManager.loomProtocolVersion;
+  if (typeof version === 'number' && version !== PROTOCOL_VERSION) {
+    console.error(
+      `Loom: the JS renderer writes commit format ${PROTOCOL_VERSION} and native reads ${version}. ` +
+        'Rebuild the app after updating react-native-loom.',
+    );
   }
 }
 
@@ -956,6 +972,7 @@ function takeProfile() {
 }
 
 module.exports = {
+  PROTOCOL_VERSION,
   processValue,
   OP_CREATE,
   OP_CREATE_TEXT,

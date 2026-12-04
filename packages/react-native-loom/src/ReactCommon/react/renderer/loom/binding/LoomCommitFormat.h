@@ -27,6 +27,10 @@
 #if LOOM_RENDERER
 namespace facebook::react::loom_commit {
 
+// The buffer format's version, read by the JS writer as `loomProtocolVersion`.
+// Bump it on any change to opcodes, operands, entry kinds or the defs layout.
+constexpr int kProtocolVersion = 1;
+
 // Opcodes. An unknown one is rejected by the reader.
 enum Opcode : int {
   DefineKey = 1,
