@@ -6,7 +6,7 @@ aside: false
 
 This page follows a Loom state change from your source code to a native view: what the compiler
 emits, how the signal graph decides what to notify, and how a binding writes to a view without a
-React render. It is for contributors. For the API, see [Loom state](/guide/signals/).
+React render. It is for contributors. For the API, see [Loom state](/guide/state/).
 
 ## The whole path in one example
 
@@ -352,7 +352,7 @@ node_modules/.cache/react-native-loom/flow/
 
 `listBind` runs after `reactive` and reads its output back: `derive(() => expr)` as `expr` and
 `read(x)` as `x.value`. That is how a row's bindings still become native programs
-([Inside a LoomList row](/guide/signals/compiler#inside-a-loomlist-row)).
+([Inside a LoomList row](/guide/state/compiler#inside-a-loomlist-row)).
 
 In development builds, `__loom.report(file, entries)` sends every rewrite to the DevTools Compiler
 tab. It also tells the runtime which components were compiled, which is what the LogBox error for an

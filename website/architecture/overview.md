@@ -20,7 +20,8 @@ feature plugs in. Each feature then has its own page.
    React Native's `ReactFabric` (patched for Loom), which calls `createNode`, `cloneNode…`,
    `appendChild` and `completeRoot`. Loom answers these with `LoomBinding.cpp`, in place of Fabric's
    `UIManagerBinding`. With `jsRenderer: 'loom'`, Loom's own JS renderer writes the whole commit as
-   one compact buffer instead ([JS renderer](/architecture/js-renderer)).
+   one compact buffer instead ([JS renderer](/architecture/js-renderer)). That buffer has no React in it, so another UI
+   framework can be plugged in on top of it ([Building a renderer](/architecture/renderers)).
 2. **`LoomRenderer.cpp` keeps a mutable node tree.** A commit reconciles only the nodes that changed,
    runs Yoga layout and text measurement on what needs it, and emits one batch of view operations.
 3. **The worker runs step 2 on its own thread.** Small commits skip it and run inline, where handing
@@ -67,7 +68,7 @@ binding writes the same `TEXT` op straight away.
 | Worker | Reconciles, lays out and measures commits; runs the snapshot replay job |
 | Background | Reads and parses a snapshot; warms the Android text stack at startup |
 
-How JavaScript is scheduled depends on the mode ([Choosing a mode](/guide/modes)):
+How JavaScript is scheduled depends on the mode ([Choosing a mode](/guide/start/modes)):
 - **Main-thread mode** runs JavaScript on Android's main looper. Taps reach JavaScript during input
   handling, `requestAnimationFrame` callbacks run before the frame's traversal, and non-urgent React
   work yields to frames.
@@ -82,8 +83,13 @@ How JavaScript is scheduled depends on the mode ([Choosing a mode](/guide/modes)
 | Loom JS renderer | Replaces the host-call boundary (step 1) with one buffer per commit | [JS renderer](/architecture/js-renderer), [JS events](/architecture/js-events) |
 | Loom state | Writes ops for bound props and text directly, with no React render; native signals skip the JS commit too | [Signals](/architecture/signals) |
 | First-screen snapshots | Replays a saved tree into `LoomRenderer` before JavaScript loads; React adopts it later | [Snapshots](/architecture/snapshots) |
-| Asynchronous text (iOS) | Rasterizes paragraph text on a background queue and swaps it in when ready | [Asynchronous text](/guide/async-text) |
-| Libraries | Fabric's C++ contracts, presented on Loom's tree, or the native API in `<react/loom/Loom.h>` | [Supporting Loom in your library](/guide/supporting-loom) |
+| LoomList | Binds recycled cells to items on the worker from compiled binding programs | [LoomList](/architecture/lists) |
+| Native values and sticky views | Evaluates expressions over UI-thread sources and writes paint each frame | [Native sources](/architecture/native-sources) |
+| `transition` and `<ViewTransition>` | Rewrites mount batches to the value on screen and animates on one display link | [Transitions](/architecture/transitions) |
+| State keys, `when`, style math | Overrides React's keys through the node's query; resolves lengths before Yoga | [State and conditional styles](/architecture/styles) |
+| Performance reporter | Attributes UI-thread time to phases; records long frames and launch marks | [Frame monitoring](/architecture/performance) |
+| Asynchronous text (iOS) | Rasterizes paragraph text on a background queue and swaps it in when ready | [Text](/architecture/text) |
+| Libraries | Fabric's C++ contracts, presented on Loom's tree, or the native API in `<react/loom/Loom.h>` | [Supporting Loom in your library](/guide/compatibility/supporting-loom) |
 
 ## Startup
 

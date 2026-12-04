@@ -9,9 +9,9 @@
 
 **A faster renderer for React Native**
 
-<a href="website/guide/what-is-loom.md">Documentation</a> ·
-<a href="website/guide/getting-started.md">Getting started</a> ·
-<a href="website/guide/compatibility.md">Supported libraries</a> ·
+<a href="website/guide/start/what-is-loom.md">Documentation</a> ·
+<a href="website/guide/start/getting-started.md">Getting started</a> ·
+<a href="website/guide/compatibility/libraries.md">Supported libraries</a> ·
 <a href="website/benchmarks.md">Benchmarks</a>
 
 </div>
@@ -38,7 +38,7 @@ Loom is not a fork. It is a package of overrides applied to the unmodified `reac
 npm install react-native-loom
 ```
 
-See [Getting started](website/guide/getting-started.md) for the Android, iOS, Metro and Jest setup.
+See [Getting started](website/guide/start/getting-started.md) for the Android, iOS, Metro and Jest setup.
 
 Loom 0.88.x targets React Native 0.88 (peer range `>=0.88.0 <0.89.0`) and React 19.3.
 

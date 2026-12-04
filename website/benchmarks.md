@@ -90,7 +90,7 @@ JavaScript was on its own thread. Builds were alternated A B A B.
 | `Animated`, native driver                          | 7.98 ms | **2.67 ms** |
 | Reanimated (`withTiming`)                          | 31.0 ms | **7.94 ms** |
 
-The C++ driver is the example library's `animate()` ([Supporting Loom](/guide/supporting-loom)).
+The C++ driver is the example library's `animate()` ([Supporting Loom](/guide/compatibility/supporting-loom)).
 React Native without Loom has no animation backend for it to use, so it has no stock figure.
 Reanimated's figure includes its own worklets, which cost the same on both.
 
@@ -228,7 +228,7 @@ with stock.
 
 - Paragraph text is drawn on a background queue whenever it changes inside a box of the same
   size, so the main thread spends far less time on text; see
-  [Asynchronous text on iOS](/guide/async-text). Text that changes size is drawn on the main
+  [Asynchronous text on iOS](/guide/rendering/async-text). Text that changes size is drawn on the main
   thread, which is why resizing text costs more frames with JavaScript on the main thread.
 - A commit that creates many views (a first screen, a navigation) sends their creates and props
   to the main thread as soon as the worker knows them. The main thread builds the views while
@@ -334,7 +334,7 @@ on its own thread, and less with it on the main thread.
 
 ## Snapshots: first launch
 
-First-screen snapshots ([Snapshots](/guide/snapshots/)) replay the last captured screen from native
+First-screen snapshots ([Snapshots](/guide/startup/)) replay the last captured screen from native
 code before JavaScript has loaded. This compares launches with `snapshot` off and on, on the same
 build. Each cell is one cold launch, in milliseconds from the process's creation; off and on were
 alternated, 3 runs each. These are the two devices measured, not a general figure.

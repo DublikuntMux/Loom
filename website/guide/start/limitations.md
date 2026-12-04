@@ -12,7 +12,8 @@ feature. Each item links to the page that explains it.
 - Text that changes size, selectable text, clickable text and text with spans that draw themselves
   draw on the main thread; on Android, asynchronous text needs Android 10 (API 29). See
   [Asynchronous text](/guide/rendering/async-text).
-- Background mode can show stale or blank content when JavaScript is slower than a frame; main-thread
+- Background mode can show stale or blank content when your JavaScript is slower than a frame (much
+  less often than stock React Native, since layout and diffing run on Loom's worker); main-thread
   mode drops frames instead. See [Choosing a mode](/guide/start/modes).
 - Urgent updates (event handlers, `setState` outside a transition, `flushSync`) are never split. See
   [Large updates and transitions](/guide/rendering/large-updates).
