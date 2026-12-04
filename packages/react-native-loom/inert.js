@@ -58,9 +58,14 @@ LoomSnapshotSplash.Target = function Target(props) {
   return React.createElement(View, {nativeID: props.id, style: props.style, pointerEvents: props.pointerEvents}, props.children);
 };
 LoomSnapshotSplash.presets = require('./src/Libraries/Renderer/loom/LoomSplashPresets');
+
+function measureText() {
+  throw new TypeError('measureText: it needs the Loom renderer, which this app is not running.');
+}
 };
 
 module.exports = {
+  measureText,
   IS_SIGNAL: signals.IS_SIGNAL,
   signal: signals.signal,
   computed: signals.computed,

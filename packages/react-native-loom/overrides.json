@@ -368,6 +368,18 @@
     },
     {
       "type": "platform",
+      "file": "Libraries/Renderer/loom/LoomMeasureText.js",
+      "area": "js-renderer",
+      "layer": "core"
+    },
+    {
+      "type": "platform",
+      "file": "Libraries/Renderer/loom/LoomRoots.js",
+      "area": "js-renderer",
+      "layer": "core"
+    },
+    {
+      "type": "platform",
       "file": "Libraries/Renderer/loom/LoomSplashPresets.js",
       "area": "js-renderer",
       "layer": "core"

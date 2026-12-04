@@ -1087,6 +1087,76 @@ jsi::Value LoomBinding::get(
         });
   }
 
+  // `measureText(surfaceId, text, props, maxWidth, numberOfLines)`: the size the platform text layout gives a
+  // paragraph, through the same text services a mounted `Text` is measured with. `props` are host-ready text
+  // props (style flattened, colors processed). Returns `{width, height, truncated}`; throws with the reason when
+  // the text cannot be measured.
+  if (method == "loomMeasureText") {
+    return jsi::Function::createFromHostFunction(
+        runtime,
+        name,
+        5,
+        [this](
+            jsi::Runtime& rt,
+            const jsi::Value&,
+            const jsi::Value* arguments,
+            size_t count) -> jsi::Value {
+          if (count < 3 || !arguments[0].isNumber() || !arguments[1].isString()) {
+            throw jsi::JSError(rt, "measureText: expected (surfaceId, text, props, maxWidth?, numberOfLines?)");
+          }
+          auto* services = text();
+          if (services == nullptr) {
+            throw jsi::JSError(
+                rt,
+                "measureText: the Loom renderer has no text services yet. Call it after the app's first render.");
+          }
+          const auto surfaceId = static_cast<SurfaceId>(arguments[0].asNumber());
+          const auto props = LoomProps::hoisted(rt, arguments[2]);
+          const float maxWidth = count > 3 && arguments[3].isNumber()
+              ? static_cast<float>(arguments[3].asNumber())
+              : std::numeric_limits<float>::infinity();
+          const int lines = count > 4 && arguments[4].isNumber()
+              ? static_cast<int>(arguments[4].asNumber())
+              : 0;
+
+          ParagraphAttributes paragraph;
+          auto attributes = services->parseTextAttributes(
+              surfaceId, "RCTText", props, TextAttributes::defaultTextAttributes(), paragraph);
+          auto fragment = AttributedString::Fragment{};
+          fragment.string = arguments[1].getString(rt).utf8(rt);
+          fragment.textAttributes = attributes;
+          AttributedString attributed;
+          attributed.appendFragment(std::move(fragment));
+          attributed.setBaseTextAttributes(attributes);
+
+          const Size minimum{0, 0};
+          const Size maximum{maxWidth > 0 ? maxWidth : std::numeric_limits<float>::infinity(),
+                             std::numeric_limits<float>::infinity()};
+          auto measure = [&](int maximumLines) {
+            auto limited = paragraph;
+            limited.maximumNumberOfLines = maximumLines;
+            return services->measureText(surfaceId, attributed, limited, minimum, maximum);
+          };
+          const auto size = measure(lines);
+          if (!size.has_value()) {
+            throw jsi::JSError(
+                rt,
+                "measureText: the platform text layout could not measure this text (surface " +
+                    std::to_string(surfaceId) + " is not running).");
+          }
+          bool truncated = false;
+          if (lines > 0) {
+            const auto full = measure(0);
+            truncated = full.has_value() && full->height > size->height + 0.5f;
+          }
+          auto result = jsi::Object(rt);
+          result.setProperty(rt, "width", static_cast<double>(size->width));
+          result.setProperty(rt, "height", static_cast<double>(size->height));
+          result.setProperty(rt, "truncated", truncated);
+          return result;
+        });
+  }
+
   if (method == "unstable_forceNextCommitSync") {
     return jsi::Function::createFromHostFunction(
         runtime,

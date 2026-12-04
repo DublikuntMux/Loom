@@ -202,6 +202,12 @@ Presets take `{logo?: string, duration?: number}`; `logo` defaults to `logo`.
 
 Guide: [Splash screens](/guide/snapshots/splash).
 
+## `measureText`
+
+`measureText(text, style?, {width?, numberOfLines?})` returns `{width, height, truncated}`: the size a
+`<Text style={style}>` holding `text` gets, synchronously. Throws a `TypeError` for invalid arguments
+or without the Loom renderer. See [Measuring text](/guide/measure-text).
+
 ## LoomDevOverlay
 
 `LoomDevOverlay: React.ComponentType<{bottom?: number}>`. The in-app devtools for apps without the
