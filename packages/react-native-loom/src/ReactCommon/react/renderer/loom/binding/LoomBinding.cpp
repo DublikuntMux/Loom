@@ -15,6 +15,7 @@
 //   LoomBindingNodes.cpp      node references, drafts and Fabric compat props
 
 #include <ReactCommon/LoomUICallFence.h>
+#include "LoomTransitions.h"
 #include "LoomBindingInternals.h"
 
 #include "../core/LoomMarks.h"
@@ -709,6 +710,13 @@ std::shared_ptr<LoomRenderer> LoomBinding::renderer(SurfaceId surfaceId) {
                               SurfaceId surface,
                               LoomMountBatch batch) {
     LOOM_TRACE("loom.ui.applyBatch");
+    // `transition` styles: one key lookup per batch until a view uses one.
+    if (LoomTransitions::used()) {
+      if (auto liveRenderer = findRenderer(surface)) {
+        const RendererGeometry geometry(*liveRenderer, /*inCommit*/ true);
+        transitions().processBatch(surface, batch, geometry);
+      }
+    }
     // Layout animations (Reanimated adapter): the driver sees the batch the
     // platform is about to mount. Without a driver this is one atomic load.
     if (auto driver = loomLayoutAnimationDriver(surface)) {
@@ -1205,6 +1213,35 @@ template std::optional<std::pair<float, float>>
 LoomBinding::readOnUIThread<std::pair<float, float>>(
     std::function<std::optional<std::pair<float, float>>(LoomHost&)>,
     std::optional<std::pair<float, float>>);
+
+LoomTransitions& LoomBinding::transitions() {
+  // Batches of different surfaces can be applied on different threads: one instance, made once.
+  std::call_once(transitionsOnce_, [this] {
+    std::weak_ptr<Lifetime> weakLifetime = lifetime_;
+    auto withBinding = [weakLifetime](auto&& use) {
+      if (auto lifetime = weakLifetime.lock()) {
+        std::shared_lock gate(lifetime->gate);
+        if (auto* binding = lifetime->binding) {
+          use(*binding);
+        }
+      }
+    };
+    LoomTransitions::Host host;
+    host.applyBatch = [withBinding](SurfaceId surfaceId, LoomMountBatch batch) {
+      withBinding([&](LoomBinding& binding) { binding.host()->applyBatch(surfaceId, std::move(batch)); });
+    };
+    host.applyPaint = [withBinding](const std::vector<std::pair<Tag, LoomProps>>& updates) {
+      withBinding([&](LoomBinding& binding) { binding.host()->updateViewPropsBatch(updates); });
+    };
+    host.isSurfaceActive = [withBinding](SurfaceId surfaceId) {
+      bool active = false;
+      withBinding([&](LoomBinding& binding) { active = binding.findRenderer(surfaceId) != nullptr; });
+      return active;
+    };
+    transitions_ = std::make_shared<LoomTransitions>(std::move(host));
+  });
+  return *transitions_;
+}
 
 } // namespace facebook::react
 #endif // LOOM_RENDERER

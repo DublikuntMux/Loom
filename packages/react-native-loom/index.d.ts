@@ -567,3 +567,20 @@ export const LoomPerformance: {
    */
   launchTimings(): Record<string, number>;
 };
+
+/**
+ * The `transition` style: changes to `opacity`, `backgroundColor`, `borderRadius`, `transform` and the view's layout
+ * frame animate natively from the value on screen to the new one. A number is the duration in milliseconds.
+ */
+export type LoomTransition =
+  | number
+  | {
+      /** Milliseconds (default 250). */
+      duration?: number;
+      /** Milliseconds before it starts (default 0). */
+      delay?: number;
+      /** A CSS easing name or a cubic-bezier `[x1, y1, x2, y2]` (default `'ease'`). */
+      easing?: 'linear' | 'ease' | 'ease-in' | 'ease-out' | 'ease-in-out' | [number, number, number, number];
+      /** What animates (default all). `'layout'` is the frame: position and size. */
+      properties?: Array<'all' | 'layout' | 'opacity' | 'backgroundColor' | 'borderRadius' | 'transform'>;
+    };

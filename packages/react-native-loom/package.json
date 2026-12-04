@@ -29,6 +29,7 @@
   "files": [
     "index.js",
     "index.d.ts",
+    "props.d.ts",
     "internals.js",
     "internals.d.ts",
     "inert.js",

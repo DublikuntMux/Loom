@@ -14,5 +14,5 @@
       "react-native/Libraries/Loom": ["../../src/Libraries/Loom/index.d.ts"]
     }
   },
-  "files": ["fixture.tsx"]
+  "files": ["fixture.tsx", "../../props.d.ts"]
 }

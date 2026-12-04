@@ -15,3 +15,11 @@ test('index.d.ts type-checks the signal, hook and component API (tsc --noEmit)',
   });
   assert.equal(result.status, 0, result.stdout + result.stderr);
 });
+
+test('without react-native-loom/props, React Native types are unchanged (tsc --noEmit)', () => {
+  const tsc = require.resolve('typescript/bin/tsc');
+  const result = spawnSync(process.execPath, [tsc, '-p', path.join(__dirname, 'types', 'tsconfig.plain.json')], {
+    encoding: 'utf8',
+  });
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+});
