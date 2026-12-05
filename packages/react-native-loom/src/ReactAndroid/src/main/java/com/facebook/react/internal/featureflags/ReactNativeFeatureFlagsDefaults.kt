@@ -105,7 +105,7 @@ public open class ReactNativeFeatureFlagsDefaults : ReactNativeFeatureFlagsProvi
 
   override fun enableKeyEvents(): Boolean = false
 
-  override fun enableLayoutAnimationsOnAndroid(): Boolean = false
+  override fun enableLayoutAnimationsOnAndroid(): Boolean = true
 
   override fun enableLayoutAnimationsOnIOS(): Boolean = true
 

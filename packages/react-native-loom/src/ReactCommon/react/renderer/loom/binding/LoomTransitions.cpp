@@ -85,6 +85,21 @@ double cubicBezier(const std::array<double, 4>& c, double t) {
   return at(c[1], c[3], s);
 }
 
+/** A damped spring from 0 to 1 over normalized time `t`, settled (within 2%) at 1. */
+double springProgress(double damping, double t) {
+  if (t >= 1) {
+    return 1;
+  }
+  const double zeta = std::clamp(damping, 0.05, 2.0);
+  const double omega = 4.0 / std::min(zeta, 1.0);
+  if (zeta >= 1) {
+    return 1 - std::exp(-omega * t) * (1 + omega * t);
+  }
+  const double root = std::sqrt(1 - zeta * zeta);
+  const double d = omega * root;
+  return 1 - std::exp(-zeta * omega * t) * (std::cos(d * t) + (zeta / root) * std::sin(d * t));
+}
+
 uint32_t colorOf(const LoomValue& value) {
   return static_cast<uint32_t>(static_cast<int64_t>(value.asDouble()));
 }
@@ -147,12 +162,17 @@ struct LoomTransitions::Config {
     double delay{0};
     std::array<double, 4> easing{0.25, 0.1, 0.25, 1.0};
     bool linear{false};
+    /** A damping ratio above 0 makes the curve a spring that settles within the duration. */
+    double spring{0};
 
     double progress(double elapsed) const {
       if (duration <= 0) {
         return 1;
       }
       const double t = std::clamp(elapsed / duration, 0.0, 1.0);
+      if (spring > 0) {
+        return springProgress(spring, t);
+      }
       return linear ? t : cubicBezier(easing, t);
     }
   };
@@ -161,6 +181,7 @@ struct LoomTransitions::Config {
   double delay{0};
   std::array<double, 4> easing{0.25, 0.1, 0.25, 1.0};
   bool linear{false};
+  double spring{0};
   bool layout{true};
   std::array<bool, kPaintKeys.size()> paint{true, true, true, true, true, true};
   /** The array form: each paint key's own timing (`keyTimings`) instead of the shared one. */
@@ -170,7 +191,7 @@ struct LoomTransitions::Config {
   double id{-1};
 
   Timing shared() const {
-    return Timing{duration, delay, easing, linear};
+    return Timing{duration, delay, easing, linear, spring};
   }
 
   /** The timing of paint key `index`. */
@@ -309,6 +330,8 @@ struct LoomTransitions::ViewState {
   std::array<LoomValue, kPaintKeys.size()> values;
   std::array<bool, kPaintKeys.size()> known{};
   std::array<PropAnimation, kPaintKeys.size()> animations;
+  /** Made by `configureNext` for one animation: dropped once it has run. */
+  bool ephemeral{false};
   bool hasFrame{false};
   DirectLayoutOperation frame{};
   bool frameRunning{false};
@@ -403,6 +426,277 @@ LoomTransitions::~LoomTransitions() {
   }
 }
 
+namespace {
+LoomTransitions::NextPart nextPartOf(const folly::dynamic& config, const char* name, double fallbackDuration, bool& any) {
+  LoomTransitions::NextPart part;
+  part.duration = fallbackDuration;
+  const auto* value = config.get_ptr(name);
+  if (value == nullptr || !value->isObject()) {
+    return part;
+  }
+  part.present = true;
+  any = true;
+  if (const auto* duration = value->get_ptr("duration"); duration != nullptr && duration->isNumber()) {
+    part.duration = std::max(0.0, duration->asDouble()) / 1000.0;
+  }
+  if (const auto* delay = value->get_ptr("delay"); delay != nullptr && delay->isNumber()) {
+    part.delay = std::max(0.0, delay->asDouble()) / 1000.0;
+  }
+  if (const auto* type = value->get_ptr("type"); type != nullptr && type->isString()) {
+    part.type = type->getString();
+  }
+  if (const auto* property = value->get_ptr("property"); property != nullptr && property->isString()) {
+    part.property = property->getString();
+  }
+  if (const auto* damping = value->get_ptr("springDamping"); damping != nullptr && damping->isNumber()) {
+    part.springDamping = damping->asDouble();
+  }
+  return part;
+}
+} // namespace
+
+bool LoomTransitions::parseNext(const folly::dynamic& config, NextAnimation& out) {
+  if (!config.isObject()) {
+    return false;
+  }
+  double total = 0.3;
+  if (const auto* duration = config.get_ptr("duration"); duration != nullptr && duration->isNumber()) {
+    total = std::max(0.0, duration->asDouble()) / 1000.0;
+  }
+  bool any = false;
+  out.create = nextPartOf(config, "create", total, any);
+  out.update = nextPartOf(config, "update", total, any);
+  out.remove = nextPartOf(config, "delete", total, any);
+  return true;
+}
+
+void LoomTransitions::armNext(NextAnimation next) {
+  std::function<void()> previous;
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (next_) {
+      previous = std::move(next_->onEnd); // replaced before its commit: it ends at once
+    }
+    next_ = std::move(next);
+    loomNextLayoutAnimationArmed().store(true, std::memory_order_relaxed);
+  }
+  if (previous) {
+    previous();
+  }
+}
+
+bool LoomTransitions::applyNext(
+    SurfaceId surfaceId,
+    LoomMountBatch& batch,
+    const LoomLayoutAnimationGeometry& geometry,
+    double now) {
+  bool hasCreate = false;
+  bool hasLayout = false;
+  bool hasRemove = false;
+  for (const auto& operation : batch.operations) {
+    hasCreate = hasCreate || std::holds_alternative<DirectCreateOperation>(operation);
+    hasLayout = hasLayout || std::holds_alternative<DirectLayoutOperation>(operation);
+    hasRemove = hasRemove || std::holds_alternative<DirectRemoveOperation>(operation);
+  }
+  if (!next_ || !(hasCreate || hasLayout || hasRemove)) {
+    if (!next_) {
+      loomNextLayoutAnimationArmed().store(false, std::memory_order_relaxed);
+    }
+    return false;
+  }
+  auto next = std::move(*next_);
+  next_.reset();
+  loomNextLayoutAnimationArmed().store(false, std::memory_order_relaxed);
+
+  double latest = now;
+  bool started = false;
+  const auto configOf = [](const NextPart& part, bool layout) {
+    Config config;
+    config.duration = part.duration;
+    config.delay = part.delay;
+    config.layout = layout;
+    config.paint.fill(!layout);
+    if (part.type == "spring") {
+      config.spring = std::max(part.springDamping, 0.05);
+    } else if (part.type == "linear") {
+      config.linear = true;
+    } else if (part.type == "easeIn") {
+      config.easing = {0.42, 0, 1, 1};
+    } else if (part.type == "easeOut") {
+      config.easing = {0, 0, 0.58, 1};
+    } else if (part.type == "keyboard") {
+      config.easing = {0.17, 0.59, 0.4, 0.77};
+    } else {
+      config.easing = {0.42, 0, 0.58, 1};
+    }
+    return config;
+  };
+  if (!instant()) {
+    auto& surface = surfaces_[surfaceId];
+    std::unordered_set<Tag> created;
+    std::unordered_set<Tag> deleted;
+    for (const auto& operation : batch.operations) {
+      if (const auto* create = std::get_if<DirectCreateOperation>(&operation)) {
+        created.insert(create->tag);
+      } else if (const auto* remove = std::get_if<DirectDeleteOperation>(&operation)) {
+        deleted.insert(remove->tag);
+      }
+    }
+    // A view laid out again moves and resizes from the frame it had.
+    if (next.update.present) {
+      const auto config = configOf(next.update, true);
+      for (auto& operation : batch.operations) {
+        auto* layout = std::get_if<DirectLayoutOperation>(&operation);
+        if (layout == nullptr || created.count(layout->tag) != 0) {
+          continue;
+        }
+        const auto previous = geometry.previousFrameOf(layout->tag);
+        if (!previous || (std::abs((*previous)[0] - layout->x) < 0.01f && std::abs((*previous)[1] - layout->y) < 0.01f &&
+                          std::abs((*previous)[2] - layout->width) < 0.01f &&
+                          std::abs((*previous)[3] - layout->height) < 0.01f)) {
+          continue;
+        }
+        auto state = std::make_unique<ViewState>();
+        state->config = config;
+        state->frame = *layout;
+        state->frame.x = (*previous)[0];
+        state->frame.y = (*previous)[1];
+        state->frame.width = (*previous)[2];
+        state->frame.height = (*previous)[3];
+        state->hasFrame = true;
+        state->startFrame(*layout, now);
+        surface.followers[layout->tag] = std::move(state);
+        latest = std::max(latest, now + config.delay + config.duration);
+        started = true;
+      }
+    }
+    // A view created fades or scales in.
+    if (next.create.present) {
+      const auto config = configOf(next.create, false);
+      const bool scale = next.create.property != "opacity";
+      for (auto& operation : batch.operations) {
+        auto* create = std::get_if<DirectCreateOperation>(&operation);
+        if (create == nullptr) {
+          continue;
+        }
+        auto state = std::make_unique<ViewState>();
+        state->config = config;
+        state->ephemeral = true;
+        state->record(create->props);
+        if (!scale) {
+          const auto* shown = create->props.get(LoomKey::Opacity);
+          const double target = shown != nullptr && shown->isNumber() ? shown->asDouble() : 1.0;
+          state->values[0] = LoomValue(target);
+          state->known[0] = true;
+          state->animations[0] = PropAnimation{true, LoomValue(0.0), LoomValue(target), now + config.delay};
+          create->props.set(LoomKey::Opacity, LoomValue(0.0));
+        } else {
+          const auto* shown = create->props.get(LoomKey::Transform);
+          if (shown != nullptr && shown->isTransform() &&
+              std::any_of(shown->transform()->operations.begin(), shown->transform()->operations.end(), [](const auto& op) {
+                return op.op == LoomTransform::Op::Matrix;
+              })) {
+            continue;
+          }
+          const auto kind = next.create.property == "scaleX" ? LoomTransform::Op::ScaleX
+              : next.create.property == "scaleY"             ? LoomTransform::Op::ScaleY
+                                                             : LoomTransform::Op::Scale;
+          const auto build = [&](double value) {
+            auto* transform = new LoomTransform();
+            if (shown != nullptr && shown->isTransform()) {
+              transform->operations = shown->transform()->operations;
+            }
+            transform->operations.push_back({kind, LoomTransform::Unit::Number, 0, value});
+            return LoomValue::adopt(transform);
+          };
+          const auto target = build(1);
+          const auto from = build(0);
+          state->values[3] = target;
+          state->known[3] = true;
+          state->animations[3] = PropAnimation{true, from, target, now + config.delay};
+          create->props.set(LoomKey::Transform, from);
+        }
+        create->parsedProps = nullptr;
+        surface.views[create->tag] = std::move(state);
+        latest = std::max(latest, now + config.delay + config.duration);
+        started = true;
+      }
+    }
+    // A view removed stays, fading or scaling out, and is removed when that has run. Only a removal that moves no
+    // other view of its parent (so its indices still hold when it runs later) is held.
+    if (next.remove.present && !deleted.empty()) {
+      std::unordered_set<Tag> parents;
+      bool removesAny = false;
+      for (const auto& operation : batch.operations) {
+        if (const auto* remove = std::get_if<DirectRemoveOperation>(&operation); remove && deleted.count(remove->tag) != 0) {
+          parents.insert(remove->parentTag);
+          removesAny = true;
+        }
+      }
+      bool eligible = removesAny;
+      for (const auto& operation : batch.operations) {
+        if (const auto* insert = std::get_if<DirectInsertOperation>(&operation)) {
+          eligible = eligible && parents.count(insert->parentTag) == 0;
+        } else if (const auto* remove = std::get_if<DirectRemoveOperation>(&operation)) {
+          eligible = eligible && (deleted.count(remove->tag) != 0 || parents.count(remove->parentTag) == 0);
+        }
+      }
+      if (eligible) {
+        const auto config = configOf(next.remove, false);
+        const bool scale = next.remove.property != "opacity";
+        LoomMountBatch kept;
+        kept.animationFrame = batch.animationFrame;
+        LoomMountBatch held;
+        const auto phases = batch.operationPhases();
+        for (size_t index = 0; index < batch.operations.size(); ++index) {
+          auto& operation = batch.operations[index];
+          const auto* remove = std::get_if<DirectRemoveOperation>(&operation);
+          const auto* erase = std::get_if<DirectDeleteOperation>(&operation);
+          if ((remove != nullptr && deleted.count(remove->tag) != 0) || erase != nullptr) {
+            if (remove != nullptr && deleted.count(remove->parentTag) == 0) {
+              // The root of a removed subtree is the view that animates.
+              auto state = std::make_unique<ViewState>();
+              state->config = config;
+              state->ephemeral = true;
+              if (!scale) {
+                state->values[0] = LoomValue(0.0);
+                state->known[0] = true;
+                state->animations[0] = PropAnimation{true, LoomValue(1.0), LoomValue(0.0), now + config.delay};
+              } else {
+                const auto kind = next.remove.property == "scaleX" ? LoomTransform::Op::ScaleX
+                    : next.remove.property == "scaleY"             ? LoomTransform::Op::ScaleY
+                                                                   : LoomTransform::Op::Scale;
+                const auto build = [&](double value) {
+                  auto* transform = new LoomTransform();
+                  transform->operations.push_back({kind, LoomTransform::Unit::Number, 0, value});
+                  return LoomValue::adopt(transform);
+                };
+                state->values[3] = build(0);
+                state->known[3] = true;
+                state->animations[3] = PropAnimation{true, build(1), build(0), now + config.delay};
+              }
+              surface.views[remove->tag] = std::move(state);
+            }
+            held.append(std::move(operation), phases[index]);
+          } else {
+            kept.append(std::move(operation), phases[index]);
+          }
+        }
+        batch = std::move(kept);
+        const double at = now + config.delay + config.duration;
+        heldRemovals_.push_back(HeldRemoval{surfaceId, std::move(held), at});
+        latest = std::max(latest, at);
+        started = true;
+      }
+    }
+  }
+  if (next.onEnd) {
+    pendingEnds_.push_back(PendingEnd{started ? latest : now, std::move(next.onEnd)});
+    started = true;
+  }
+  return started;
+}
+
 bool LoomTransitions::used() {
   return transitionKey() != 0;
 }
@@ -412,14 +706,24 @@ void LoomTransitions::processBatch(
     LoomMountBatch& batch,
     const LoomLayoutAnimationGeometry& geometry) {
   const auto key = transitionKey();
-  if (key == 0) {
+  const bool nextArmed = loomNextLayoutAnimationArmed().load(std::memory_order_relaxed) && !batch.animationFrame;
+  if (key == 0 && !nextArmed) {
     return;
   }
   std::lock_guard<std::mutex> lock(mutex_);
-  auto& surface = surfaces_[surfaceId];
-  auto& views = surface.views;
   const double now = nowSeconds();
   bool started = false;
+  if (nextArmed) {
+    started = applyNext(surfaceId, batch, geometry, now);
+  }
+  if (key == 0) {
+    if (started) {
+      ensureRunning();
+    }
+    return;
+  }
+  auto& surface = surfaces_[surfaceId];
+  auto& views = surface.views;
   /** Layout ops of views without `transition`, with the frame they had before this batch. */
   std::vector<std::pair<DirectLayoutOperation*, std::optional<DirectLayoutOperation>>> moved;
   /** Views whose frame animation started here, and the config their followers take. */
@@ -683,6 +987,8 @@ void LoomTransitions::frame() {
   std::vector<std::pair<Tag, LoomProps>> paint;
   std::vector<std::pair<SurfaceId, LoomMountBatch>> frames;
   std::vector<std::tuple<SurfaceId, Tag, LoomProps>> texts;
+  std::vector<HeldRemoval> dueRemovals;
+  std::vector<std::function<void()>> ends;
   bool running = false;
   {
     std::lock_guard<std::mutex> lock(mutex_);
@@ -694,8 +1000,10 @@ void LoomTransitions::frame() {
       }
       LoomMountBatch batch;
       batch.animationFrame = true;
-      for (auto& [tag, statePointer] : surface->second.views) {
-        auto& state = *statePointer;
+      auto& surfaceViews = surface->second.views;
+      for (auto view = surfaceViews.begin(); view != surfaceViews.end();) {
+        const Tag tag = view->first;
+        auto& state = *view->second;
         LoomProps props;
         for (size_t i = 0; i < kPaintKeys.size(); ++i) {
           auto& animation = state.animations[i];
@@ -712,6 +1020,11 @@ void LoomTransitions::frame() {
           paint.emplace_back(tag, std::move(props));
         }
         running = stepFrame(state, batch, now) || running;
+        if (state.ephemeral && !state.running()) {
+          view = surfaceViews.erase(view);
+        } else {
+          ++view;
+        }
       }
       auto& followers = surface->second.followers;
       for (auto follower = followers.begin(); follower != followers.end();) {
@@ -726,6 +1039,24 @@ void LoomTransitions::frame() {
         frames.emplace_back(surface->first, std::move(batch));
       }
       ++surface;
+    }
+    for (auto held = heldRemovals_.begin(); held != heldRemovals_.end();) {
+      if (now >= held->at) {
+        dueRemovals.push_back(std::move(*held));
+        held = heldRemovals_.erase(held);
+      } else {
+        running = true;
+        ++held;
+      }
+    }
+    for (auto end = pendingEnds_.begin(); end != pendingEnds_.end();) {
+      if (now >= end->at) {
+        ends.push_back(std::move(end->run));
+        end = pendingEnds_.erase(end);
+      } else {
+        running = true;
+        ++end;
+      }
     }
     for (auto text = texts_.begin(); text != texts_.end();) {
       auto& animation = text->second.animation;
@@ -755,6 +1086,14 @@ void LoomTransitions::frame() {
   }
   for (auto& [surfaceId, batch] : frames) {
     host_.applyBatch(surfaceId, std::move(batch));
+  }
+  for (auto& removal : dueRemovals) {
+    if (!host_.isSurfaceActive || host_.isSurfaceActive(removal.surface)) {
+      host_.applyBatch(removal.surface, std::move(removal.batch));
+    }
+  }
+  for (auto& end : ends) {
+    end();
   }
   std::vector<Tag> gone;
   for (auto& [surfaceId, tag, props] : texts) {

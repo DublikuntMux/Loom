@@ -433,6 +433,10 @@ void LoomRenderer::emitLayout(
         height});
   }
 
+  if (loomNextLayoutAnimationArmed().load(std::memory_order_relaxed) && node.hasMountedLayout &&
+      parent.tag == node.mountedParentTag) {
+    previousFrames_[node.tag] = {node.mountedNativeLeft, node.mountedNativeTop, node.mountedWidth, node.mountedHeight};
+  }
   node.mountedLeft = left;
   node.mountedTop = top;
   node.mountedWidth = width;
