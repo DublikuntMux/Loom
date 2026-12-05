@@ -13,11 +13,25 @@ function table() {
     isEffect: true,
     isMulti: true,
     fire() {
-      for (let l = this.deps; l !== null; l = l.nextDep) {
-        const value = signals.peekBound(l.dep);
-        if (l.dep.version !== l.version) {
-          l.version = l.dep.version;
-          calls.push([l.at, value]);
+      let again = true;
+      while (again) {
+        again = false;
+        for (let l = this.deps; l !== null; l = l.nextDep) {
+          const dep = l.dep;
+          const value = signals.peekBound(dep);
+          if (l.expr !== null) {
+            if (dep.version === l.version) {
+              continue;
+            }
+            const at = l.at;
+            calls.push([at, signals.upgradeExpr(this, l)]);
+            again = true;
+            break;
+          }
+          if (dep.version !== l.version) {
+            l.version = dep.version;
+            calls.push([l.at, value]);
+          }
         }
       }
     },
@@ -26,10 +40,10 @@ function table() {
 
 describe('a derived value that adopts the first evaluation of its probe', () => {
   beforeEach(() => {
-    global.__LOOM_DERIVE_SEED = true;
+    signals.setDeriveSeed(true);
   });
   afterEach(() => {
-    delete global.__LOOM_DERIVE_SEED;
+    signals.setDeriveSeed(null);
   });
 
   it('runs its expression once for the probe and the binding, then again only after a write', () => {
@@ -46,6 +60,8 @@ describe('a derived value that adopts the first evaluation of its probe', () => 
     a.value = 5;
     expect(t.calls).toEqual([[1, 10]]);
     expect(fn).toHaveBeenCalledTimes(2);
+    a.value = 6; // from here it is a real computed value in the table
+    expect(t.calls).toEqual([[1, 10], [1, 12]]);
   });
 
   it('computes again when a source moved between the probe and the binding', () => {

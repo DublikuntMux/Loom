@@ -32,7 +32,7 @@ const {OP_TEXT, sideIndex, writeUpdate, writeOp, hasOps, commit, styleTable, pro
 const {allocateTags, getType, Instance, TextInstance} = require('./LoomTypes');
 const {processColor} = require('./LoomRNContract');
 const {inBoundUpdates} = require('./LoomListHost');
-const {isSignal, isSignalsUsed, observeWith, unobserve, linkTable, releaseTableLink, peekBound, BOUND_FAILED} = require('./LoomSignals');
+const {isSignal, isSignalsUsed, observeWith, unobserve, linkTable, releaseTableLink, upgradeExpr, peekBound, BOUND_FAILED} = require('./LoomSignals');
 const Sources = require('./LoomSources');
 const Animated = require('./LoomAnimated');
 
@@ -1322,14 +1322,33 @@ class TextTable {
   }
 
   fire() {
-    for (let l = this.deps; l !== null; l = l.nextDep) {
-      const dep = l.dep;
-      const value = peekBound(dep);
-      if (value === BOUND_FAILED || dep.version === l.version) {
-        continue;
+    let again = true;
+    while (again) {
+      again = false;
+      for (let l = this.deps; l !== null; l = l.nextDep) {
+        const dep = l.dep;
+        const value = peekBound(dep);
+        if (l.expr !== null) {
+          if (dep.version === l.version) {
+            continue;
+          }
+          // A source of an expression the table adopted moved: it becomes a computed value, and the links change.
+          const expr = l.expr;
+          const at = l.at;
+          const next = upgradeExpr(this, l);
+          if (next !== BOUND_FAILED && !Object.is(next, expr.v)) {
+            expr.v = next;
+            writeTextAt(this.container, at, String(plainValue(next)));
+          }
+          again = true;
+          break;
+        }
+        if (value === BOUND_FAILED || dep.version === l.version) {
+          continue;
+        }
+        l.version = dep.version;
+        writeTextAt(this.container, l.at, String(plainValue(value)));
       }
-      l.version = dep.version;
-      writeTextAt(this.container, l.at, String(plainValue(value)));
     }
   }
 }
