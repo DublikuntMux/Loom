@@ -15,6 +15,7 @@
 #include <react/renderer/loom/core/LoomSources.h>
 #include <react/renderer/loom/core/LoomStyleMath.h>
 #include <react/renderer/loom/core/LoomViewTransitions.h>
+#include <react/renderer/runtimescheduler/JankReporter.h>
 #include <react/renderer/runtimescheduler/LoomFrameMonitor.h>
 
 using namespace facebook::react;
@@ -202,6 +203,28 @@ JNIEXPORT jboolean JNICALL Java_com_facebook_react_fabric_LoomPlatform_nativeSte
 
 JNIEXPORT void JNICALL Java_com_facebook_react_fabric_LoomPlatform_nativeDisplayLinkTick(JNIEnv*, jclass, jdouble seconds) {
   LoomDisplayLink::tick(seconds);
+}
+
+JNIEXPORT void JNICALL Java_com_facebook_react_fabric_LoomPlatform_nativeFramesResumed(JNIEnv*, jclass) {
+  LoomFrameMonitor::shared().resetFrameClock();
+}
+
+// The view apply (LoomViewApplier.applyBatchNow, debug builds): the same mount phase and jank timing as iOS's
+// RCTSurfacePresenter apply. Begin and end pair on the UI thread; an apply never nests in another.
+thread_local std::unique_ptr<LoomFramePhase> gApplyPhase;
+
+JNIEXPORT void JNICALL Java_com_facebook_react_fabric_LoomPlatform_nativeJankApplyBegin(JNIEnv*, jclass) {
+  gApplyPhase = std::make_unique<LoomFramePhase>(LoomPhase::Mount);
+#if RN_JANK_REPORTER
+  jank::Reporter::beginApply();
+#endif
+}
+
+JNIEXPORT void JNICALL Java_com_facebook_react_fabric_LoomPlatform_nativeJankApplyEnd(JNIEnv*, jclass) {
+  gApplyPhase.reset();
+#if RN_JANK_REPORTER
+  jank::Reporter::instance().endApply();
+#endif
 }
 
 } // extern "C"

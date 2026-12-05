@@ -401,10 +401,6 @@ public class FabricUIManager
     mEventDispatcher = new FabricEventDispatcher(reactContext, new FabricEventEmitter(this));
     mBatchEventDispatchedListener = batchEventDispatchedListener;
     mReactApplicationContext.addLifecycleEventListener(this);
-    if (BuildConfig.DEBUG) {
-      // Loom: debug-only main-thread jank reporter (see JankReporterSupport).
-      com.facebook.react.common.JankReporterSupport.attach(reactContext);
-    }
 
     mViewManagerRegistry = viewManagerRegistry;
     mReactApplicationContext.registerComponentCallbacks(viewManagerRegistry);
@@ -2188,10 +2184,6 @@ public class FabricUIManager
 
   @Override
   public void onHostResume() {
-    if (BuildConfig.DEBUG) {
-      com.facebook.react.common.JankReporterSupport.attachFrameMetrics(
-          mReactApplicationContext.getCurrentActivity());
-    }
     mDispatchUIFrameCallback.resume();
     LoomPlatform.onHostResume(mReactApplicationContext.getCurrentActivity(), mMountingManager);
   }
@@ -2203,9 +2195,6 @@ public class FabricUIManager
 
   @Override
   public void onHostPause() {
-    if (BuildConfig.DEBUG) {
-      com.facebook.react.common.JankReporterSupport.detachFrameMetrics();
-    }
     mDispatchUIFrameCallback.pause();
   }
 

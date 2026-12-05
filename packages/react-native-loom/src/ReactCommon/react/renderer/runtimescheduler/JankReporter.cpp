@@ -18,6 +18,7 @@
 #include <thread>
 #include <vector>
 
+#include "LoomFrameMonitor.h"
 
 namespace facebook::react::jank {
 
@@ -52,6 +53,7 @@ struct TaskFacts {
 };
 
 thread_local TaskFacts tFacts;
+thread_local int64_t tApplyStartNs = 0;
 
 /** A finished over-budget task, waiting for its stack samples (if any). */
 struct Record {
@@ -73,6 +75,11 @@ struct Reporter::Impl {
   std::atomic<uint32_t> samplingSeq{0};
   std::atomic<bool> watchdogStarted{false};
   std::atomic<bool> hasPending{false};
+  // When the last over-budget JS task ended: the long frame it caused is the same jank, reported once.
+  std::atomic<int64_t> lastOverTaskEndNs{0};
+  std::atomic<bool> frameWatchStarted{false};
+  std::function<void()> wake;
+  const void* wakeOwner{nullptr};
 
   std::mutex mutex;
   std::deque<std::string> pending;
@@ -96,6 +103,7 @@ struct Reporter::Impl {
   }
 
   void watch();
+  void onLongFrame(const LoomLongFrame& frame);
   std::string compose(const Record& record, const std::string& jsStack, const std::string& nativeStack);
   void accept(std::string message);
 };
@@ -150,6 +158,7 @@ void Reporter::endTask(const TaskTimes& times) {
     } else {
       impl_->accept(impl_->compose(record, {}, {}));
     }
+    impl_->lastOverTaskEndNs.store(nowNs(), std::memory_order_relaxed);
   }
   impl_->startNs.store(0, std::memory_order_release);
 }
@@ -195,25 +204,129 @@ void Reporter::setNativeStackSampler(std::function<std::string()> sampler) {
 }
 
 void Reporter::Impl::accept(std::string message) {
-  std::lock_guard lock(mutex);
-  const int64_t now = nowNs();
-  // At most one report per second; the rest are counted, not lost silently.
-  if (lastAcceptedNs != 0 && now - lastAcceptedNs < 1'000'000'000) {
-    ++suppressed;
-    return;
+  std::function<void()> wakeNow;
+  {
+    std::lock_guard lock(mutex);
+    const int64_t now = nowNs();
+    // At most one report per second; the rest are counted, not lost silently.
+    if (lastAcceptedNs != 0 && now - lastAcceptedNs < 1'000'000'000) {
+      ++suppressed;
+      return;
+    }
+    lastAcceptedNs = now;
+    if (suppressed > 0) {
+      message += "\n  (" + std::to_string(suppressed) +
+          " more slow task/frame report(s) since the last one were not shown.)";
+      suppressed = 0;
+    }
+    pending.push_back(std::move(message));
+    hasPending.store(true, std::memory_order_release);
+    wakeNow = wake;
   }
-  lastAcceptedNs = now;
-  if (suppressed > 0) {
-    message += "\n  (" + std::to_string(suppressed) +
-        " more slow task(s) since the last report were not shown.)";
-    suppressed = 0;
+  // Outside the lock: the wake can run the flush on this thread.
+  if (wakeNow) {
+    wakeNow();
   }
-  pending.push_back(std::move(message));
-  hasPending.store(true, std::memory_order_release);
 }
 
 void Reporter::enqueueMessage(std::string message) {
   impl_->accept(std::move(message));
+}
+
+void Reporter::setWake(const void* owner, std::function<void()> wake) {
+  std::lock_guard lock(impl_->mutex);
+  if (wake == nullptr && impl_->wakeOwner != owner) {
+    return;
+  }
+  impl_->wakeOwner = wake != nullptr ? owner : nullptr;
+  impl_->wake = std::move(wake);
+}
+
+void Reporter::startFrameWatch() {
+  if (impl_->frameWatchStarted.exchange(true)) {
+    return;
+  }
+  LoomFrameMonitor::shared().setLongFrameListener(
+      [this]() -> double { return framesEnabled() ? budgetMs() : 0; },
+      [this](const LoomLongFrame& frame) { impl_->onLongFrame(frame); });
+}
+
+void Reporter::Impl::onLongFrame(const LoomLongFrame& frame) {
+  // Backgrounded or paused in a debugger: the display link stopped, this is not a frame.
+  if (frame.durationMs > 10'000) {
+    return;
+  }
+  // A JS task over budget is running or just ended inside this frame: its own report says more.
+  const int64_t now = nowNs();
+  const auto taskStart = startNs.load(std::memory_order_acquire);
+  const auto overEnd = lastOverTaskEndNs.load(std::memory_order_relaxed);
+  if ((taskStart != 0 && now - taskStart >= static_cast<int64_t>(owner->budgetMs()) * 1'000'000) ||
+      (overEnd != 0 && now - overEnd < static_cast<int64_t>((frame.durationMs + 50) * 1e6))) {
+    return;
+  }
+  const char* names[] = {"JavaScript", "native commit", "view mount", "launch snapshot replay"};
+  double measured = 0;
+  double longest = 0;
+  std::string longestName;
+  std::string detail;
+  char part[96];
+  for (int i = 0; i < static_cast<int>(LoomPhase::Count); ++i) {
+    const double ms = frame.phaseMs[i];
+    measured += ms;
+    if (ms > longest) {
+      longest = ms;
+      longestName = names[i];
+    }
+    if (ms >= 1.0) {
+      std::snprintf(part, sizeof(part), "%s%s %.0f ms", detail.empty() ? "" : ", ", names[i], ms);
+      detail += part;
+    }
+  }
+  const double other = std::max(0.0, frame.durationMs - measured);
+  if (other > longest) {
+    longest = other;
+    longestName = "other main-thread work (app code, platform views, drawing)";
+  }
+  if (other >= 1.0) {
+    std::snprintf(
+        part, sizeof(part), "%sother main-thread work %.0f ms", detail.empty() ? "" : ", ", other);
+    detail += part;
+  }
+  char head[640];
+  std::snprintf(
+      head,
+      sizeof(head),
+      "[Loom] A frame took %.0f ms (debug build; release is usually several times faster). Longest phase: %s (%.0f ms). "
+      "Phases: %s. Frames this long drop frames in release too if the work is anywhere near this slow; move it off "
+      "the main thread.",
+      frame.durationMs,
+      longestName.c_str(),
+      longest,
+      detail.c_str());
+  accept(head);
+}
+
+void Reporter::beginApply() noexcept {
+  tApplyStartNs = nowNs();
+}
+
+void Reporter::endApply() {
+  if (tApplyStartNs == 0) {
+    return;
+  }
+  const double ms = (nowNs() - tApplyStartNs) / 1e6;
+  tApplyStartNs = 0;
+  if (!framesEnabled() || ms < budgetMs()) {
+    return;
+  }
+  char text[320];
+  std::snprintf(
+      text,
+      sizeof(text),
+      "[Loom] Main thread blocked %.0f ms (debug build; release is usually several times faster) applying a native "
+      "view update batch. Large updates drop frames; render less per update or virtualize the list.",
+      ms);
+  impl_->accept(text);
 }
 
 std::string Reporter::Impl::compose(
@@ -454,6 +567,7 @@ void Reporter::installJsBindings(jsi::Runtime& runtime) {
             return Value::undefined();
           }));
   (void)global;
+  startFrameWatch();
 }
 
 } // namespace facebook::react::jank

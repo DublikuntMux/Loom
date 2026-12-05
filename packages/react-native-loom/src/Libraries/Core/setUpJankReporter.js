@@ -20,10 +20,12 @@
  *   scheduled, so a slow callback can be traced to the line that registered it. The `Error` object
  *   is kept and its `stack` is read only if the callback turns out to be slow, so the cost per
  *   registration is the stack capture itself and nothing is formatted otherwise.
- * - It prints reports the Java side raises (slow frames, slow view applies) as `console.warn`.
+ * - It prints every report (slow tasks, long frames, slow view applies) through `__loomJankReport`,
+ *   which maps bundle positions to source files first.
  *
- * `__loomJankBudgetMs` only exists when the native reporter is compiled in (debug builds with JS on
- * the main thread); without it only the Java-side reports are printed.
+ * `__loomJankBudgetMs` only exists when the native reporter is compiled in (debug builds); it is
+ * 0 unless JavaScript runs on the main thread. Long frames and slow applies are reported in either
+ * mode, through `__loomJankReport` below.
  */
 
 const budgetFn = global.__loomJankBudgetMs;
@@ -126,11 +128,3 @@ global.__loomJankReport = (message: string): void => {
     })
     .catch(() => console.warn(message));
 };
-
-// Reports raised by the Java side (slow frames, slow view applies), in either thread mode.
-require('../EventEmitter/RCTDeviceEventEmitter').default.addListener(
-  'LoomJank',
-  (message: string) => {
-    console.warn(message);
-  },
-);

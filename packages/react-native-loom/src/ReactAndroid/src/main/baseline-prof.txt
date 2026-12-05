@@ -6894,7 +6894,6 @@ HSPLcom/facebook/react/bridge/queue/MessageQueueThreadSpec;->getStackSize()J
 Lcom/facebook/react/common/JankReporterSupport;
 HSPLcom/facebook/react/common/JankReporterSupport;-><clinit>()V
 HSPLcom/facebook/react/common/JankReporterSupport;-><init>()V
-HSPLcom/facebook/react/common/JankReporterSupport;->configure(ZI)V
 Lcom/facebook/react/common/LoomJavaScriptThread;
 HSPLcom/facebook/react/common/LoomJavaScriptThread;-><clinit>()V
 HSPLcom/facebook/react/common/LoomJavaScriptThread;-><init>()V
