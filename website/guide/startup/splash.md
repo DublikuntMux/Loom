@@ -62,14 +62,25 @@ function Splash() {
 }
 ```
 
-| Preset | What it does | Length |
-| --- | --- | --- |
-| `fade()` | The splash fades out. | 250 ms |
-| `zoom()` | The logo dips, then zooms past the screen while the background fades. | 450 ms |
-| `reveal()` | The logo shrinks and fades while the background grows and fades. | 450 ms |
-| `slideUp()` | The logo pops, then the splash slides up and away. | 500 ms |
-
 Each preset takes `{logo, duration}`: `logo` is the `id` of the logo's `Target` (default `logo`).
+
+### `fade()`
+
+The splash fades out, in 250 ms.
+
+### `zoom()`
+
+The logo dips, then zooms past the screen while the background fades, in 450 ms.
+
+### `reveal()`
+
+The logo shrinks and fades while the background grows and fades, in 450 ms.
+
+### `slideUp()`
+
+The logo pops, then the splash slides up and away, in 500 ms.
+
+### On a replayed launch
 
 - `hold` only applies to a normal launch, while JavaScript is still loading. A replayed launch plays
   at once, so the splash never delays an app that is already on screen.
