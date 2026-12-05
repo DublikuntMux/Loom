@@ -1090,10 +1090,10 @@ function createSignalText(props, container, hostContext, fiber) {
   return instance;
 }
 
-function adoptSignalText(instance, signal, text) {
+function adoptSignalText(instance, signal, text, known) {
   instance.hostType = 'LoomSignalText';
   instance.signalText = true;
-  if (isSignal(signal) && !listOwned(signal)) {
+  if ((known === true || isSignal(signal)) && !listOwned(signal)) {
     instance.bindings = [bindText(instance, signal, text)];
   }
 }
@@ -1131,9 +1131,10 @@ function hydrateSignalText(node, props, handle) {
  * element makes, with the tag the block gave it. The block owns the binding and disposes it with the block.
  */
 function createBlockText(tag, signal, container) {
-  const text = String(plainValue(isSignal(signal) ? signal.peek() : signal));
+  const known = isSignal(signal);
+  const text = String(plainValue(known ? signal.peek() : signal));
   const instance = new TextInstance(tag, text, null, container);
-  adoptSignalText(instance, signal, text);
+  adoptSignalText(instance, signal, text, known);
   return instance;
 }
 
