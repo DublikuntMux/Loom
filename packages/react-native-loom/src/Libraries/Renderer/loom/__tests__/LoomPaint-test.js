@@ -122,6 +122,16 @@ describe('Loom paint', () => {
     expect(calls.length).toBe(2);
   });
 
+  it('accepts a signal as an operand of native arithmetic', () => {
+    const calls = [];
+    global.nativeFabricUIManager = {loomPaintSignal: (id, value) => calls.push([id, value])};
+    const level = signal(0.5);
+    const p = Paint.paint(({w}) => [Paint.circle({x: w.mul(level), radius: 4})]);
+    expect(p.below[0].x[0]).toBe('mul');
+    expect(p.below[0].x[2][0]).toBe('source');
+    expect(calls.length).toBe(1);
+  });
+
   it('rejects bad input with a message that names the problem', () => {
     expect(() => Paint.paint(() => [Paint.circle({radius: 'big'})])).toThrow(/circle\(\) radius must be a number/);
     expect(() => Paint.paint(() => [Paint.circle({radius: NaN})])).toThrow(/finite/);
