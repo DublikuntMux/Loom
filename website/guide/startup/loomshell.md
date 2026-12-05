@@ -47,15 +47,24 @@ food (your data) arrives when the kitchen (React) has it.
 
 ## Props
 
-| Prop          | Default                                                 | Effect                                                                          |
-| ------------- | ------------------------------------------------------- | ------------------------------------------------------------------------------- |
-| `id`          | `"shell"`                                               | A label for the region                                                          |
-| `ready`       | `true`                                                  | While `false`, the children are not mounted and the placeholders stay on screen |
-| `color`       | light `rgba(0,0,0,0.08)`, dark `rgba(255,255,255,0.14)` | The placeholder color                                                           |
-| anything else |                                                         | Passed to the `View` the shell renders (`style`, `testID`, ...)                 |
-
 `LoomShell` renders a single `View`. Its `id` and `color` never reach native views, but they are part
 of the hydration comparison, so a capture and the launch that hydrates it agree.
+
+### `id`
+
+A label for the region. Default `"shell"`.
+
+### `ready`
+
+While `false`, the children are not mounted and the placeholders stay on screen. Default `true`.
+
+### `color`
+
+The placeholder color. Default light `rgba(0,0,0,0.08)`, dark `rgba(255,255,255,0.14)`.
+
+### Other props
+
+Passed to the `View` the shell renders (`style`, `testID`, ...).
 
 ## Shell or plain snapshot
 

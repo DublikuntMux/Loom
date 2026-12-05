@@ -28,12 +28,25 @@ What animates: `opacity`, `backgroundColor`, `borderColor`, `borderRadius`, `tra
 layout frame (position and size), and a `Text`'s `color`. An array times properties separately, and
 states such as `':pressed'` animate with it: see [Interaction states](/guide/motion/interaction-states).
 
-| Option | Default | |
-| --- | --- | --- |
-| `duration` | `250` | Milliseconds. `transition: 300` is short for `{duration: 300}`. |
-| `delay` | `0` | Milliseconds before it starts. |
-| `easing` | `'ease'` | `'linear'`, `'ease'`, `'ease-in'`, `'ease-out'`, `'ease-in-out'`, or a cubic-bezier `[x1, y1, x2, y2]`. |
-| `properties` | all | Any of `'opacity'`, `'backgroundColor'`, `'borderColor'`, `'borderRadius'`, `'transform'`, `'color'`, `'layout'`, `'all'`. |
+## Options
+
+### `duration`
+
+Milliseconds. `transition: 300` is short for `{duration: 300}`. Default `250`.
+
+### `delay`
+
+Milliseconds before it starts. Default `0`.
+
+### `easing`
+
+`'linear'`, `'ease'`, `'ease-in'`, `'ease-out'`, `'ease-in-out'`, or a cubic-bezier `[x1, y1, x2, y2]`. Default `'ease'`.
+
+### `properties`
+
+Any of `'opacity'`, `'backgroundColor'`, `'borderColor'`, `'borderRadius'`, `'transform'`, `'color'`, `'layout'`, `'all'`. Default all of them.
+
+## How it behaves
 
 - A change during an animation starts from where the view is now, so nothing jumps.
 - The first commit that has `transition` doesn't animate: there is no earlier value yet.

@@ -18,17 +18,45 @@ swap happens natively, without a React render, and `transition` animates it.
 />
 ```
 
-| Key | Applies while |
-| --- | --- |
-| `':pressed'` | A finger is down on the view or on a child of it. Released like `Pressable`: on lift, when a scroll view takes the gesture, or 20 points outside the view. |
-| `':focused'` | The view has focus (a `TextInput`). |
-| `':focusWithin'` | A view inside it has focus. |
-| `':hovered'` | A pointer is over it (iPad pointer, Mac). |
-| `':disabled'` | `accessibilityState.disabled` or `aria-disabled` is true, or a TextInput has `editable={false}`. |
-| `':selected'` | `accessibilityState.selected` or `aria-selected` is true. |
-| `':checked'` | `accessibilityState.checked` or `aria-checked` is true. |
-| `':placeholderShown'` | A TextInput is empty. |
-| `':stuck'` | A [`position: 'sticky'`](/guide/motion/native-values#sticky-views) view is pinned. |
+## States
+
+### `':pressed'`
+
+A finger is down on the view or on a child of it. Released like `Pressable`: on lift, when a scroll view takes the gesture, or 20 points outside the view.
+
+### `':focused'`
+
+The view has focus (a `TextInput`).
+
+### `':focusWithin'`
+
+A view inside it has focus.
+
+### `':hovered'`
+
+A pointer is over it (iPad pointer, Mac).
+
+### `':disabled'`
+
+`accessibilityState.disabled` or `aria-disabled` is true, or a TextInput has `editable={false}`.
+
+### `':selected'`
+
+`accessibilityState.selected` or `aria-selected` is true.
+
+### `':checked'`
+
+`accessibilityState.checked` or `aria-checked` is true.
+
+### `':placeholderShown'`
+
+A TextInput is empty.
+
+### `':stuck'`
+
+A [`position: 'sticky'`](/guide/motion/native-values#sticky-views) view is pinned.
+
+## Device conditions
 
 `when` (see [Styles by available space](/guide/layout/available-space)) also takes the device's conditions:
 
