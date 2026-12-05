@@ -270,7 +270,11 @@ void LoomRenderer::buildTextContent(Node& root) {
   auto attributedString = AttributedString{};
   const bool textInput = root.componentRoles.textInput;
   const auto* controlledValue = findProp(root.props, "value");
+  // React Native's TextInput hands its first content to the host as `text` (`value` and `defaultValue` stay in JS).
   const auto* initialDefaultValue = findProp(root.props, "defaultValue");
+  if (initialDefaultValue == nullptr && textInput && !root.hostCreated) {
+    initialDefaultValue = findProp(root.props, "text");
+  }
   const bool publishTextState = !textInput || controlledValue != nullptr ||
       (!root.hostCreated && initialDefaultValue != nullptr);
   if (textInput) {
