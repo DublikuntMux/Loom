@@ -55,6 +55,7 @@ module.exports = {
   setKey: stores.setKey,
   deleteKey: stores.deleteKey,
   useLoomSignal: hooks.useLoomSignal,
+  useLoomState: hooks.useLoomState,
   useLoomComputed: hooks.useLoomComputed,
   useLoomEffect: hooks.useLoomEffect,
   useLoomLayoutEffect: hooks.useLoomLayoutEffect,

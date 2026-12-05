@@ -10,6 +10,7 @@ const {act, create} = require('react-test-renderer');
 const {signal, computed} = require('../LoomSignals');
 const {
   useLoomSignal,
+  useLoomState,
   useLoomComputed,
   useLoomEffect,
   useLoomMount,
@@ -53,6 +54,31 @@ describe('Loom hooks', () => {
     // The binding updates the host; the component never read `.value`.
     expect(renders).toBe(1);
     expect(sig.peek()).toBe('b');
+  });
+
+  it('useLoomState makes a signal per key once and keeps them across renders', () => {
+    let state = null;
+    let renders = 0;
+    function Row() {
+      renders++;
+      state = useLoomState({name: 'Ada', count: 1});
+      return React.createElement(Text, null, state.name.peek());
+    }
+    let root;
+    act(() => {
+      root = create(React.createElement(Row));
+    });
+    const first = state;
+    expect(first.count.peek()).toBe(1);
+    act(() => {
+      first.count.value = 5;
+    });
+    expect(renders).toBe(1);
+    act(() => {
+      root.update(React.createElement(Row));
+    });
+    expect(state).toBe(first);
+    expect(state.count.peek()).toBe(5);
   });
 
   it('never re-renders from useLoomSignal, and writing .value updates the signal', () => {
