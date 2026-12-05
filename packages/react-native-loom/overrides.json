@@ -2430,6 +2430,30 @@
       "area": "events",
       "baseHash": "eb58839c803793ce665a3698c0034a041ad04c11fa59a9693284b76eb6f857f3",
       "layer": "core"
+    },
+    {
+      "type": "platform",
+      "file": "React/Fabric/Paint/RCTLoomPaintHost.h",
+      "area": "paint",
+      "layer": "ios"
+    },
+    {
+      "type": "platform",
+      "file": "React/Fabric/Paint/RCTLoomPaintHost.mm",
+      "area": "paint",
+      "layer": "ios"
+    },
+    {
+      "type": "platform",
+      "file": "React/Fabric/Paint/RCTLoomPaintRenderer.h",
+      "area": "paint",
+      "layer": "ios"
+    },
+    {
+      "type": "platform",
+      "file": "React/Fabric/Paint/RCTLoomPaintRenderer.mm",
+      "area": "paint",
+      "layer": "ios"
     }
   ]
 }

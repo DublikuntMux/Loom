@@ -32,6 +32,10 @@
 #import <react/renderer/components/view/ViewProps.h>
 #import <react/renderer/components/view/accessibilityPropsConversions.h>
 #import <react/renderer/graphics/BlendMode.h>
+#if LOOM_RENDERER
+#import <React/RCTLoomPaintHost.h>
+#import <react/renderer/loom/core/LoomPaint.h>
+#endif
 
 #ifdef RCT_DYNAMIC_FRAMEWORKS
 #import <React/RCTComponentViewFactory.h>
@@ -123,6 +127,9 @@ static BOOL RCTViewIsInteractiveAccessibilityElement(UIView *view, const ViewPro
   NSMutableSet<NSString *> *_accessibilityOrderNativeIDs;
   RCTSwiftUIContainerViewWrapper *_swiftUIWrapper;
   BOOL _focusable;
+#if LOOM_RENDERER
+  RCTLoomPaintHost *_loomPaint;
+#endif
 }
 
 #ifdef RCT_DYNAMIC_FRAMEWORKS
@@ -824,6 +831,9 @@ static BOOL RCTEdgeInsetsEqualWithThreshold(UIEdgeInsets lhs, UIEdgeInsets rhs, 
 - (void)layoutSubviews
 {
   [super layoutSubviews];
+#if LOOM_RENDERER
+  [_loomPaint viewDidLayout];
+#endif
   // Moving or resizing the view changes its insets without
   // `safeAreaInsetsDidChange` firing; that only reports window-level changes.
   if ([self _observesSafeAreaInsets]) {
@@ -841,9 +851,36 @@ static BOOL RCTEdgeInsetsEqualWithThreshold(UIEdgeInsets lhs, UIEdgeInsets rhs, 
   _isJSResponder = isJSResponder;
 }
 
+#if LOOM_RENDERER
+// The `paint` prop: reconciles the Metal paint layers with the program the Loom renderer set for this view.
+- (void)loomPaintSync
+{
+  __weak RCTViewComponentView *weakSelf = self;
+  _loomPaint = [RCTLoomPaintHost syncHost:_loomPaint
+                                  forView:self
+                                      tag:self.tag
+                              bleedChanged:^{
+                                [weakSelf loomPaintBleedChanged];
+                              }];
+}
+
+// A paint with a bleed draws outside the view: its children keep clipping in a container of their own.
+- (void)loomPaintBleedChanged
+{
+  _useCustomContainerView = [self styleWouldClipOverflowInk];
+  [self currentContainerView];
+  [self invalidateLayer];
+}
+#endif
+
 - (void)finalizeUpdates:(RNComponentViewUpdateMask)updateMask
 {
   [super finalizeUpdates:updateMask];
+#if LOOM_RENDERER
+  if (LoomPaint::used()) {
+    [self loomPaintSync];
+  }
+#endif
   _useCustomContainerView = [self styleWouldClipOverflowInk];
   if (!_needsInvalidateLayer) {
     return;
@@ -856,6 +893,10 @@ static BOOL RCTEdgeInsetsEqualWithThreshold(UIEdgeInsets lhs, UIEdgeInsets rhs, 
 - (void)prepareForRecycle
 {
   [super prepareForRecycle];
+#if LOOM_RENDERER
+  [_loomPaint detach];
+  _loomPaint = nil;
+#endif
 
   // If view was managed by animated, its props need to align with UIView's properties.
   const auto &props = static_cast<const ViewProps &>(*_props);
@@ -1131,8 +1172,14 @@ static RCTBorderStyle RCTBorderStyleFromOutlineStyle(OutlineStyle outlineStyle)
   const auto borderMetrics = _props->resolveBorderMetrics(_layoutMetrics);
   BOOL nonZeroBorderWidth = !(borderMetrics.borderWidths.isUniform() && borderMetrics.borderWidths.left == 0);
   BOOL clipToPaddingBox = ReactNativeFeatureFlags::enableIOSViewClipToPaddingBox();
+#if LOOM_RENDERER
+  const BOOL paintOverflows = _loomPaint.hasBleed;
+#else
+  const BOOL paintOverflows = NO;
+#endif
   return _props->getClipsContentToBounds() &&
-      ((!_props->boxShadow.empty() || (clipToPaddingBox && nonZeroBorderWidth)) || _props->outlineWidth != 0);
+      ((!_props->boxShadow.empty() || (clipToPaddingBox && nonZeroBorderWidth)) || _props->outlineWidth != 0 ||
+       paintOverflows);
 }
 
 // The view that is used as the receiver for all styling (borders, background,
