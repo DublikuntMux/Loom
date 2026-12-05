@@ -466,6 +466,13 @@ void LoomLayoutAnimationsProxy::processBatch(
     return;
   }
 
+  // Loom has no shadow tree to read the window from: it is the surface root's frame (`windowWidth` and
+  // `windowHeight` of an animation's values, which entering and exiting slides travel by).
+  if (const auto root = geometry.layoutFrameInSurface(surfaceId_)) {
+    const auto lock = std::unique_lock<std::recursive_mutex>(mutex);
+    window_ = {root->size.width, root->size.height};
+  }
+
   // The shared views on screen now, measured on their native views before
   // this batch mounts: one of them may fly to the next screen. The UI thread
   // answers, so this runs without the proxy's lock (`frame` takes it there).
