@@ -233,6 +233,10 @@ class RendererGeometry final : public LoomLayoutAnimationGeometry {
     return info.has_value() ? info->props : nullptr;
   }
 
+  std::optional<std::array<float, 4>> previousFrameOf(Tag tag) const override {
+    return inCommit_ ? renderer_.previousNativeFrame(tag) : std::nullopt;
+  }
+
   std::optional<Point> nativeOriginInSurface(Tag tag) const override {
     const auto location = renderer_.viewLocationInSurface(tag);
     if (!location.has_value() || std::isnan(location->first) ||

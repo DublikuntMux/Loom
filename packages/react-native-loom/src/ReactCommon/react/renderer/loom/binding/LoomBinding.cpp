@@ -733,7 +733,7 @@ std::shared_ptr<LoomRenderer> LoomBinding::renderer(SurfaceId surfaceId) {
       viewTransition = LoomViewTransitions::beforeBatch(surface, tags);
     }
     // `transition` styles: one key lookup per batch until a view uses one.
-    if (LoomTransitions::used()) {
+    if (LoomTransitions::used() || loomNextLayoutAnimationArmed().load(std::memory_order_relaxed)) {
       if (auto liveRenderer = findRenderer(surface)) {
         const RendererGeometry geometry(*liveRenderer, /*inCommit*/ true);
         transitions().processBatch(surface, batch, geometry);

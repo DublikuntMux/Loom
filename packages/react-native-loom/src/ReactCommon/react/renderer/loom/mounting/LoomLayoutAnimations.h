@@ -2,6 +2,8 @@
 
 #pragma once
 
+#include <atomic>
+#include <array>
 #include <cstddef>
 #include <memory>
 #include <optional>
@@ -51,7 +53,24 @@ class LoomLayoutAnimationGeometry {
    * thread can wait for.
    */
   virtual std::optional<Point> nativeOriginInSurface(Tag tag) const = 0;
+
+  /**
+   * `tag`'s native frame (x, y, width, height, as `DirectLayoutOperation` carries it) before this commit's layout
+   * replaced it. Only while a `LayoutAnimation.configureNext` waits for its commit, and only in `processBatch`.
+   */
+  virtual std::optional<std::array<float, 4>> previousFrameOf(Tag /*tag*/) const {
+    return std::nullopt;
+  }
 };
+
+/**
+ * True from `LayoutAnimation.configureNext` until the commit it applies to has been processed: the renderer then
+ * keeps the frame each view had before the commit, so the batch can animate from it.
+ */
+inline std::atomic<bool>& loomNextLayoutAnimationArmed() {
+  static std::atomic<bool> armed{false};
+  return armed;
+}
 
 /**
  * A layout-animation driver for one surface (the Reanimated adapter provides
