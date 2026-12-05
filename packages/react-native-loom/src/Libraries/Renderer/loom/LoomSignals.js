@@ -609,7 +609,16 @@ function renderTracker() {
     notify: null,
     previous: null,
     name: undefined,
+    unlinked: false,
+    subscribe: null,
+    getVersion: null,
+    end: trackerEnd,
   };
+}
+
+/** The tracker's `end()`, one function for all of them: the compiled render calls it as a method. */
+function trackerEnd() {
+  endTrack(this);
 }
 
 function beginTrack(tracker) {

@@ -30,6 +30,7 @@ const {LoomDevOverlay} = require('../Renderer/loom/LoomDevOverlay');
 const LoomDevtools = __DEV__ ? require('../Renderer/loom/LoomDevtools') : null;
 const {
   useLoomSignal,
+  useLoomState,
   useLoomComputed,
   useLoomEffect,
   useLoomLayoutEffect,
@@ -70,6 +71,7 @@ module.exports = {
   setKey,
   deleteKey,
   useLoomSignal,
+  useLoomState,
   useLoomComputed,
   useLoomEffect,
   useLoomLayoutEffect,
