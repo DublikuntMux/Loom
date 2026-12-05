@@ -302,6 +302,19 @@ TEST(LoomPaint, MalformedProgramsThrow) {
   EXPECT_FALSE(LoomPaint::shared().has(kTag));
 }
 
+TEST(LoomPaint, ClockLoopsWithMod) {
+  Cleanup cleanup;
+  const char* program =
+      R"({"v":1,"below":[{"t":"circle","x":["div",["mod",["mul",["clock"],1000],500],500],"y":["mod",-1,3],"radius":4,"fill":-1}],"above":[]})";
+  frameOf(program, 100, 100, 10.0);
+  std::vector<float> f;
+  ASSERT_TRUE(LoomPaint::shared().frameFor(kTag, 10.125, f)); // 125 ms into a 500 ms loop
+  EXPECT_NEAR(f[LoomPaint::kHeader + 1], 0.25, 1e-5);
+  EXPECT_NEAR(f[LoomPaint::kHeader + 2], 2, 1e-5);
+  ASSERT_TRUE(LoomPaint::shared().frameFor(kTag, 10.6, f)); // 600 ms: wrapped
+  EXPECT_NEAR(f[LoomPaint::kHeader + 1], 0.2, 1e-4);
+}
+
 TEST(LoomPaint, NonFiniteNumbersBecomeZero) {
   Cleanup cleanup;
   auto f = frameOf(R"({"v":1,"below":[{"t":"circle","x":["div",1,0],"y":["mul",["source",81,0],1],"radius":4,"fill":-1}],"above":[]})");

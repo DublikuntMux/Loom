@@ -272,6 +272,9 @@ uint32_t LoomSources::parse(const folly::dynamic& value, std::vector<Expr>& node
     }
     expr.op = Expr::Op::Ext;
     expr.value = value[1].asDouble();
+  } else if (op == "mod") {
+    expr.op = Expr::Op::Mod;
+    expr.args = {argument(1), argument(2)};
   } else if (op == "add" || op == "sub" || op == "mul" || op == "div" || op == "min" || op == "max") {
     expr.op = op == "add" ? Expr::Op::Add
         : op == "sub"     ? Expr::Op::Sub
@@ -417,6 +420,10 @@ double LoomSources::evaluate(const std::vector<Expr>& nodes, uint32_t index, boo
     case Expr::Op::Div: {
       const double divisor = arg(1);
       return divisor == 0 ? 0 : arg(0) / divisor;
+    }
+    case Expr::Op::Mod: {
+      const double divisor = arg(1);
+      return divisor == 0 ? 0 : arg(0) - divisor * std::floor(arg(0) / divisor);
     }
     case Expr::Op::Min:
       return std::min(arg(0), arg(1));

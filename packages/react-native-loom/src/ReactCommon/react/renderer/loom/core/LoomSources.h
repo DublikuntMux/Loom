@@ -187,7 +187,7 @@ class LoomSources {
   struct Expr {
     enum class Op : uint8_t {
       Const, Source, Add, Sub, Mul, Div, Min, Max, Clamp, Interpolate,
-      Above, Below, Between, And, Or, Not, Select, Timing, Spring, Ext
+      Above, Below, Between, And, Or, Not, Select, Timing, Spring, Ext, Mod
     };
     Op op{Op::Const};
     double value{0};
