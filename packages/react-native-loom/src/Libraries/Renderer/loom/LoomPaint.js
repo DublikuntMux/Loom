@@ -310,9 +310,9 @@ function arc(options) {
   };
 }
 
-const COMMAND_ARGS = {M: 2, L: 2, H: 1, V: 1, Q: 4, C: 6, Z: 0};
+const COMMAND_ARGS = {M: 2, L: 2, H: 1, V: 1, Q: 4, C: 6, S: 4, T: 2, Z: 0};
 
-/** An SVG path string (M L H V Q C Z, absolute or relative) as segments. */
+/** An SVG path string (M L H V Q C S T Z, absolute or relative) as segments. */
 function parsePathData(data) {
   const tokens = data.match(/[a-zA-Z]|-?\d*\.?\d+(?:e[-+]?\d+)?/g) || [];
   const out = [];
@@ -321,6 +321,10 @@ function parsePathData(data) {
   let cy = 0;
   let sx = 0;
   let sy = 0;
+  // The last curve's control point and kind, for S and T to reflect.
+  let px = 0;
+  let py = 0;
+  let last = '';
   let command = '';
   while (i < tokens.length) {
     if (/[a-zA-Z]/.test(tokens[i])) {
@@ -331,7 +335,7 @@ function parsePathData(data) {
     const upper = command.toUpperCase();
     const relative = command !== upper;
     if (COMMAND_ARGS[upper] === undefined) {
-      fail(`a path string supports M L H V Q C Z, got ${command}`, data);
+      fail(`a path string supports M L H V Q C S T Z, got ${command}`, data);
     }
     const count = COMMAND_ARGS[upper];
     const args = [];
@@ -366,20 +370,45 @@ function parsePathData(data) {
         break;
       case 'Q':
         out.push(['Q', args[0] + ox, args[1] + oy, args[2] + ox, args[3] + oy]);
+        px = args[0] + ox;
+        py = args[1] + oy;
         cx = args[2] + ox;
         cy = args[3] + oy;
         break;
       case 'C':
         out.push(['C', args[0] + ox, args[1] + oy, args[2] + ox, args[3] + oy, args[4] + ox, args[5] + oy]);
+        px = args[2] + ox;
+        py = args[3] + oy;
         cx = args[4] + ox;
         cy = args[5] + oy;
         break;
+      case 'S': {
+        const x1 = last === 'C' || last === 'S' ? 2 * cx - px : cx;
+        const y1 = last === 'C' || last === 'S' ? 2 * cy - py : cy;
+        out.push(['C', x1, y1, args[0] + ox, args[1] + oy, args[2] + ox, args[3] + oy]);
+        px = args[0] + ox;
+        py = args[1] + oy;
+        cx = args[2] + ox;
+        cy = args[3] + oy;
+        break;
+      }
+      case 'T': {
+        const x1 = last === 'Q' || last === 'T' ? 2 * cx - px : cx;
+        const y1 = last === 'Q' || last === 'T' ? 2 * cy - py : cy;
+        out.push(['Q', x1, y1, args[0] + ox, args[1] + oy]);
+        px = x1;
+        py = y1;
+        cx = args[0] + ox;
+        cy = args[1] + oy;
+        break;
+      }
       default:
         out.push(['Z']);
         cx = sx;
         cy = sy;
         break;
     }
+    last = upper;
     if (count === 0 && i < tokens.length && !/[a-zA-Z]/.test(tokens[i])) {
       fail('a path string has numbers after Z', data);
     }
@@ -395,7 +424,7 @@ function path(options) {
     fail('path() needs d, an SVG path string or an array of segments', options.d);
   }
   const d = source.map(segment => {
-    if (!Array.isArray(segment) || typeof segment[0] !== 'string' || COMMAND_ARGS[segment[0]] === undefined || segment[0] === 'H' || segment[0] === 'V') {
+    if (!Array.isArray(segment) || typeof segment[0] !== 'string' || COMMAND_ARGS[segment[0]] === undefined || segment[0] === 'H' || segment[0] === 'V' || segment[0] === 'S' || segment[0] === 'T') {
       fail('a path segment is [M|L|Q|C|Z, ...numbers]', segment);
     }
     if (segment.length !== COMMAND_ARGS[segment[0]] + 1) {

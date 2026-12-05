@@ -704,6 +704,10 @@ export interface LoomNativeValue {
   div(other: number | LoomNativeValue): LoomNativeValue;
   /** For a fraction from 0 to 1: `from` at 0 up to `to` at 1. */
   lerp(from: number | LoomNativeValue, to: number | LoomNativeValue): LoomNativeValue;
+  /** The remainder after dividing by `other`; never negative for a positive `other`. */
+  mod(other: number | LoomNativeValue): LoomNativeValue;
+  /** For a time in seconds: a fraction from 0 to 1 that starts over every `ms` milliseconds. */
+  loop(ms: number): LoomNativeValue;
   /** For a time in seconds: 0 at 0 and 1 at `ms` milliseconds, then 1. */
   progress(ms: number): LoomNativeValue;
   /** For a fraction from 0 to 1: `from` (default 1) at 0 down to 0 at 1. */
