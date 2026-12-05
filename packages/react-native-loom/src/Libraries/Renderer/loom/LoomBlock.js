@@ -1254,8 +1254,9 @@ function placeTemplate(block, placeHole, parentTag) {
         const value = values[textNode.textSlot];
         if (textTables && Bind.tableEligible(value)) {
           const table = block.table !== null ? block.table : (block.table = Bind.createTable(block.container));
+          const shown = Bind.textOf(value); // before the table adopts an expression's links
           if (Bind.tableAdd(table, value, tagOf(block, i))) {
-            signalTexts[textNode.textSlot] = Bind.textOf(value);
+            signalTexts[textNode.textSlot] = shown;
             continue;
           }
         }

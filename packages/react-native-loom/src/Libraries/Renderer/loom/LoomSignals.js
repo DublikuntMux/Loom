@@ -161,7 +161,10 @@ function isSignalsUsed() {
 
 /** The signal's node, so helper modules can attach a read hook without a second registry. */
 function nodeOf(source) {
-  return source instanceof SignalSource || source instanceof ComputedSource ? source.node : undefined;
+  if (source instanceof SignalSource || source instanceof ComputedSource) {
+    return source.node;
+  }
+  return source instanceof ExprSource ? materialize(source).node : undefined;
 }
 
 function link(observer, source) {
@@ -179,7 +182,7 @@ function link(observer, source) {
 /** A new link from `source` to `observer`, at the end of both lists. */
 function addLink(observer, source) {
   // `version`: the source's version when linked, so a render tracker can tell a real change from an eager mark.
-  const l = {dep: source, sub: observer, prevSub: source.subsTail, nextSub: null, nextDep: null, version: source.version, at: 0};
+  const l = {dep: source, sub: observer, prevSub: source.subsTail, nextSub: null, nextDep: null, version: source.version, at: 0, expr: null};
   if (source.subsTail !== null) {
     source.subsTail.nextSub = l;
   } else {
@@ -409,7 +412,9 @@ function signal(initial, options) {
     jsGroup: null, // the same for its JS-lane bindings
     jsSolo: null, // the one JS-lane text binding that observes it directly, with no group (LoomBind.js)
   };
-  const source = new SignalSource(node);
+  const native = options != null && options.native === true;
+  // One literal: Hermes sizes it once, where fields added later grow the object.
+  const source = {__proto__: SignalSource.prototype, node, name: undefined, native, signalId: native ? ++nextSignalId : 0};
   if (__DEV__) {
     node.name = options != null && options.name != null ? options.name : callSite();
     node.place = options != null && options.source != null ? options.source : undefined; // the Babel plugin's file:line
@@ -418,11 +423,6 @@ function signal(initial, options) {
   } else if (options != null && options.name != null) {
     node.name = options.name;
     source.name = options.name;
-  }
-  if (options != null && options.native === true) {
-    // The native signal table addresses a signal by this id.
-    source.native = true;
-    source.signalId = ++nextSignalId;
   }
   if (__DEV__) {
     Devtools.signalCreated(source, node, options != null && options.kind != null ? options.kind : 'signal');
@@ -502,6 +502,7 @@ function computed(fn, options) {
 }
 
 function makeComputed(fn, options, derived) {
+  const name = options != null && options.name != null ? options.name : __DEV__ && !derived ? callSite() : undefined;
   const node = {
     fn,
     value: undefined,
@@ -515,21 +516,14 @@ function makeComputed(fn, options, derived) {
     depsTail: null,
     epoch: 0,
     state: DIRTY,
-    isEffect: false,
     computing: false,
-    nativeGroup: null,
-    jsGroup: null,
     derived,
     seed: null,
     seedValue: undefined,
+    name,
+    source: undefined,
   };
-  const source = new ComputedSource(node);
-  if (options != null && options.name != null) {
-    source.name = options.name;
-  } else if (__DEV__ && !derived) {
-    source.name = callSite();
-  }
-  node.name = source.name;
+  const source = {__proto__: ComputedSource.prototype, node, name};
   if (__DEV__) {
     node.place = options != null && options.source != null ? options.source : undefined;
   }
@@ -618,6 +612,69 @@ function adoptSeed(node) {
 // allocates nothing. Not re-entrant (the compiler never nests one derive in another; a nested call takes the slow path).
 const probe = {deps: null, depsTail: null, epoch: 0, state: CLEAN, isEffect: false};
 
+/**
+ * A derived value nothing but a block's text table has asked for yet: its function, and the links its probe made. It
+ * has no computed node: the table adopts the links, and only the first change to a source, or any other use (a read, a
+ * subscription, a binding on a host prop), makes the real computed value (`materialize`).
+ */
+function ExprSource() {}
+
+Object.defineProperty(ExprSource.prototype, 'value', {
+  enumerable: true,
+  configurable: true,
+  get() {
+    return materialize(this).value;
+  },
+});
+Object.defineProperty(ExprSource.prototype, 'node', {
+  configurable: true,
+  get() {
+    return materialize(this).node;
+  },
+});
+ExprSource.prototype.peek = function peek() {
+  if (this._src === null && this.seed !== null && exprSeedValid(this)) {
+    return this.v; // nothing it read has moved since the probe
+  }
+  return materialize(this).peek();
+};
+ExprSource.prototype.subscribe = function subscribe(listener) {
+  return materialize(this).subscribe(listener);
+};
+ExprSource.prototype[Symbol.toPrimitive] = toPrimitive;
+ExprSource.prototype[IS_SIGNAL] = true;
+
+function exprSeedValid(expr) {
+  for (let l = expr.seed; l !== null; l = l.nextDep) {
+    if (l.dep.version !== l.version || l.dep.state === DIRTY) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/** The computed value behind an expression: made once, from the probe's links when the expression still holds them. */
+function materialize(expr) {
+  let src = expr._src;
+  if (src === null) {
+    src = expr._src = makeComputed(expr.fn, expr.meta !== undefined ? expr.meta : null, true);
+    if (expr.seed !== null && !expr.taken) {
+      const node = src.node;
+      node.seed = expr.seed;
+      node.seedValue = expr.v;
+      expr.seed = null;
+    }
+  }
+  return src;
+}
+
+let deriveSeed = null;
+
+/** Tests: sets whether a derived value adopts its probe's first evaluation (null: decide again from the build). */
+function setDeriveSeed(value) {
+  deriveSeed = value;
+}
+
 function derive(fn, meta) {
   if (activeObserver === probe) {
     return deriveComputed(fn, meta);
@@ -639,7 +696,10 @@ function derive(fn, meta) {
   if (probe.deps === null) {
     return value; // read no signal: exactly what the JSX would have passed
   }
-  if (global.__LOOM_DERIVE_SEED === true || (global.__LOOM_DERIVE_SEED !== false && !__DEV__)) {
+  if (deriveSeed === null) {
+    deriveSeed = global.__LOOM_DERIVE_SEED === true || (global.__LOOM_DERIVE_SEED !== false && !__DEV__);
+  }
+  if (deriveSeed) {
     // Off its sources (a render that is thrown away leaves nothing behind), but keeping what it read for the binding.
     const chain = probe.deps;
     for (let l = chain; l !== null; l = l.nextDep) {
@@ -647,11 +707,7 @@ function derive(fn, meta) {
     }
     probe.deps = null;
     probe.depsTail = null;
-    const source = deriveComputed(fn, meta);
-    const node = nodeOf(source);
-    node.seed = chain;
-    node.seedValue = value;
-    return source;
+    return {__proto__: ExprSource.prototype, _src: null, fn, meta, seed: chain, taken: false, v: value};
   }
   unlink(probe);
   return deriveComputed(fn, meta);
@@ -861,6 +917,35 @@ function observeWith(source, record) {
  * with `at`, and a write queues the table once. False when `source` is not a Loom signal.
  */
 function linkTable(table, source, at) {
+  if (source instanceof ExprSource && source._src === null && source.seed !== null && !source.taken && exprSeedValid(source)) {
+    // The table adopts the probe's links as its own: no computed value is made unless a source changes.
+    const chain = source.seed;
+    source.taken = true; // its links stay reachable, so `peek` can tell whether anything moved
+    let tail = null;
+    for (let l = chain; l !== null; l = l.nextDep) {
+      const dep = l.dep;
+      l.sub = table;
+      l.at = at;
+      l.expr = source;
+      l.prevSub = dep.subsTail;
+      l.nextSub = null;
+      if (dep.subsTail !== null) {
+        dep.subsTail.nextSub = l;
+      } else {
+        dep.subs = l;
+      }
+      dep.subsTail = l;
+      dep.subCount++;
+      tail = l;
+    }
+    if (table.depsTail !== null) {
+      table.depsTail.nextDep = chain;
+    } else {
+      table.deps = chain;
+    }
+    table.depsTail = tail;
+    return true;
+  }
   const node = nodeOf(source);
   if (node === undefined) {
     return false;
@@ -876,24 +961,47 @@ function linkTable(table, source, at) {
   return true;
 }
 
-/** Drops the table's link tagged `at`. False when it has none. */
+/** Drops the table's links tagged `at` (an expression has one per source). False when it has none. */
 function releaseTableLink(table, at) {
+  let found = false;
   let previous = null;
-  for (let l = table.deps; l !== null; previous = l, l = l.nextDep) {
+  for (let l = table.deps; l !== null; ) {
+    const next = l.nextDep;
     if (l.at === at) {
       removeSub(l);
       if (previous === null) {
-        table.deps = l.nextDep;
+        table.deps = next;
       } else {
-        previous.nextDep = l.nextDep;
+        previous.nextDep = next;
       }
       if (table.depsTail === l) {
         table.depsTail = previous;
       }
-      return true;
+      found = true;
+    } else {
+      previous = l;
     }
+    l = next;
   }
-  return false;
+  return found;
+}
+
+/**
+ * A source of an expression the table adopted changed: the expression becomes a real computed value, linked to the table
+ * in place of its probe links. Returns its value (or BOUND_FAILED).
+ */
+function upgradeExpr(table, l) {
+  const expr = l.expr;
+  const at = l.at;
+  releaseTableLink(table, at);
+  expr.seed = null;
+  expr.taken = false;
+  const node = materialize(expr).node;
+  const value = peekBound(node);
+  if (value !== BOUND_FAILED) {
+    addLink(table, node).at = at;
+  }
+  return value;
 }
 
 const BOUND_FAILED = {};
@@ -1064,6 +1172,7 @@ function isSignal(value) {
 
 module.exports = {
   IS_SIGNAL,
+  setDeriveSeed,
   signal,
   computed,
   effect,
@@ -1086,6 +1195,7 @@ module.exports = {
   observeWith,
   linkTable,
   releaseTableLink,
+  upgradeExpr,
   peekBound,
   BOUND_FAILED,
   unobserve,
