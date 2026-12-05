@@ -170,7 +170,7 @@ internal object LoomPlatform {
 
   private class VtCaptured(val olds: List<VtOld>, val host: WeakReference<View>)
 
-  private fun viewFor(tag: Int): View? {
+  internal fun viewFor(tag: Int): View? {
     val surface = mounting?.get()?.getSurfaceManagerForView(tag) ?: return null
     return if (surface.getViewExists(tag)) surface.getView(tag) else null
   }
@@ -382,6 +382,7 @@ internal object LoomPlatform {
     }
     // Frames resume after time away: the first one must not span it (LoomFrameMonitor).
     nativeFramesResumed()
+    LoomPaintHost.install(activity)
     if (activity != null && probeActivity?.get() !== activity) {
       probeActivity = WeakReference(activity)
       attachProbe(activity)

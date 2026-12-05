@@ -59,6 +59,7 @@ public class JSTouchDispatcher(private val viewGroup: ViewGroup) {
 
     dispatchCancelEvent(androidEvent, eventDispatcher)
     com.facebook.react.fabric.LoomPlatform.releasePress()
+    com.facebook.react.fabric.LoomPaintHost.cancelTouches()
     childIsHandlingNativeGesture = true
 
     if (targetTag != -1) {
@@ -95,6 +96,7 @@ public class JSTouchDispatcher(private val viewGroup: ViewGroup) {
       eventDispatcher: EventDispatcher,
       reactContext: ReactContext?,
   ) {
+    com.facebook.react.fabric.LoomPaintHost.rootTouch(viewGroup, ev)
     val action = ev.action and MotionEvent.ACTION_MASK
     if (action == MotionEvent.ACTION_DOWN) {
       if (targetTag != -1) {

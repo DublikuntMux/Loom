@@ -35,6 +35,7 @@ import com.facebook.react.bridge.UiThreadUtil.runOnUiThread
 import com.facebook.react.common.ReactConstants.TAG
 import com.facebook.react.config.ReactFeatureFlags
 import com.facebook.react.internal.featureflags.ReactNativeFeatureFlags
+import com.facebook.react.fabric.LoomPaintHost
 import com.facebook.react.touch.OnInterceptTouchEventListener
 import com.facebook.react.touch.ReactHitSlopView
 import com.facebook.react.touch.ReactInterceptingViewGroup
@@ -65,6 +66,7 @@ import com.facebook.react.uimanager.style.BorderStyle
 import com.facebook.react.uimanager.style.LogicalEdge
 import com.facebook.react.uimanager.style.Overflow
 import com.facebook.react.views.view.CanvasUtil.enableZ
+import com.facebook.react.views.view.paint.LoomPaintLayer
 import java.util.ArrayList
 import kotlin.concurrent.Volatile
 import kotlin.math.max
@@ -157,6 +159,9 @@ public open class ReactViewGroup public constructor(context: Context?) :
   internal var nativeBackgroundMap: ReadableMap? = null
   internal var nativeForegroundMap: ReadableMap? = null
 
+  /** Loom: the `paint` prop's state; null for a view without a program. */
+  private var loomPaint: LoomPaintLayer? = null
+
   init {
     initView()
   }
@@ -181,6 +186,7 @@ public open class ReactViewGroup public constructor(context: Context?) :
     childrenLayoutChangeListener = null
     onInterceptTouchEventListener = null
     needsOffscreenAlphaCompositing = false
+    loomPaint = null
     backfaceOpacity = 1f
     backfaceVisible = true
     childrenRemovedWhileTransitioning = null
@@ -605,8 +611,49 @@ public open class ReactViewGroup public constructor(context: Context?) :
     super.onDescendantInvalidated(child, target)
   }
 
+  /** Loom: C++ changed this view's `paint`: add or drop its draw state and redraw. */
+  internal fun loomPaintChanged() {
+    if (!LoomPaintHost.has(id)) {
+      if (loomPaint != null) {
+        loomPaint = null
+        LoomPaintHost.untrack(this)
+        invalidate()
+      }
+      return
+    }
+    var layer = loomPaint
+    if (layer == null) {
+      layer = LoomPaintLayer()
+      loomPaint = layer
+      LoomPaintHost.track(this)
+      setWillNotDraw(false)
+    }
+    val wants = LoomPaintHost.wantsTouch(id)
+    if (wants != layer.wantsTouch) {
+      layer.wantsTouch = wants
+      LoomPaintHost.setWantsTouch(this, wants)
+    }
+    invalidate()
+  }
+
+  override fun onDetachedFromWindow() {
+    super.onDetachedFromWindow()
+    if (loomPaint != null) {
+      loomPaint = null
+      LoomPaintHost.untrack(this)
+    }
+  }
+
   override fun onAttachedToWindow() {
     super.onAttachedToWindow()
+    if (LoomPaintHost.seen) {
+      val layer = loomPaint
+      if (layer != null) {
+        layer.attached()
+      } else if (LoomPaintHost.has(id)) {
+        loomPaintChanged()
+      }
+    }
     if (_removeClippedSubviews) {
       updateClippingRect()
     }
@@ -939,10 +986,23 @@ public open class ReactViewGroup public constructor(context: Context?) :
   }
 
   override fun dispatchDraw(canvas: Canvas) {
+    val paint = loomPaint
+    if (paint == null) {
+      if (_overflow != Overflow.VISIBLE || getTag(R.id.filter) != null) {
+        clipToPaddingBox(this, canvas)
+      }
+      super.dispatchDraw(canvas)
+      return
+    }
+    // The paint draws before the overflow clip and after it ends: it bleeds past the box, the children do not.
+    paint.drawBelow(this, canvas)
+    val token = canvas.save()
     if (_overflow != Overflow.VISIBLE || getTag(R.id.filter) != null) {
       clipToPaddingBox(this, canvas)
     }
     super.dispatchDraw(canvas)
+    canvas.restoreToCount(token)
+    paint.drawAbove(this, canvas)
   }
 
   override fun drawChild(canvas: Canvas, child: View, drawingTime: Long): Boolean {
