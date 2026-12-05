@@ -2,7 +2,7 @@
 
 #pragma once
 
-// LoomList on the renderer (v2 plan 7.2): one controller per list node. Rows are recycled React cells, a small pool
+// LoomList on the renderer: one controller per list node. Rows are recycled React cells, a small pool
 // per item type. The controller binds an item into a cell by evaluating the cell's binding programs over the item's
 // fields (LoomListBind.h) and patching only what changed, lays the cell out on the worker (`layoutRow`) as the core
 // places it, and sends everything in one commit per step. JS is not involved while scrolling: it sends data (fields),
@@ -51,16 +51,16 @@ struct HostState {
   std::atomic<int> dragPhase{0};
   std::atomic<uint64_t> dragKey{0};
   std::atomic<double> dragCenter{0};
-  /** The host's pull-to-refresh released: the core reports it as a `refresh` list event (plan 6.4). */
+  /** The host's pull-to-refresh released: the core reports it as a `refresh` list event. */
   std::atomic<int> refreshPending{0};
-  /** Measured UI-thread cost of apply ops, in microseconds (plan 8.1): create, patch, attach. */
+  /** Measured UI-thread cost of apply ops, in microseconds: create, patch, attach. */
   std::atomic<float> costCreate{80};
   std::atomic<float> costPatch{20};
   std::atomic<float> costAttach{20};
-  /** The per-frame UI apply budget in microseconds (plan 8.1); 0 disables the budget. */
+  /** The per-frame UI apply budget in microseconds; 0 disables the budget. */
   std::atomic<uint32_t> budgetUs{4000};
   /**
-   * The item key each cell shows, by cell slot (v2 plan 3.2): written by the worker on every bind, read by JS before
+   * The item key each cell shows, by cell slot: written by the worker on every bind, read by JS before
    * an event reaches a cell (the catch-up render). 0 while a cell shows nothing.
    */
   std::array<std::atomic<uint64_t>, kMaxCells> cellKeys{};
@@ -76,7 +76,7 @@ inline bool isCoreHostProp(const std::string& key) {
       key == "loomShift" || key == "loomSticky" || key == "loomRows" || key == "loomBlank";
 }
 
-/** The host side's entry point: published offsets reach the list's worker step (plan 8). */
+/** The host side's entry point: published offsets reach the list's worker step. */
 class ListInbox {
  public:
   static ListInbox& get();
@@ -155,7 +155,7 @@ class ListController {
     bool live{false};
     Tag tag{0};
     uint32_t type{0};
-    /** Values mode: JS renders the cell for each item native assigns (v2 plan 7.2). */
+    /** Values mode: JS renders the cell for each item native assigns. */
     bool values{false};
     std::vector<Binding> bindings;
     /** The item the cell's views show now (bound mode), or the one assigned to it (values mode). */
@@ -327,7 +327,7 @@ class ListController {
   bool offsetHeld_{false};
 
   /**
-   * An animated scroll (plan 9.1). A close target is one host animation to its exact offset. A far target first jumps
+   * An animated scroll. A close target is one host animation to its exact offset. A far target first jumps
    * to one viewport before it, then the host animates the last viewport once those rows are measured.
    */
   struct AnimatedScroll {
@@ -342,7 +342,7 @@ class ListController {
   } animated_;
 
   void beginAnimatedScroll(uint32_t index, Align align, float offset, bool hasFinal, double final);
-  /** Stores the list's measured average row size for its `listId` (plan 9.2; averages only, no per-key sizes). */
+  /** Stores the list's measured average row size for its `listId`. */
   void rememberAverage();
   /** Sends the host animation when the destination's visible rows have sizes; true when it did. */
   bool tryFinishAnimatedScroll();

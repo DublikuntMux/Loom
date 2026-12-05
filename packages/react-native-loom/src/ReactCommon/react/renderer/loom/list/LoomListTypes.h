@@ -38,7 +38,7 @@ struct RowInfo {
   uint8_t flags{0};
 };
 
-/** One data change relative to the store's current keys (plan 4.2). */
+/** One data change relative to the store's current keys. */
 struct Splice {
   uint32_t start{0};
   uint32_t deleteCount{0};
@@ -52,16 +52,16 @@ struct Record {
   bool measured{false};
   /** Main-axis size, valid when `measured`. */
   float size{0};
-  /** The cross-axis width `size` was measured at. A different width makes it an estimate again (plan 5.2). */
+  /** The cross-axis width `size` was measured at. A different width makes it an estimate again. */
   float sizeWidth{0};
   /** The advance this row contributes to the running sums (size or estimate, scaled and with the gap). */
   float counted{0};
-  /** Sticky placement for grid and masonry (plan 18.2): the lane the row was first placed in, -1 when never. */
+  /** Sticky placement for grid and masonry: the lane the row was first placed in, -1 when never. */
   int16_t lane{-1};
 };
 
 /**
- * Measures a row as the core places it (v2 plan 7.1): the controller binds a cell for `key`, lays it out at `width`
+ * Measures a row as the core places it: the controller binds a cell for `key`, lays it out at `width`
  * and writes its main-axis size. `mustFill` is true for a row that intersects the viewport: it is always measured.
  * False means the row cannot be shown yet (no free cell, no fields, a values-mode cell waiting for JS); the core
  * places it at its estimate as pending and asks again on the next plan.
@@ -112,7 +112,7 @@ struct OffsetMap {
   }
 };
 
-/** The sticky row for the frame: the host translates it by the scroll every frame (plan 18.4). */
+/** The sticky row for the frame: the host translates it by the scroll every frame. */
 struct StickyInfo {
   bool present{false};
   Key key{kNoKey};
@@ -129,7 +129,7 @@ struct Viewable {
   std::vector<Key> left;
 };
 
-/** What `plan` returns: the diff against the previous frame, ready to apply as one mount batch (plan 8, 9.1). */
+/** What `plan` returns: the diff against the previous frame, ready to apply as one mount batch. */
 struct Frame {
   /** Rows entering the placed range, in index order. */
   std::vector<Placement> attach;
@@ -137,7 +137,7 @@ struct Frame {
   std::vector<Placement> move;
   /** Rows leaving the placed range. */
   std::vector<Key> detach;
-  /** The native offset to set in this batch (a jump, an edge correction), or NaN. Applied last (plan 9.1). */
+  /** The native offset to set in this batch (a jump, an edge correction), or NaN. Applied last. */
   double setOffset{std::numeric_limits<double>::quiet_NaN()};
   /** The content size on the main axis (estimated total, plan 5.5). */
   float contentSize{0};
@@ -149,14 +149,14 @@ struct Frame {
   uint32_t pendingRows{0};
   /** Of those, rows that intersect the viewport. */
   uint32_t pendingVisible{0};
-  /** An edge correction: add this to the host's current offset, in the same batch as the moved rows (plan 5.5). */
+  /** An edge correction: add this to the host's current offset, in the same batch as the moved rows. */
   double shift{0};
   bool startReached{false};
   bool endReached{false};
   Viewable viewable;
   /** The reported (virtual) offset of the frame's scroll position. */
   double reportedOffset{0};
-  /** Per-frame work counters for the bounded-work tests (plan 14). */
+  /** Per-frame work counters for the bounded-work tests. */
   uint32_t rowsPlaced{0};
   uint32_t rowsTrimmed{0};
 
@@ -180,7 +180,7 @@ struct Config {
   float padCrossEnd{0};
   float estimated{64};
   bool alignAtEnd{false};
-  /** Prepare zone, in viewports (plan 5.3). */
+  /** Prepare zone, in viewports. */
   float backZone{0.25f};
   float minLead{0.5f};
   float maxLead{3.0f};

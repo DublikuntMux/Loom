@@ -779,7 +779,7 @@ class LoomRenderer final {
     afterCommit_ = std::move(callback);
   }
   /**
-   * LoomList (v2 plan 7.2): lays out one cell subtree on its own, at `crossSize` on the cross axis, and reads its
+   * LoomList: lays out one cell subtree on its own, at `crossSize` on the cross axis, and reads its
    * size. The props patched since the last commit are synced into Yoga and its texts are rebuilt first, so the size
    * is the one the next commit lays the cell out at. False when the subtree has not been through a commit yet.
    */
@@ -1978,11 +1978,9 @@ class LoomRenderer final {
   /**
    * Tags in insertion order, each at most once.
    *
-   * The pending state updates and layout events used to be `std::vector<Tag>`
-   * with a `std::find` before every `push_back`, which is quadratic in the
-   * number of nodes that report layout or text state in one commit. Membership
-   * is tracked here instead, so the commit stays linear and the publication
-   * order is unchanged.
+   * Holds the pending state updates and layout events. Membership is tracked
+   * here rather than with a `std::find` per insert, so a commit stays linear in
+   * the number of nodes that report layout or text state.
    */
   class TagSet {
    public:

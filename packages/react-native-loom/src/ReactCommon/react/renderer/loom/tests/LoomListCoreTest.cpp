@@ -2,7 +2,7 @@
  * Copyright (c) Meta Platforms, Inc. and affiliates.
  * Licensed under the MIT license in the LICENSE file in the root directory.
  */
-// LoomList core tests (plan section 14). Platform-free: the core is driven the way the controller drives it, with a
+// LoomList core tests. Platform-free: the core is driven the way the controller drives it, with a
 // fake row source that sizes rows exactly.
 
 #include <gtest/gtest.h>
@@ -775,7 +775,7 @@ TEST(LoomListCoreTest, RandomizedModelCheck) {
   }
 }
 
-// The reported (virtual) offset a scroll handler reads (plan 5.6, Reanimated's scroll worklets): continuous, exact at
+// The reported (virtual) offset a scroll handler reads: continuous, exact at
 // the top, monotonic, and invertible for scrollToOffset.
 TEST(LoomListCoreTest, OffsetMapIsContinuousExactAtTheTopAndInvertible) {
   // The core composed a map after learning the estimates above were off by +120 over the 600 px to the top.

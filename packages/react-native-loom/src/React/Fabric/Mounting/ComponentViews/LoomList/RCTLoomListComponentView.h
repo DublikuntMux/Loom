@@ -10,7 +10,7 @@
 NS_ASSUME_NONNULL_BEGIN
 
 /**
- * LoomList's iOS host as a Fabric component view (plan 6.2, 17 item 8): the LoomList scroll host inside, driven by
+ * LoomList's iOS host as a Fabric component view: the LoomList scroll host inside, driven by
  * `LoomListViewProps` (the `loom*` commands the core writes) and reporting scroll events through its event emitter.
  * A classic RCTViewManager cannot serve this component under Loom's renderer: the legacy interop wrapper never gets
  * its descriptor state (the coordinator), so no paper view is created.

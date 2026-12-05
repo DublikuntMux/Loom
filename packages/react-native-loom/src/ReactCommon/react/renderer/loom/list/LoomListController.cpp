@@ -20,7 +20,7 @@ constexpr auto kViewableInterval = std::chrono::milliseconds(100);
 /** Spare cells per type beyond what the window holds: the first rows of a fling never wait for JS. */
 constexpr uint32_t kMinSpare = 3;
 
-// What a list remembers between mounts, by `listId` (plan 9.2): the average row size, so a second visit starts from a
+// What a list remembers between mounts, by `listId`: the average row size, so a second visit starts from a
 // good estimate. Per-key sizes are not kept: keys are interned per mount.
 std::mutex gRememberedMutex;
 std::unordered_map<uint32_t, float> gRemembered;
@@ -224,7 +224,7 @@ void ListController::splice(const ListOp& op) {
     removed.push_back(core_.keyAt(i));
   }
   // A splice that replaces every row is a new data set: the anchor resets to the start (or the end for a chat) when
-  // its key is gone (plan 13).
+  // its key is gone.
   if (oldCount > 0 && start == 0 && del == oldCount && !splice.inserted.empty()) {
     core_.replaceAll(splice.inserted);
   } else {
@@ -235,7 +235,7 @@ void ListController::splice(const ListOp& op) {
       continue; // moved, not deleted
     }
     fields_.erase(key);
-    signals_.erase(key); // item signals are freed with their item (v2 plan 3.1)
+    signals_.erase(key); // item signals are freed with their item
     changed_.erase(key);
     needFields_.erase(key);
     requestedFields_.erase(key);
@@ -258,7 +258,7 @@ void ListController::splice(const ListOp& op) {
     }
   }
   if (animated_.active && pendingOffset_.set && !animated_.hasFinal && animated_.key != kNoKey) {
-    // A splice above the destination moved its index: the pending host animation follows the key (plan 9.1).
+    // A splice above the destination moved its index: the pending host animation follows the key.
     const int64_t index = core_.indexOf(animated_.key);
     double target = 0;
     if (index >= 0) {
@@ -646,7 +646,7 @@ bool ListController::bindCell(LoomRenderer& renderer, uint32_t slot, Key key) {
   Cell& cell = cells_[slot];
   bool layoutChanged = cell.key != key;
   if (layoutChanged) {
-    cell.signals = LoomValue(); // cell-scoped state starts over for the new item (v2 plan 3.1)
+    cell.signals = LoomValue(); // cell-scoped state starts over for the new item
   }
   cell.key = key;
   publishCellKey(slot, key);
@@ -1138,7 +1138,7 @@ void ListController::publishHostProps(LoomRenderer& renderer, const Frame& frame
     patch.set(kSticky, LoomValue::adopt(out));
   }
   if (releasing) {
-    // The first frame whose visible rows are all there: the host shows the list from here (plan 9.2).
+    // The first frame whose visible rows are all there: the host shows the list from here.
     released_ = true;
     patch.set(kHold, false);
     for (const Tag cell : renderer.takeReplayedListCells(tag_)) {
@@ -1199,7 +1199,7 @@ void ListController::handleDrag(LoomRenderer& renderer) {
     core_.cancelOverlay();
   }
   if (overlayWaiting_ && core_.overlayActive() && now > overlayDeadline_) {
-    // The app never confirmed the move: rows go back to the store order (plan 18.5).
+    // The app never confirmed the move: rows go back to the store order.
     overlayWaiting_ = false;
     core_.cancelOverlay();
   } else if (!core_.overlayActive()) {
@@ -1367,7 +1367,7 @@ void ListController::step(LoomRenderer& renderer) {
   input.velocity = host_->velocity.load(std::memory_order_relaxed);
   input.viewport = main;
   input.cross = cross;
-  // Viewability (plan 9): on settle, and at most every 100 ms while scrolling.
+  // Viewability: on settle, and at most every 100 ms while scrolling.
   input.wantViewable =
       std::chrono::steady_clock::now() - lastViewableAt_ >= kViewableInterval || std::fabs(input.velocity) < 1.0;
   viewableComputed_ = input.wantViewable;
@@ -1398,7 +1398,7 @@ void ListController::step(LoomRenderer& renderer) {
   rememberAverage();
   publishHostProps(renderer, frame);
   commitTree(renderer);
-  // Layout parity (v2 plan 12): a row's size is cached from the layout it was measured in. Whatever changed the layout
+  // Layout parity: a row's size is cached from the layout it was measured in. Whatever changed the layout
   // since (the host's scale or fonts settling, an image's size, text measured in another context), the committed
   // layout is the truth: a shown row whose committed size differs is placed again from it in the next step.
   bool corrected = false;

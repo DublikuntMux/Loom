@@ -1083,8 +1083,8 @@ internal class LoomViewApplier(
     /** Below this many plain views a batch is too small for the hand-over to pay. */
     private const val VIEW_POOL_MINIMUM = 32
 
-    // Running (EWMA) UI-thread apply costs, microseconds: the core sizes each batch to the budget with these
-    // (plan 8.1). Measured around the three ops that dominate a batch; published to every live list after a batch.
+    // Running (EWMA) UI-thread apply costs, microseconds: the core sizes each batch to the budget with these.
+    // Measured around the three ops that dominate a batch; published to every live list after a batch.
     private var costCreateUs = 80f
     private var costPatchUs = 20f
     private var costAttachUs = 20f

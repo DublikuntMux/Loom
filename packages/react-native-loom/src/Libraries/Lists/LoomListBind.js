@@ -1,5 +1,5 @@
 /**
- * LoomList bindings (v2 plan 2, 4, 5): the runtime half of the compiler's list analysis (babel/listBind.js).
+ * LoomList bindings: the runtime half of the compiler's list analysis (babel/listBind.js).
  *
  * A cell is a React component instance, rendered with one real item. The compiler records, per component, how its
  * props reach host views as small programs; at render the programs are resolved against where each prop came from
@@ -678,7 +678,7 @@ function programKey(node: any): string {
   return '[' + node.map(programKey).join(',') + ']';
 }
 
-// ---- Props getters (v2 plan 4.1): a component whose props reach its views through JS the programs cannot express.
+// ---- Props getters: a component whose props reach its views through JS the programs cannot express.
 
 /** The render records the value of each hook the getter reads (`h[i]`); outside a cell `h` is undefined. */
 function keep(h: ?Array<any>, i: number, value: any): any {
@@ -1068,7 +1068,7 @@ function mark(fn: any, bindable: any): any {
 
 const EMPTY: Array<any> = [];
 
-// ---- Item-scoped signals (v2 plan 3.1): one signal per (item, call site), whichever cell shows the item.
+// ---- Item-scoped signals: one signal per (item, call site), whichever cell shows the item.
 
 /**
  * `useLoomSignal` / `useLoomComputed` inside a cell. `site` is the call site's id plus its occurrence in the cell, so
@@ -1151,7 +1151,7 @@ function itemComputed(cell: any, site: string, fn: () => any, program: any): any
   return sig;
 }
 
-// ---- Adapters (v2 plan 4): library components the compiler does not see, bound by what they do with their props.
+// ---- Adapters: library components the compiler does not see, bound by what they do with their props.
 
 /**
  * Processors: values JS computes per item for a native prop (`['js', name, path]` becomes a processed field). Each

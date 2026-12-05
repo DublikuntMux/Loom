@@ -27,7 +27,7 @@
   CGFloat _pendingShift;
   BOOL _hasPendingShift;
   // A shift that arrives while the scroll view is decelerating cannot move `contentOffset` without stopping the
-  // deceleration, so the momentum is carried on by hand (plan 6.2, step 0).
+  // deceleration, so the momentum is carried on by hand.
   CADisplayLink *_momentum;
   CGFloat _momentumVelocity;
   CFTimeInterval _momentumLast;
@@ -55,7 +55,7 @@
   CGFloat _dragTranslation;
   CGFloat _autoScroll;
   CADisplayLink *_reorderLink;
-  // ScrollView surface (plan 6.4).
+  // ScrollView surface.
   BOOL _automaticallyAdjustContentInsetsValue;
   NSString *_contentInsetAdjustmentBehaviorValue;
   // Bench-only stale-frame check (LoomList `loomTestHooks`), the same check the Android host runs in dispatchDraw.
@@ -65,7 +65,7 @@
   NSUInteger _posMismatch;
   NSUInteger _staleContent;
   double _blankPxFrames;
-  // Pull-to-refresh (plan 6.4): a plain UIRefreshControl driven by the JS component's refreshControl props.
+  // Pull-to-refresh: a plain UIRefreshControl driven by the JS component's refreshControl props.
   UIRefreshControl *_refreshControl;
 }
 
@@ -212,7 +212,7 @@
   _scrollView.bounces = value;
 }
 
-#pragma mark - ScrollView surface (plan 6.4)
+#pragma mark - ScrollView surface
 
 - (void)setSnapToInterval:(CGFloat)value
 {
@@ -851,7 +851,7 @@
   LoomListPublish((int)self.reactTag.integerValue, [self mainOffset], velocity, _dragging ? 1 : 0, MAX(_offsetSeq, MAX(_shiftSeq, _animateSeq)));
 }
 
-// The status-bar tap is a jump like any other: the core prepares the start before the offset moves (plan 9.1).
+// The status-bar tap is a jump like any other: the core prepares the start before the offset moves.
 - (BOOL)scrollViewShouldScrollToTop:(UIScrollView *)scrollView
 {
   [_scrollView setContentOffset:CGPointZero animated:YES];
@@ -900,7 +900,7 @@
   }
 }
 
-#pragma mark - Drag to reorder (plan 18.5)
+#pragma mark - Drag to reorder
 
 - (UIView *)rowAtPoint:(CGPoint)point
 {

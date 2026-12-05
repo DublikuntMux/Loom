@@ -1,5 +1,5 @@
 /**
- * Sections and chrome (header, footer, empty) as rows of the one keyed sequence (plan 18.4, 13): the core has no section
+ * Sections and chrome (header, footer, empty) as rows of the one keyed sequence: the core has no section
  * paths, and an unchanged section object keeps its row objects, so the diff by identity skips it.
  *
  * @flow
