@@ -66,6 +66,8 @@ test('a read that only feeds the initial value of a signal does not subscribe th
   const store = 'const app = createStore({count: 1});\n';
   const initial = compile(HEAD + store + 'export function Row() { const n = useLoomSignal(app.count); return <Text>{n.value}</Text>; }');
   assert.doesNotMatch(initial, /_loomR\.track/);
+  const react = compile(HEAD + "import {useRef, useEffect} from 'react';\n" + store + 'export function Row() { const r = useRef(app.count); useEffect(() => { r.current = 1; }, []); return <Text>row</Text>; }');
+  assert.doesNotMatch(react, /_loomR\.track/);
   const live = compile(HEAD + store + 'export function Row() { const n = useLoomSignal(app.count); if (app.count > 1) { return null; } return <Text>{n.value}</Text>; }');
   assert.match(live, /_loomR\.track\("Row"/);
 });

@@ -34,7 +34,7 @@ const SIGNAL_VALUE_PROPS = new Set(['value']);
 const fs = require('fs');
 const nodePath = require('path');
 
-const SUMMARY_VERSION = 2;
+const SUMMARY_VERSION = 3;
 const SOURCES = new Set(['react-native-loom', 'react-native/Libraries/Loom']);
 const FACTORIES = {
   signal: 'signal',
@@ -722,14 +722,32 @@ function createModel(program, file, options) {
     return ref[0] === 'prop' && ref[3] === '*';
   }
 
+  const REACT_INITIAL = {useState: 0, useRef: 0, useReducer: 1};
+
+  /** The index of the initial-value argument of a state hook call, or -1: Loom's `useLoomSignal`, React's `useState`, `useRef`, `useReducer`. */
+  function initialArgument(call) {
+    const callee = call.get('callee');
+    if (loomImported(callee) === 'useLoomSignal') {
+      return 0;
+    }
+    if (callee.isIdentifier()) {
+      const binding = call.scope.getBinding(callee.node.name);
+      if (binding !== undefined && binding.kind === 'module' && binding.path.isImportSpecifier() && binding.path.parent.source.value === 'react') {
+        const name = binding.path.node.imported.name || binding.path.node.imported.value;
+        return Object.prototype.hasOwnProperty.call(REACT_INITIAL, name) ? REACT_INITIAL[name] : -1;
+      }
+    }
+    return -1;
+  }
+
   /**
-   * Whether `path` is inside the initial value of a `useLoomSignal(...)`: it is read once, so a change to what it reads
-   * renders nothing and needs no subscription.
+   * Whether `path` is inside the initial value of a state hook (`useLoomSignal`, `useState`, `useRef`, `useReducer`): it is
+   * read once, so a change to what it reads renders nothing and needs no subscription.
    */
   function inInitialValue(path) {
     for (let at = path; at.parentPath !== null && !at.isFunction(); at = at.parentPath) {
       const parent = at.parentPath;
-      if (parent.isCallExpression() && parent.node.arguments[0] === at.node && loomImported(parent.get('callee')) === 'useLoomSignal') {
+      if (parent.isCallExpression() && at.listKey === 'arguments' && at.key === initialArgument(parent)) {
         return true;
       }
     }
