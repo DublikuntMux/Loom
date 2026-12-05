@@ -3,7 +3,8 @@
  * shared animation backend), and the parts of the API that run in JavaScript keep working:
  * - a native `Animated.loop` still calls its finish callback (AnimatedImplementation.js);
  * - `Animated.event` keeps the driver it asks for, so a JS-driven event is a plain function (AnimatedEvent.js);
- * - `__getValue()` reads native's value while native drives it, and JavaScript's otherwise (nodes/AnimatedValue.js).
+ * - `__getValue()` reads native's value while native drives it, and JavaScript's otherwise (nodes/AnimatedValue.js);
+ * - an Animated value on a plain host view connects that view, as on `Animated.View` (LoomAnimated.js).
  */
 'use strict';
 
@@ -69,6 +70,8 @@ jest.mock('../NativeAnimatedModule', () => ({__esModule: true, default: mockModu
 const Animated = require('../AnimatedImplementation').default;
 const {AnimatedEvent} = require('../AnimatedEvent');
 const NativeAnimatedHelper = require('../../../src/private/animated/NativeAnimatedHelper').default;
+const {resolveProps, disposeBindings} = require('../../Renderer/loom/LoomBind');
+const {flushConnects} = require('../../Renderer/loom/LoomAnimated');
 
 function flush() {
   NativeAnimatedHelper.API.flushQueue();
@@ -161,5 +164,40 @@ describe('Animated with the native driver forced', () => {
 
     event.__detach({}, 'onScroll');
     expect(value.__loomNativeEvents).toBe(0);
+  });
+
+  it('connects a plain host view for native animations, and disconnects it on dispose', () => {
+    for (const fn of Object.values(mockModule)) fn.mockClear();
+    const value = new Animated.Value(0);
+    const view = {nativeTag: 9, type: {id: 1, name: 'RCTView', attrs: {}, process: {}, diffs: {}}, currentProps: {}, container: {containerTag: 1}, placed: true};
+    const resolved = resolveProps(view, {style: {opacity: value, transform: [{translateY: value}]}});
+    expect(resolved.style.opacity).toBe(0);
+    flushConnects();
+    Animated.timing(value, {toValue: 1, duration: 100, useNativeDriver: true}).start();
+    flush();
+    expect(mockModule.connectAnimatedNodeToView).toHaveBeenCalledTimes(1);
+    const config = mockModule.createAnimatedNode.mock.calls.map(c => c[1]).find(c => c.type === 'props');
+    expect(Object.keys(config.props)).toEqual(['style']);
+    const style = mockModule.createAnimatedNode.mock.calls.map(c => c[1]).find(c => c.type === 'style');
+    expect(Object.keys(style.style).sort()).toEqual(['opacity', 'transform']);
+    disposeBindings(view);
+    flush();
+    expect(mockModule.disconnectAnimatedNodeFromView).toHaveBeenCalledTimes(1);
+  });
+
+  it('resolves values in style and transform, and keeps the node on an identical re-render', () => {
+    const value = new Animated.Value(1);
+    const scale = value.interpolate({inputRange: [0, 1], outputRange: [2, 4]});
+    const view = {nativeTag: 11, type: {id: 1, name: 'RCTView', attrs: {}, process: {}, diffs: {}}, currentProps: {}, container: {containerTag: 1}, placed: true};
+    const props = {style: [{opacity: value, transform: [{scale}]}]};
+    const resolved = resolveProps(view, props);
+    view.currentProps = resolved;
+    expect(resolved.style[0].opacity).toBe(1);
+    expect(resolved.style[0].transform[0].scale).toBe(4);
+    const node = view.loomAnimated.node;
+    resolveProps(view, {style: [{opacity: value, transform: [{scale}]}]});
+    expect(view.loomAnimated.node).toBe(node);
+    disposeBindings(view);
+    expect(view.loomAnimated).toBeNull();
   });
 });

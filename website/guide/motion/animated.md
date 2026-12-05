@@ -71,10 +71,25 @@ const responder = PanResponder.create({
 
 `Animated.event` keeps the driver it asks for:
 
-| `Animated.event(..., {useNativeDriver})` | What it is                                                                                         |
-| ---------------------------------------- | -------------------------------------------------------------------------------------------------- |
-| `false`                                  | A function. It works on any component (`ScrollView`, `FlatList`, a `PanResponder`).                 |
-| `true`                                   | Read natively, with no JavaScript per event. It needs an `Animated` component (`Animated.ScrollView`). |
+- `useNativeDriver: false` makes a function. It works on any component (`ScrollView`, `FlatList`, a
+  `PanResponder`).
+- `useNativeDriver: true` is read natively, with no JavaScript per event. It needs an `Animated`
+  component (`Animated.ScrollView`).
+
+## Any view
+
+An `Animated` value works in the props and style of any view, not only `Animated.View`: a plain
+`View`, an `Image`, a library's native component. It animates natively in the same way.
+
+```tsx
+const spin = useRef(new Animated.Value(0)).current;
+const rotate = spin.interpolate({inputRange: [0, 1], outputRange: ['0deg', '360deg']});
+
+<View style={{transform: [{rotate}]}} />
+```
+
+A component that checks or converts the prop in JavaScript first, such as `Text`'s `numberOfLines`,
+still needs a plain value. This needs the Loom JS renderer.
 
 ## Reading values
 

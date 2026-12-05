@@ -413,10 +413,7 @@ function createPanSource(options) {
         throw new TypeError(`Loom: usePanSource release.${key} must be an array of numbers, got ${JSON.stringify(spec[key])}.`);
       }
     }
-    const ui = manager();
-    if (ui != null && typeof ui.loomSourceRelease === 'function') {
-      ui.loomSourceRelease(made.id, spec);
-    }
+    setRelease(made.id, spec);
   }
   return made;
 }

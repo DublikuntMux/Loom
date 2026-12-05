@@ -6,6 +6,7 @@
 'use strict';
 
 const {DefaultEventPriority} = require('react-reconciler/constants');
+const {flushConnects: flushAnimatedConnects, holdsNode: holdsAnimatedNode} = require('./LoomAnimated');
 const {createPublicInstance, createPublicTextInstance, deepFreezeAndThrowOnMutationInDev} = require('./LoomRNContract');
 const {
   OP_CREATE,
@@ -134,7 +135,7 @@ function createInstance(type, props, container, hostContext, fiber) {
     const desc = variantFor(props.desc, hostContext.isInAParentText);
     return createBlockInstance(desc, props.v, props, container, fiber);
   }
-  if (__DEV__) {
+  if (__DEV__ && !holdsAnimatedNode(props)) {
     deepFreezeAndThrowOnMutationInDev(props);
   }
   // Stock `Text` chooses RCTText / RCTVirtualText from React's TextAncestorContext, which an elided `View`
@@ -450,7 +451,9 @@ function commitUpdate(instance, type, oldProps, newProps) {
     return;
   }
   if (__DEV__) {
-    deepFreezeAndThrowOnMutationInDev(newProps);
+    if (!holdsAnimatedNode(newProps)) {
+      deepFreezeAndThrowOnMutationInDev(newProps);
+    }
     if (newProps.style !== oldProps.style && newProps.style != null) {
       PropCheck.checkStyle(newProps.style, instance.type, instance.internalInstanceHandle);
     }
@@ -1207,6 +1210,7 @@ function resetAfterCommit(container) {
       global.__loomLaunchCommitted?.();
     }
   }
+  flushAnimatedConnects();
   if (screenSnapshotCalls.length > 0) {
     const ui = global.nativeFabricUIManager;
     for (const [method, surface, tag, id] of screenSnapshotCalls.splice(0)) {
