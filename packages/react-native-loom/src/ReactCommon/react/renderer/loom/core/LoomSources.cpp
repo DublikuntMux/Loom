@@ -228,6 +228,31 @@ uint32_t LoomSources::producerOf(Tag tag, Kind kind) const {
 }
 
 namespace {
+/** 2D gradient noise: smooth, deterministic, in [-1, 1]. */
+double gradientNoise(double x, double y) {
+  const auto hash = [](int64_t i, int64_t j) {
+    uint32_t h = static_cast<uint32_t>(i) * 374761393u + static_cast<uint32_t>(j) * 668265263u;
+    h = (h ^ (h >> 13)) * 1274126177u;
+    return h ^ (h >> 16);
+  };
+  const auto gradient = [&](int64_t i, int64_t j, double dx, double dy) {
+    const double angle = (hash(i, j) & 0xffff) * (6.283185307179586 / 65536.0);
+    return std::cos(angle) * dx + std::sin(angle) * dy;
+  };
+  const double fx = std::floor(x);
+  const double fy = std::floor(y);
+  const auto i = static_cast<int64_t>(fx);
+  const auto j = static_cast<int64_t>(fy);
+  const double dx = x - fx;
+  const double dy = y - fy;
+  const auto fade = [](double t) { return t * t * t * (t * (t * 6 - 15) + 10); };
+  const double u = fade(dx);
+  const double v = fade(dy);
+  const double top = gradient(i, j, dx, dy) * (1 - u) + gradient(i + 1, j, dx - 1, dy) * u;
+  const double bottom = gradient(i, j + 1, dx, dy - 1) * (1 - u) + gradient(i + 1, j + 1, dx - 1, dy - 1) * u;
+  return std::clamp((top * (1 - v) + bottom * v) * 1.4142135623730951, -1.0, 1.0);
+}
+
 /** Two host colors mixed per channel; keeps the host's form (Android sends signed 32-bit, iOS unsigned). */
 double mixColor(double from, double to, double t) {
   const auto a = static_cast<uint32_t>(static_cast<int64_t>(from));
@@ -275,6 +300,10 @@ uint32_t LoomSources::parse(const folly::dynamic& value, std::vector<Expr>& node
   } else if (op == "mod") {
     expr.op = Expr::Op::Mod;
     expr.args = {argument(1), argument(2)};
+  } else if (op == "noise") {
+    // ['noise', x] or ['noise', x, y]: smooth gradient noise in [-1, 1].
+    expr.op = Expr::Op::Noise;
+    expr.args = value.size() > 2 ? std::vector<uint32_t>{argument(1), argument(2)} : std::vector<uint32_t>{argument(1)};
   } else if (op == "add" || op == "sub" || op == "mul" || op == "div" || op == "min" || op == "max") {
     expr.op = op == "add" ? Expr::Op::Add
         : op == "sub"     ? Expr::Op::Sub
@@ -425,6 +454,8 @@ double LoomSources::evaluate(const std::vector<Expr>& nodes, uint32_t index, boo
       const double divisor = arg(1);
       return divisor == 0 ? 0 : arg(0) - divisor * std::floor(arg(0) / divisor);
     }
+    case Expr::Op::Noise:
+      return gradientNoise(arg(0), expr.args.size() > 1 ? arg(1) : 0.5);
     case Expr::Op::Min:
       return std::min(arg(0), arg(1));
     case Expr::Op::Max:

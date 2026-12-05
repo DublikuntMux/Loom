@@ -450,6 +450,29 @@ function initialOf(tree) {
 }
 
 /** `tree` evaluated with `read(sourceId, channel)` for its sources; a color tree gives its host color (ARGB). */
+/** The same gradient noise as native (core/LoomSources.cpp), for values read in JavaScript. */
+function gradientNoise(x, y) {
+  const hash = (i, j) => {
+    let h = (Math.imul(i, 374761393) + Math.imul(j, 668265263)) >>> 0;
+    h = Math.imul(h ^ (h >>> 13), 1274126177) >>> 0;
+    return (h ^ (h >>> 16)) >>> 0;
+  };
+  const gradient = (i, j, dx, dy) => {
+    const angle = (hash(i, j) & 0xffff) * ((2 * Math.PI) / 65536);
+    return Math.cos(angle) * dx + Math.sin(angle) * dy;
+  };
+  const fx = Math.floor(x);
+  const fy = Math.floor(y);
+  const dx = x - fx;
+  const dy = y - fy;
+  const fade = t => t * t * t * (t * (t * 6 - 15) + 10);
+  const u = fade(dx);
+  const v = fade(dy);
+  const top = gradient(fx, fy, dx, dy) * (1 - u) + gradient(fx + 1, fy, dx - 1, dy) * u;
+  const bottom = gradient(fx, fy + 1, dx, dy - 1) * (1 - u) + gradient(fx + 1, fy + 1, dx - 1, dy - 1) * u;
+  return Math.max(-1, Math.min(1, (top * (1 - v) + bottom * v) * Math.SQRT2));
+}
+
 function evaluate(tree, read) {
   if (typeof tree === 'number') {
     return tree;
@@ -493,6 +516,8 @@ function evaluate(tree, read) {
       const divisor = arg(2);
       return divisor === 0 ? 0 : arg(1) - divisor * Math.floor(arg(1) / divisor);
     }
+    case 'noise':
+      return gradientNoise(arg(1), tree.length > 2 ? arg(2) : 0.5);
     case 'min':
       return Math.min(arg(1), arg(2));
     case 'max':
@@ -885,7 +910,13 @@ function dispose(instance, viewDeleted) {
   syncProducers(instance, null);
 }
 
+/** Smooth noise in -1 to 1 of a number or two (`noise(clock.multiply(0.8))`), evaluated natively each frame. */
+function noise(x, y) {
+  return y === undefined ? nativeValue(['noise', treeOf(x, 'noise')]) : nativeValue(['noise', treeOf(x, 'noise'), treeOf(y, 'noise')]);
+}
+
 module.exports = {
+  noise,
   nativeValue,
   IS_SOURCE,
   KIND_SCROLL,

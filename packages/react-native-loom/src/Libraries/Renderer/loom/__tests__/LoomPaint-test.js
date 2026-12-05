@@ -5,7 +5,7 @@
 
 jest.mock('../LoomRNContract', () => ({
   processColor: value => {
-    const named = {'#ff0000': 0xffff0000, '#00ff00': 0xff00ff00, red: 0xffff0000, transparent: 0};
+    const named = {'#ff0000': 0xffff0000, '#00ff00': 0xff00ff00, '#f00': 0xffff0000, '#00f': 0xff0000ff, '#0f0': 0xff00ff00, '#fff': 0xffffffff, '#000': 0xff000000, red: 0xffff0000, transparent: 0};
     return named[value] ?? null;
   },
 }));
@@ -104,7 +104,7 @@ describe('Loom paint', () => {
     expect(Paint.parsePathData('m1 1 2 2').slice(0, 2)).toEqual([['M', 1, 1], ['L', 3, 3]]);
     expect(Paint.parsePathData('M0 0 C1 1 2 2 3 3 S5 5 6 6')[2]).toEqual(['C', 4, 4, 5, 5, 6, 6]);
     expect(Paint.parsePathData('M0 0 Q1 1 2 2 T4 4')[2]).toEqual(['Q', 3, 3, 4, 4]);
-    expect(() => Paint.parsePathData('M1 1 A 2 2 0 0 1 3 3')).toThrow(/supports/);
+    expect(() => Paint.parsePathData('M1 1 X 2 2')).toThrow(/supports/);
   });
 
   it('passes a signal as a native source and keeps it current', () => {
@@ -162,5 +162,65 @@ describe('Loom paint', () => {
     await expect(Paint.toImage(p, {width: 0, height: 10})).rejects.toThrow(/width and a height/);
     await expect(Paint.toImage(p, {width: 1, height: 1, format: 'gif'})).rejects.toThrow(/png or jpeg/);
     await expect(Paint.toImage({}, {width: 1, height: 1})).rejects.toThrow(/value paint\(\) returns/);
+  });
+
+  describe('svg', () => {
+    const {svg} = require('../LoomPaintSvg');
+    const SOURCE = `<?xml version="1.0"?>
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 50">
+        <defs><linearGradient id="g" x1="0" x2="1"><stop offset="0" stop-color="#f00"/><stop offset="1" stop-color="#00f"/></linearGradient></defs>
+        <g id="wheel" transform="translate(10 5)" fill="url(#g)">
+          <rect x="0" y="0" width="20" height="10" rx="2"/>
+          <circle cx="30" cy="5" r="5" stroke="#fff" stroke-width="2" fill="none"/>
+        </g>
+        <path id="trace" d="M0 0 A 10 10 0 0 1 20 0" fill="none" stroke="#0f0" stroke-dasharray="4 2"/>
+      </svg>`;
+
+    it('draws shapes into the box, fitted by the viewBox', () => {
+      const program = Paint.paint(() => svg(SOURCE, {w: 200, h: 100}));
+      const fit = program.below[0];
+      expect(fit.t).toBe('group');
+      expect(fit.scale).toEqual([2, 2]);
+      expect(fit.translate).toEqual([0, 0]);
+      const wheel = fit.items[0];
+      expect(wheel.translate).toEqual([10, 5]);
+      expect(wheel.items[0]).toMatchObject({t: 'roundRect', w: 20, h: 10, radius: 2});
+      expect(wheel.items[0].fill).toMatchObject({g: 'linear', from: [0, 0], to: [20, 0]});
+      expect(wheel.items[1]).toMatchObject({t: 'circle', radius: 5, x: 30});
+      expect(wheel.items[1].fill).toBeUndefined();
+    });
+
+    it('moves named parts and turns dashes and arcs into path effects', () => {
+      const program = Paint.paint(() => svg(SOURCE, {w: 100, h: 50, parts: {wheel: {rotate: 45}, trace: {trim: [0, 0.5]}}}));
+      const fit = program.below[0];
+      const wheel = fit.items[0];
+      expect(wheel).toMatchObject({t: 'group', rotate: 45});
+      expect(wheel.origin).toEqual([27.5, 10]);
+      const trace = fit.items[1];
+      expect(trace.t).toBe('path');
+      expect(trace.trim).toEqual([0, 0.5]);
+      expect(trace.dash).toEqual([4, 2]);
+      expect(trace.d.every(segment => segment[0] !== 'A')).toBe(true);
+    });
+
+    it('rejects an id it does not have and lists the ones it has', () => {
+      expect(() => svg(SOURCE, {parts: {nope: {rotate: 1}}})).toThrow(/no element with the id "nope" \(ids: g, wheel, trace\)/);
+      expect(svg.info(SOURCE)).toEqual({width: 100, height: 50, ids: ['g', 'wheel', 'trace']});
+    });
+
+    it('fits with native sizes', () => {
+      const program = Paint.paint(() => svg(SOURCE));
+      expect(program.below[0].scale[0]).toEqual(expect.anything());
+    });
+
+    it('splits an arc into cubics that end on its endpoint', () => {
+      const d = Paint.parsePathData('M0 50 A 50 50 0 1 1 100 50');
+      expect(d[0]).toEqual(['M', 0, 50]);
+      const end = d[d.length - 1];
+      expect(end[0]).toBe('C');
+      expect(end[5]).toBeCloseTo(100);
+      expect(end[6]).toBeCloseTo(50);
+      expect(d.length).toBeGreaterThanOrEqual(3);
+    });
   });
 });

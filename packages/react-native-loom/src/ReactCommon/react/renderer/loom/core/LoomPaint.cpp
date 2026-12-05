@@ -128,6 +128,11 @@ struct ItemX {
   bool useCenter{false};
   int rule{0};
   std::vector<SegX> path;
+  // Path effects: the stroke is cut to [trimStart, trimEnd] of its length and dashed.
+  bool hasTrim{false};
+  Num trimStart, trimEnd;
+  std::vector<Num> dash;
+  Num dashOffset;
   StyleX style;
   // Group
   Num alpha;
@@ -445,6 +450,17 @@ struct Compiler {
         }
         item.path.push_back(std::move(out));
       }
+      if (const auto* trim = value.get_ptr("trim"); trim != nullptr && trim->isArray() && trim->size() == 2) {
+        item.hasTrim = true;
+        item.trimStart = num((*trim)[0]);
+        item.trimEnd = num((*trim)[1], 1);
+      }
+      if (const auto* dash = value.get_ptr("dash"); dash != nullptr && dash->isArray()) {
+        for (const auto& length : *dash) {
+          item.dash.push_back(num(length));
+        }
+      }
+      item.dashOffset = num(value.getDefault("dashOffset", 0));
     } else {
       throw std::invalid_argument("unknown shape '" + type + "'");
     }
@@ -759,6 +775,7 @@ void emitRRectOp(Context& c, int op, const ItemX& item, bool style) {
 }
 
 void emitItem(Context& c, const ItemX& item);
+void emitEffectPath(Context& c, const ItemX& item);
 
 void emitItems(Context& c, const std::vector<ItemX>& items) {
   for (const auto& item : items) {
@@ -917,6 +934,10 @@ void emitItem(Context& c, const ItemX& item) {
       if (item.path.empty() || !styleVisible(c, item.style, false)) {
         return;
       }
+      if (item.hasTrim || !item.dash.empty()) {
+        emitEffectPath(c, item);
+        return;
+      }
       c.out.push_back(static_cast<float>(LoomPaint::kPath));
       c.out.push_back(static_cast<float>(item.rule));
       c.out.push_back(static_cast<float>(item.path.size()));
@@ -931,6 +952,214 @@ void emitItem(Context& c, const ItemX& item) {
       return;
     }
   }
+}
+
+struct Pt {
+  double x, y;
+};
+
+struct Polyline {
+  std::vector<Pt> points;
+  bool closed{false};
+};
+
+/** The path as polylines: curves are subdivided to a flatness the stroke cannot show. */
+std::vector<Polyline> flattenPath(Context& c, const std::vector<SegX>& path) {
+  std::vector<Polyline> out;
+  Pt cur{0, 0};
+  Pt start{0, 0};
+  auto at = [&](const SegX& seg, int i) { return evalNum(c, seg.p[i]); };
+  for (const auto& seg : path) {
+    switch (seg.cmd) {
+      case 0:
+        out.emplace_back();
+        cur = start = {at(seg, 0), at(seg, 1)};
+        out.back().points.push_back(cur);
+        break;
+      case 1:
+        if (out.empty()) {
+          out.emplace_back();
+          out.back().points.push_back(cur);
+        }
+        cur = {at(seg, 0), at(seg, 1)};
+        out.back().points.push_back(cur);
+        break;
+      case 2:
+      case 3: {
+        if (out.empty()) {
+          out.emplace_back();
+          out.back().points.push_back(cur);
+        }
+        const bool cubic = seg.cmd == 3;
+        const Pt p1{at(seg, 0), at(seg, 1)};
+        const Pt p2 = cubic ? Pt{at(seg, 2), at(seg, 3)} : p1;
+        const Pt p3 = cubic ? Pt{at(seg, 4), at(seg, 5)} : Pt{at(seg, 2), at(seg, 3)};
+        const double span = std::hypot(p1.x - cur.x, p1.y - cur.y) + std::hypot(p2.x - p1.x, p2.y - p1.y) +
+            std::hypot(p3.x - p2.x, p3.y - p2.y);
+        const int steps = std::clamp(static_cast<int>(span / 3), 8, 96);
+        for (int i = 1; i <= steps; ++i) {
+          const double t = static_cast<double>(i) / steps;
+          const double u = 1 - t;
+          Pt q;
+          if (cubic) {
+            q.x = u * u * u * cur.x + 3 * u * u * t * p1.x + 3 * u * t * t * p2.x + t * t * t * p3.x;
+            q.y = u * u * u * cur.y + 3 * u * u * t * p1.y + 3 * u * t * t * p2.y + t * t * t * p3.y;
+          } else {
+            q.x = u * u * cur.x + 2 * u * t * p1.x + t * t * p3.x;
+            q.y = u * u * cur.y + 2 * u * t * p1.y + t * t * p3.y;
+          }
+          out.back().points.push_back(q);
+        }
+        cur = p3;
+        break;
+      }
+      default:
+        if (!out.empty()) {
+          out.back().points.push_back(start);
+          out.back().closed = true;
+        }
+        cur = start;
+        break;
+    }
+  }
+  return out;
+}
+
+/** The part of `line` between arc lengths [from, to], appended to `out` as one polyline. */
+void sliceLine(const Polyline& line, double from, double to, std::vector<Polyline>& out) {
+  Polyline piece;
+  double walked = 0;
+  for (size_t i = 1; i < line.points.size(); ++i) {
+    const Pt a = line.points[i - 1];
+    const Pt b = line.points[i];
+    const double length = std::hypot(b.x - a.x, b.y - a.y);
+    const double end = walked + length;
+    if (end > from && walked < to && length > 0) {
+      const double t0 = std::max(from - walked, 0.0) / length;
+      const double t1 = std::min(to - walked, length) / length;
+      const Pt p0{a.x + (b.x - a.x) * t0, a.y + (b.y - a.y) * t0};
+      const Pt p1{a.x + (b.x - a.x) * t1, a.y + (b.y - a.y) * t1};
+      if (piece.points.empty()) {
+        piece.points.push_back(p0);
+      }
+      piece.points.push_back(p1);
+    }
+    walked = end;
+    if (walked >= to) {
+      break;
+    }
+  }
+  if (piece.points.size() >= 2) {
+    out.push_back(std::move(piece));
+  }
+}
+
+double lineLength(const Polyline& line) {
+  double total = 0;
+  for (size_t i = 1; i < line.points.size(); ++i) {
+    total += std::hypot(line.points[i].x - line.points[i - 1].x, line.points[i].y - line.points[i - 1].y);
+  }
+  return total;
+}
+
+/** A path with `trim` and `dash`: its fill is drawn as it is, its stroke as the cut polylines. */
+void emitEffectPath(Context& c, const ItemX& item) {
+  if (paintVisible(c, item.style.fill)) {
+    ItemX fillOnly = item;
+    fillOnly.hasTrim = false;
+    fillOnly.dash.clear();
+    fillOnly.style.strokeWidth = Num{};
+    emitItem(c, fillOnly);
+  }
+  if (!(evalNum(c, item.style.strokeWidth) > 0 && paintVisible(c, item.style.stroke))) {
+    return;
+  }
+  auto lines = flattenPath(c, item.path);
+  double total = 0;
+  for (const auto& line : lines) {
+    total += lineLength(line);
+  }
+  if (total <= 0) {
+    return;
+  }
+  double from = 0;
+  double to = total;
+  if (item.hasTrim) {
+    from = std::clamp(evalNum(c, item.trimStart), 0.0, 1.0) * total;
+    to = std::clamp(evalNum(c, item.trimEnd), 0.0, 1.0) * total;
+    if (from > to) {
+      std::swap(from, to);
+    }
+  }
+  std::vector<Polyline> trimmed;
+  double base = 0;
+  for (const auto& line : lines) {
+    const double length = lineLength(line);
+    const double lo = std::max(from - base, 0.0);
+    const double hi = std::min(to - base, length);
+    if (hi > lo) {
+      sliceLine(line, lo, hi, trimmed);
+    }
+    base += length;
+  }
+  std::vector<double> pattern;
+  double cycle = 0;
+  for (const auto& length : item.dash) {
+    pattern.push_back(std::max(evalNum(c, length), 0.0));
+    cycle += pattern.back();
+  }
+  if (pattern.size() % 2 == 1) {
+    const auto copy = pattern;
+    pattern.insert(pattern.end(), copy.begin(), copy.end());
+    cycle *= 2;
+  }
+  std::vector<Polyline> dashed;
+  if (cycle > 0) {
+    const double offset = std::fmod(std::fmod(evalNum(c, item.dashOffset), cycle) + cycle, cycle);
+    for (const auto& line : trimmed) {
+      const double length = lineLength(line);
+      size_t index = 0;
+      double into = offset;
+      while (into >= pattern[index]) {
+        into -= pattern[index];
+        index = (index + 1) % pattern.size();
+      }
+      double position = -into;
+      int guard = 0;
+      while (position < length && guard++ < 4096) {
+        const double end = position + pattern[index];
+        if (index % 2 == 0 && end > 0) {
+          // A zero-length dash is a dot: the cap draws it.
+          const double dot = pattern[index] == 0 ? 0.01 : 0.0;
+          sliceLine(line, std::max(position, 0.0), std::min(end + dot, length), dashed);
+        }
+        position = end;
+        index = (index + 1) % pattern.size();
+      }
+    }
+  } else {
+    dashed = std::move(trimmed);
+  }
+  if (dashed.empty()) {
+    return;
+  }
+  size_t segments = 0;
+  for (const auto& line : dashed) {
+    segments += line.points.size();
+  }
+  ItemX strokeOnly = item;
+  strokeOnly.style.fill = PaintX{};
+  c.out.push_back(static_cast<float>(LoomPaint::kPath));
+  c.out.push_back(0.0f);
+  c.out.push_back(static_cast<float>(segments));
+  for (const auto& line : dashed) {
+    for (size_t i = 0; i < line.points.size(); ++i) {
+      c.out.push_back(i == 0 ? 0.0f : 1.0f);
+      push(c, line.points[i].x);
+      push(c, line.points[i].y);
+    }
+  }
+  emitStyle(c, strokeOnly.style, false);
 }
 
 /** Evaluates `program` into `out`. `moving` is set when a follower still moves or a touch list holds live entries. */
@@ -1002,6 +1231,10 @@ LoomPaint::ClockDriver& driverHook() {
   static LoomPaint::ClockDriver hook;
   return hook;
 }
+LoomPaint::MotionHandler& motionHook() {
+  static LoomPaint::MotionHandler hook;
+  return hook;
+}
 LoomPaint::ExportHandler& exportHook() {
   static LoomPaint::ExportHandler hook;
   return hook;
@@ -1021,6 +1254,17 @@ void LoomPaint::setInvalidator(Invalidator invalidator) {
 void LoomPaint::setClockDriver(ClockDriver driver) {
   std::lock_guard lock(hooksMutex());
   driverHook() = std::move(driver);
+}
+
+void LoomPaint::setMotionHandler(MotionHandler handler) {
+  std::lock_guard lock(hooksMutex());
+  motionHook() = std::move(handler);
+}
+
+void LoomPaint::motion(bool on) {
+  if (const auto handler = copyHook(motionHook())) {
+    handler(on);
+  }
 }
 
 void LoomPaint::setExportHandler(ExportHandler handler) {
