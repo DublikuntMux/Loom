@@ -133,6 +133,8 @@ export default class AnimatedValue extends AnimatedWithChildren {
     this._listenerCount = 0;
     this._updateSubscription = null;
 
+    // Loom: host views resolve Animated nodes in their props from now on (LoomAnimated.js).
+    global.__loomAnimatedUsed = true;
     this._startingValue = this._value = value;
     this._offset = 0;
     this.__deferAnimationStart =
