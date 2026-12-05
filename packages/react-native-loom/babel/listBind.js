@@ -2336,6 +2336,107 @@ module.exports = function listBindFeature(api) {
     fn.skip();
   }
 
+  /**
+   * A hook call's options are `cond ? {loomInit, loomId, ...literals} : undefined`-shaped. Outside a list the condition
+   * is false: the static part is one object shared by every call of that site, so a render allocates nothing for it.
+   */
+  function shareHookOptions(path, ctx) {
+    const shared = [];
+    path.traverse({
+      CallExpression(call) {
+        const node = call.node;
+        if (node.loomIdDone !== true || node.loomShared === true) {
+          return;
+        }
+        const options = node.arguments[1];
+        if (!t.isObjectExpression(options)) {
+          return;
+        }
+        let init = null;
+        const rest = [];
+        for (const property of options.properties) {
+          if (!t.isObjectProperty(property) || property.computed || !(t.isIdentifier(property.key) || t.isStringLiteral(property.key))) {
+            return;
+          }
+          const key = t.isIdentifier(property.key) ? property.key.name : property.key.value;
+          if (key === 'loomInit') {
+            init = property;
+          } else if (t.isStringLiteral(property.value) || t.isNumericLiteral(property.value) || t.isBooleanLiteral(property.value)) {
+            rest.push(property);
+          } else {
+            return;
+          }
+        }
+        if (init === null || !t.isConditionalExpression(init.value) || !t.isIdentifier(init.value.alternate, {name: 'undefined'})) {
+          return;
+        }
+        node.loomShared = true;
+        const id = path.scope.generateUidIdentifier('loomO');
+        shared.push(t.variableDeclaration('const', [t.variableDeclarator(id, t.objectExpression(rest.map(p => t.cloneNode(p))))]));
+        node.arguments[1] = t.conditionalExpression(
+          init.value.test,
+          t.objectExpression([...rest, t.objectProperty(t.identifier('loomInit'), init.value.consequent)]),
+          id,
+        );
+      },
+    });
+    ctx.hoisted.push(...shared);
+  }
+
+  /**
+   * Consecutive `const a = useLoomSignal(x, o)` statements of a component become one hook call that makes them all:
+   * one ref and one list-scope read instead of one each per signal. Production only: development keeps one call per
+   * signal, so devtools names it.
+   */
+  function mergeSignalHooks(path, ctx) {
+    path.traverse({
+      BlockStatement(block) {
+        if (!block.parentPath.isFunction()) {
+          return;
+        }
+        let statements = block.get('body');
+        let i = 0;
+        while (i < statements.length) {
+          const run = [];
+          let kind = null;
+          for (let j = i; j < statements.length; j++) {
+            const statement = statements[j];
+            if (!statement.isVariableDeclaration() || statement.node.declarations.length !== 1 || (kind !== null && statement.node.kind !== kind)) {
+              break;
+            }
+            const declarator = statement.get('declarations.0');
+            const init = declarator.get('init');
+            if (!declarator.get('id').isIdentifier() || !init.isCallExpression() || loomHook(init) !== 'useLoomSignal') {
+              break;
+            }
+            const args = init.node.arguments;
+            if (args.length !== 2 || args.some(arg => t.isSpreadElement(arg) || t.isArgumentPlaceholder(arg))) {
+              break;
+            }
+            kind = statement.node.kind;
+            run.push(declarator);
+          }
+          if (run.length < 2) {
+            i += Math.max(run.length, 1);
+            continue;
+          }
+          const id = path.scope.generateUidIdentifier('loomS');
+          const call = t.callExpression(
+            t.memberExpression(t.cloneNode(ctx.rt), t.identifier('signals')),
+            run.flatMap(declarator => declarator.node.init.arguments),
+          );
+          statements[i].insertBefore(t.variableDeclaration('const', [t.variableDeclarator(id, call)]));
+          run.forEach((declarator, k) => {
+            declarator.node.init = t.memberExpression(t.cloneNode(id), t.numericLiteral(k), true);
+            declarator.node.init.loomKnownSignal = true;
+          });
+          statements = block.get('body');
+          i += run.length + 1;
+        }
+      },
+    });
+  }
+
   return {
     programEnter(path, state) {
       const ctx = {program: path, state, hoisted: [], rt: path.scope.generateUidIdentifier('loomList'), used: false, sites: 0};
@@ -2355,6 +2456,10 @@ module.exports = function listBindFeature(api) {
       }
       if (!ctx.used) {
         return;
+      }
+      shareHookOptions(path, ctx);
+      if (process.env.NODE_ENV !== 'development') {
+        mergeSignalHooks(path, ctx);
       }
       path.unshiftContainer('body', [
         t.variableDeclaration('const', [t.variableDeclarator(ctx.rt, t.callExpression(t.identifier('require'), [t.stringLiteral(RUNTIME)]))]),

@@ -1169,8 +1169,19 @@ function registerBuiltins(): void {
   // None: library components compile like app code (props getters). Adapters are for what the compiler cannot follow.
 }
 
+let LoomHooks = null;
+
+/** The compiler's merged `useLoomSignal` calls (babel/listBind.js `mergeSignalHooks`). */
+function signals() {
+  if (LoomHooks === null) {
+    LoomHooks = require('../Renderer/loom/LoomHooks');
+  }
+  return LoomHooks.useLoomSignals.apply(null, arguments);
+}
+
 module.exports = {
   ItemScope,
+  signals,
   hb,
   lp,
   prog,
