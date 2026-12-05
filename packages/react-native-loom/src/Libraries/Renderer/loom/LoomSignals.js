@@ -160,10 +160,8 @@ function isSignalsUsed() {
 }
 
 /** The signal's node, so helper modules can attach a read hook without a second registry. */
-const nodes = new WeakMap(); // computed sources; a signal holds its node itself
-
 function nodeOf(source) {
-  return source instanceof SignalSource ? source.node : nodes.get(source);
+  return source instanceof SignalSource || source instanceof ComputedSource ? source.node : undefined;
 }
 
 function link(observer, source) {
@@ -443,6 +441,9 @@ function recompute(node) {
   if (node.computing === true) {
     throw new Error('Loom signals: a computed value reads itself');
   }
+  if (node.seed !== null && adoptSeed(node)) {
+    return;
+  }
   unlink(node);
   node.computing = true;
   node.error = null;
@@ -519,23 +520,10 @@ function makeComputed(fn, options, derived) {
     nativeGroup: null,
     jsGroup: null,
     derived,
+    seed: null,
+    seedValue: undefined,
   };
-  const source = {
-    get value() {
-      if (__DEV__ && activeObserver === null) {
-        checkRenderRead(node);
-      }
-      return readComputed(node);
-    },
-    peek() {
-      return peekComputed(node);
-    },
-    subscribe(listener) {
-      return subscribeTo(node, readComputed, listener);
-    },
-    [Symbol.toPrimitive]: toPrimitive,
-    [IS_SIGNAL]: true,
-  };
+  const source = new ComputedSource(node);
   if (options != null && options.name != null) {
     source.name = options.name;
   } else if (__DEV__ && !derived) {
@@ -546,11 +534,77 @@ function makeComputed(fn, options, derived) {
     node.place = options != null && options.source != null ? options.source : undefined;
   }
   node.source = source;
-  nodes.set(source, node);
   if (__DEV__ && !derived) {
     Devtools.signalCreated(source, node, 'computed');
   }
   return source;
+}
+
+/** The public side of a computed value: its methods shared on the prototype, like `SignalSource`. */
+function ComputedSource(node) {
+  this.node = node;
+}
+
+Object.defineProperty(ComputedSource.prototype, 'value', {
+  enumerable: true,
+  configurable: true,
+  get() {
+    const node = this.node;
+    if (__DEV__ && activeObserver === null) {
+      checkRenderRead(node);
+    }
+    return readComputed(node);
+  },
+});
+ComputedSource.prototype.peek = function peek() {
+  return peekComputed(this.node);
+};
+ComputedSource.prototype.subscribe = function subscribe(listener) {
+  return subscribeTo(this.node, readComputed, listener);
+};
+ComputedSource.prototype[Symbol.toPrimitive] = toPrimitive;
+ComputedSource.prototype[IS_SIGNAL] = true;
+
+/**
+ * A derived value's first evaluation is the one `derive` made to see what it reads: its sources (the links the probe
+ * made, with the versions it read) and its value are kept, and the first `recompute` adopts them instead of running the
+ * expression again, unless a source moved meanwhile.
+ */
+function adoptSeed(node) {
+  const chain = node.seed;
+  node.seed = null;
+  const value = node.seedValue;
+  node.seedValue = undefined;
+  for (let l = chain; l !== null; l = l.nextDep) {
+    const dep = l.dep;
+    if (dep.version !== l.version || dep.state === DIRTY) {
+      return false;
+    }
+  }
+  let tail = null;
+  for (let l = chain; l !== null; l = l.nextDep) {
+    const dep = l.dep;
+    l.sub = node;
+    l.prevSub = dep.subsTail;
+    l.nextSub = null;
+    if (dep.subsTail !== null) {
+      dep.subsTail.nextSub = l;
+    } else {
+      dep.subs = l;
+    }
+    dep.subsTail = l;
+    dep.subCount++;
+    tail = l;
+  }
+  node.deps = chain;
+  node.depsTail = tail;
+  node.error = null;
+  node.state = CLEAN;
+  if (!Object.is(node.value, value)) {
+    node.value = value;
+    node.version++;
+  }
+  return true;
 }
 
 /**
@@ -584,6 +638,20 @@ function derive(fn, meta) {
   activeObserver = previousObserver;
   if (probe.deps === null) {
     return value; // read no signal: exactly what the JSX would have passed
+  }
+  if (global.__LOOM_DERIVE_SEED === true || (global.__LOOM_DERIVE_SEED !== false && !__DEV__)) {
+    // Off its sources (a render that is thrown away leaves nothing behind), but keeping what it read for the binding.
+    const chain = probe.deps;
+    for (let l = chain; l !== null; l = l.nextDep) {
+      removeSub(l);
+    }
+    probe.deps = null;
+    probe.depsTail = null;
+    const source = deriveComputed(fn, meta);
+    const node = nodeOf(source);
+    node.seed = chain;
+    node.seedValue = value;
+    return source;
   }
   unlink(probe);
   return deriveComputed(fn, meta);
