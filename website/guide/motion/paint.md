@@ -82,8 +82,59 @@ clamped.
 
 ### `path`
 
-`d` is an SVG path string (`M L H V Q C S T Z`, absolute or relative) or an array of segments such as
+`d` is an SVG path string (`M L H V Q C S T A Z`, absolute or relative) or an array of segments such as
 `['M', 0, 0]`. `rule` is `'nonzero'` (default) or `'evenodd'`.
+
+### `trim`
+
+`trim: [start, end]` cuts the stroke to a part of the path's length, as fractions from 0 to 1. Both
+can be native values, so `trim: [0, progress]` draws a path on as `progress` runs from 0 to 1. The
+fill is not trimmed.
+
+### `dash` and `dashOffset`
+
+`dash: [on, off, ...]` dashes the stroke. A zero `on` with `cap: 'round'` draws dots. Animate
+`dashOffset` to march the dashes along the path. `trim` and `dash` work together.
+
+## SVG
+
+`svg(source, options)` draws an SVG document as shapes. The source is parsed once and cached, and
+what comes out is the same shapes, gradients and groups a hand-written paint holds, so it draws
+natively and costs nothing per frame.
+
+```tsx
+import {paint, svg, clock} from 'react-native-loom';
+
+<View
+  style={{height: 200}}
+  paint={paint(() =>
+    svg(source, {
+      parts: {
+        wheel: {rotate: clock.mul(90)},
+        wave: {trim: [0, clock.loop(2400)]},
+      },
+    }),
+  )}
+/>;
+```
+
+The document fills the view and keeps its aspect ratio. `x`, `y`, `w` and `h` place it in a box
+instead, and `fit` is `'contain'` (default), `'cover'` or `'fill'`.
+
+### `parts`
+
+An element with an `id` can be moved by native values. Name it in `parts` with `rotate`,
+`translate`, `scale`, `alpha` or `origin` (the center of the element by default), or give the
+shapes inside it `trim`, `dash`, `dashOffset`, `fill` or `stroke`. An id the document does not have
+throws an error that lists the ids it does have. `svg.info(source)` returns the same list with the
+document's size.
+
+### What is drawn
+
+Shapes (`rect`, `circle`, `ellipse`, `line`, `polyline`, `polygon`, `path` with arcs), `g`, `use`,
+linear and radial gradients, `transform`, `opacity`, `fill`, `stroke` with its width, cap, join and
+dash array, and `fill-rule`. A skewed transform, text, images, masks, clip paths, filters and CSS
+classes are not drawn. A radial gradient on a shape that is not square is drawn circular.
 
 ## Style options
 
@@ -170,6 +221,32 @@ are native values.
 
 Seconds since the view first drew. A paint that reads it redraws every frame, and stops when it no
 longer reads anything that moves.
+
+### `noise(x, y?)`
+
+Smooth noise from -1 to 1 of one number or two, computed on the UI thread. `noise(clock.mul(0.8))`
+drifts without repeating in a way the eye picks up, which is what a wobble, a flicker or a floating
+particle wants. Add a second number to walk through a 2D field.
+
+### `useMotionSource()`
+
+The device's motion as native values, with no JavaScript per sample. The sensors run while the
+component is mounted and stop after the last one unmounts.
+
+- `gravity.x`, `gravity.y`, `gravity.z`: the direction of gravity in g, in the device's axes. Upright
+  in portrait is `y = -1`, face up is `z = -1`. Tilting the phone right gives a positive `x`.
+- `rotation.x`, `rotation.y`, `rotation.z`: the rotation rate in rad/s.
+- `shake`: 0 at rest, above 1 for a hard shake, falling back within a second.
+
+```tsx
+const motion = useMotionSource();
+const level = paint(({w, h}) => [
+  circle({x: w.div(2).add(motion.gravity.x.mul(w.div(2.4))), y: h.div(2), radius: 14, fill: '#ef476f'}),
+]);
+```
+
+The values are the device's axes, not the screen's, so they do not turn with the screen's
+orientation. A device without the sensor reads 0.
 
 ## With Reanimated and Gesture Handler
 

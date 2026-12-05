@@ -405,6 +405,12 @@
     },
     {
       "type": "platform",
+      "file": "Libraries/Renderer/loom/LoomPaintSvg.js",
+      "area": "misc",
+      "layer": "core"
+    },
+    {
+      "type": "platform",
       "file": "Libraries/Renderer/loom/LoomPerformance.js",
       "area": "js-renderer",
       "layer": "core"
@@ -880,6 +886,12 @@
       "type": "platform",
       "file": "ReactAndroid/src/main/java/com/facebook/react/fabric/LoomModalSeedSize.kt",
       "area": "mounting",
+      "layer": "android"
+    },
+    {
+      "type": "platform",
+      "file": "ReactAndroid/src/main/java/com/facebook/react/fabric/LoomMotion.kt",
+      "area": "views",
       "layer": "android"
     },
     {

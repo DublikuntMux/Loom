@@ -312,7 +312,69 @@ function arc(options) {
   };
 }
 
-const COMMAND_ARGS = {M: 2, L: 2, H: 1, V: 1, Q: 4, C: 6, S: 4, T: 2, Z: 0};
+const COMMAND_ARGS = {M: 2, L: 2, H: 1, V: 1, Q: 4, C: 6, S: 4, T: 2, A: 7, Z: 0};
+
+/** An elliptical arc from (x0, y0) as cubic segments (SVG's endpoint parameterization). */
+function arcToCubics(x0, y0, rxIn, ryIn, rotation, largeArc, sweep, x, y, out) {
+  let rx = Math.abs(rxIn);
+  let ry = Math.abs(ryIn);
+  if (rx === 0 || ry === 0 || (x0 === x && y0 === y)) {
+    if (x0 !== x || y0 !== y) {
+      out.push(['L', x, y]);
+    }
+    return;
+  }
+  const phi = (rotation * Math.PI) / 180;
+  const cosPhi = Math.cos(phi);
+  const sinPhi = Math.sin(phi);
+  const dx = (x0 - x) / 2;
+  const dy = (y0 - y) / 2;
+  const x1p = cosPhi * dx + sinPhi * dy;
+  const y1p = -sinPhi * dx + cosPhi * dy;
+  const lambda = (x1p * x1p) / (rx * rx) + (y1p * y1p) / (ry * ry);
+  if (lambda > 1) {
+    const root = Math.sqrt(lambda);
+    rx *= root;
+    ry *= root;
+  }
+  const numerator = rx * rx * ry * ry - rx * rx * y1p * y1p - ry * ry * x1p * x1p;
+  const denominator = rx * rx * y1p * y1p + ry * ry * x1p * x1p;
+  const factor = (largeArc === sweep ? -1 : 1) * Math.sqrt(Math.max(0, numerator / denominator));
+  const cxp = (factor * rx * y1p) / ry;
+  const cyp = (-factor * ry * x1p) / rx;
+  const cx = cosPhi * cxp - sinPhi * cyp + (x0 + x) / 2;
+  const cy = sinPhi * cxp + cosPhi * cyp + (y0 + y) / 2;
+  const angle = (ux, uy, vx, vy) => {
+    const sign = ux * vy - uy * vx < 0 ? -1 : 1;
+    const dot = (ux * vx + uy * vy) / (Math.hypot(ux, uy) * Math.hypot(vx, vy));
+    return sign * Math.acos(Math.max(-1, Math.min(1, dot)));
+  };
+  const theta = angle(1, 0, (x1p - cxp) / rx, (y1p - cyp) / ry);
+  let delta = angle((x1p - cxp) / rx, (y1p - cyp) / ry, (-x1p - cxp) / rx, (-y1p - cyp) / ry);
+  if (!sweep && delta > 0) {
+    delta -= 2 * Math.PI;
+  } else if (sweep && delta < 0) {
+    delta += 2 * Math.PI;
+  }
+  const pieces = Math.max(1, Math.ceil(Math.abs(delta) / (Math.PI / 2) - 1e-9));
+  const step = delta / pieces;
+  const k = (4 / 3) * Math.tan(step / 4);
+  for (let i = 0; i < pieces; i++) {
+    const a0 = theta + i * step;
+    const a1 = a0 + step;
+    const point = a => [
+      cx + rx * Math.cos(a) * cosPhi - ry * Math.sin(a) * sinPhi,
+      cy + rx * Math.cos(a) * sinPhi + ry * Math.sin(a) * cosPhi,
+    ];
+    const tangent = a => [-rx * Math.sin(a) * cosPhi - ry * Math.cos(a) * sinPhi, -rx * Math.sin(a) * sinPhi + ry * Math.cos(a) * cosPhi];
+    const p0 = point(a0);
+    const p3 = i === pieces - 1 ? [x, y] : point(a1);
+    const t0 = tangent(a0);
+    const t1 = tangent(a1);
+    out.push(['C', p0[0] + k * t0[0], p0[1] + k * t0[1], p3[0] - k * t1[0], p3[1] - k * t1[1], p3[0], p3[1]]);
+  }
+}
+
 
 /** An SVG path string (M L H V Q C S T Z, absolute or relative) as segments. */
 function parsePathData(data) {
@@ -337,7 +399,7 @@ function parsePathData(data) {
     const upper = command.toUpperCase();
     const relative = command !== upper;
     if (COMMAND_ARGS[upper] === undefined) {
-      fail(`a path string supports M L H V Q C S T Z, got ${command}`, data);
+      fail(`a path string supports M L H V Q C S T A Z, got ${command}`, data);
     }
     const count = COMMAND_ARGS[upper];
     const args = [];
@@ -404,6 +466,14 @@ function parsePathData(data) {
         cy = args[1] + oy;
         break;
       }
+      case 'A': {
+        const x = args[5] + ox;
+        const y = args[6] + oy;
+        arcToCubics(cx, cy, args[0], args[1], args[2], args[3] !== 0, args[4] !== 0, x, y, out);
+        cx = x;
+        cy = y;
+        break;
+      }
       default:
         out.push(['Z']);
         cx = sx;
@@ -426,7 +496,7 @@ function path(options) {
     fail('path() needs d, an SVG path string or an array of segments', options.d);
   }
   const d = source.map(segment => {
-    if (!Array.isArray(segment) || typeof segment[0] !== 'string' || COMMAND_ARGS[segment[0]] === undefined || segment[0] === 'H' || segment[0] === 'V' || segment[0] === 'S' || segment[0] === 'T') {
+    if (!Array.isArray(segment) || typeof segment[0] !== 'string' || COMMAND_ARGS[segment[0]] === undefined || segment[0] === 'H' || segment[0] === 'V' || segment[0] === 'S' || segment[0] === 'T' || segment[0] === 'A') {
       fail('a path segment is [M|L|Q|C|Z, ...numbers]', segment);
     }
     if (segment.length !== COMMAND_ARGS[segment[0]] + 1) {
@@ -437,7 +507,23 @@ function path(options) {
   if (options.rule !== undefined && options.rule !== 'nonzero' && options.rule !== 'evenodd') {
     fail("path() rule is 'nonzero' or 'evenodd'", options.rule);
   }
-  return {[IS_ITEM]: true, t: 'path', d, rule: options.rule, ...styleOf(options, 'path', true)};
+  const out = {[IS_ITEM]: true, t: 'path', d, rule: options.rule, ...styleOf(options, 'path', true)};
+  if (options.trim !== undefined) {
+    if (!Array.isArray(options.trim) || options.trim.length !== 2) {
+      fail('path() trim is [start, end], fractions of the path length', options.trim);
+    }
+    out.trim = [num(options.trim[0], 'path() trim start'), num(options.trim[1], 'path() trim end')];
+  }
+  if (options.dash !== undefined) {
+    if (!Array.isArray(options.dash) || options.dash.length === 0) {
+      fail('path() dash is [on, off, ...] lengths', options.dash);
+    }
+    out.dash = options.dash.map(length => num(length, 'path() dash'));
+  }
+  if (options.dashOffset !== undefined) {
+    out.dashOffset = num(options.dashOffset, 'path() dashOffset');
+  }
+  return out;
 }
 
 function flatten(value, out, what) {
@@ -626,6 +712,43 @@ function createTouchSource() {
   };
 }
 
+// ---- Motion -----------------------------------------------------------------------------------------------------
+
+const MOTION_BASE = 0x0f000000;
+const motionValue = channel => nativeValue(['source', SIGNAL_BASE + MOTION_BASE + channel, 0]);
+let motionReaders = 0;
+
+/**
+ * The device's motion as native values, read on the UI thread with no JavaScript per sample:
+ * `gravity.x/y/z` (g, the direction of gravity in the device's axes: upright in portrait is y = -1, face up is
+ * z = -1), `rotation.x/y/z` (rad/s) and `shake` (0 at rest, above 1 for a hard shake, falling back within a second).
+ */
+function createMotionSource() {
+  return {
+    gravity: {x: motionValue(0), y: motionValue(1), z: motionValue(2)},
+    rotation: {x: motionValue(3), y: motionValue(4), z: motionValue(5)},
+    shake: motionValue(6),
+  };
+}
+
+/** Starts the sensors for the first reader and stops them after the last one; returns the stop function. */
+function retainMotion() {
+  const ui = manager();
+  if (ui == null || typeof ui.loomPaintMotion !== 'function') {
+    return () => {};
+  }
+  if (motionReaders++ === 0) {
+    ui.loomPaintMotion(true);
+  }
+  let released = false;
+  return () => {
+    if (!released && --motionReaders === 0) {
+      ui.loomPaintMotion(false);
+    }
+    released = true;
+  };
+}
+
 // ---- Export -----------------------------------------------------------------------------------------------------
 
 let nextExport = 0;
@@ -711,8 +834,12 @@ module.exports = {
   sweep,
   color,
   clock,
+  noise: Sources.noise,
   size: SIZE,
   createTouchSource,
+  createMotionSource,
+  retainMotion,
   toImage,
   parsePathData,
+  processColor: value => RNContract.processColor(value),
 };

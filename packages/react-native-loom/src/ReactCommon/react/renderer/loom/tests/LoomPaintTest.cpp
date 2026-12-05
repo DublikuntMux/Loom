@@ -344,4 +344,47 @@ TEST(LoomPaint, ProgramReplacementAndDrop) {
   EXPECT_FALSE(LoomPaint::shared().frameFor(kTag, 0, out));
 }
 
+TEST(LoomPaint, TrimCutsTheStrokeToAPartOfItsLength) {
+  Cleanup cleanup;
+  const auto f = frameOf(
+      R"({"v":1,"below":[{"t":"path","d":[["M",0,0],["L",100,0]],"trim":[0.25,0.75],"stroke":{"paint":-1,"width":2}}],"above":[]})");
+  size_t i = LoomPaint::kHeader;
+  EXPECT_EQ(f[i++], static_cast<float>(LoomPaint::kPath));
+  i += 1;
+  ASSERT_EQ(f[i++], 2);
+  EXPECT_EQ(f[i + 1], 25);
+  EXPECT_EQ(f[i + 4], 75);
+  EXPECT_EQ(decode(f).ops.size(), 1u);
+}
+
+TEST(LoomPaint, DashSplitsTheStrokeAndFillStaysWhole) {
+  Cleanup cleanup;
+  const auto f = frameOf(
+      R"({"v":1,"below":[{"t":"path","d":[["M",0,0],["L",100,0]],"dash":[10,10],"stroke":{"paint":-1,"width":2}}],"above":[]})");
+  EXPECT_EQ(f[LoomPaint::kHeader + 2], 10);
+  decode(f);
+  const auto g = frameOf(
+      R"({"v":1,"below":[{"t":"path","d":[["M",0,0],["L",100,0],["L",100,50],["Z"]],"fill":-1,"trim":[0,0.5],"stroke":{"paint":-1,"width":2}}],"above":[]})");
+  const auto ops = decode(g).ops;
+  ASSERT_EQ(ops.size(), 2u);
+  EXPECT_EQ(ops[0], static_cast<int>(LoomPaint::kPath));
+}
+
+TEST(LoomPaint, NoiseIsSmoothBoundedAndRepeatable) {
+  Cleanup cleanup;
+  const char* program =
+      R"({"v":1,"below":[{"t":"circle","x":["noise",["mul",["clock"],10]],"y":["noise",["clock"],3],"radius":4,"fill":-1}],"above":[]})";
+  double previous = 0;
+  for (int i = 0; i <= 200; ++i) {
+    const auto f = frameOf(program, 100, 50, 0.0 + i * 0.005);
+    const double x = f[LoomPaint::kHeader + 1];
+    EXPECT_LE(std::abs(x), 1.0);
+    if (i > 0) {
+      EXPECT_LT(std::abs(x - previous), 0.2);
+    }
+    previous = x;
+  }
+  EXPECT_EQ(frameOf(program, 100, 50, 0.37), frameOf(program, 100, 50, 0.37));
+}
+
 } // namespace facebook::react

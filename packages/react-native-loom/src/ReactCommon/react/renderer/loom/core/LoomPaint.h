@@ -53,6 +53,10 @@ class LoomPaint {
   using Invalidator = std::function<void(Tag tag)>;
   /** Asks the platform to run its display link until `animating` is false for every tag. */
   using ClockDriver = std::function<void()>;
+  /** Starts (true) or stops (false) the platform's motion sensors, which write `LoomPaint::kMotionSignal` channels. */
+  using MotionHandler = std::function<void(bool on)>;
+  /** The signal id of motion channel `n`: gravity x y z (g), rotation rate x y z (rad/s), shake. */
+  static constexpr uint32_t kMotionSignal = 0x0F000000u;
   /** Renders `frame` offscreen into an image file and completes with its uri (or an error message). */
   using ExportHandler = std::function<void(
       std::vector<float> frame,
@@ -64,6 +68,9 @@ class LoomPaint {
       std::function<void(bool ok, std::string uriOrError)> done)>;
   static void setInvalidator(Invalidator invalidator);
   static void setClockDriver(ClockDriver driver);
+  static void setMotionHandler(MotionHandler handler);
+  /** JavaScript: the first reader starts the sensors, the last one stops them. */
+  static void motion(bool on);
   static void setExportHandler(ExportHandler handler);
 
   // The renderer (worker thread).
