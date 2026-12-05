@@ -700,6 +700,19 @@ void LoomRenderer::refreshEnv(uint8_t changed) {
   }
 }
 
+void LoomRenderer::applySourceLayout(const std::vector<std::pair<Tag, LoomProps>>& patches) {
+  bool patched = false;
+  for (const auto& [tag, patch] : patches) {
+    if (auto* node = find(tag); node != nullptr) {
+      patchProps(*node, patch);
+      patched = true;
+    }
+  }
+  if (patched) {
+    commit();
+  }
+}
+
 void LoomRenderer::refreshStyle(Node& node) {
   static_assert(
       size_t(LoomStyleKey::Count) == 50,

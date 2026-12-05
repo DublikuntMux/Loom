@@ -3,7 +3,7 @@
  * `"types": ["react-native-loom/props"]` to tsconfig (or `/// <reference types="react-native-loom/props" />`)
  * to see them; without it, React Native's own types stay unchanged.
  */
-import type {LoomPanSource, LoomScrollSource, LoomStateStyles, LoomTransition, LoomWhen} from './index';
+import type {LoomStateStyles, LoomTransition, LoomWhen} from './index';
 
 declare module 'react-native' {
   interface TextInputProps {

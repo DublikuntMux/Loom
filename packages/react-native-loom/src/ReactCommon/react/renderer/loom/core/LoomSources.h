@@ -7,6 +7,7 @@
 
 #include <folly/dynamic.h>
 
+#include <array>
 #include <atomic>
 #include <cstdint>
 #include <functional>
@@ -61,8 +62,10 @@ class LoomSources {
   using Frame = std::vector<std::pair<Tag, LoomProps>>;
   /** Writes a frame of paint. `onUIThread` false: the caller is not the UI thread and the platform must hop. */
   using Applier = std::function<void(Frame frame, bool onUIThread)>;
-  /** Adds (true) or removes (false) the platform's pan recognizer of a view. */
-  using PanAttacher = std::function<void(Tag tag, bool attach)>;
+  /** Patches bound non-paint keys (layout lengths, other props) into the renderer's nodes and commits (worker). */
+  using LayoutApplier = std::function<void(Frame frame)>;
+  /** Adds (true) or removes (false) the platform's pan or gesture (pinch, rotation, press) recognizers of a view. */
+  using PanAttacher = std::function<void(Tag tag, Kind kind, bool attach)>;
   /** Starts (true) or stops (false) the platform's keyboard tracking. */
   using KeyboardTracker = std::function<void(bool track)>;
   /** A view crossed into or out of its pinned position (`:stuck`). */
@@ -75,6 +78,7 @@ class LoomSources {
   }
 
   static void setApplier(Applier applier);
+  static void setLayoutApplier(LayoutApplier applier);
   static void setPanAttacher(PanAttacher attacher);
   static void setKeyboardTracker(KeyboardTracker tracker);
   static void setStuckReporter(StuckReporter reporter);
@@ -82,11 +86,14 @@ class LoomSources {
   // JavaScript (any thread).
   /** `tag` produces `sourceId` (a ScrollView's `scrollSource`, a View's `panSource`). */
   void attach(Tag tag, uint32_t sourceId, Kind kind);
+  void detach(Tag tag, Kind kind);
+  /** Every source `tag` produces. */
   void detach(Tag tag);
   /**
-   * Binds `tag`'s paint to expressions: `{props: {opacity: expr}, transform: [[operation, expr], ...]}`. An expression
+   * Binds `tag`'s props to expressions: `{props: {opacity: expr, height: expr, progress: expr}, transform:
+   * [[operation, expr], ...]}`. Paint is written in the same UI frame; any other key goes to `LayoutApplier`. An expression
    * is a number, `['source', id, channel]`, `['add'|'sub'|'mul'|'div'|'min'|'max', a, b]`, `['clamp', a, lo, hi]` or
-   * `['interpolate', a, [inputs], [outputs], clampStart, clampEnd]`, or `'interpolateColor'` with host colors as
+   * `['interpolate', a, [inputs], [outputs], clampStart, clampEnd, [x1, y1, x2, y2]?]`, or `'interpolateColor'` with host colors as
    * outputs (only as a color key's whole expression). Throws `std::invalid_argument` with what was
    * wrong for a malformed spec (JavaScript validates first, so this is a Loom bug).
    */
@@ -126,6 +133,20 @@ class LoomSources {
   /** Starts the platform's frame loop, which calls `stepSprings` until it returns false. */
   using SpringDriver = std::function<void()>;
   static void setSpringDriver(SpringDriver driver);
+  // Reads and listeners (JavaScript, any thread).
+  /** The current value of a source channel (0 before it reports). */
+  double read(uint32_t sourceId, uint8_t channel);
+  /**
+   * Watches an expression (the same form as `bind`'s): its value is queued whenever it changes, and the notifier
+   * (`setWatchNotifier`) is called once until `takeWatchChanges` drains the queue. `timing`/`spring` pass their
+   * target through.
+   */
+  void watch(uint32_t watchId, const folly::dynamic& expression);
+  void unwatch(uint32_t watchId);
+  std::vector<std::pair<uint32_t, double>> takeWatchChanges();
+  using WatchNotifier = std::function<void()>;
+  static void setWatchNotifier(WatchNotifier notifier);
+
   /** True when native sources write `key` of `tag` (a sticky view's transform, a bound key): no style transition animates it. */
   bool owns(Tag tag, LoomPropKey key) const;
   /** Starts the platform's keyboard tracking (a style reads `env(keyboard-inset-height)`). */
@@ -137,7 +158,10 @@ class LoomSources {
 
  private:
   struct Expr {
-    enum class Op : uint8_t { Const, Source, Add, Sub, Mul, Div, Min, Max, Clamp, Interpolate };
+    enum class Op : uint8_t {
+      Const, Source, Add, Sub, Mul, Div, Min, Max, Clamp, Interpolate,
+      Above, Below, Between, And, Or, Not, Select, Timing, Spring
+    };
     Op op{Op::Const};
     double value{0};
     uint64_t source{0};
@@ -152,8 +176,17 @@ class LoomSources {
   struct Binding {
     std::vector<Expr> nodes;
     std::vector<std::pair<LoomPropKey, uint32_t>> props;
+    std::vector<std::pair<LoomPropKey, uint32_t>> layout;
     std::vector<std::pair<std::string, uint32_t>> transform;
     std::vector<uint64_t> sources;
+    /** Holds a `timing` or `spring` node. */
+    bool followers{false};
+  };
+  struct Watch {
+    std::vector<Expr> nodes;
+    uint32_t root{0};
+    std::vector<uint64_t> sources;
+    double last{0};
   };
   struct Sticky {
     StickyGeometry geometry;
@@ -165,9 +198,17 @@ class LoomSources {
     return (uint64_t{sourceId} << 8) | channel;
   }
   static uint32_t parse(const folly::dynamic& value, std::vector<Expr>& nodes, std::vector<uint64_t>& sources);
-  double evaluate(const std::vector<Expr>& nodes, uint32_t index) const;
+  /** `follow` false: a follower is its target (a watch, a read). */
+  double evaluate(const std::vector<Expr>& nodes, uint32_t index, bool follow = true) const;
+  /** Advances the moving followers of `nodes` by `dt` seconds; true while any still moves. */
+  static bool stepFollowers(const std::vector<Expr>& nodes, double dt);
+  /** Builds and applies the paint and props of `tags` now; takes the lock. */
+  void apply(const std::unordered_set<Tag>& tags, bool onUIThread);
+  void unwatchLocked(uint32_t watchId);
   /** The paint of `tag` now (its bindings and sticky offset). */
   LoomProps paintOf(Tag tag) const;
+  /** The bound non-paint props of `tag` now. */
+  LoomProps layoutOf(Tag tag) const;
   double stickyTranslate(const Sticky& sticky) const;
   /** Recomputes the views that depend on `keys` and the stickies of `scrollTag` (0: none); takes the lock. */
   void update(const std::vector<uint64_t>& keys, Tag scrollTag, bool onUIThread);
@@ -178,7 +219,9 @@ class LoomSources {
   std::unordered_map<uint64_t, double> values_;
   std::unordered_map<Tag, Binding> bindings_;
   std::unordered_map<uint64_t, std::unordered_set<Tag>> dependents_;
-  std::unordered_map<Tag, std::pair<uint32_t, Kind>> producers_;
+  std::unordered_map<Tag, std::vector<std::pair<uint32_t, Kind>>> producers_;
+  /** The source of kind `kind` that `tag` produces, or 0. */
+  uint32_t producerOf(Tag tag, Kind kind) const;
   struct Spring {
     Release release;
     bool running{false};
@@ -193,6 +236,12 @@ class LoomSources {
   std::unordered_map<Tag, std::pair<double, double>> scrollOffsets_;
   std::unordered_map<Tag, std::unordered_set<Tag>> stickiesByScroll_;
   std::unordered_set<Tag> dirtySticky_;
+  /** Bindings whose followers still move: stepped by `stepSprings` every frame. */
+  std::unordered_set<Tag> following_;
+  std::unordered_map<uint32_t, Watch> watches_;
+  std::unordered_map<uint64_t, std::unordered_set<uint32_t>> watchDependents_;
+  std::vector<std::pair<uint32_t, double>> watchChanges_;
+  bool watchNotified_{false};
   std::atomic<bool> stickyDirty_{false};
   bool keyboardTracked_{false};
 };

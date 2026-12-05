@@ -17,6 +17,7 @@
 #include <react/renderer/loom/core/LoomViewTransitions.h>
 #include <react/renderer/runtimescheduler/JankReporter.h>
 #include <react/renderer/runtimescheduler/LoomFrameMonitor.h>
+#include <memory>
 
 using namespace facebook::react;
 
@@ -88,7 +89,7 @@ JNIEXPORT void JNICALL Java_com_facebook_react_fabric_LoomPlatform_nativeInstall
   }
   env->GetJavaVM(&gVm);
   gPlatform = static_cast<jclass>(env->NewGlobalRef(cls));
-  gAttachPan = env->GetStaticMethodID(gPlatform, "onAttachPan", "(IZ)V");
+  gAttachPan = env->GetStaticMethodID(gPlatform, "onAttachPan", "(IIZ)V");
   gStartSprings = env->GetStaticMethodID(gPlatform, "onStartSprings", "()V");
   gDisplayLink = env->GetStaticMethodID(gPlatform, "onDisplayLink", "(Z)V");
   gVtCapture = env->GetStaticMethodID(
@@ -128,8 +129,9 @@ JNIEXPORT void JNICALL Java_com_facebook_react_fabric_LoomPlatform_nativeInstall
   LoomFramePhase::markUIThread();
   LoomDisplayLink::setDriver(
       [](bool run) { currentEnv()->CallStaticVoidMethod(gPlatform, gDisplayLink, run ? JNI_TRUE : JNI_FALSE); });
-  LoomSources::setPanAttacher([](Tag tag, bool attach) {
-    currentEnv()->CallStaticVoidMethod(gPlatform, gAttachPan, static_cast<jint>(tag), attach ? JNI_TRUE : JNI_FALSE);
+  LoomSources::setPanAttacher([](Tag tag, LoomSources::Kind kind, bool attach) {
+    currentEnv()->CallStaticVoidMethod(
+        gPlatform, gAttachPan, static_cast<jint>(tag), static_cast<jint>(kind), attach ? JNI_TRUE : JNI_FALSE);
   });
   LoomSources::setSpringDriver([] { currentEnv()->CallStaticVoidMethod(gPlatform, gStartSprings); });
 }

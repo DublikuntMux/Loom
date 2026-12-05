@@ -1231,7 +1231,12 @@ jsi::Value LoomBinding::get(
           if (count < 1 || !args[0].isNumber()) {
             throw jsi::JSError(rt, "loomSourceDetach: expected a tag");
           }
-          LoomSources::shared().detach(static_cast<Tag>(args[0].asNumber()));
+          const auto tag = static_cast<Tag>(args[0].asNumber());
+          if (count > 1 && args[1].isNumber()) {
+            LoomSources::shared().detach(tag, static_cast<LoomSources::Kind>(static_cast<int>(args[1].asNumber())));
+          } else {
+            LoomSources::shared().detach(tag);
+          }
           return jsi::Value::undefined();
         });
   }
@@ -1246,6 +1251,40 @@ jsi::Value LoomBinding::get(
           } catch (const std::invalid_argument& error) {
             throw jsi::JSError(rt, std::string("Loom: a native value expression is malformed: ") + error.what());
           }
+          return jsi::Value::undefined();
+        });
+  }
+  if (method == "loomSourceRead") {
+    return jsi::Function::createFromHostFunction(
+        runtime, name, 2, [](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) -> jsi::Value {
+          if (count < 2 || !args[0].isNumber() || !args[1].isNumber()) {
+            throw jsi::JSError(rt, "loomSourceRead: expected (sourceId, channel)");
+          }
+          return LoomSources::shared().read(
+              static_cast<uint32_t>(args[0].asNumber()), static_cast<uint8_t>(args[1].asNumber()));
+        });
+  }
+  if (method == "loomSourceWatch") {
+    return jsi::Function::createFromHostFunction(
+        runtime, name, 2, [](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) -> jsi::Value {
+          if (count < 2 || !args[0].isNumber()) {
+            throw jsi::JSError(rt, "loomSourceWatch: expected (watchId, expression)");
+          }
+          try {
+            LoomSources::shared().watch(static_cast<uint32_t>(args[0].asNumber()), jsi::dynamicFromValue(rt, args[1]));
+          } catch (const std::invalid_argument& error) {
+            throw jsi::JSError(rt, std::string("Loom: a native value expression is malformed: ") + error.what());
+          }
+          return jsi::Value::undefined();
+        });
+  }
+  if (method == "loomSourceUnwatch") {
+    return jsi::Function::createFromHostFunction(
+        runtime, name, 1, [](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) -> jsi::Value {
+          if (count < 1 || !args[0].isNumber()) {
+            throw jsi::JSError(rt, "loomSourceUnwatch: expected a watch id");
+          }
+          LoomSources::shared().unwatch(static_cast<uint32_t>(args[0].asNumber()));
           return jsi::Value::undefined();
         });
   }

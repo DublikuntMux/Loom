@@ -74,7 +74,7 @@ An `env()` value as a read-only native value, starting at the current value. `na
 
 Makes this scroll view produce the source's `x` and `y`, natively every frame.
 
-<p class="api-meta"><code>LoomScrollSource</code> · ScrollView</p>
+### `with`
 
 ### `panSource`
 
@@ -84,17 +84,20 @@ Makes this view produce the source's pan translation, natively every frame.
 
 ## LoomNativeValue
 
-Where a native value can go: `opacity`, border radii, `shadowOpacity`, `shadowRadius`, `elevation`, a
-transform operation (`translateX`, `translateY`, `scale`, `scaleX`, `scaleY`, `rotate` in degrees), and,
-interpolated to colors, `backgroundColor`, `borderColor` and its sides, `shadowColor` and `tintColor`.
-Each operation returns a new native value, so they chain.
+Where a native value can go: paint (`opacity`, border radii, `shadowOpacity`, `shadowRadius`,
+`elevation`, a transform operation, and, as a color, `backgroundColor`, `borderColor` and its sides,
+`shadowColor` and `tintColor`), written in the same frame; layout lengths; and any other prop a host
+view takes, applied with a native commit. Each operation returns a new native value, so they chain.
 
 ### `interpolate`
 
 Maps through the ranges; inputs ascend. Output colors mix per channel and give a color for a color key.
 `extrapolate` is `'clamp'` by default, holding the end values; `'extend'` continues the line.
 
-<p class="api-meta"><code>interpolate(input: number[], output: number[] | string[], options?: &#123;extrapolate?: &#x27;clamp&#x27; | &#x27;extend&#x27;&#125;): LoomNativeValue</code></p>
+`easing` curves each segment: `'linear'`, `'ease'`, `'easeIn'`, `'easeOut'`, `'easeInOut'` or a cubic
+bezier `[x1, y1, x2, y2]`.
+
+<p class="api-meta"><code>interpolate(input: number[], output: number[] | string[], options?: &#123;extrapolate?: &#x27;clamp&#x27; | &#x27;extend&#x27;; easing?: LoomNativeEasing&#125;): LoomNativeValue</code></p>
 
 ```ts
 scroll.y.interpolate([0, 200], ['#ffffff', '#1d9bf0']);
@@ -141,3 +144,74 @@ The larger of the two.
 Held between `low` and `high`.
 
 <p class="api-meta"><code>clamp(low: number | LoomNativeValue, high: number | LoomNativeValue): LoomNativeValue</code></p>
+
+### `isAbove`
+
+A condition: 1 while the value is above `limit`, else 0 (`true`/`false` in `get` and listeners).
+
+<p class="api-meta"><code>isAbove(limit: number | LoomNativeValue): LoomNativeValue</code></p>
+
+### `isBelow`
+
+A condition: 1 while the value is below `limit`.
+
+<p class="api-meta"><code>isBelow(limit: number | LoomNativeValue): LoomNativeValue</code></p>
+
+### `isBetween`
+
+A condition: 1 while the value is between `low` and `high`, both included, in either order.
+
+<p class="api-meta"><code>isBetween(low: number | LoomNativeValue, high: number | LoomNativeValue): LoomNativeValue</code></p>
+
+### `and`
+
+1 while both conditions hold.
+
+<p class="api-meta"><code>and(other: number | LoomNativeValue): LoomNativeValue</code></p>
+
+### `or`
+
+1 while either condition holds.
+
+<p class="api-meta"><code>or(other: number | LoomNativeValue): LoomNativeValue</code></p>
+
+### `not`
+
+1 while the condition does not hold.
+
+<p class="api-meta"><code>not(): LoomNativeValue</code></p>
+
+### `select`
+
+`whenTrue` while the condition holds (the value is not 0), else `whenFalse`: two numbers or values, or
+two colors.
+
+<p class="api-meta"><code>select(whenTrue: number | LoomNativeValue | string, whenFalse: number | LoomNativeValue | string): LoomNativeValue</code></p>
+
+### `timing`
+
+Moves to each new value over `duration` ms (default 250) along `easing` (default `'easeInOut'`), on the
+UI thread.
+
+<p class="api-meta"><code>timing(options?: &#123;duration?: number; easing?: LoomNativeEasing&#125;): LoomNativeValue</code></p>
+
+### `spring`
+
+Springs to each new value from where it is, keeping its speed, on the UI thread. Defaults: stiffness 170,
+damping 26, mass 1.
+
+<p class="api-meta"><code>spring(options?: &#123;stiffness?: number; damping?: number; mass?: number&#125;): LoomNativeValue</code></p>
+
+### `get`
+
+The current value, read from native now: a number, `true`/`false` for a condition, a CSS color for a
+color. `timing` and `spring` read their target.
+
+<p class="api-meta"><code>get(): number | boolean | string</code></p>
+
+### `addListener`
+
+Calls `listener` when the value changes, at most once per JavaScript task with the latest value; on a
+condition, only when it flips.
+
+<p class="api-meta"><code>addListener(listener: (value: number | boolean | string) =&gt; void): &#123;remove(): void&#125;</code></p>
