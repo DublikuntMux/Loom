@@ -35,10 +35,12 @@ struct ShapeU {
   float4 mat; float4 trn; float4 misc; float4 shd; float4 shc; float4 flags;
   float4 g0; float4 g1; float4 box; float4 vp; float4 mr0; float4 mr1; float4 mr2;
   PaintU fill; PaintU stroke; ClipU clips[4];
+  float4 pad[7];
 };
-struct VOut { float4 pos [[position]]; float2 local; float2 pix; };
+struct VOut { float4 pos [[position]]; float2 local; float2 pix; uint iid [[flat]]; };
 
-vertex VOut loomPaintVertex(uint vid [[vertex_id]], constant ShapeU &S [[buffer(0)]]) {
+vertex VOut loomPaintVertex(uint vid [[vertex_id]], uint iid [[instance_id]], constant ShapeU *SA [[buffer(0)]]) {
+  constant ShapeU &S = SA[iid];
   float2 c = float2(vid & 1, vid >> 1);
   float2 lp = mix(S.box.xy, S.box.zw, c);
   float2 pix = float2(S.mat.x * lp.x + S.mat.z * lp.y + S.trn.x, S.mat.y * lp.x + S.mat.w * lp.y + S.trn.y);
@@ -46,6 +48,7 @@ vertex VOut loomPaintVertex(uint vid [[vertex_id]], constant ShapeU &S [[buffer(
   o.pos = float4(pix.x / S.vp.x * 2.0 - 1.0, 1.0 - pix.y / S.vp.y * 2.0, 0.0, 1.0);
   o.local = lp;
   o.pix = pix;
+  o.iid = iid;
   return o;
 }
 
@@ -208,8 +211,9 @@ float maskCov(texture2d<float> tex, float4 r, float2 lp) {
   return tex.sample(s, uv).r;
 }
 
-fragment float4 loomPaintFragment(VOut in [[stage_in]], constant ShapeU &S [[buffer(0)]],
+fragment float4 loomPaintFragment(VOut in [[stage_in]], constant ShapeU *SA [[buffer(0)]],
     texture2d<float> mf [[texture(0)]], texture2d<float> ms [[texture(1)]], texture2d<float> msh [[texture(2)]]) {
+  constant ShapeU &S = SA[in.iid];
   float2 lp = in.local;
   float k = S.trn.z;
   int type = int(S.trn.w);
@@ -313,7 +317,9 @@ struct ShapeU {
   simd_float4 mat, trn, misc, shd, shc, flags, g0, g1, box, vp, mr0, mr1, mr2;
   PaintU fill, stroke;
   ClipU clips[kMaxClips];
+  simd_float4 pad[7];
 };
+static_assert(sizeof(ShapeU) == 1280, "ShapeU must match the shader's layout and 256-byte offset alignment");
 
 struct PaintD {
   int kind = 0;
@@ -811,10 +817,13 @@ uint64_t hashFloats(const float *f, size_t n, uint64_t h)
   return h;
 }
 
+constexpr size_t kMaskBudget = 8u << 20;
+
 struct Mask {
   id<MTLTexture> tex = nil;
   float rect[4] = {0, 0, 0, 0};
   uint64_t used = 0;
+  size_t bytes = 0;
 };
 
 } // namespace
@@ -848,12 +857,14 @@ bool RCTLoomPaintReadHeader(const float *f, size_t n, RCTLoomPaintHeader *h)
   id<MTLTexture> _dummy;
   std::mutex _lock;
   std::unordered_map<uint64_t, Mask> _masks;
+  size_t _maskBytes;
   uint64_t _tick;
   std::vector<Cmd> _cmds;
   std::vector<Sub> _subs;
   std::vector<Poly> _polys;
   std::vector<float> _accum;
   std::vector<uint8_t> _bytes;
+  NSMutableArray<id<MTLBuffer>> *_uniformPool;
 }
 
 + (instancetype)shared
@@ -873,6 +884,7 @@ bool RCTLoomPaintReadHeader(const float *f, size_t n, RCTLoomPaintHeader *h)
 {
   if (self = [super init]) {
     _device = device;
+    _uniformPool = [NSMutableArray array];
     _queue = [device newCommandQueue];
     MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatR8Unorm
                                                                                  width:1
@@ -948,6 +960,8 @@ bool RCTLoomPaintReadHeader(const float *f, size_t n, RCTLoomPaintHeader *h)
 {
   std::lock_guard<std::mutex> guard(_lock);
   _masks.clear();
+  _maskBytes = 0;
+  [_uniformPool removeAllObjects];
 }
 
 #pragma mark - Masks
@@ -976,14 +990,6 @@ bool RCTLoomPaintReadHeader(const float *f, size_t n, RCTLoomPaintHeader *h)
     it->second.used = _tick;
     return &it->second;
   }
-  if (_masks.size() >= 64) {
-    auto oldest = _masks.begin();
-    for (auto m = _masks.begin(); m != _masks.end(); ++m) {
-      if (m->second.used < oldest->second.used) oldest = m;
-    }
-    _masks.erase(oldest);
-  }
-
   const float dens = std::exp2(bin / 4);
   const float tol = 0.1f / dens;
   flattenPath(f, c, tol, _subs);
@@ -1071,6 +1077,23 @@ bool RCTLoomPaintReadHeader(const float *f, size_t n, RCTLoomPaintHeader *h)
   mask.rect[2] = (float)w / d;
   mask.rect[3] = (float)h / d;
   mask.used = _tick;
+  mask.bytes = _bytes.size();
+  // Least recently used masks go first; the ones drawn in the last few lookups stay.
+  while (_maskBytes + mask.bytes > kMaskBudget && !_masks.empty()) {
+    auto oldest = _masks.begin();
+    for (auto m = _masks.begin(); m != _masks.end(); ++m) {
+      if (m->second.used < oldest->second.used) oldest = m;
+    }
+    if (oldest->second.used + 4 >= _tick) {
+      break;
+    }
+    _maskBytes -= oldest->second.bytes;
+    _masks.erase(oldest);
+  }
+  _maskBytes += mask.bytes;
+  if (_bytes.capacity() > (1u << 20)) {
+    std::vector<uint8_t>().swap(_bytes);
+  }
   _masks[key] = mask;
   return &_masks[key];
 }
@@ -1118,6 +1141,45 @@ static PaintU makePaint(const PaintD &p)
   pass.colorAttachments[0].storeAction = MTLStoreActionStore;
   id<MTLRenderCommandEncoder> enc = [cb renderCommandEncoderWithDescriptor:pass];
   const float vw = (float)texture.width, vh = (float)texture.height;
+
+  // One shared buffer holds the frame's uniforms instead of a pooled allocation per draw.
+  constexpr size_t kSlot = (sizeof(ShapeU) + 255) & ~(size_t)255;
+  constexpr size_t kChunk = kSlot * 1024;
+  NSMutableArray<id<MTLBuffer>> *usedBuffers = [NSMutableArray array];
+  id<MTLBuffer> ub = nil;
+  size_t ubUsed = kChunk;
+  id<MTLTexture> __unsafe_unretained boundTex[3] = {nil, nil, nil};
+  id<MTLRenderPipelineState> __unsafe_unretained boundPipeline = nil;
+  id<MTLBuffer> __unsafe_unretained runBuf = nil;
+  id<MTLTexture> runTex[3] = {nil, nil, nil};
+  size_t runStart = 0;
+  NSUInteger runCount = 0;
+  int runBlend = 0;
+  auto flush = [&]() {
+    if (runCount == 0) {
+      return;
+    }
+    [enc setVertexBuffer:runBuf offset:runStart atIndex:0];
+    [enc setFragmentBuffer:runBuf offset:runStart atIndex:0];
+    for (int i = 0; i < 3; i++) {
+      if (runTex[i] != boundTex[i]) {
+        [enc setFragmentTexture:runTex[i] atIndex:i];
+        boundTex[i] = runTex[i];
+      }
+    }
+    for (int pass = 0; pass < (runBlend == 3 ? 2 : 1); pass++) {
+      id<MTLRenderPipelineState> pipeline = [self pipelineForBlend:runBlend pass:pass];
+      if (pipeline == nil) {
+        break;
+      }
+      if (pipeline != boundPipeline) {
+        [enc setRenderPipelineState:pipeline];
+        boundPipeline = pipeline;
+      }
+      [enc drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:4 instanceCount:runCount];
+    }
+    runCount = 0;
+  };
 
   Xf cur{scale, 0, 0, scale, head.bleedLeft * scale, head.bleedTop * scale};
   float alpha = 1;
@@ -1285,21 +1347,45 @@ static PaintU makePaint(const PaintD &p)
     if (hasStroke) S.stroke = makePaint(c.stroke);
     for (size_t i = 0; i < clips.size(); i++) S.clips[i] = clips[i];
 
-    [enc setVertexBytes:&S length:sizeof(S) atIndex:0];
-    [enc setFragmentBytes:&S length:sizeof(S) atIndex:0];
-    [enc setFragmentTexture:mf != nullptr ? mf->tex : _dummy atIndex:0];
-    [enc setFragmentTexture:ms != nullptr ? ms->tex : _dummy atIndex:1];
-    [enc setFragmentTexture:msh != nullptr ? msh->tex : _dummy atIndex:2];
-    for (int pass = 0; pass < (c.blend == 3 ? 2 : 1); pass++) {
-      id<MTLRenderPipelineState> pipeline = [self pipelineForBlend:c.blend pass:pass];
-      if (pipeline == nil) {
-        break;
-      }
-      [enc setRenderPipelineState:pipeline];
-      [enc drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:4];
+    id<MTLTexture> t0 = mf != nullptr ? mf->tex : _dummy;
+    id<MTLTexture> t1 = ms != nullptr ? ms->tex : _dummy;
+    id<MTLTexture> t2 = msh != nullptr ? msh->tex : _dummy;
+    // Shapes with the same blend and textures go out as one instanced draw; a two-pass blend is never batched.
+    if (runCount > 0 && (c.blend != runBlend || c.blend == 3 || t0 != runTex[0] || t1 != runTex[1] || t2 != runTex[2] || ubUsed + kSlot > kChunk)) {
+      flush();
     }
+    if (ub == nil || ubUsed + kSlot > kChunk) {
+      ub = _uniformPool.count > 0 ? _uniformPool.lastObject : [_device newBufferWithLength:kChunk options:MTLResourceStorageModeShared | MTLResourceCPUCacheModeWriteCombined];
+      if (_uniformPool.count > 0) {
+        [_uniformPool removeLastObject];
+      }
+      [usedBuffers addObject:ub];
+      ubUsed = 0;
+    }
+    std::memcpy((uint8_t *)ub.contents + ubUsed, &S, sizeof(S));
+    if (runCount == 0) {
+      runBuf = ub;
+      runStart = ubUsed;
+      runBlend = c.blend;
+      runTex[0] = t0;
+      runTex[1] = t1;
+      runTex[2] = t2;
+    }
+    runCount++;
+    ubUsed += kSlot;
   }
+  flush();
   [enc endEncoding];
+  if (usedBuffers.count > 0) {
+    [cb addCompletedHandler:^(id<MTLCommandBuffer>) {
+      std::lock_guard<std::mutex> guard(self->_lock);
+      for (id<MTLBuffer> b in usedBuffers) {
+        if (self->_uniformPool.count < 12) {
+          [self->_uniformPool addObject:b];
+        }
+      }
+    }];
+  }
   return YES;
 }
 
