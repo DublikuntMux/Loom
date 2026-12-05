@@ -62,6 +62,14 @@ test('style: the leaves of literal objects and arrays are bound, anything else i
   assert.match(out, /kind: "render",[^}]*code: "on\.value && s\.active",[^}]*reason: "a style entry that is not a literal object"/);
 });
 
+test('a read that only feeds the initial value of a signal does not subscribe the component', () => {
+  const store = 'const app = createStore({count: 1});\n';
+  const initial = compile(HEAD + store + 'export function Row() { const n = useLoomSignal(app.count); return <Text>{n.value}</Text>; }');
+  assert.doesNotMatch(initial, /_loomR\.track/);
+  const live = compile(HEAD + store + 'export function Row() { const n = useLoomSignal(app.count); if (app.count > 1) { return null; } return <Text>{n.value}</Text>; }');
+  assert.match(live, /_loomR\.track\("Row"/);
+});
+
 test('a body read subscribes the component: one tracking hook and a finally around the body', () => {
   const out = compile(HEAD + 'const open = signal(false);\nexport const Panel = () => open.value ? <Text>a</Text> : null;');
   assert.match(out, /const _loomTrack = _loomR\.track\("Panel", "src\/Screen\.js:4"\);\s*try \{\s*return open\.value \?/);

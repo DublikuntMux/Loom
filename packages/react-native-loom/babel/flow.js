@@ -34,7 +34,7 @@ const SIGNAL_VALUE_PROPS = new Set(['value']);
 const fs = require('fs');
 const nodePath = require('path');
 
-const SUMMARY_VERSION = 1;
+const SUMMARY_VERSION = 2;
 const SOURCES = new Set(['react-native-loom', 'react-native/Libraries/Loom']);
 const FACTORIES = {
   signal: 'signal',
@@ -722,6 +722,20 @@ function createModel(program, file, options) {
     return ref[0] === 'prop' && ref[3] === '*';
   }
 
+  /**
+   * Whether `path` is inside the initial value of a `useLoomSignal(...)`: it is read once, so a change to what it reads
+   * renders nothing and needs no subscription.
+   */
+  function inInitialValue(path) {
+    for (let at = path; at.parentPath !== null && !at.isFunction(); at = at.parentPath) {
+      const parent = at.parentPath;
+      if (parent.isCallExpression() && parent.node.arguments[0] === at.node && loomImported(parent.get('callee')) === 'useLoomSignal') {
+        return true;
+      }
+    }
+    return false;
+  }
+
   /** What a function's render reads, the app functions it calls, with `node` for each read (for reports). */
   function collect(fn) {
     const reads = [];
@@ -747,7 +761,7 @@ function createModel(program, file, options) {
         }
       },
       'MemberExpression|OptionalMemberExpression'(member) {
-        if (isWriteTarget(member) || isUntrackedMethod(member)) {
+        if (isWriteTarget(member) || isUntrackedMethod(member) || inInitialValue(member)) {
           return;
         }
         const object = member.get('object');
@@ -777,6 +791,9 @@ function createModel(program, file, options) {
       },
       CallExpression(call) {
         const callee = call.get('callee');
+        if (inInitialValue(call)) {
+          return;
+        }
         if (loomImported(callee) !== null) {
           return;
         }
