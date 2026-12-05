@@ -1,5 +1,5 @@
 /**
- * LoomList (v2 plan: .local/loom-list-v2-plan.md): a recycled list whose windowing, layout and binding run natively.
+ * LoomList: a recycled list whose windowing, layout and binding run natively.
  *
  * Every item type has a small pool of cells. A cell is a React component instance rendered once with a real item;
  * the compiler recorded how the item reaches its views (LoomListBind.js), so native shows any other item in that cell
@@ -153,7 +153,7 @@ function configWords(props: LoomListProps, hasSections: boolean, rowTransition: 
     hasSections && props.stickySectionHeaders === true ? 1 : 0, // 18
     hashId(props.listId), // 19
     maintainThreshold, // 20
-    1, // 21: hold the list's content until the first frame is complete (plan 9.2)
+    1, // 21: hold the list's content until the first frame is complete
     props.loomTestHooks === true ? 1 : 0, // 22: bench-only stale-frame check (LoomListController publishes loomRows)
     ...rowTransition, // 23-25: a `<ViewTransition>` row: duration ms (0: off), easing, delay ms
     ...viewabilityWords(props.viewabilityConfig), // 26-27: viewability mode and threshold
@@ -536,10 +536,10 @@ function LoomListImpl(props: LoomListProps, ref: any): React.Node {
       loomListController={controller}
       loomListState={state}
       loomListId={hashId(props.listId)}
-      // A screen reader announces the host as a list and can say how many rows it has (plan 6.4, accessibility).
+      // A screen reader announces the host as a list and can say how many rows it has.
       accessibilityRole={props.accessibilityRole ?? 'list'}
       loomItemCount={data.length}
-      // refreshControl is read in JS: the host gets its props, never the RN element (plan 6.4).
+      // refreshControl is read in JS: the host gets its props, never the RN element.
       refreshControl={undefined}
       loomRefresh={refreshProps != null}
       loomRefreshing={refreshProps != null && refreshProps.refreshing === true}

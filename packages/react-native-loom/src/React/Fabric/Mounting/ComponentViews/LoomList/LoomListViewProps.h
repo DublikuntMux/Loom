@@ -29,7 +29,7 @@ class LoomListViewProps final : public ViewProps {
   bool showsIndicator{true};
   bool bounces{true};
   bool reorderable{false};
-  // The ScrollView surface (plan 6.4): snapping, paging, deceleration, insets and the keyboard.
+  // The ScrollView surface: snapping, paging, deceleration, insets and the keyboard.
   double snapToInterval{0};
   bool snapToItems{false};
   bool hasSnapToOffsets{false};
@@ -52,7 +52,7 @@ class LoomListViewProps final : public ViewProps {
   bool automaticallyAdjustContentInsets{true};
   float scrollEventThrottle{0};
 
-  // The static store (plan 8: the state) and the core's commands. A JS commit rebuilds this props object from the
+  // The static store and the core's commands. A JS commit rebuilds this props object from the
   // JS-side tree, where the core's writes never appear, so each `has*` flag records whether this update actually
   // carries the key: the host applies a loom field only when it is present, never from a reparsed default (the same
   // reason Android's view manager is only called for changed props).

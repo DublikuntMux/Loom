@@ -1033,7 +1033,7 @@ jsi::Value LoomBinding::get(
         });
   }
   if (method == "loomListCellKey") {
-    // LoomList (v2 plan 3.2): the item a cell shows now, read before an event reaches the cell (the catch-up render).
+    // LoomList: the item a cell shows now, read before an event reaches the cell (the catch-up render).
     return jsi::Function::createFromHostFunction(
         runtime,
         name,

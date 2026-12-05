@@ -1,5 +1,5 @@
 /**
- * Blocks (phase 0 spike): a subtree of host views, texts and raw strings reconciled as ONE host
+ * Blocks: a subtree of host views, texts and raw strings reconciled as ONE host
  * fiber of type 'LoomBlock'. React sees a single instance; this layer writes the inner nodes into
  * the commit buffer on mount and only the changed slots on update. Components inside the subtree
  * stay normal fibers as holes: they are the LoomBlock element's children, in hole order.

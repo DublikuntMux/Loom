@@ -21,12 +21,12 @@ internal object LoomListNative {
   /** Drag: phase 1 begin (with the row's view tag), 2 move (centre in content dip), 3 end, 4 cancel. */
   @JvmStatic external fun publishDrag(tag: Int, phase: Int, rowTag: Int, center: Double)
 
-  /** A completed pull-to-refresh; the core emits the list's `refresh` event (plan 6.4). */
+  /** A completed pull-to-refresh; the core emits the list's `refresh` event. */
   @JvmStatic external fun publishRefresh(tag: Int)
 
-  /** The measured cost of applying one op of each kind, in microseconds (plan 8.1). */
+  /** The measured cost of applying one op of each kind, in microseconds. */
   @JvmStatic external fun publishCosts(tag: Int, create: Float, patch: Float, attach: Float)
 
-  /** The per-frame UI apply budget in microseconds, scaled by the display's refresh rate (plan 8.1). */
+  /** The per-frame UI apply budget in microseconds, scaled by the display's refresh rate. */
   @JvmStatic external fun publishBudget(tag: Int, microseconds: Int)
 }

@@ -105,7 +105,7 @@ using LoomListViewComponentDescriptor = ConcreteComponentDescriptor<LoomListView
   _host.showsIndicator = newProps.showsIndicator;
   _host.bounces = newProps.bounces;
   _host.reorderable = newProps.reorderable;
-  // The ScrollView surface (plan 6.4): snapping, paging, deceleration, insets and the keyboard.
+  // The ScrollView surface: snapping, paging, deceleration, insets and the keyboard.
   _host.snapToInterval = newProps.snapToInterval;
   _host.snapToItems = newProps.snapToItems;
   if (newProps.hasSnapToOffsets) {

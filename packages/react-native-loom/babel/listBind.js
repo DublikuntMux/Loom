@@ -1,7 +1,7 @@
 'use strict';
 
 /**
- * The `listBind` feature (LoomList v2 plan 4): it proves how a component's props reach its host views, so a LoomList
+ * The `listBind` feature: it proves how a component's props reach its host views, so a LoomList
  * cell rendered once with one item can show any other item natively (src/Libraries/Lists/LoomListBind.js).
  *
  * For every function that returns JSX and takes its props as a destructured object (or `props`), each use of a prop is
@@ -1547,7 +1547,7 @@ module.exports = function listBindFeature(api) {
       collect(inner);
     }
 
-    // ---- Props getter (v2 plan 4.1): a prop reaches a view through JS the programs cannot express (a helper call,
+    // ---- Props getter: a prop reaches a view through JS the programs cannot express (a helper call,
     // an object built up statement by statement, a spread, `useMemo`). The function's render, without its hooks and
     // its element tree, becomes a getter: per item it returns the props of each element that reads props. JS runs it
     // for each item while sending fields (never while scrolling); native binds the values like any other field.

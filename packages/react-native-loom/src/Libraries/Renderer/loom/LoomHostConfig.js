@@ -238,7 +238,7 @@ function place(node, parentTag) {
   writeCreate(tag, node.type.id, sideIndex(node.internalInstanceHandle), parentTag, inlineText);
   node.propCount = writeProps(node.type, node.currentProps);
   if (node.currentProps.loomListController !== undefined) {
-    // A LoomList host: its settings and first data go out with its CREATE, in the same commit (plan 4.2).
+    // A LoomList host: its settings and first data go out with its CREATE, in the same commit.
     node.list = node.currentProps.loomListController;
     node.list.placed(node);
   }

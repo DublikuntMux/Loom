@@ -406,7 +406,7 @@ function signal(initial, options) {
     source.name = options.name;
   }
   if (options != null && options.native === true) {
-    // The native signal table (phase 4) addresses a signal by this id.
+    // The native signal table addresses a signal by this id.
     source.native = true;
     source.signalId = ++nextSignalId;
   }

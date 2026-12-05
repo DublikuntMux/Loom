@@ -31,7 +31,7 @@ class ListCore {
     measurer_ = std::move(measurer);
   }
 
-  // ---- Data (plan 4)
+  // ---- Data
   void splice(const Splice& splice);
   /** Replaces all rows (a new data set). The anchor is kept when its key survives, else reset to the start (or end). */
   void replaceAll(const std::vector<RowInfo>& rows);
@@ -57,10 +57,10 @@ class ListCore {
   void invalidateSize(Key key);
 
   // ---- Viewing
-  /** The diff against the previous frame, for the offset in `input` (plan 5.1, 5.3, 8). */
+  /** The diff against the previous frame, for the offset in `input`. */
   Frame plan(const PlanInput& input);
 
-  /** The average row advance (estimate + gap): the animated far scroll's window size (plan 9.1). */
+  /** The average row advance (estimate + gap): the animated far scroll's window size. */
   float averageAdvance() const;
   /** The average main-axis size of the rows measured so far, or 0 when none (the remembered-size value, plan 9.2). */
   float measuredAverage() const;
@@ -73,7 +73,7 @@ class ListCore {
   bool offsetOfIndex(uint32_t index, Align align, float offset, float viewport, double& out);
 
   /**
-   * A jump (plan 9.1): the next plan places and measures the destination and returns it in one frame that detaches the
+   * A jump: the next plan places and measures the destination and returns it in one frame that detaches the
    * old rows and sets the offset. `offset` is extra pixels toward the alignment.
    */
   void jumpToIndex(uint32_t index, Align align, float offset = 0);
@@ -93,7 +93,7 @@ class ListCore {
     float offset{0};
   };
   AnchorInfo anchor() const;
-  /** The reported (virtual) offset for a native offset (plan 5.6). */
+  /** The reported (virtual) offset for a native offset. */
   double reportedOffset(double nativeOffset) const {
     return map_.toReported(nativeOffset);
   }
@@ -110,7 +110,7 @@ class ListCore {
   /** True when a placed row intersecting [start, end) could not be measured (the animated scroll's readiness). */
   bool anyPendingInRange(double start, double end) const;
 
-  // ---- Drag overlay (plan 18.5)
+  // ---- Drag overlay
   struct DragState {
     Key key{kNoKey};
     uint32_t fromIndex{0};
@@ -265,11 +265,11 @@ class ListCore {
   double totSum_{0};
   uint32_t totCount_{0};
 
-  // anchor and running sums (plan 5.1, 5.6)
+  // anchor and running sums
   uint32_t anchorIndex_{0};
   Key anchorKey_{kNoKey};
   /** The anchor unit's start in content coordinates. */
-  /** Growth of rows measured above the anchor, not yet moved into the content origin (plan 5.5): applied as one shift. */
+  /** Growth of rows measured above the anchor, not yet moved into the content origin: applied as one shift. */
   double pendingShift_{0};
   double cAnchor_{0};
   /** Estimated advance of rows before the anchor, and from the anchor on. */

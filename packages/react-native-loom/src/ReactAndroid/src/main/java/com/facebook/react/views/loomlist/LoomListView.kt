@@ -41,7 +41,7 @@ import kotlin.math.round
 import kotlin.math.roundToInt
 
 /**
- * LoomList's scroll host (plan 6.1). It is dumb on purpose: it turns touches and flings into a scroll position, publishes
+ * LoomList's scroll host. It is dumb on purpose: it turns touches and flings into a scroll position, publishes
  * that to the list core on the worker, and applies what the core sends in a mount batch (the rows, laid out by the
  * applier at their content positions, and the host props below).
  *
@@ -56,7 +56,7 @@ internal class LoomListView(context: Context) : ReactViewGroup(context), NestedS
   var snapToInterval = 0f
   var snapToItems = false
   var scrollEventThrottle = 0
-  /** Snap offsets in reported (app-facing) dip; null or empty disables them (plan 6.4). */
+  /** Snap offsets in reported (app-facing) dip; null or empty disables them. */
   private var snapToOffsets: FloatArray? = null
   /** -1 disabled, 0 start, 1 centre, 2 end (RN's values). */
   private var snapToAlignment = -1
@@ -69,13 +69,13 @@ internal class LoomListView(context: Context) : ReactViewGroup(context), NestedS
   private var contentDip = 0f
   /** The content size changed in this batch: the position is clamped once the batch's offset or shift is applied. */
   private var boundsChanged = false
-  /** The map from the native offset to the reported one (plan 5.6): `x0` and `bias`, dip. */
+  /** The map from the native offset to the reported one: `x0` and `bias`, dip. */
   private var mapX0 = 0.0
   private var mapBias = 0.0
   private var offsetSeq = -1
   private var shiftSeq = -1
   private var animateSeq = -1
-  /** The list's content is held (attached, not shown) until the core's first complete frame (plan 9.2). */
+  /** The list's content is held (attached, not shown) until the core's first complete frame. */
   private var hold = true
   fun setItemCount(value: Int) {
     itemCount = value
@@ -142,7 +142,7 @@ internal class LoomListView(context: Context) : ReactViewGroup(context), NestedS
 
   /** The core has set this view's scroll position at least once; before that its own position means nothing. */
   private var coreOffsetApplied = false
-  // Pull-to-refresh (plan 6.4): enabled by the JS component when it has a refreshControl; the pull is a visual offset on
+  // Pull-to-refresh: enabled by the JS component when it has a refreshControl; the pull is a visual offset on
   // top of the content, consumed only at the top and only for a drag (a fling, a nested scroll or a row drag never pull).
   private var refreshEnabled = false
   private var refreshing = false
@@ -184,7 +184,7 @@ internal class LoomListView(context: Context) : ReactViewGroup(context), NestedS
 
   // Bench-only stale-frame check (LoomList `loomTestHooks`): the core publishes each bound row's placement and content
   // version in the same batch as its edits; at draw time every child must sit at that placement and no visible row's
-  // content may change while it stays on screen (plan 9.1's invariant). Inert unless the prop is set.
+  // content may change while it stays on screen. Inert unless the prop is set.
   private var rowChecks: HashMap<Int, Triple<Float, Int, Int>>? = null
   private var lastVersions: HashMap<Int, Int> = HashMap()
   private var lastScreen: HashMap<Int, Float> = HashMap()
@@ -197,7 +197,7 @@ internal class LoomListView(context: Context) : ReactViewGroup(context), NestedS
   private var itemCount = 0
   private var blankPxFrames = 0.0
 
-  // Sticky row (plan 18.4): translated here every frame, no worker round trip.
+  // Sticky row: translated here every frame, no worker round trip.
   private var stickyTag = 0
   private var stickyFlow = 0f
   private var stickySize = 0f
@@ -205,7 +205,7 @@ internal class LoomListView(context: Context) : ReactViewGroup(context), NestedS
   /** The view currently pinned; it draws above its siblings (which may have been created after it). */
   private var stickyView: View? = null
 
-  // Drag to reorder (plan 18.5).
+  // Drag to reorder.
   var reorderable = false
   private var dragView: View? = null
   private var dragStartTranslation = 0f
@@ -330,7 +330,7 @@ internal class LoomListView(context: Context) : ReactViewGroup(context), NestedS
     mapBias = bias
   }
 
-  // ---- Snapping (plan 6.4): computed here from the placed rows, as RN's own ScrollView does, so scrolling never runs
+  // ---- Snapping: computed here from the placed rows, as RN's own ScrollView does, so scrolling never runs
   // JS and the fling lands on its target in one deceleration.
 
   fun setSnapToOffsets(values: FloatArray?) {
@@ -521,7 +521,7 @@ internal class LoomListView(context: Context) : ReactViewGroup(context), NestedS
 
   fun setHold(value: Boolean) {
     hold = value
-    // The list's content is held (attached, not shown) until the first frame is complete (plan 9.2).
+    // The list's content is held (attached, not shown) until the first frame is complete.
     alpha = if (value) 0f else 1f
   }
 
@@ -562,7 +562,7 @@ internal class LoomListView(context: Context) : ReactViewGroup(context), NestedS
       val child = getChildAt(i)
       val check = checks[child.id] ?: continue
       if (child.top + child.height > pos && child.top < pos + viewport) {
-        // Position and content are checked for visible rows only: the apply budget (plan 8.1) deliberately leaves a
+        // Position and content are checked for visible rows only: the apply budget deliberately leaves a
         // prepare-zone row at its previous placement until it is needed, which is not a stale frame.
         if (kotlin.math.abs(child.top - check.first) > 2f) {
           posMismatch++
@@ -702,7 +702,7 @@ internal class LoomListView(context: Context) : ReactViewGroup(context), NestedS
         val main = abs((if (horizontal) ev.x else ev.y) - lastTouch)
         val cross = abs((if (horizontal) ev.y else ev.x) - lastCross)
         if (main > touchSlop && main > cross) {
-          // Direction lock: mostly along the list's axis is ours (plan 18.6).
+          // Direction lock: mostly along the list's axis is ours.
           dragging = true
           // The drag starts here, before onTouchEvent sees a move: keyboardDismissMode has to fire from this path.
           dismissKeyboardForDrag()
@@ -803,7 +803,7 @@ internal class LoomListView(context: Context) : ReactViewGroup(context), NestedS
     invalidate()
   }
 
-  // ---- Fling by delta (plan 6.1)
+  // ---- Fling by delta
 
   /** A fling whose snapping lands on `target` in one deceleration; without a target it runs to its natural end. */
   private fun flingAndSnap(velocity: Int) {
@@ -900,7 +900,7 @@ internal class LoomListView(context: Context) : ReactViewGroup(context), NestedS
     }
   }
 
-  // ---- Reorder (plan 18.5): the lifted row follows the finger on this thread; the core is told the centre
+  // ---- Reorder: the lifted row follows the finger on this thread; the core is told the centre
 
   private fun rowAt(x: Float, y: Float): View? {
     val px = x + scrollX
@@ -1032,7 +1032,7 @@ internal class LoomListView(context: Context) : ReactViewGroup(context), NestedS
 
   // ---- Size and lifecycle
 
-  /** The per-frame apply budget: 4 ms at 60 Hz, scaled to this display (plan 8.1). */
+  /** The per-frame apply budget: 4 ms at 60 Hz, scaled to this display. */
   private fun publishBudget() {
     val hz = display?.refreshRate?.takeIf { it > 1f } ?: 60f
     val budget = (4000f * 60f / hz).roundToInt().coerceIn(2000, 8000)
@@ -1124,7 +1124,7 @@ internal class LoomListView(context: Context) : ReactViewGroup(context), NestedS
       nested.dispatchNestedPreScroll(dx, dy, consumed, offsetInWindow, type)
 
   // ---- NestedScrollingParent3: a list inside a row scrolls the row's list only along the parent's axis
-  // (plan 18.6). An inner list's horizontal drag starts a horizontal nested scroll, which a vertical parent
+  //. An inner list's horizontal drag starts a horizontal nested scroll, which a vertical parent
   // refuses; a vertical drag never starts one, so the outer list's normal interception takes it. This is the
   // direction lock, expressed by the axes contract rather than by a gesture heuristic.
 
@@ -1205,7 +1205,7 @@ internal class LoomListView(context: Context) : ReactViewGroup(context), NestedS
   }
 
   companion object {
-    /** The lists mounted on this process: apply costs are published to each after a batch (plan 8.1). */
+    /** The lists mounted on this process: apply costs are published to each after a batch. */
     internal val liveTags: MutableSet<Int> = java.util.Collections.synchronizedSet(java.util.HashSet())
   }
 }

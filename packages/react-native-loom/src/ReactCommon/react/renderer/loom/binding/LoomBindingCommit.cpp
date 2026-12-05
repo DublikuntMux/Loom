@@ -378,7 +378,7 @@ void LoomBinding::applyPublishedIdentities(
       }
     }
   }
-  // [LoomMemory] These versions are mounted now (or gone), so they no longer
+  // These versions are mounted now (or gone), so they no longer
   // count as "submitted": `setWorkerNativeProps` finds them through
   // `mounted_`. Entries were only ever dropped with the surface, i.e.
   // one per tag the surface ever published.

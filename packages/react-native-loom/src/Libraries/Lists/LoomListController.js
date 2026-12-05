@@ -1,5 +1,5 @@
 /**
- * The JS half of one LoomList (v2 plan 5): it keeps the data, diffs each new `data` into one splice, sends each item's
+ * The JS half of one LoomList: it keeps the data, diffs each new `data` into one splice, sends each item's
  * fields (the values of the paths its type's bindings read), registers the pool's cells with their bindings, and
  * forwards item-scoped signal writes. Scrolling never comes back here: native binds items into cells by itself. JS
  * hears about pool growth, values-mode assignments, missing fields and the list events.
@@ -1629,7 +1629,7 @@ class LoomListController {
 
   /**
    * The list came to rest (`shown`, sent once a scroll settles): every visible cell React rendered with another item
-   * than the one native shows renders now, all in one synchronous update (plan 3.2, 19). Its handlers, derived values,
+   * than the one native shows renders now, all in one synchronous update. Its handlers, derived values,
    * hooks, effects and refs then belong to the item on screen, so a tap needs no render; JS runs once per stop, never
    * while scrolling.
    */
@@ -1720,7 +1720,7 @@ class LoomListController {
     this._command(CMD_SCROLL_TO_START, animated ? 1 : 0, 0, 0);
   }
 
-  /** The app's data confirmed (or rejected) a reorder: native settles its overlay (plan 18.5). */
+  /** The app's data confirmed (or rejected) a reorder: native settles its overlay. */
   settleReorder(accepted: boolean): void {
     this._command(CMD_SETTLE_REORDER, accepted ? 1 : 0, 0, 0);
   }

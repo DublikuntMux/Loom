@@ -896,7 +896,7 @@ class LoomBinding final : public UIManagerBinding {
   // ---------------------------------------------------------------------
   // Animation fast lane.
   //
-  // Animated prop writes no longer become one worker job per call. They are
+  // Animated prop writes are not one worker job per call. They are
   // collected into a per-frame buffer keyed by tag, paint keys reach the native
   // view immediately, and one flush per frame either borrows the renderer when
   // the worker is idle or merges the frame into the single animation job a

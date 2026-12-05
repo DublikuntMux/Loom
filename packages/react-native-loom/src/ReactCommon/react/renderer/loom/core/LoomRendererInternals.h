@@ -15,10 +15,8 @@ namespace facebook::react {
 namespace loom {
 
 /**
- * Helpers shared by the Loom renderer's translation units. They used to be
- * copied into each one; the bodies here are the ones that were already in place,
- * kept `inline` so every unit still gets a single definition without a
- * translation-unit dependency.
+ * Helpers shared by the Loom renderer's translation units, `inline` so every
+ * unit gets a single definition without a translation-unit dependency.
  */
 
 /** The named member of `props`, or null when absent. */
