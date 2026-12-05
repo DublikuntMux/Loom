@@ -345,10 +345,14 @@ module.exports = function foldFeature(api) {
       return false;
     }
     const binding = path.scope.getBinding(node.name);
-    if (binding === undefined || binding.kind !== 'const' || !binding.path.isVariableDeclarator()) {
+    // `const` is `var` once the preset's block scoping has run, so a binding that is never reassigned counts too.
+    if (binding === undefined || (binding.kind !== 'const' && !(binding.kind === 'var' && binding.constant)) || !binding.path.isVariableDeclarator()) {
       return false;
     }
     const init = binding.path.node.init;
+    if (t.isMemberExpression(init) && init.loomKnownSignal === true) {
+      return true; // a signal made by a merged `useLoomSignals` call (babel/listBind.js)
+    }
     return (
       t.isCallExpression(init) &&
       t.isIdentifier(init.callee) &&

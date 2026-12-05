@@ -1068,9 +1068,6 @@ function templateOf(desc) {
     const node = nodes[i];
     const plan = plans[i];
     if (node.kind === TEXT) {
-      if (node.signal) {
-        return 0;
-      }
       if (node.textSlot >= 0) {
         textSlots.push(node.textSlot);
       }
