@@ -196,7 +196,8 @@ test('signal hooks get a call-site id, an initial value program and a computed p
       }`,
   );
   assert.match(out, /loomId: "Row\.js:\d+:\d+"/);
-  assert.match(out, /loomInit: _lp !== undefined \? _loomList\.prog\(_lp, _loomP\d*, \[item\], \[\]\) : undefined/);
+  // Outside a cell the static options are one constant of the call site; a cell gets its own with the program.
+  assert.match(out, /_lp !== undefined \? \{\s*loomId: "Row\.js:\d+:\d+",\s*loomInit: _loomList\.prog\(_lp, _loomP\d*, \[item\], \[\]\)\s*\} : _loomO\d*/);
   assert.match(out, /loomProgram: _lp !== undefined \|\| liked\.loomItem !== undefined \? _loomList\.prog\(_lp, _loomP\d*, \[item\], \[liked\]\)/);
   const programs = JSON.stringify(hoisted(out));
   assert.match(programs, /\["\+",\["get",\["a","item",0\],"likes"\],\["\?",\["g",0\],\["l",1\],\["l",0\]\]\]/);
