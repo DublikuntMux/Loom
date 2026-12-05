@@ -275,7 +275,9 @@ void LoomRenderer::buildTextContent(Node& root) {
   if (initialDefaultValue == nullptr && textInput && !root.hostCreated) {
     initialDefaultValue = findProp(root.props, "text");
   }
-  const bool publishTextState = !textInput || controlledValue != nullptr ||
+  const bool animatedInput = textInput && root.animatedInputPending;
+  root.animatedInputPending = false;
+  const bool publishTextState = !textInput || controlledValue != nullptr || animatedInput ||
       (!root.hostCreated && initialDefaultValue != nullptr);
   if (textInput) {
     // TextInput's displayed content is a host prop, not a React child. Reading
@@ -284,9 +286,15 @@ void LoomRenderer::buildTextContent(Node& root) {
     const auto* value = controlledValue != nullptr
         ? controlledValue
         : (!root.hostCreated ? initialDefaultValue : nullptr);
-    if (value != nullptr && value->isString() && !value->getString().empty()) {
+    const std::string* content = nullptr;
+    if (animatedInput) {
+      content = &root.animatedInputText;
+    } else if (value != nullptr && value->isString()) {
+      content = &value->getString();
+    }
+    if (content != nullptr && !content->empty()) {
       auto fragment = AttributedString::Fragment{};
-      fragment.string = value->getString();
+      fragment.string = *content;
       fragment.textAttributes = textAttributes;
       fragment.parentShadowView = shadowView(root.tag);
       attributedString.appendFragment(std::move(fragment));

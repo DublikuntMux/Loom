@@ -37,17 +37,18 @@ static LoomProps loomPropsOf(AnimatedProps& animatedProps) {
 }
 
 /**
- * Reanimated writes `<Animated.Text>{sharedValue}</Animated.Text>` as a `children` string. Fabric's clone puts it in
- * the first raw text child; here it is the view's animated text, and never a prop to write onto the view.
+ * Reanimated writes `<Animated.Text>{sharedValue}</Animated.Text>` as a `children` string, and a TextInput's animated
+ * content as `text`. Fabric's clone puts it in the first raw text child; here it is the view's animated text, and never a prop to write onto the view.
  */
 static void loomTakeChildrenText(LoomProps& props, std::optional<std::string>& text) {
-  static const auto childrenKey = LoomPropKeys::idOf("children");
-  const auto* children = props.get(childrenKey);
-  if (children == nullptr || !(children->isString() || children->isNumber())) {
-    return;
+  for (const auto key : {LoomPropKeys::idOf("children"), LoomPropKeys::idOf("text")}) {
+    const auto* value = props.get(key);
+    if (value != nullptr && (value->isString() || value->isNumber())) {
+      text = value->isString() ? value->getString() : value->toDynamic().asString();
+      props.erase(key);
+      return;
+    }
   }
-  text = children->isString() ? children->getString() : children->toDynamic().asString();
-  props.erase(childrenKey);
 }
 #endif
 

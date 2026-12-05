@@ -2399,12 +2399,10 @@ static void RCTLoomNoteFirstMount()
 - (void)schedulerDirectRendererUpdateTextState:(const facebook::react::LoomTextStateUpdate &)update
 {
   if (update.kind == LoomTextStateKind::TextInput) {
-    // The field's content is written in place after it exists (typing, `setTextAndSelection`); only its first state,
-    // the initial `value` or `defaultValue`, has to reach the view.
+    // Published only for the initial content, a controlled `value` and animated text: each is the field's content.
     const Tag inputTag = update.tag;
-    if (_directCompatStates.find(inputTag) != _directCompatStates.end()) {
-      return;
-    }
+    auto previousInputState = _directCompatStates.find(inputTag);
+    State::Shared oldInputState = previousInputState == _directCompatStates.end() ? nullptr : previousInputState->second;
     _directSurfaceByTag[inputTag] = update.surfaceId;
     auto inputData = std::make_shared<const TextInputState>(
         AttributedStringBox{*update.attributedString},
@@ -2415,7 +2413,7 @@ static void RCTLoomNoteFirstMount()
         std::make_shared<const TextInputShadowNode::ConcreteState>(std::move(inputData), ShadowNodeFamily::Weak{});
     _directCompatStates[inputTag] = inputState;
     if (auto *view = [_mountingManager.componentViewRegistry findComponentViewWithTag:inputTag]) {
-      [view updateState:inputState oldState:nullptr];
+      [view updateState:inputState oldState:oldInputState];
       [self directDeferFinalize:view mask:RNComponentViewUpdateMaskState];
     } else {
       _directPendingStates[inputTag] = std::move(inputState);
