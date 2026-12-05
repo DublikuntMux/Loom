@@ -57,12 +57,28 @@ const tabs = [
     file: 'Header.tsx',
     code: `const scroll = useScrollSource();
 
-<ScrollView scrollSource={scroll}>{content}</ScrollView>
+<ScrollView onScroll={scroll}>{content}</ScrollView>
 <View style={{
   opacity: scroll.y.interpolate([0, 200], [1, 0]),
   backgroundColor: scroll.y.interpolate([0, 200], ['#fff', '#1d9bf0']),
 }} />`,
     note: 'The UI thread computes the style every frame. Nothing runs in JavaScript while you scroll.',
+    href: '/guide/motion/native-values',
+  },
+  {
+    id: 'Gestures',
+    file: 'Card.tsx',
+    code: `const pan = usePanSource({release: 'stay'});
+
+<View
+  onTouchStart={pan}
+  style={{transform: [
+    {translateX: pan.x},
+    {translateY: pan.y},
+    {rotate: pan.vx.interpolate([-2000, 2000], [-12, 12])},
+  ]}}
+/>`,
+    note: 'Drag, pinch and hover drive styles on the UI thread. No gesture library for the basics.',
     href: '/guide/motion/native-values',
   },
   {
@@ -243,7 +259,7 @@ const libs = [
       <a class="lh-pillar" :href="withBase('/guide/motion/style-transitions')">
         <span class="lh-num">02</span>
         <h3>Motion built in</h3>
-        <p>Style transitions, native view transitions, and styles driven by scroll, pan and keyboard.</p>
+        <p>Style transitions, view transitions, Animated on any view, and styles driven by scroll, drag, pinch, hover and the keyboard.</p>
       </a>
       <a class="lh-pillar" :href="withBase('/guide/layout/units-and-env')">
         <span class="lh-num">03</span>
