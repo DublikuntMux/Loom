@@ -11,6 +11,8 @@
 
 #import <ImageIO/ImageIO.h>
 #import <objc/message.h>
+#include <atomic>
+#include <memory>
 #import <QuartzCore/CAMetalLayer.h>
 #import <QuartzCore/QuartzCore.h>
 
@@ -119,8 +121,11 @@ static const CGFloat kMaxDrawableSide = 8192;
   CAMetalLayer *_above;
   RCTLoomPaintTouchObserver *_touchObserver;
   std::vector<float> _frame;
+  std::vector<float> _drawn;
   CGSize _lastSize;
   BOOL _sync;
+  BOOL _retryScheduled;
+  std::shared_ptr<std::atomic<int>> _inflight;
   dispatch_block_t _bleedChanged;
 }
 
@@ -243,6 +248,7 @@ static UIWindow *RCTLoomPaintKeyWindow(void)
     _view = view;
     _tag = tag;
     _sync = YES;
+    _inflight = std::make_shared<std::atomic<int>>(0);
   }
   return self;
 }
@@ -299,7 +305,7 @@ static UIWindow *RCTLoomPaintKeyWindow(void)
   layer.pixelFormat = MTLPixelFormatBGRA8Unorm;
   layer.opaque = NO;
   layer.framebufferOnly = YES;
-  layer.maximumDrawableCount = 3;
+  layer.maximumDrawableCount = 2;
   layer.zPosition = z;
   layer.delegate = nil;
   layer.actions = @{@"contents": [NSNull null], @"onOrderIn": [NSNull null]};
@@ -358,8 +364,12 @@ static UIWindow *RCTLoomPaintKeyWindow(void)
   if (pixels.width < 1 || pixels.height < 1) {
     return;
   }
+  if (!_sync && !resized && _frame == _drawn) {
+    return;
+  }
   const bool sync = _sync || resized;
   _sync = NO;
+  _drawn = _frame;
   [self renderSection:0 wanted:hasBelow layer:&_below z:kBelowZPosition rect:rect pixels:pixels scale:scale sync:sync renderer:renderer];
   [self renderSection:1 wanted:hasAbove layer:&_above z:kAboveZPosition rect:rect pixels:pixels scale:scale sync:sync renderer:renderer];
 }
@@ -404,6 +414,19 @@ static UIWindow *RCTLoomPaintKeyWindow(void)
   if (!CGSizeEqualToSize(layer.drawableSize, pixels)) {
     layer.drawableSize = pixels;
   }
+  // The GPU may fall behind; queued frames cost memory and block nextDrawable, so a frame is skipped and retried instead.
+  if (_inflight->load(std::memory_order_relaxed) >= 4) {
+    _drawn.clear();
+    _sync = _sync || sync;
+    if (!_retryScheduled) {
+      _retryScheduled = YES;
+      dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 16 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+        self->_retryScheduled = NO;
+        [self markDirty];
+      });
+    }
+    return;
+  }
   layer.presentsWithTransaction = sync;
   id<CAMetalDrawable> drawable = [layer nextDrawable];
   if (drawable == nil) {
@@ -414,6 +437,11 @@ static UIWindow *RCTLoomPaintKeyWindow(void)
   if (!ok) {
     return;
   }
+  std::shared_ptr<std::atomic<int>> inflight = _inflight;
+  inflight->fetch_add(1, std::memory_order_relaxed);
+  [cb addCompletedHandler:^(id<MTLCommandBuffer>) {
+    inflight->fetch_sub(1, std::memory_order_relaxed);
+  }];
   if (sync) {
     [cb commit];
     [cb waitUntilScheduled];
