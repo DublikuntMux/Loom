@@ -86,6 +86,7 @@ size_t RCTLoomPooledViewCount(void);
 #import <react/renderer/loom/core/LoomSnapshot.h>
 #import <react/renderer/loom/core/LoomMarks.h>
 #import <react/renderer/loom/host/LoomHost.h>
+#import <react/renderer/runtimescheduler/JankReporter.h>
 #import <react/renderer/runtimescheduler/LoomFrameMonitor.h>
 #import <react/renderer/loom/text/LoomTextLayoutManagerServices.h>
 #import <react/renderer/loom/host/LoomViewManagerNames.h>
@@ -1622,6 +1623,16 @@ static void RCTLoomNoteFirstMount()
 {
   RCTAssertMainQueue();
   LoomFramePhase framePhase(LoomPhase::Mount);
+#if RN_JANK_REPORTER
+  // Debug: the jank reporter times the apply, as on Android (LoomViewApplier.applyBatchNow).
+  jank::Reporter::beginApply();
+  struct JankApplyEnd {
+    ~JankApplyEnd()
+    {
+      jank::Reporter::instance().endApply();
+    }
+  } jankApplyEnd;
+#endif
   static bool firstMountRecorded = false;
   if (!firstMountRecorded && !batch.operations.empty()) {
     firstMountRecorded = true;

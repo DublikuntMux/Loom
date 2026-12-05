@@ -52,6 +52,16 @@ void runDriver(bool run) {
 
 void LoomDisplayLink::setDriver(Driver value) {
   displayDriver.store(value, std::memory_order_relaxed);
+  // A subscriber added before the platform registered its driver starts it now.
+  bool any = false;
+  {
+    auto& all = subscribers();
+    std::lock_guard<std::mutex> lock(all.mutex);
+    any = !all.list.empty();
+  }
+  if (any) {
+    runDriver(true);
+  }
 }
 
 bool LoomDisplayLink::hasDriver() {
@@ -122,19 +132,39 @@ LoomFrameMonitor& LoomFrameMonitor::shared() {
 }
 
 void LoomFrameMonitor::configure(double budgetMs) {
-  std::lock_guard<std::mutex> lock(mutex_);
-  budgetMs_ = budgetMs;
-  lastFrame_ = 0;
-  startedAt_ = 0;
-  std::fill(std::begin(current_), std::end(current_), 0.0);
-  if (budgetMs <= 0) {
-    frames_.clear();
-    dropped_ = 0;
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    budgetMs_ = budgetMs;
+    startedAt_ = 0;
+    if (budgetMs <= 0) {
+      frames_.clear();
+      dropped_ = 0;
+    }
   }
-  const bool wasActive = active_.exchange(budgetMs > 0, std::memory_order_relaxed);
-  if (budgetMs > 0 && !wasActive) {
+  updateSubscription();
+}
+
+void LoomFrameMonitor::setLongFrameListener(std::function<double()> budget, LongFrameListener listener) {
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    listenerBudget_ = std::move(budget);
+    listener_ = std::move(listener);
+  }
+  updateSubscription();
+}
+
+void LoomFrameMonitor::updateSubscription() {
+  bool on = false;
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    on = budgetMs_ > 0 || listener_ != nullptr;
+    lastFrame_ = 0;
+    std::fill(std::begin(current_), std::end(current_), 0.0);
+  }
+  const bool wasActive = active_.exchange(on, std::memory_order_relaxed);
+  if (on && !wasActive) {
     subscription_ = LoomDisplayLink::add([](double timestamp) { LoomFrameMonitor::shared().onFrame(timestamp); });
-  } else if (budgetMs <= 0 && wasActive) {
+  } else if (!on && wasActive) {
     LoomDisplayLink::remove(subscription_);
     subscription_ = 0;
   }
@@ -145,22 +175,42 @@ void LoomFrameMonitor::onFrame(double timestampSeconds) {
     return;
   }
   const double now = timestampSeconds * 1000.0;
-  std::lock_guard<std::mutex> lock(mutex_);
-  if (startedAt_ == 0) {
-    startedAt_ = now;
-  }
-  if (lastFrame_ != 0 && now - lastFrame_ > budgetMs_) {
-    LoomLongFrame frame;
-    frame.atMs = now - startedAt_;
-    frame.durationMs = now - lastFrame_;
-    std::copy(std::begin(current_), std::end(current_), std::begin(frame.phaseMs));
-    if (frames_.size() >= kCapacity) {
-      frames_.erase(frames_.begin());
-      ++dropped_;
+  LoomLongFrame frame;
+  LongFrameListener listener;
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (startedAt_ == 0) {
+      startedAt_ = now;
     }
-    frames_.push_back(frame);
+    if (lastFrame_ != 0) {
+      frame.atMs = now - startedAt_;
+      frame.durationMs = now - lastFrame_;
+      std::copy(std::begin(current_), std::end(current_), std::begin(frame.phaseMs));
+      if (budgetMs_ > 0 && frame.durationMs > budgetMs_) {
+        if (frames_.size() >= kCapacity) {
+          frames_.erase(frames_.begin());
+          ++dropped_;
+        }
+        frames_.push_back(frame);
+      }
+      if (listener_ != nullptr) {
+        const double budget = listenerBudget_ != nullptr ? listenerBudget_() : 0;
+        if (budget > 0 && frame.durationMs > budget) {
+          listener = listener_;
+        }
+      }
+    }
+    lastFrame_ = now;
+    std::fill(std::begin(current_), std::end(current_), 0.0);
   }
-  lastFrame_ = now;
+  if (listener != nullptr) {
+    listener(frame);
+  }
+}
+
+void LoomFrameMonitor::resetFrameClock() {
+  std::lock_guard<std::mutex> lock(mutex_);
+  lastFrame_ = 0;
   std::fill(std::begin(current_), std::end(current_), 0.0);
 }
 

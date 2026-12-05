@@ -66,13 +66,13 @@ Commits the frame to the render server right after results are applied.
 
 ### `jankReporter`
 
-Reports main-thread tasks longer than `jankBudgetMs`. See [Finding main-thread jank](/guide/tools/jank-reporter).
+Reports slow main-thread tasks, long frames and slow view applies longer than `jankBudgetMs`. See [Finding main-thread jank](/guide/tools/jank-reporter).
 
-<p class="api-meta"><code>boolean</code> · default <code>true</code> · Android, debug builds</p>
+<p class="api-meta"><code>boolean</code> · default <code>true</code> · debug builds</p>
 
 ### `jankBudgetMs`
 
-Milliseconds a main-thread task may take before it is reported. The minimum is 1.
+Milliseconds a main-thread task, frame or view apply may take before it is reported. The minimum is 1.
 
 <p class="api-meta"><code>number</code> · default <code>50</code></p>
 

@@ -566,8 +566,8 @@ internal class LoomViewApplier(
       requiresTagReplacement: Boolean,
       propsTable: LoomPropsTable?,
   ) {
-    // Loom (debug builds only): time the apply so a slow one is reported with its size.
-    val jankStart = if (BuildConfig.DEBUG) System.nanoTime() else 0L
+    // Loom (debug builds only): the jank reporter times the apply (JankReporter.cpp, shared with iOS).
+    if (BuildConfig.DEBUG) com.facebook.react.fabric.LoomPlatform.nativeJankApplyBegin()
     // One invalidation walk per container for the whole batch (ReactViewGroup.onDescendantInvalidated).
     com.facebook.react.views.view.LoomInvalidationBatch.begin()
     try {
@@ -587,10 +587,7 @@ internal class LoomViewApplier(
       )
     } finally {
       com.facebook.react.views.view.LoomInvalidationBatch.end()
-    }
-    if (BuildConfig.DEBUG) {
-      com.facebook.react.common.JankReporterSupport.noteApply(
-          System.nanoTime() - jankStart, instructions.size)
+      if (BuildConfig.DEBUG) com.facebook.react.fabric.LoomPlatform.nativeJankApplyEnd()
     }
     if (replayBatchApplied) {
       // The replayed tree has been placed: its first frame is drawn at the next vsync, so a native

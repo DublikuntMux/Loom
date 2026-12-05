@@ -69,24 +69,6 @@ bool loomReadProperty(const char* name, LoomSettingType type, int& out) {
   return true;
 }
 
-// The Java half of the jank reporter keeps its own copy of the two jank settings.
-void loomPushJankSettings(LoomSettingId id, int) {
-  if (id != LoomSettingId::JankReporter && id != LoomSettingId::JankBudgetMs) {
-    return;
-  }
-  try {
-    facebook::jni::ThreadScope scope;
-    static auto cls = facebook::jni::findClassStatic(
-        "com/facebook/react/common/JankReporterSupport");
-    static auto configure = cls->getStaticMethod<void(jboolean, jint)>("configure");
-    configure(
-        cls,
-        LoomSettings::enabled(LoomSettingId::JankReporter),
-        LoomSettings::get(LoomSettingId::JankBudgetMs));
-  } catch (...) {
-  }
-}
-
 bool loomIsUIThread() {
   return static_cast<pid_t>(::syscall(SYS_gettid)) == ::getpid();
 }
@@ -235,8 +217,6 @@ void LoomAndroidHost::loadSettings(facebook::jni::alias_ref<jobject> javaUIManag
       LoomSettings::set(id, value);
     }
   }
-  LoomSettings::setChangeListener(loomPushJankSettings);
-  loomPushJankSettings(LoomSettingId::JankReporter, 0);
 
   // First-screen snapshots: where to store them, the launch environment and the launch key. All
   // from the Java side in one call; anything unreadable leaves the store unconfigured (a miss).

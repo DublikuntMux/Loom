@@ -27,6 +27,7 @@ class RuntimeScheduler_Modern final : public RuntimeSchedulerBase {
       RuntimeExecutor runtimeExecutor,
       std::function<HighResTimeStamp()> now,
       RuntimeSchedulerTaskErrorHandler onTaskError);
+  ~RuntimeScheduler_Modern() override;
 
   /*
    * Not copyable.

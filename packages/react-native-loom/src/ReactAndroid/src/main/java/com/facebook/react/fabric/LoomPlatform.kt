@@ -32,6 +32,13 @@ import java.lang.ref.WeakReference
 internal object LoomPlatform {
   @JvmStatic private external fun nativeInstall()
 
+  /** The view apply, debug builds only: the jank reporter times it and the frame monitor counts it as mount. */
+  @JvmStatic external fun nativeJankApplyBegin()
+
+  @JvmStatic external fun nativeJankApplyEnd()
+
+  @JvmStatic private external fun nativeFramesResumed()
+
   @JvmStatic private external fun nativeSafeArea(top: Double, right: Double, bottom: Double, left: Double)
 
   @JvmStatic private external fun nativeKeyboard(height: Double, progress: Double)
@@ -352,6 +359,8 @@ internal object LoomPlatform {
     } catch (ignored: UnsatisfiedLinkError) {
       return // a build without the Loom renderer
     }
+    // Frames resume after time away: the first one must not span it (LoomFrameMonitor).
+    nativeFramesResumed()
     if (activity != null && probeActivity?.get() !== activity) {
       probeActivity = WeakReference(activity)
       attachProbe(activity)

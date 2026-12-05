@@ -128,7 +128,21 @@ RuntimeScheduler_Modern::RuntimeScheduler_Modern(
     : runtimeExecutor_(std::move(runtimeExecutor)),
       now_(std::move(now)),
       onTaskError_(std::move(onTaskError)),
-      jsOnUIThread_(loomJavaScriptOnUIThread()) {}
+      jsOnUIThread_(loomJavaScriptOnUIThread()) {
+#if RN_JANK_REPORTER
+  // Loom (debug): a jank report raised off the JS thread (a long frame, a slow
+  // apply) is printed by an empty task instead of waiting for the next one.
+  jank::Reporter::instance().setWake(this, [this]() {
+    scheduleTask(SchedulerPriority::NormalPriority, [](jsi::Runtime&) {});
+  });
+#endif
+}
+
+RuntimeScheduler_Modern::~RuntimeScheduler_Modern() {
+#if RN_JANK_REPORTER
+  jank::Reporter::instance().setWake(this, nullptr);
+#endif
+}
 
 void RuntimeScheduler_Modern::scheduleWork(RawCallback&& callback) noexcept {
   TraceSection s("RuntimeScheduler::scheduleWork");
