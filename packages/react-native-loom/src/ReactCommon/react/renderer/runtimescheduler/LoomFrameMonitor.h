@@ -61,8 +61,16 @@ class LoomFrameMonitor {
 
   /** Starts (or, with `budgetMs <= 0`, stops) recording frames longer than `budgetMs`. UI thread or any thread. */
   void configure(double budgetMs);
+  /**
+   * A second consumer next to `configure`: `listener(frame)` on the UI thread for every frame longer than `budget()`
+   * milliseconds (a budget of 0 or less skips the frame). Set once; null removes it. The jank reporter uses it.
+   */
+  using LongFrameListener = std::function<void(const LoomLongFrame&)>;
+  void setLongFrameListener(std::function<double()> budget, LongFrameListener listener);
   /** The platform's display link, on the UI thread: `timestampSeconds` is the frame's presentation clock. */
   void onFrame(double timestampSeconds);
+  /** The app came back to the foreground: the next frame starts a new interval instead of spanning the time away. */
+  void resetFrameClock();
   /** The long frames since the last call (at most `kCapacity`; older ones are dropped and counted). */
   std::vector<LoomLongFrame> take(uint32_t& dropped);
 
@@ -74,7 +82,10 @@ class LoomFrameMonitor {
 
  private:
   static std::atomic<bool> active_;
+  void updateSubscription();
   std::mutex mutex_;
+  std::function<double()> listenerBudget_;
+  LongFrameListener listener_;
   uint64_t subscription_{0};
   double budgetMs_{0};
   double lastFrame_{0};

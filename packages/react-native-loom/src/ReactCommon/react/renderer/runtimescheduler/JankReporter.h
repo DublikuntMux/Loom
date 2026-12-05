@@ -11,8 +11,12 @@
 // JavaScript on the UI thread (main mode) a slow task drops frames, and in
 // development the app author needs to know what the slow task was. This header
 // compiles to nothing in release builds (NDEBUG), so release carries no
-// watchdog thread, no per-task bookkeeping and no JS bindings. The platform
-// build turns it on with `RN_JANK_REPORTER=1`.
+// watchdog thread, no per-task bookkeeping and no JS bindings. Android's CMake
+// sets `RN_JANK_REPORTER=1`; on Apple platforms a Debug configuration (`DEBUG`)
+// turns it on here. Both platforms then run this same reporter.
+#if !defined(RN_JANK_REPORTER) && defined(__APPLE__) && defined(DEBUG) && DEBUG
+#define RN_JANK_REPORTER 1
+#endif
 #if !defined(RN_JANK_REPORTER) || defined(NDEBUG)
 #undef RN_JANK_REPORTER
 #define RN_JANK_REPORTER 0
@@ -62,7 +66,11 @@ class Reporter {
   int budgetMs() const noexcept {
     return LoomSettings::get(LoomSettingId::JankBudgetMs);
   }
-  /** Main mode only: with JavaScript on its own thread a slow task does not drop frames. */
+  /** Long frames and applies are reported in either mode (`Loom.jankReporter`). */
+  bool framesEnabled() const noexcept {
+    return LoomSettings::enabled(LoomSettingId::JankReporter);
+  }
+  /** Slow JS tasks: main mode only, since with JavaScript on its own thread a slow task does not drop frames. */
   bool enabled() const noexcept {
     return loomJavaScriptOnUIThread() &&
         LoomSettings::enabled(LoomSettingId::JankReporter);
@@ -96,8 +104,24 @@ class Reporter {
   /** Installs the `__loomJank*` host functions the dev JS module uses. */
   void installJsBindings(jsi::Runtime& runtime);
 
-  /** Called by the Java side: queue a message for the next flush. */
+  /** Queues a message for the next flush. */
   void enqueueMessage(std::string message);
+
+  /**
+   * Long frames and slow view applies, in either thread mode: starts watching
+   * the display link through `LoomFrameMonitor`. Called once per process.
+   */
+  void startFrameWatch();
+  /** The platform's view apply on the UI thread: `beginApply` before it, `endApply` after. */
+  static void beginApply() noexcept;
+  void endApply();
+
+  /**
+   * How a queued report reaches JavaScript without waiting for the next task:
+   * the runtime scheduler schedules an empty task. `owner` is the scheduler; a
+   * null `wake` removes it only if that scheduler set it.
+   */
+  void setWake(const void* owner, std::function<void()> wake);
 
  private:
   Reporter();

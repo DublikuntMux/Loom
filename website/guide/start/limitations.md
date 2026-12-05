@@ -17,9 +17,6 @@ feature. Each item links to the page that explains it.
   mode drops frames instead. See [Choosing a mode](/guide/start/modes).
 - Urgent updates (event handlers, `setState` outside a transition, `flushSync`) are never split. See
   [Large updates and transitions](/guide/rendering/large-updates).
-- The automatic main-thread jank warnings exist only in Android debug builds. On iOS, use the
-  [performance reporter](/guide/tools/performance-reporter): its Jank tab records long frames on both
-  platforms, in any build. See [Finding main-thread jank](/guide/tools/jank-reporter).
 - `loom.js` is fixed at build time; nothing in a running app changes it. See
   [Configuration](/reference/configuration).
 

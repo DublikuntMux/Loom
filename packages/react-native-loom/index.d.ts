@@ -27,7 +27,7 @@ export interface LoomSettings {
   earlyCreate: boolean;
   /** Measure the paragraphs of a large commit in parallel. Compile-time option (LOOM_PARALLEL_TEXT): `false` and read-only unless the build includes it. */
   parallelText: boolean;
-  /** Report main-thread tasks over `jankBudgetMs` (debug builds). Default true. */
+  /** Report slow main-thread tasks, long frames and slow view applies over `jankBudgetMs` (debug builds). Default true. */
   jankReporter: boolean;
   /** Milliseconds a main-thread task may take before it is reported (minimum 1). Default 50. */
   jankBudgetMs: number;

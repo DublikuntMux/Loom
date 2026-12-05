@@ -1,9 +1,7 @@
 # Finding main-thread jank
 
-In main-thread mode, anything that blocks the main thread for longer than a frame delays
-drawing. Android debug builds watch for it and tell you what happened. On iOS, use
-[`LoomPerformance`](#in-release-builds) and its in-app reporter, which record long frames on both
-platforms.
+Debug builds watch the main thread on iOS and Android and tell you what made the app miss frames.
+Both platforms run the same reporter and print the same reports to the console (and LogBox):
 
 ```
 [Loom] Main thread blocked 181 ms (debug build; release is usually several times faster) by a
@@ -14,22 +12,38 @@ long in release it will drop frames; split the work or move it off the main thre
     10% completeWork (ReactFabric-dev.js:13399:5)
 ```
 
-What you get:
+It reports three kinds of block:
 
-- The cause: an event handler, a timer or animation-frame callback (with where it was
-  scheduled), a React render, or native work such as applying views.
-- JavaScript stacks sampled while the work was running, mapped to your source through Metro.
-- Java stacks for native work.
-- The same blocks as `longtask` entries in React Native DevTools.
+- **A slow JavaScript task**, when JavaScript runs on the main thread
+  ([Choosing a mode](/guide/start/modes)). The report names the cause: an event handler, a timer or
+  animation-frame callback (with where it was scheduled), or a React render. It includes JavaScript
+  stacks sampled while the task ran, mapped to your source through Metro, and native stacks for
+  native work (Java frames on Android, native symbols on iOS).
+- **A long frame**, in either mode. The report splits the frame's main-thread time between
+  JavaScript, Loom's native commit, view mounting, snapshot replay and other work (your native code
+  and the platform's views and drawing).
+- **A slow view apply**, in either mode: one batch of native view updates that took longer than the
+  budget.
+
+Slow JavaScript tasks also show up as `longtask` entries in React Native DevTools. At most one
+report is printed per second; the next one says how many were left out.
 
 ## Settings
 
-The reporter exists only in debug builds; release builds contain none of its code.
+The reporter exists only in debug builds; release builds contain none of its code. Its two
+settings are `jankReporter` (on by default) and `jankBudgetMs` (50 by default). Set them from
+JavaScript while the app runs:
 
-```sh
-adb shell setprop debug.loom.jank_budget_ms 100   # report blocks longer than 100 ms (default 50)
-adb shell setprop debug.loom.jank 0               # turn it off
+```ts
+import {Loom} from 'react-native-loom';
+
+Loom.jankBudgetMs = 100; // report blocks longer than 100 ms
+Loom.jankReporter = false; // turn it off
 ```
+
+or for a launch: `adb shell setprop debug.loom.jank_budget_ms 100` and `debug.loom.jank 0` on
+Android, and the `jankBudgetMs` and `jankReporter` keys of the `Loom` dictionary in `Info.plist` on
+iOS ([Settings](/reference/settings)).
 
 The default budget is 50 ms rather than one frame because debug builds run JavaScript and
 native code several times slower than release.
