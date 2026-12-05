@@ -670,24 +670,29 @@ export interface LoomPerformanceReport {
   cpuProfile: string | null;
 }
 
+/** An `interpolate` curve: a CSS name or cubic-bezier control points `[x1, y1, x2, y2]` (x1, x2 in 0..1). */
+export type LoomNativeEasing = 'linear' | 'ease' | 'easeIn' | 'easeOut' | 'easeInOut' | [number, number, number, number];
+
 /**
- * A value the UI thread computes from a native source each frame, without JavaScript. Use it for paint that changes
- * without a layout pass: `opacity`, border radii, `shadowOpacity`, `shadowRadius`, `elevation`, a transform operation
- * (`translateX`, `translateY`, `scale`, `scaleX`, `scaleY`, `rotate` in degrees), or, interpolated to colors,
- * `backgroundColor`, `borderColor` (and its sides), `shadowColor` and `tintColor`.
+ * A value the UI thread computes from a native source each frame, without JavaScript. Paint (`opacity`, border radii,
+ * shadows, `elevation`, a transform operation, or, interpolated to colors, a color) is written in the same frame; a
+ * layout length (`height`, `padding`, `top`...) or any other prop a host view takes is applied with a native commit.
  */
 export interface LoomNativeValue {
-  /** Maps through the ranges (inputs ascending). `extrapolate` 'clamp' (default) holds the end values. */
+  /**
+   * Maps through the ranges (inputs ascending). `extrapolate` 'clamp' (default) holds the end values. `easing` curves
+   * each segment: a CSS name or a cubic bezier `[x1, y1, x2, y2]`.
+   */
   interpolate(
     input: ReadonlyArray<number>,
     output: ReadonlyArray<number>,
-    options?: {extrapolate?: 'clamp' | 'extend'},
+    options?: {extrapolate?: 'clamp' | 'extend'; easing?: LoomNativeEasing},
   ): LoomNativeValue;
   /** Maps through the ranges to colors, mixed per channel: a native color for a color style key. */
   interpolate(
     input: ReadonlyArray<number>,
     output: ReadonlyArray<string>,
-    options?: {extrapolate?: 'clamp' | 'extend'},
+    options?: {extrapolate?: 'clamp' | 'extend'; easing?: LoomNativeEasing},
   ): LoomNativeValue;
   add(other: number | LoomNativeValue): LoomNativeValue;
   subtract(other: number | LoomNativeValue): LoomNativeValue;

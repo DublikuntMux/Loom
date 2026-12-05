@@ -736,7 +736,7 @@ function whereOf(instance) {
   return `<${instance.hostType ?? 'View'}>` + (name ? ` in <${name}>` : '');
 }
 
-/** Native values in one style object: its paint keys and transform into `out`, their first-frame values in place. */
+/** Native values in one style object: its paint and layout keys and transform into `out`, their first-frame values in place. */
 function collectSourceStyle(style, out, where) {
   let copy = null;
   for (const key in style) {
@@ -785,7 +785,7 @@ function resolveSources(instance, props) {
   let producer = null;
   for (const key of ['scrollSource', 'panSource']) {
     const value = props[key];
-    if (value == null) {
+    if (value == null || !Sources.isSource(value)) {
       continue;
     }
     if (!Sources.isSource(value) || value[Sources.IS_SOURCE] !== (key === 'scrollSource' ? Sources.KIND_SCROLL : Sources.KIND_PAN)) {
@@ -798,7 +798,6 @@ function resolveSources(instance, props) {
     if (out === props) {
       out = {...props};
     }
-    delete out[key];
   }
   Sources.syncProducer(instance, producer);
   const style = props.style;

@@ -62,8 +62,6 @@ See [Differences from Fabric](/guide/rendering/differences).
   tracked as a whole, not per element, and a store's root must be an object.
 - Native signals take values native can represent. A function, a host object or a platform color
   uses the JavaScript binding ([Native updates](/guide/state/native)).
-- Native sources drive paint only (opacity, colors, radii, shadows, transforms), not layout keys
-  ([Scroll, pan and keyboard values](/guide/motion/native-values)).
 
 ## LoomList
 

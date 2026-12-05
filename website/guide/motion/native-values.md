@@ -4,8 +4,8 @@ aside: false
 
 # Scroll, pan and keyboard values
 
-A native source is a value the UI thread produces: a scroll offset, a finger's pan, the keyboard
-height. Styles computed from it update natively in the same frame, without JavaScript and without a
+A native source is a value the UI thread produces: a scroll offset, a finger's pan, a pinch, the
+keyboard height. Styles computed from it update natively in the same frame, without JavaScript and without a
 React render. Collapsing headers, parallax and views riding on the keyboard need no animation library.
 
 ```tsx
@@ -53,7 +53,47 @@ color can't be combined with `add` and the others, and a number can't go in a co
 
 Before the first native update a view shows its value with every source at 0.
 
-## Springs on release
+## Conditions
+
+`isAbove(n)`, `isBelow(n)` and `isBetween(low, high)` give a condition, combined with `and`, `or` and
+`not`. `select(whenTrue, whenFalse)` picks between two numbers, values or colors:
+
+```tsx
+const compact = scroll.y.isAbove(50);
+
+<View style={{backgroundColor: compact.select('#1d9bf0', '#7c3aed')}} />
+<Text style={{opacity: compact.and(keyboard.height.isBelow(1)).select(1, 0)}}>Title</Text>
+```
+
+A JavaScript `scroll.y > 50 ? 1 : 0` runs once when the component renders, so it doesn't follow the
+scroll; a condition does, on the UI thread.
+
+## Smoothing
+
+`timing()` and `spring()` make a value move to each new value instead of jumping there, on the UI
+thread. They suit a condition flipping, a layout key that lands a frame later, or anything you want
+to settle softly:
+
+```tsx
+opacity: compact.select(1, 0).timing({duration: 200, easing: 'easeOut'})
+height: scroll.y.isAbove(50).select(60, 200).spring({damping: 20})
+```
+
+### `timing({duration, easing})`
+
+Moves over `duration` ms (default 250) along `easing` (default `'easeInOut'`).
+
+### `spring({stiffness, damping, mass})`
+
+Springs from where it is, keeping its speed when the target changes again. Defaults 170, 26, 1.
+
+On a color, either one moves the color's input, so the two colors cross-fade. The first value shows
+at once; only changes after it move.
+
+## Reading and listening
+
+`get()` reads a value now, anywhere: an event handler, an effect, a plain function. A condition reads
+`true` or `false`, a color a CSS color; `timing` and `spring` read their target.
 
 `usePanSource({release})` decides what `x` and `y` do when the finger lifts. `'snap'` (the default)
 returns them to 0 at once. `'spring'`, or a spring config, springs them natively from the finger's

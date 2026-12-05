@@ -16,6 +16,8 @@
 #include <react/renderer/runtimescheduler/RuntimeScheduler.h>
 
 #include <algorithm>
+#include <mutex>
+#include <unordered_map>
 
 #if LOOM_RENDERER
 namespace facebook::react {
@@ -241,6 +243,93 @@ void LoomBinding::installSourceHooks() {
           return;
         }
       }
+    });
+    // A source moves every frame: only the latest lengths of each view wait for the worker, sent once per drain.
+    LoomSources::setLayoutApplier([](LoomSources::Frame frame) {
+      static std::mutex mutex;
+      static std::unordered_map<Tag, LoomProps> pending;
+      static bool scheduled = false;
+      {
+        std::lock_guard lock(mutex);
+        for (auto& [tag, props] : frame) {
+          pending[tag] = std::move(props);
+        }
+        if (scheduled) {
+          return;
+        }
+        scheduled = true;
+      }
+      auto take = [] {
+        std::lock_guard lock(mutex);
+        scheduled = false;
+        LoomSources::Frame out(pending.begin(), pending.end());
+        pending.clear();
+        return out;
+      };
+      bool sent = false;
+      for (const auto& lifetime : bindingSnapshot()) {
+        std::shared_lock lock(lifetime->gate);
+        auto* binding = lifetime->binding;
+        if (binding == nullptr) {
+          continue;
+        }
+        std::vector<std::pair<std::shared_ptr<SurfaceToken>, std::shared_ptr<LoomRenderer>>> targets;
+        {
+          std::lock_guard state(binding->stateMutex_);
+          for (const auto& [surfaceId, renderer] : binding->renderers_) {
+            const auto token = binding->surfaceTokens_.find(surfaceId);
+            if (token != binding->surfaceTokens_.end() && token->second->active) {
+              targets.emplace_back(token->second, renderer);
+            }
+          }
+        }
+        if (targets.empty()) {
+          continue;
+        }
+        auto renderers = std::make_shared<std::vector<std::shared_ptr<LoomRenderer>>>();
+        for (auto& target : targets) {
+          renderers->push_back(target.second);
+        }
+        binding->submitWorkerOperation(std::move(targets.front().first), [renderers, take]() {
+          const auto patches = take();
+          for (const auto& renderer : *renderers) {
+            renderer->applySourceLayout(patches);
+          }
+        });
+        sent = true;
+        break;
+      }
+      if (!sent) {
+        take();
+      }
+    });
+    // Watched native values changed: one JS task drains every change queued until it runs.
+    LoomSources::setWatchNotifier([] {
+      for (const auto& lifetime : bindingSnapshot()) {
+        std::shared_lock lock(lifetime->gate);
+        auto* binding = lifetime->binding;
+        if (binding == nullptr || !binding->runtimeExecutor_) {
+          continue;
+        }
+        binding->runtimeExecutor_([](jsi::Runtime& runtime) {
+          const auto changes = LoomSources::shared().takeWatchChanges();
+          if (changes.empty()) {
+            return;
+          }
+          auto hook = runtime.global().getProperty(runtime, "__loomSourceChanged");
+          if (!hook.isObject() || !hook.asObject(runtime).isFunction(runtime)) {
+            return;
+          }
+          auto list = jsi::Array(runtime, changes.size() * 2);
+          for (size_t i = 0; i < changes.size(); i++) {
+            list.setValueAtIndex(runtime, i * 2, static_cast<double>(changes[i].first));
+            list.setValueAtIndex(runtime, i * 2 + 1, changes[i].second);
+          }
+          hook.asObject(runtime).asFunction(runtime).call(runtime, list);
+        });
+        return;
+      }
+      LoomSources::shared().takeWatchChanges();
     });
     loom_style_math::Env::setListener([](uint8_t changed) { LoomBinding::recordEnv(changed); });
     loom_style_math::Env::setKeyboardRequester([] { LoomSources::shared().trackKeyboard(); });
