@@ -29,6 +29,11 @@ using namespace facebook::react;
   CGFloat _scale;
   CGFloat _rotation;
   BOOL _pressed;
+  /** Pan: the centroid of the fingers' touch-down points (window), their count, and the distance the fingers
+   * moved before the pan was recognized. */
+  CGPoint _down;
+  NSUInteger _downs;
+  CGPoint _slop;
 }
 
 - (instancetype)initWithTag:(Tag)tag kind:(LoomSources::Kind)kind
@@ -69,8 +74,23 @@ using namespace facebook::react;
 
 - (void)pan:(UIPanGestureRecognizer *)recognizer
 {
+  UIWindow *window = recognizer.view.window;
   UIView *reference = recognizer.view.superview ?: recognizer.view;
-  const CGPoint translation = [recognizer translationInView:reference];
+  if (recognizer.state == UIGestureRecognizerStateBegan) {
+    // UIKit's translation starts where the pan was recognized; from the touch-down point the view stays
+    // under the finger.
+    const CGPoint at = [recognizer locationInView:window];
+    _slop = [reference convertPoint:at fromView:window];
+    const CGPoint down = [reference convertPoint:_down fromView:window];
+    _slop.x -= down.x;
+    _slop.y -= down.y;
+    const CGPoint started = [recognizer translationInView:reference];
+    _slop.x -= started.x;
+    _slop.y -= started.y;
+  }
+  CGPoint translation = [recognizer translationInView:reference];
+  translation.x += _slop.x;
+  translation.y += _slop.y;
   switch (recognizer.state) {
     case UIGestureRecognizerStateBegan:
     case UIGestureRecognizerStateChanged: {
@@ -127,6 +147,21 @@ using namespace facebook::react;
 {
   const CGPoint point = [recognizer locationInView:recognizer.view];
   loom_sources::pointed(_tag, point.x, point.y, [self active:recognizer]);
+}
+
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer shouldReceiveTouch:(UITouch *)touch
+{
+  if (_kind == LoomSources::Kind::Pan && gestureRecognizer.state == UIGestureRecognizerStatePossible) {
+    if (gestureRecognizer.numberOfTouches == 0) {
+      _downs = 0;
+      _down = CGPointZero;
+    }
+    const CGPoint point = [touch locationInView:nil];
+    _downs += 1;
+    _down.x += (point.x - _down.x) / _downs;
+    _down.y += (point.y - _down.y) / _downs;
+  }
+  return YES;
 }
 
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer
