@@ -115,11 +115,6 @@ class LoomSources {
   void setSticky(Tag tag, const StickyGeometry& geometry);
   /** UI thread, right after a batch is mounted: pins the sticky views whose geometry changed, in the same frame. */
   void flushSticky();
-  /**
-   * UI thread, after a mount batch applied: re-writes the source paint of `tags` that have bindings, which the batch
-   * may have reset to React's copy of the value.
-   */
-  void repaint(const std::vector<Tag>& tags);
   void clearSticky(Tag tag);
 
   // The platform (UI thread).
