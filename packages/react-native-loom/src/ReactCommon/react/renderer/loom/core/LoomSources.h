@@ -84,7 +84,7 @@ class LoomSources {
   static void setStuckReporter(StuckReporter reporter);
 
   // JavaScript (any thread).
-  /** `tag` produces `sourceId` (a ScrollView's `scrollSource`, a View's `panSource`). */
+  /** `tag` produces `sourceId` (a ScrollView's `scrollSource`, a View's `panSource` or `gestureSource`), one per kind. */
   void attach(Tag tag, uint32_t sourceId, Kind kind);
   void detach(Tag tag, Kind kind);
   /** Every source `tag` produces. */

@@ -226,9 +226,9 @@ export function Phase3Features() {
   const counters = LoomPerformance.memoryCounters();
   const views: number = counters.views + counters.pooledViews;
   return (
-    <ScrollView scrollSource={scroll}>
+    <ScrollView onScroll={scroll.with(e => console.log(e.nativeEvent))}>
       <View
-        panSource={pan}
+        onTouchStart={pan}
         style={{
           backgroundColor: 'white',
           transition: [{properties: ['backgroundColor'], duration: 120}, {properties: ['transform'], duration: 200}],

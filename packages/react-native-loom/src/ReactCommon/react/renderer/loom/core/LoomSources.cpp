@@ -785,8 +785,8 @@ void LoomSources::scrolled(Tag scrollTag, double x, double y) {
   std::vector<uint64_t> keys;
   {
     std::lock_guard lock(mutex_);
-    const auto producer = producers_.find(scrollTag);
-    const bool source = producer != producers_.end() && producer->second.second == Kind::Scroll;
+    const auto scrollSource = producerOf(scrollTag, Kind::Scroll);
+    const bool source = scrollSource != 0;
     const auto stickies = stickiesByScroll_.find(scrollTag);
     const bool sticky = stickies != stickiesByScroll_.end() && !stickies->second.empty();
     if (!source && !sticky) {
@@ -794,7 +794,7 @@ void LoomSources::scrolled(Tag scrollTag, double x, double y) {
     }
     scrollOffsets_[scrollTag] = {x, y};
     if (source) {
-      const auto id = producer->second.first;
+      const auto id = scrollSource;
       values_[keyOf(id, 0)] = x;
       values_[keyOf(id, 1)] = y;
       keys = {keyOf(id, 0), keyOf(id, 1)};

@@ -3,7 +3,7 @@
  * them, applied natively in the same frame without JavaScript (core/LoomSources.cpp).
  *
  *   const scroll = useScrollSource();
- *   <ScrollView scrollSource={scroll}>...</ScrollView>
+ *   <ScrollView onScroll={scroll}>...</ScrollView>
  *   <View style={{opacity: scroll.y.interpolate([0, 120], [1, 0]), transform: [{translateY: scroll.y.multiply(-0.5)}]}} />
  *
  * A native value goes in a paint style key (`opacity`, a border radius, a shadow; a color from `interpolate` with color
@@ -13,6 +13,8 @@
 
 const IS_NATIVE_VALUE = Symbol.for('react-native-loom.nativeValue');
 const IS_SOURCE = Symbol.for('react-native-loom.nativeSource');
+const PRODUCERS = Symbol('loomProducers');
+const HANDLERS = Symbol('loomHandlers');
 
 const KIND_SCROLL = 1;
 const KIND_PAN = 2;
@@ -55,7 +57,17 @@ function isNativeValue(value) {
 }
 
 function isSource(value) {
-  return value !== null && typeof value === 'object' && value[IS_SOURCE] !== undefined;
+  return typeof value === 'function' && value[IS_SOURCE] !== undefined;
+}
+
+/** The `[kind, id]` pairs a source (or a `.with()` of several) produces. */
+function producersOf(value) {
+  return value[PRODUCERS];
+}
+
+/** True for a source with no JavaScript handler of its own: the view needs no JavaScript event for it. */
+function isPureSource(value) {
+  return value[HANDLERS] === null;
 }
 
 function treeOf(operand, method) {
@@ -373,23 +385,97 @@ function initialOf(tree) {
   return 0;
 }
 
+// The sources each view produces, by tag: {kind: sourceId} (`syncProducers`, and `attachFromEvent` for a source
+// called from a handler the renderer could not see).
+const producing = new Map();
+
+/** A source called from an event the renderer did not attach it for: attaches it to the event's view. */
+function attachFromEvent(producers, event) {
+  let tag = event?.nativeEvent?.target;
+  if (typeof tag !== 'number') {
+    const target = event?.currentTarget ?? event?.target;
+    tag = target?.__nativeTag ?? target?.nativeTag;
+    if (typeof tag !== 'number') {
+      return;
+    }
+  }
+  let current = producing.get(tag);
+  for (let i = 0; i < producers.length; i++) {
+    const [kind, id] = producers[i];
+    if (current !== undefined && current[kind] === id) {
+      continue;
+    }
+    const ui = manager();
+    if (ui == null || typeof ui.loomSourceAttach !== 'function') {
+      return;
+    }
+    if (current === undefined) {
+      current = {};
+      producing.set(tag, current);
+    }
+    current[kind] = id;
+    ui.loomSourceAttach(tag, id, kind);
+  }
+}
+
+/** A callable that produces `producers` on the view whose event prop holds it, then runs `handlers`. */
+function callable(kind, producers, handlers) {
+  const fn = function (event) {
+    attachFromEvent(producers, event);
+    if (handlers !== null) {
+      for (let i = 0; i < handlers.length; i++) {
+        handlers[i](event);
+      }
+    }
+  };
+  fn[IS_SOURCE] = kind;
+  fn[PRODUCERS] = producers;
+  fn[HANDLERS] = handlers;
+  fn.with = withHandlers;
+  return fn;
+}
+
+/**
+ * `source.with(...others)`: one event prop for this source and others (`pan.with(gesture)`), or for this source and
+ * your own handlers (`scroll.with(e => ...)`). The renderer still attaches the sources when the view mounts.
+ */
+function withHandlers(...others) {
+  const producers = this[PRODUCERS].slice();
+  const handlers = this[HANDLERS] === null ? [] : this[HANDLERS].slice();
+  for (let i = 0; i < others.length; i++) {
+    const other = others[i];
+    if (isSource(other)) {
+      producers.push(...other[PRODUCERS]);
+      if (other[HANDLERS] !== null) {
+        handlers.push(...other[HANDLERS]);
+      }
+    } else if (typeof other === 'function') {
+      handlers.push(other);
+    } else {
+      throw new TypeError(`Loom: .with() takes sources and functions, got ${String(other)}.`);
+    }
+  }
+  return callable(this[IS_SOURCE], producers, handlers.length > 0 ? handlers : null);
+}
+
 function source(kind, channels) {
   used = true;
   const id = ++nextSourceId;
-  const made = {[IS_SOURCE]: kind, id};
+  const made = callable(kind, [[kind, id]], null);
+  made.id = id;
   for (let i = 0; i < channels.length; i++) {
     made[channels[i]] = nativeValue(['source', id, i]);
   }
   return made;
 }
 
-/** A scroll offset source: pass it to a ScrollView (or FlashList, LegendList, FlatList) as `scrollSource`. */
+/** A scroll offset source: pass it to a ScrollView (or FlashList, LegendList, FlatList) as `onScroll`. */
 function createScrollSource() {
   return source(KIND_SCROLL, ['x', 'y']);
 }
 
 /**
- * A pan source: pass it to a View as `panSource`; `x`/`y` are the finger's translation, `active` 1 while down.
+ * A pan source: pass it to a View as `onTouchStart`; `x`/`y` are the finger's translation, `active` 1 while down.
  * `release: 'spring'` (or `{stiffness, damping, mass, snapX, snapY}`) springs `x`/`y` natively from the finger's
  * velocity on release, to 0 or to the snap point it was heading for, instead of returning to 0 at once.
  */
@@ -583,7 +669,12 @@ function syncProducers(instance, producers) {
   if (previous === null && producers === null) {
     return;
   }
-  instance.loomSourceId = id;
+  instance.loomSourceIds = producers;
+  if (producers === null) {
+    producing.delete(instance.nativeTag);
+  } else {
+    producing.set(instance.nativeTag, {...producers});
+  }
   const ui = manager();
   if (ui == null || typeof ui.loomSourceAttach !== 'function') {
     return;
@@ -607,7 +698,8 @@ function syncProducers(instance, producers) {
 function dispose(instance, viewDeleted) {
   if (viewDeleted === true) {
     instance.loomSourceJson = null;
-    instance.loomSourceId = 0;
+    instance.loomSourceIds = null;
+    producing.delete(instance.nativeTag);
     return; // native dropped everything with the node
   }
   syncBinding(instance, null);
@@ -622,6 +714,8 @@ module.exports = {
   KIND_POINTER,
   isNativeValue,
   isSource,
+  isPureSource,
+  producersOf,
   initialOf,
   createScrollSource,
   createPanSource,

@@ -783,24 +783,26 @@ function hasNativeValue(item) {
  */
 function resolveSources(instance, props) {
   let out = props;
-  let producer = null;
-  for (const key of ['scrollSource', 'panSource']) {
+  let producers = null;
+  for (let i = 0; i < SOURCE_EVENTS.length; i++) {
+    const key = SOURCE_EVENTS[i];
     const value = props[key];
     if (value == null || !Sources.isSource(value)) {
       continue;
     }
-    if (!Sources.isSource(value) || value[Sources.IS_SOURCE] !== (key === 'scrollSource' ? Sources.KIND_SCROLL : Sources.KIND_PAN)) {
-      throw new TypeError(
-        `Loom: ${whereOf(instance)} got ${key}=${String(value)}. Pass ` +
-          (key === 'scrollSource' ? 'useScrollSource()' : 'usePanSource()') + ' from react-native-loom.',
-      );
+    if (producers === null) {
+      producers = {};
     }
-    producer = value;
-    if (out === props) {
-      out = {...props};
+    addProducers(producers, value);
+    if (Sources.isPureSource(value)) {
+      if (out === props) {
+        out = {...props};
+      }
+      delete out[key];
     }
   }
-  Sources.syncProducer(instance, producer);
+  producers = wrappedSources(instance, producers);
+  Sources.syncProducers(instance, producers);
   const style = props.style;
   const spec = {props: {}, transform: null};
   if (style != null && typeof style === 'object') {
