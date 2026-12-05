@@ -160,7 +160,11 @@ function isSignalsUsed() {
 }
 
 /** The signal's node, so helper modules can attach a read hook without a second registry. */
-const nodes = new WeakMap();
+const nodes = new WeakMap(); // computed sources; a signal holds its node itself
+
+function nodeOf(source) {
+  return source instanceof SignalSource ? source.node : nodes.get(source);
+}
 
 function link(observer, source) {
   if (source.linkEpoch === observer.epoch) {
@@ -394,6 +398,7 @@ function signal(initial, options) {
     state: CLEAN,
     nativeGroup: null, // the one observer of every native-lane binding of this signal (LoomBind.js)
     jsGroup: null, // the same for its JS-lane bindings
+    jsSolo: null, // the one JS-lane text binding that observes it directly, with no group (LoomBind.js)
   };
   const source = new SignalSource(node);
   if (__DEV__) {
@@ -410,7 +415,6 @@ function signal(initial, options) {
     source.native = true;
     source.signalId = ++nextSignalId;
   }
-  nodes.set(source, node);
   if (__DEV__) {
     Devtools.signalCreated(source, node, options != null && options.kind != null ? options.kind : 'signal');
   }
@@ -578,7 +582,7 @@ function derive(fn, meta) {
 function deriveComputed(fn, meta) {
   const source = makeComputed(fn, meta !== undefined ? meta : null, true);
   if (__DEV__) {
-    Devtools.signalCreated(source, nodes.get(source), 'derived');
+    Devtools.signalCreated(source, nodeOf(source), 'derived');
   }
   return source;
 }
@@ -722,7 +726,7 @@ function subscribeTo(node, read, listener) {
  * resumes updates.
  */
 function subscribeBound(source, listener) {
-  const node = nodes.get(source);
+  const node = nodeOf(source);
   if (node === undefined) {
     return source.subscribe(listener);
   }
@@ -755,7 +759,7 @@ function register(node, observer) {
  * `source` is not a Loom signal. Stop with `unobserve(record)`.
  */
 function observeWith(source, record) {
-  const node = nodes.get(source);
+  const node = nodeOf(source);
   if (node === undefined) {
     return false;
   }
@@ -824,7 +828,7 @@ function batch(fn) {
  * changed, an array whose contents did). Bumps its version, so trackers see a change.
  */
 function notify(source) {
-  const node = nodes.get(source);
+  const node = nodeOf(source);
   if (node === undefined) {
     return;
   }
@@ -867,7 +871,7 @@ function untracked(fn) {
 
 /** Development only: what a consumer shows for a signal: its value, the signals it reads, and who observes it. */
 function describeSignal(source) {
-  const node = nodes.get(source);
+  const node = nodeOf(source);
   if (node === undefined) {
     return {value: Devtools.show(undefined), sources: [], observers: []};
   }
@@ -897,7 +901,7 @@ function describeSignal(source) {
 
 /** The number of nodes (bindings, effects, computed values) observing `sig`; 0 for anything else. */
 function observerCount(sig) {
-  const node = nodes.get(sig);
+  const node = nodeOf(sig);
   if (node === undefined) {
     return 0;
   }

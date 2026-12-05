@@ -354,7 +354,34 @@ function applyJsGroups() {
   }
 }
 
+/**
+ * A text binding that is the only JS-lane binding of its signal observes the signal itself, with no group: the common
+ * one-text-per-signal case costs one record. A second JS-lane binding moves it into the signal's group first.
+ */
 function joinGroup(binding) {
+  const signal = binding.signal;
+  if (binding.native !== true) {
+    const node = signal.node;
+    if (node !== undefined && node.jsSolo !== undefined) {
+      const solo = node.jsSolo;
+      if (solo === null) {
+        if (node.jsGroup === null && binding.isText === true && observeWith(signal, binding)) {
+          node.jsSolo = binding;
+          binding.solo = true;
+          return;
+        }
+      } else {
+        node.jsSolo = null;
+        solo.solo = false;
+        unobserve(solo);
+        joinGroupNow(solo);
+      }
+    }
+  }
+  joinGroupNow(binding);
+}
+
+function joinGroupNow(binding) {
   const signal = binding.signal;
   const lane = binding.native === true ? GROUP : JS_GROUP;
   let group = signal[lane];
@@ -934,6 +961,18 @@ function resolveProps(instance, props) {
   if (props === null || typeof props !== 'object') {
     return props;
   }
+  if (instance.bindings == null && instance.loomAnimated == null && instance.loomSourceIds == null) {
+    let any = false;
+    for (const key in props) {
+      if (key !== 'children') {
+        any = true;
+        break;
+      }
+    }
+    if (!any) {
+      return props; // nothing to bind, and nothing bound before
+    }
+  }
   if (Animated.isUsed()) {
     props = Animated.resolveAnimated(instance, props);
   }
@@ -1226,6 +1265,7 @@ class TextBinding {
     this.depsTail = null;
     this.group = null; // placed on a native signal: a member of its group, no longer an observer of its own
     this.groupIndex = -1;
+    this.solo = false; // the only JS-lane binding of its signal: observes it directly
   }
 
   fire(value) {
@@ -1239,6 +1279,10 @@ class TextBinding {
     if (this.group !== null) {
       leaveGroup(this);
     } else {
+      if (this.solo === true) {
+        this.solo = false;
+        this.node.jsSolo = null;
+      }
       unobserve(this);
     }
   }
