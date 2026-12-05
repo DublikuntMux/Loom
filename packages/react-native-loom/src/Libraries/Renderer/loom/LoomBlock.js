@@ -289,7 +289,7 @@ function detachRef(block, index) {
 
 /** The block is deleted: its inner refs are detached, as React detaches the refs of deleted host components. */
 function detachBlock(block) {
-  if (block.refs === null && block.texts === null && block.block.hasBound === false) {
+  if (block.refs === null && block.texts === null && block.table === null && block.block.hasBound === false) {
     return; // nothing in the block holds a ref or a binding: no walk (most blocks)
   }
   if (block.refs) {
@@ -307,6 +307,10 @@ function detachBlock(block) {
         Bind.disposeBindings(inner, true);
       }
     }
+  }
+  if (block.table !== null && block.table !== undefined) {
+    Bind.tableDispose(block.table);
+    block.table = null;
   }
   const texts = block.texts;
   if (texts !== null && texts !== undefined) {
@@ -357,6 +361,7 @@ function createBlockInstance(desc, values, props, container, fiber) {
   instance.instances = []; // inner nodes that have an instance handle (events, refs): the Instance of each
   instance.refs = null;
   instance.texts = null; // the raw text instances that carry a signal binding, by node index
+  instance.table = null; // the TextTable that binds the block's other signal texts (LoomBind.js)
   instance.tags = null; // a hydrated block: the replayed tag of each node (a mounted block's are contiguous)
   return instance;
 }
@@ -848,6 +853,7 @@ function hydrateBlock(instance, desc, props, handle, digestProps) {
   instance.instances = [];
   instance.refs = null;
   instance.texts = null;
+  instance.table = null;
   instance.hydrated = true;
   const tags = new Array(desc.nodes.length);
   for (let i = 0; i < tags.length; i++) {
@@ -1240,10 +1246,20 @@ function placeTemplate(block, placeHole, parentTag) {
   const nodes = desc.nodes;
   const plans = desc.templatePlans;
   if (signalTexts !== null) {
+    // Production binds a block's signal texts through one table; development keeps one binding each, for devtools.
+    const textTables = global.__LOOM_TEXT_TABLE === true || (global.__LOOM_TEXT_TABLE !== false && !__DEV__);
     for (let i = 0; i < nodes.length; i++) {
       const textNode = nodes[i];
       if (textNode.kind === TEXT && textNode.textSlot >= 0 && signalTexts[textNode.textSlot] === null) {
-        const text = Bind.createBlockText(tagOf(block, i), values[textNode.textSlot], block.container);
+        const value = values[textNode.textSlot];
+        if (textTables && Bind.tableEligible(value)) {
+          const table = block.table !== null ? block.table : (block.table = Bind.createTable(block.container));
+          if (Bind.tableAdd(table, value, tagOf(block, i))) {
+            signalTexts[textNode.textSlot] = Bind.textOf(value);
+            continue;
+          }
+        }
+        const text = Bind.createBlockText(tagOf(block, i), value, block.container);
         (block.texts || (block.texts = []))[i] = text;
         signalTexts[textNode.textSlot] = text;
       }
@@ -1345,7 +1361,7 @@ function slotText(signalTexts, values, slot) {
   if (signalTexts !== null) {
     const text = signalTexts[slot];
     if (text != null) {
-      return text.text;
+      return typeof text === 'string' ? text : text.text;
     }
   }
   return values[slot];
@@ -1372,6 +1388,9 @@ function updateBlock(block, oldProps, newProps) {
     for (let t = 0; t < targets.length; t++) {
       const target = targets[t];
       if (target.text) {
+        if (block.table !== null && block.table !== undefined) {
+          Bind.tableRelease(block.table, tagOf(block, target.node)); // the slot's value changed: it binds again below
+        }
         const bound = signalTextOf(block, target.node);
         const value = newValues[s];
         if (bound !== undefined && isSignal(value)) {
