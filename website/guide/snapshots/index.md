@@ -26,8 +26,9 @@ setting off, nothing in the snapshot path runs.
 - **Every later cold launch**: the saved screen appears as soon as the native side is up, while the
   bundle is still loading. Then React hydrates it: views are adopted, handlers attach, and anything
   that changed since the capture is updated in place.
-- **Touches** on the screen before React has adopted it are dropped. Other events a replayed view
-  sends before adoption (layout, safe-area insets, scroll) are kept and delivered when it is
+- **Touches** on the screen before React has adopted it: a tap runs once React has the screen, if it
+  ended no more than 3 seconds earlier. A drag, a long press or a pointer event is dropped. Other
+  events a replayed view sends before adoption (layout, safe-area insets, scroll) are kept and delivered when it is
   adopted.
 
 The replayed screen shows what was on screen last time: the same text and images. React replaces
