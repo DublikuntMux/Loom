@@ -32,6 +32,7 @@ const {measureText} = require('../Renderer/loom/LoomMeasureText');
 const {registerViewTransitionClass} = require('../Renderer/loom/LoomViewTransitionClasses');
 const {LoomPerformance} = require('../Renderer/loom/LoomPerformance');
 const Sources = require('../Renderer/loom/LoomSources');
+const Paint = require('../Renderer/loom/LoomPaint');
 const React = require('react');
 
 /** A scroll offset source for this component's lifetime: pass it to a ScrollView as `onScroll`. */
@@ -66,6 +67,15 @@ function usePointerSource() {
   const ref = React.useRef(null);
   if (ref.current === null) {
     ref.current = Sources.createPointerSource();
+  }
+  return ref.current;
+}
+
+/** The touch on the View that holds a `paint`: its position, velocity, taps and trail, as native values. */
+function useTouchSource() {
+  const ref = React.useRef(null);
+  if (ref.current === null) {
+    ref.current = Paint.createTouchSource();
   }
   return ref.current;
 }
@@ -167,4 +177,25 @@ module.exports = {
   createPointerSource: Sources.createPointerSource,
   keyboard: Sources.keyboard,
   useEnv: Sources.useEnv,
+  paint: Paint.paint,
+  bleed: Paint.bleed,
+  above: Paint.above,
+  group: Paint.group,
+  each: Paint.each,
+  rect: Paint.rect,
+  roundRect: Paint.roundRect,
+  circle: Paint.circle,
+  oval: Paint.oval,
+  line: Paint.line,
+  arc: Paint.arc,
+  path: Paint.path,
+  linear: Paint.linear,
+  radial: Paint.radial,
+  sweep: Paint.sweep,
+  color: Paint.color,
+  clock: Paint.clock,
+  size: Paint.size,
+  useTouchSource,
+  createTouchSource: Paint.createTouchSource,
+  toImage: Paint.toImage,
 };

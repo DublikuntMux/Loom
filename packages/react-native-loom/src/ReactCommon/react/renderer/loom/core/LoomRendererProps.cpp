@@ -3,6 +3,7 @@
 // LoomRenderer: props and style. The style table and Yoga style parsing, prop merging,
 // role flags, and the animated-prop classification.
 
+#include "LoomPaint.h"
 #include "LoomRendererShared.h"
 #include "LoomSignalTable.h"
 #include "LoomSources.h"
@@ -16,6 +17,8 @@
 #include <react/renderer/core/RawPropsParser.h>
 #include <react/utils/ContextContainer.h>
 #include <yoga/enums/YogaEnums.h>
+
+#include <glog/logging.h>
 
 #include <cmath>
 #include <cstring>
@@ -1305,6 +1308,37 @@ void LoomRenderer::applyYogaProps(Node& node) {
 
 #pragma mark - Commit
 
+void LoomRenderer::syncPaint(Node& node) {
+  static const auto paintKey = LoomPropKeys::idOf("paint");
+  const auto* value = node.props.get(paintKey);
+  const bool has = value != nullptr && !value->isNull();
+  if (!has) {
+    if (!paintNodes_.empty() && paintNodes_.erase(node.tag) != 0) {
+      LoomPaint::shared().removeProgram(node.tag);
+    }
+    return;
+  }
+  const auto known = paintNodes_.find(node.tag);
+  if (known != paintNodes_.end() && known->second == *value) {
+    return;
+  }
+  try {
+    LoomPaint::shared().setProgram(node.tag, value->toDynamic());
+    paintNodes_[node.tag] = *value;
+  } catch (const std::exception& error) {
+    LOG(ERROR) << "Loom paint: " << error.what();
+  }
+}
+
+void LoomRenderer::publishPaintSizes() {
+  for (const auto& [tag, program] : paintNodes_) {
+    const auto* node = find(tag);
+    if (node != nullptr && node->yogaNode != nullptr) {
+      LoomPaint::shared().setSize(tag, YGNodeLayoutGetWidth(node->yogaNode), YGNodeLayoutGetHeight(node->yogaNode));
+    }
+  }
+}
+
 void LoomRenderer::refreshRoleFlags(Node& node) {
   const auto& roles = node.componentRoles;
   node.roleIsText = roles.isText();
@@ -1357,6 +1391,7 @@ void LoomRenderer::refreshRoleFlags(Node& node) {
       }
     }
   }
+  syncPaint(node);
   const auto previousZIndex = node.roleZIndex;
   node.roleZIndex = useShape ? node.shape->zIndex
                              : numberProp(node.props, LoomKey::ZIndex).value_or(0);

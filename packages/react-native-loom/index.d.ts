@@ -698,6 +698,16 @@ export interface LoomNativeValue {
   subtract(other: number | LoomNativeValue): LoomNativeValue;
   multiply(other: number | LoomNativeValue): LoomNativeValue;
   divide(other: number | LoomNativeValue): LoomNativeValue;
+  /** `subtract`, `multiply` and `divide` under their short names. */
+  sub(other: number | LoomNativeValue): LoomNativeValue;
+  mul(other: number | LoomNativeValue): LoomNativeValue;
+  div(other: number | LoomNativeValue): LoomNativeValue;
+  /** For a fraction from 0 to 1: `from` at 0 up to `to` at 1. */
+  lerp(from: number | LoomNativeValue, to: number | LoomNativeValue): LoomNativeValue;
+  /** For a time in seconds: 0 at 0 and 1 at `ms` milliseconds, then 1. */
+  progress(ms: number): LoomNativeValue;
+  /** For a fraction from 0 to 1: `from` (default 1) at 0 down to 0 at 1. */
+  fade(from?: number | LoomNativeValue): LoomNativeValue;
   min(other: number | LoomNativeValue): LoomNativeValue;
   max(other: number | LoomNativeValue): LoomNativeValue;
   clamp(low: number | LoomNativeValue, high: number | LoomNativeValue): LoomNativeValue;
@@ -896,3 +906,147 @@ export type LoomLayout = {x: number; y: number; width: number; height: number};
  * (or a computed of it) to a prop or text updates only that, without re-rendering.
  */
 export function useLayout(): [Signal<LoomLayout>, (event: import('react-native').LayoutChangeEvent) => void];
+
+// ---- paint ------------------------------------------------------------------------------------------------------
+
+/** A number for a paint: a number, a native value, or a signal holding a number. */
+export type LoomPaintNumber = number | LoomNativeValue | ReadonlySignal<number>;
+/** A color for a paint: a CSS color string, `color(...)`, or a native color from `interpolate` or `select`. */
+export type LoomPaintColor = string | LoomColor | LoomNativeValue;
+export interface LoomColor {
+  /** The same color with an alpha from 0 to 1, a number or a native value. */
+  alpha(amount: LoomPaintNumber): LoomColor;
+  /** Mixes toward `other` by `amount` from 0 to 1. */
+  mix(other: LoomPaintColor, amount: LoomPaintNumber): LoomColor;
+}
+/** A gradient: a fill or a stroke color. */
+export interface LoomGradient {
+  readonly __loomGradient: true;
+}
+export type LoomPaintStop = LoomPaintColor | readonly [LoomPaintNumber, LoomPaintColor];
+export type LoomPaintFill = LoomPaintColor | LoomGradient;
+export type LoomPaintPoint = readonly [LoomPaintNumber, LoomPaintNumber];
+export interface LoomShapeStyle {
+  fill?: LoomPaintFill;
+  stroke?: {color: LoomPaintFill; width?: LoomPaintNumber; cap?: 'butt' | 'round' | 'square'; join?: 'miter' | 'round' | 'bevel'};
+  /** `blur` is a CSS blur radius in points, drawn under the shape. */
+  shadow?: {color: LoomPaintColor; blur: LoomPaintNumber; dx?: LoomPaintNumber; dy?: LoomPaintNumber};
+  opacity?: LoomPaintNumber;
+  blend?: 'normal' | 'plus' | 'screen' | 'multiply';
+}
+/** One drawable: what the shape helpers, `group` and `each` return. */
+export interface LoomPaintItem {
+  readonly __loomPaintItem: true;
+}
+export interface LoomPaintBleed {
+  readonly __loomPaintBleed: true;
+}
+export interface LoomPaintAbove {
+  readonly __loomPaintAbove: true;
+}
+export type LoomPaintList = ReadonlyArray<LoomPaintItem | LoomPaintBleed | LoomPaintAbove | LoomPaintList | false | null | undefined>;
+/** What `paint()` returns: the value of a View's `paint` prop. */
+export interface LoomPaint {
+  readonly v: 1;
+}
+export function paint(build: (size: {w: LoomNativeValue; h: LoomNativeValue}) => LoomPaintList): LoomPaint;
+/** How far, in points, the paint may draw outside the view: one number, or top, right, bottom, left. */
+export function bleed(all: number): LoomPaintBleed;
+export function bleed(top: number, right: number, bottom: number, left: number): LoomPaintBleed;
+/** Drawn in front of the children instead of behind them. */
+export function above(items: LoomPaintList): LoomPaintAbove;
+export function rect(options: {x?: LoomPaintNumber; y?: LoomPaintNumber; w: LoomPaintNumber; h: LoomPaintNumber} & LoomShapeStyle): LoomPaintItem;
+export function roundRect(
+  options: {
+    x?: LoomPaintNumber;
+    y?: LoomPaintNumber;
+    w: LoomPaintNumber;
+    h: LoomPaintNumber;
+    /** One radius, or top left, top right, bottom right, bottom left. */
+    radius?: LoomPaintNumber | readonly [LoomPaintNumber, LoomPaintNumber, LoomPaintNumber, LoomPaintNumber];
+  } & LoomShapeStyle,
+): LoomPaintItem;
+export function oval(options: {x?: LoomPaintNumber; y?: LoomPaintNumber; w: LoomPaintNumber; h: LoomPaintNumber} & LoomShapeStyle): LoomPaintItem;
+/** `x` and `y` are the center. */
+export function circle(options: {x?: LoomPaintNumber; y?: LoomPaintNumber; radius: LoomPaintNumber} & LoomShapeStyle): LoomPaintItem;
+/** Stroked only: `stroke` is required to see it. */
+export function line(
+  options: {x0: LoomPaintNumber; y0: LoomPaintNumber; x1: LoomPaintNumber; y1: LoomPaintNumber} & Pick<LoomShapeStyle, 'stroke' | 'shadow' | 'opacity' | 'blend'>,
+): LoomPaintItem;
+/** Degrees, clockwise from 3 o'clock; `center` makes a pie slice. */
+export function arc(
+  options: {x?: LoomPaintNumber; y?: LoomPaintNumber; radius: LoomPaintNumber; start?: LoomPaintNumber; sweep?: LoomPaintNumber; center?: boolean} & LoomShapeStyle,
+): LoomPaintItem;
+export type LoomPathSegment =
+  | readonly ['M' | 'L', LoomPaintNumber, LoomPaintNumber]
+  | readonly ['Q', LoomPaintNumber, LoomPaintNumber, LoomPaintNumber, LoomPaintNumber]
+  | readonly ['C', LoomPaintNumber, LoomPaintNumber, LoomPaintNumber, LoomPaintNumber, LoomPaintNumber, LoomPaintNumber]
+  | readonly ['Z'];
+/** `d` is an SVG path string (M L H V Q C Z, absolute or relative) or segments. */
+export function path(options: {d: string | ReadonlyArray<LoomPathSegment>; rule?: 'nonzero' | 'evenodd'} & LoomShapeStyle): LoomPaintItem;
+/** Draws `items` together under a transform and an alpha; `clip` is a rect, roundRect or circle. */
+export function group(
+  options: {
+    alpha?: LoomPaintNumber;
+    translate?: LoomPaintPoint;
+    scale?: LoomPaintNumber | LoomPaintPoint;
+    /** Degrees. */
+    rotate?: LoomPaintNumber;
+    origin?: LoomPaintPoint;
+    clip?: LoomPaintItem;
+  },
+  items: LoomPaintList,
+): LoomPaintItem;
+export interface LoomPaintEntry {
+  readonly x: LoomNativeValue;
+  readonly y: LoomNativeValue;
+  /** Seconds since the entry was added; use `.progress(ms)`. */
+  readonly age: LoomNativeValue;
+  /** 0 for the newest entry. */
+  readonly index: LoomNativeValue;
+  /** How many entries are drawn. */
+  readonly count: LoomNativeValue;
+}
+export interface LoomPaintEntries {
+  /** The most entries drawn, newest first. */
+  max(count: number): LoomPaintEntries;
+  /** How long an entry stays, in ms (up to 10000). */
+  life(ms: number): LoomPaintEntries;
+}
+/** Draws the body once for each entry of `taps` or `trail`; entries disappear after their life. */
+export function each(entries: LoomPaintEntries, build: (entry: LoomPaintEntry) => LoomPaintList | LoomPaintItem): LoomPaintItem;
+export function linear(from: LoomPaintPoint, to: LoomPaintPoint, stops: ReadonlyArray<LoomPaintStop>): LoomGradient;
+export function radial(center: LoomPaintPoint, radius: LoomPaintNumber, stops: ReadonlyArray<LoomPaintStop>): LoomGradient;
+/** `start` in degrees, clockwise from 3 o'clock. */
+export function sweep(center: LoomPaintPoint, stops: ReadonlyArray<LoomPaintStop>, start?: LoomPaintNumber): LoomGradient;
+export function color(value: LoomPaintColor): LoomColor;
+/** Seconds since the view first drew; the view redraws each frame while a paint reads it. */
+export const clock: LoomNativeValue;
+export const size: {readonly w: LoomNativeValue; readonly h: LoomNativeValue};
+/** The touch on the View that holds the paint: observed only, so its children and handlers work as before. */
+export interface LoomTouchSource {
+  readonly x: LoomNativeValue;
+  readonly y: LoomNativeValue;
+  /** 1 while a finger is down. */
+  readonly down: LoomNativeValue;
+  /** Points per second. */
+  readonly vx: LoomNativeValue;
+  readonly vy: LoomNativeValue;
+  /** One entry per touch-down: the last 8, newest first, for a second. */
+  readonly taps: LoomPaintEntries;
+  /** The recent positions while touching: the last 48, for a second. */
+  readonly trail: LoomPaintEntries;
+}
+export function useTouchSource(): LoomTouchSource;
+export function createTouchSource(): LoomTouchSource;
+export interface LoomImage {
+  uri: string;
+  /** Pixels, including the bleed. */
+  width: number;
+  height: number;
+}
+/** Renders a paint to an image file, bleed included. Native values are sampled as they are now. */
+export function toImage(
+  paint: LoomPaint,
+  options: {width: number; height: number; scale?: number; format?: 'png' | 'jpeg'; quality?: number},
+): Promise<LoomImage>;

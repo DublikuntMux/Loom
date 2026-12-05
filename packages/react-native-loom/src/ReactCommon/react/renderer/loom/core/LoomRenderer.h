@@ -1637,6 +1637,12 @@ class LoomRenderer final {
   bool restyleEnv(uint8_t changed);
   /** Hands each sticky node's laid-out place in its scroll view to `LoomSources`. */
   void publishStickyGeometry();
+  /** Nodes with a `paint` prop, and the program last handed to `LoomPaint`. */
+  std::unordered_map<Tag, LoomValue> paintNodes_;
+  /** Gives `LoomPaint` the node's `paint` prop when it changed, and drops it when the prop is gone. */
+  void syncPaint(Node& node);
+  /** Hands each paint node's laid-out size to `LoomPaint`. */
+  void publishPaintSizes();
   /** Nodes holding each event state (`LoomStateKind` index), so the state is cleared where it was set. */
   std::array<std::vector<Tag>, kLoomStateCount> interactionNodes_;
   /** Nodes with a `when` style (or that still have to restore what one overrode). */
