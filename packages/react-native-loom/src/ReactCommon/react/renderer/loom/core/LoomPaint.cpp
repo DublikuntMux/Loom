@@ -1099,7 +1099,7 @@ bool LoomPaint::has(Tag tag) const {
 
 // ---- Platform -------------------------------------------------------------------------------------------------
 
-bool LoomPaint::frameFor(Tag tag, double nowSeconds, std::vector<float>& out) {
+bool LoomPaint::frameFor(Tag tag, double nowSeconds, std::vector<float>& out, double width, double height) {
   bool startDriver = false;
   {
     std::lock_guard lock(mutex_);
@@ -1123,7 +1123,7 @@ bool LoomPaint::frameFor(Tag tag, double nowSeconds, std::vector<float>& out) {
     }
     bool live = false;
     // Evaluate once so followers see their new targets, then once more when one just started moving.
-    emitFrame(program, sources, state.width, state.height, nowSeconds, nowSeconds - state.clock0, state.touch.get(), out, live);
+    emitFrame(program, sources, width >= 0 ? width : state.width, height >= 0 ? height : state.height, nowSeconds, nowSeconds - state.clock0, state.touch.get(), out, live);
     if (program.followers) {
       for (const auto& node : program.nodes) {
         moving = moving || node.follow.moving;

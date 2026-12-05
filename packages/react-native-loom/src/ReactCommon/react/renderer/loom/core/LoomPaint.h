@@ -76,8 +76,11 @@ class LoomPaint {
   bool has(Tag tag) const;
 
   // The platform (UI thread).
-  /** Evaluates `tag`'s program now into `out`; false when `tag` has none. */
-  bool frameFor(Tag tag, double nowSeconds, std::vector<float>& out);
+  /**
+   * Evaluates `tag`'s program now into `out`; false when `tag` has none. `width` and `height` are the view's size
+   * as drawn (points), which can trail the laid-out size while a mount is pending; negative means the laid-out size.
+   */
+  bool frameFor(Tag tag, double nowSeconds, std::vector<float>& out, double width = -1, double height = -1);
   /** True while the program reads the clock, a touch list or a follower: the platform draws every display frame. */
   bool animating(Tag tag) const;
   /** True when the program reads touch values: the platform observes the view's touches and reports them. */

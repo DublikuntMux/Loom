@@ -32,7 +32,7 @@ internal object LoomPaintHost {
 
   @JvmStatic private external fun nativeHas(tag: Int): Boolean
 
-  @JvmStatic private external fun nativeFrame(tag: Int, now: Double, out: FloatArray): Int
+  @JvmStatic private external fun nativeFrame(tag: Int, now: Double, width: Double, height: Double, out: FloatArray): Int
 
   @JvmStatic private external fun nativeFrameRest(out: FloatArray)
 
@@ -76,11 +76,13 @@ internal object LoomPaintHost {
   @JvmStatic fun wantsTouch(tag: Int): Boolean = nativeWantsTouch(tag)
 
   /**
-   * Fills `layer.frame` with the view's frame and returns its float count (0 for none).
+   * Fills `layer.frame` with the view's frame at the size the view is drawn at (which can trail the laid-out size
+   * while a mount is pending) and returns its float count (0 for none).
    */
   @JvmStatic
-  fun frame(tag: Int, layer: LoomPaintLayer): Int {
-    val n = nativeFrame(tag, now(), layer.frame)
+  fun frame(view: View, layer: LoomPaintLayer): Int {
+    val density = view.resources.displayMetrics.density.toDouble()
+    val n = nativeFrame(view.id, now(), view.width / density, view.height / density, layer.frame)
     if (n < 0) {
       layer.frame = FloatArray(-n + FRAME_SLACK)
       nativeFrameRest(layer.frame)
