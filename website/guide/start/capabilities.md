@@ -62,7 +62,8 @@ takes FlatList's props. [Why LoomList](/guide/lists/), [Coming from FlatList](/g
 
 - **Interaction states.** `':pressed'`, `':focused'`, `':disabled'` and other state styles apply natively
   with zero renders. [Interaction states](/guide/motion/interaction-states)
-- **Animated and Reanimated** run unchanged, Reanimated's layout animations included.
+- **Animated and Reanimated** run unchanged, Reanimated's layout animations included. An `Animated`
+  value works on any view, not only `Animated.View`.
   [Animated](/guide/motion/animated), [Reanimated](/guide/motion/reanimated)
 
 ## Layout and styling

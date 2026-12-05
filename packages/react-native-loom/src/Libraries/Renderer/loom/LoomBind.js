@@ -34,6 +34,7 @@ const {processColor} = require('./LoomRNContract');
 const {inBoundUpdates} = require('./LoomListHost');
 const {isSignal, isSignalsUsed, observeWith, unobserve} = require('./LoomSignals');
 const Sources = require('./LoomSources');
+const Animated = require('./LoomAnimated');
 
 // Development only (LoomDevtools.js); production bundles drop the require.
 const Devtools = __DEV__ ? require('./LoomDevtools') : null;
@@ -872,6 +873,9 @@ function resolveProps(instance, props) {
   if (props === null || typeof props !== 'object') {
     return props;
   }
+  if (Animated.isUsed()) {
+    props = Animated.resolveAnimated(instance, props);
+  }
   if (Sources.isUsed() === true) {
     props = resolveSources(instance, props);
   }
@@ -1081,7 +1085,10 @@ function takePausedProps(instance) {
  * and native drops a deleted node's bindings itself (LoomRenderer `dropSubtree`), so no call is made for it.
  */
 function disposeBindings(instance, viewDeleted) {
-  if (instance.loomSourceJson != null || instance.loomSourceId) {
+  if (instance.loomAnimated != null) {
+    Animated.dispose(instance);
+  }
+  if (instance.loomSourceJson != null || instance.loomSourceIds != null) {
     Sources.dispose(instance, viewDeleted);
   }
   const bindings = instance.bindings;

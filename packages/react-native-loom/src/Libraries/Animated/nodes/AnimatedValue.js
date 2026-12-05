@@ -127,6 +127,8 @@ export default class AnimatedValue extends AnimatedWithChildren {
       throw new Error('AnimatedValue: Attempting to set value to undefined');
     }
 
+    // Loom: host views resolve Animated nodes in their props from now on (LoomAnimated.js).
+    global.__loomAnimatedUsed = true;
     this._startingValue = this._value = value;
     this._offset = 0;
     this.__deferAnimationStart =

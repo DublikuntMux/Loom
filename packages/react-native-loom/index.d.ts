@@ -701,6 +701,25 @@ export interface LoomNativeValue {
   min(other: number | LoomNativeValue): LoomNativeValue;
   max(other: number | LoomNativeValue): LoomNativeValue;
   clamp(low: number | LoomNativeValue, high: number | LoomNativeValue): LoomNativeValue;
+  /** A condition: 1 while the value is above `limit`, else 0 (`true`/`false` in `get()` and listeners). */
+  isAbove(limit: number | LoomNativeValue): LoomNativeValue;
+  isBelow(limit: number | LoomNativeValue): LoomNativeValue;
+  /** Inclusive of both ends, in either order. */
+  isBetween(low: number | LoomNativeValue, high: number | LoomNativeValue): LoomNativeValue;
+  and(other: number | LoomNativeValue): LoomNativeValue;
+  or(other: number | LoomNativeValue): LoomNativeValue;
+  not(): LoomNativeValue;
+  /** `whenTrue` while this condition holds (the value is not 0), else `whenFalse`: two numbers or two colors. */
+  select(whenTrue: number | LoomNativeValue, whenFalse: number | LoomNativeValue): LoomNativeValue;
+  select(whenTrue: string, whenFalse: string): LoomNativeValue;
+  /** Moves to each new value over `duration` ms (default 250) along `easing` (default 'easeInOut'), on the UI thread. */
+  timing(options?: {duration?: number; easing?: LoomNativeEasing}): LoomNativeValue;
+  /** Springs to each new value from where it is, keeping its speed, on the UI thread. Defaults 170, 26, 1. */
+  spring(options?: {stiffness?: number; damping?: number; mass?: number}): LoomNativeValue;
+  /** The current value, read from native now: a number, `true`/`false` for a condition, a CSS color for a color. */
+  get(): number | boolean | string;
+  /** Called when the value changes, at most once per JavaScript task with the latest value; a condition on each flip. */
+  addListener(listener: (value: number | boolean | string) => void): {remove(): void};
 }
 
 /** A scroll view's content offset; give it to a ScrollView (FlashList, LegendList, FlatList pass it on) as `scrollSource`. */

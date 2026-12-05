@@ -21,8 +21,9 @@ const {isSignal, isSignalsUsed} = require('./LoomSignals');
 const Sources = require('./LoomSources');
 
 /** A bound node's props go through `resolveProps`: signals or native sources are in use. */
+const Animated = require('./LoomAnimated');
 function bindingUsed() {
-  return isSignalsUsed() === true || Sources.isUsed() === true;
+  return isSignalsUsed() === true || Sources.isUsed() === true || Animated.isUsed();
 }
 const {STYLE_ID_KEY} = require('./LoomStyleIds');
 
@@ -1168,7 +1169,7 @@ function holdsSignal(value, depth) {
   if (value === null || (typeof value !== 'object' && typeof value !== 'function')) {
     return false;
   }
-  if (isSignal(value) || Sources.isNativeValue(value) || Sources.isSource(value)) {
+  if (isSignal(value) || Sources.isNativeValue(value) || Sources.isSource(value) || Animated.isAnimatedNode(value)) {
     return true;
   }
   if (depth >= 5 || typeof value !== 'object') {
