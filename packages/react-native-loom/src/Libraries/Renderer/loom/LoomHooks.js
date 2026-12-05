@@ -104,6 +104,39 @@ function useLoomSignal(initial, options) {
   return ref.current;
 }
 
+/**
+ * Several `useLoomSignal` calls as one hook (the compiler merges consecutive ones): `(initial, options, initial,
+ * options, ...)`, the signals as a stable array. One ref and one list-scope read for all of them.
+ */
+function useLoomSignals() {
+  const ref = useRef(null);
+  const cell = useContext(listBind().ItemScope);
+  const count = arguments.length >> 1;
+  let state = ref.current;
+  if (state === null) {
+    state = ref.current = {signals: new Array(count), sites: null};
+  }
+  const signals = state.signals;
+  for (let i = 0; i < count; i++) {
+    const initial = arguments[2 * i];
+    const options = arguments[2 * i + 1];
+    if (cell == null || options == null || options.loomId === undefined) {
+      if (signals[i] === undefined) {
+        signals[i] = signal(typeof initial === 'function' ? initial() : initial, options);
+      }
+    } else {
+      const sites = state.sites !== null ? state.sites : (state.sites = []);
+      let site = sites[i];
+      if (site === undefined) {
+        site = sites[i] = cell.siteFor(options.loomId);
+      }
+      const value = typeof initial === 'function' ? initial() : initial;
+      signals[i] = options.scope === 'cell' ? listBind().cellSignal(cell, site, value, options.loomInit) : listBind().itemSignal(cell, site, value, options.loomInit);
+    }
+  }
+  return signals;
+}
+
 /** A computed value created once; `fn` reads through a ref so it always sees the latest closure. */
 function useLoomComputed(fn, options) {
   const ref = useRef(null);
@@ -244,6 +277,7 @@ function useLayout() {
 module.exports = {
   useLayout,
   useLoomSignal,
+  useLoomSignals,
   useLoomComputed,
   useLoomEffect,
   useLoomLayoutEffect,
