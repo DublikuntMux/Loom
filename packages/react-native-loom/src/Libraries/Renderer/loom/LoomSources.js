@@ -219,6 +219,33 @@ const proto = {
   divide(other) {
     return nativeValue(['div', this.tree, treeOf(other, 'divide')]);
   },
+  /** `add`, `subtract`, `multiply` and `divide` under their short names. */
+  sub(other) {
+    return nativeValue(['sub', this.tree, treeOf(other, 'sub')]);
+  },
+  mul(other) {
+    return nativeValue(['mul', this.tree, treeOf(other, 'mul')]);
+  },
+  div(other) {
+    return nativeValue(['div', this.tree, treeOf(other, 'div')]);
+  },
+  /** `from` at 0 up to `to` at 1, for a value that is a fraction (`progress`, a clamped ratio). */
+  lerp(from, to) {
+    const a = treeOf(from, 'lerp');
+    const b = treeOf(to, 'lerp');
+    return nativeValue(['add', a, ['mul', ['sub', b, a], numberTree(this, 'lerp')]]);
+  },
+  /** A time in seconds as a fraction: 0 at 0 and 1 at `ms` milliseconds, then stays at 1. */
+  progress(ms) {
+    if (typeof ms !== 'number' || !(ms > 0)) {
+      throw new TypeError(`Loom: progress() takes a duration in milliseconds above 0, got ${String(ms)}.`);
+    }
+    return nativeValue(['clamp', ['div', ['mul', numberTree(this, 'progress'), 1000], ms], 0, 1]);
+  },
+  /** A fraction as a fade: `from` at 0 down to 0 at 1. */
+  fade(from) {
+    return nativeValue(['mul', ['sub', 1, numberTree(this, 'fade')], treeOf(from === undefined ? 1 : from, 'fade')]);
+  },
   min(other) {
     return nativeValue(['min', this.tree, treeOf(other, 'min')]);
   },
@@ -831,6 +858,7 @@ function dispose(instance, viewDeleted) {
 }
 
 module.exports = {
+  nativeValue,
   IS_SOURCE,
   KIND_SCROLL,
   KIND_PAN,

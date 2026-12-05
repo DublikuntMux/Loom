@@ -9,6 +9,7 @@
 //   LoomRendererText.cpp, LoomRendererTree.cpp, LoomRendererDOM.cpp, LoomRendererMetrics.cpp
 
 #include "LoomRendererShared.h"
+#include "LoomPaint.h"
 #include "LoomSources.h"
 
 #if LOOM_RENDERER
@@ -168,6 +169,9 @@ void LoomRenderer::dropSubtree(Tag tag) {
     deferredByHider_.erase(tag);
   }
   signalTable_.unbindTag(tag);
+  if (!paintNodes_.empty() && paintNodes_.erase(tag) != 0) {
+    LoomPaint::shared().dropTag(tag);
+  }
   if (LoomSources::used()) {
     LoomSources::shared().dropTag(tag);
     stickyNodes_.erase(tag);

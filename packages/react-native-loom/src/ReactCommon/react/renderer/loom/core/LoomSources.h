@@ -123,6 +123,12 @@ class LoomSources {
   // The platform (UI thread).
   void scrolled(Tag scrollTag, double x, double y);
   void setValue(uint32_t sourceId, uint8_t channel, double value);
+  /**
+   * A Loom signal's number, from JavaScript (any thread): readable by native expressions as the source
+   * `kSignalBase | signalId` channel 0. Views that read it are redrawn without a commit.
+   */
+  void signalSet(uint32_t signalId, double value);
+  static constexpr uint32_t kSignalBase = 0x80000000u;
   /** The safe area changed: kept for bindings made later, re-applied to those bound now. */
   void setSafeArea(double top, double right, double bottom, double left);
   /**

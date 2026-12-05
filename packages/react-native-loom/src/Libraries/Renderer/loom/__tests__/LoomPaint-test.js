@@ -1,0 +1,152 @@
+/**
+ * The paint API: the program it builds, native values and signals inside it, and the checks on bad input.
+ */
+'use strict';
+
+jest.mock('../LoomRNContract', () => ({
+  processColor: value => {
+    const named = {'#ff0000': 0xffff0000, '#00ff00': 0xff00ff00, red: 0xffff0000, transparent: 0};
+    return named[value] ?? null;
+  },
+}));
+
+const Paint = require('../LoomPaint');
+const Sources = require('../LoomSources');
+const {signal} = require('../LoomSignals');
+
+describe('Loom paint', () => {
+  afterEach(() => {
+    delete global.nativeFabricUIManager;
+  });
+
+  it('builds a program with size, bleed, above and shapes', () => {
+    const p = Paint.paint(({w, h}) => [
+      Paint.bleed(8),
+      Paint.roundRect({w, h, radius: 12, fill: '#ff0000', stroke: {color: '#00ff00', width: 2, cap: 'round'}}),
+      Paint.above([Paint.circle({x: 10, y: 20, radius: 5, fill: 'red', opacity: 0.5})]),
+    ]);
+    expect(p).toEqual({
+      v: 1,
+      bleed: [8, 8, 8, 8],
+      below: [
+        {
+          t: 'roundRect',
+          x: 0,
+          y: 0,
+          w: ['size', 0],
+          h: ['size', 1],
+          radius: 12,
+          fill: 0xffff0000,
+          stroke: {paint: 0xff00ff00, width: 2, cap: 'round'},
+        },
+      ],
+      above: [{t: 'circle', x: 10, y: 20, radius: 5, fill: 0xffff0000, opacity: 0.5}],
+    });
+    expect(JSON.parse(JSON.stringify(p))).toEqual(p);
+  });
+
+  it('turns native values into trees', () => {
+    const scroll = Sources.createScrollSource();
+    const p = Paint.paint(() => [
+      Paint.circle({x: scroll.y.interpolate([0, 100], [0, 50]), y: Paint.clock.mul(10), radius: Paint.size.w.div(2)}),
+    ]);
+    const circle = p.below[0];
+    expect(circle.x[0]).toBe('interpolate');
+    expect(circle.y).toEqual(['mul', ['clock'], 10]);
+    expect(circle.radius).toEqual(['div', ['size', 0], 2]);
+  });
+
+  it('adds lerp, progress and fade to native values', () => {
+    const t = Paint.clock.progress(600);
+    expect(t.tree).toEqual(['clamp', ['div', ['mul', ['clock'], 1000], 600], 0, 1]);
+    expect(t.lerp(0, 100).tree).toEqual(['add', 0, ['mul', ['sub', 100, 0], t.tree]]);
+    expect(t.fade(0.35).tree).toEqual(['mul', ['sub', 1, t.tree], 0.35]);
+    expect(Paint.clock.sub(1).tree).toEqual(['sub', ['clock'], 1]);
+    expect(() => Paint.clock.progress(0)).toThrow(/duration/);
+  });
+
+  it('builds gradients, color alpha and stops', () => {
+    const p = Paint.paint(() => [
+      Paint.rect({
+        w: 10,
+        h: 10,
+        fill: Paint.linear([0, 0], [10, 0], ['#ff0000', [0.8, '#00ff00']]),
+        shadow: {color: Paint.color('#ff0000').alpha(0.4), blur: 10},
+      }),
+    ]);
+    expect(p.below[0].fill).toEqual({g: 'linear', from: [0, 0], to: [10, 0], stops: [[0, 0xffff0000], [0.8, 0xff00ff00]]});
+    expect(p.below[0].shadow).toEqual({color: ['alpha', 0xffff0000, 0.4], blur: 10, dx: 0, dy: 0});
+  });
+
+  it('describes touch lists and each', () => {
+    const touch = Paint.createTouchSource();
+    const p = Paint.paint(() => [
+      Paint.each(touch.taps.life(600).max(3), tap => Paint.circle({x: tap.x, y: tap.y, radius: tap.age.progress(600).lerp(0, 40)})),
+    ]);
+    const each = p.below[0];
+    expect(each).toMatchObject({t: 'each', list: 'taps', max: 3, life: 600});
+    expect(each.items[0].x).toEqual(['item', 'x']);
+    expect(touch.x.tree).toEqual(['touch', 'x']);
+  });
+
+  it('parses SVG path data into segments', () => {
+    expect(Paint.parsePathData('M10 10 L20 10 h5 v5 Q 1 2 3 4 C1 2 3 4 5 6 z')).toEqual([
+      ['M', 10, 10],
+      ['L', 20, 10],
+      ['L', 25, 10],
+      ['L', 25, 15],
+      ['Q', 1, 2, 3, 4],
+      ['C', 1, 2, 3, 4, 5, 6],
+      ['Z'],
+    ]);
+    expect(Paint.parsePathData('m1 1 2 2').slice(0, 2)).toEqual([['M', 1, 1], ['L', 3, 3]]);
+    expect(() => Paint.parsePathData('M1 1 A 2 2 0 0 1 3 3')).toThrow(/supports/);
+  });
+
+  it('passes a signal as a native source and keeps it current', () => {
+    const calls = [];
+    global.nativeFabricUIManager = {loomPaintSignal: (id, value) => calls.push([id, value])};
+    const level = signal(3);
+    const p = Paint.paint(() => [Paint.circle({x: level, radius: 4})]);
+    expect(p.below[0].x[0]).toBe('source');
+    expect(p.below[0].x[1]).toBeGreaterThanOrEqual(0x80000000);
+    expect(calls).toEqual([[p.below[0].x[1] - 0x80000000, 3]]);
+    level.value = 9;
+    expect(calls[calls.length - 1][1]).toBe(9);
+    const again = Paint.paint(() => [Paint.circle({x: level, radius: 4})]);
+    expect(again.below[0].x).toEqual(p.below[0].x);
+    expect(calls.length).toBe(2);
+  });
+
+  it('rejects bad input with a message that names the problem', () => {
+    expect(() => Paint.paint(() => [Paint.circle({radius: 'big'})])).toThrow(/circle\(\) radius must be a number/);
+    expect(() => Paint.paint(() => [Paint.circle({radius: NaN})])).toThrow(/finite/);
+    expect(() => Paint.paint(() => [Paint.rect({w: 1, h: 1, fill: 'nonsense'})])).toThrow(/not a color/);
+    expect(() => Paint.paint(() => [Paint.rect({w: 1, h: 1, blend: 'glow'})])).toThrow(/blend is/);
+    expect(() => Paint.paint(() => [Paint.line({x0: 0, y0: 0, x1: 1, y1: 1, fill: 'red'})])).toThrow(/no fill/);
+    expect(() => Paint.paint(() => ['rect'])).toThrow(/holds shapes/);
+    expect(() => Paint.paint(() => [Paint.bleed(9999)])).toThrow(/between 0 and/);
+    expect(() => Paint.each({}, () => [])).toThrow(/touch\.taps/);
+    expect(() => Paint.paint(() => [Paint.group({clip: Paint.line({x0: 0, y0: 0, x1: 1, y1: 1})}, [])])).toThrow(/clip/);
+    expect(() => Paint.paint(5)).toThrow(/takes a function/);
+    const text = Paint.color('#ff0000');
+    expect(() => Paint.paint(() => [Paint.circle({radius: text})])).toThrow(/number/);
+  });
+
+  it('exports through the native hook and resolves with the result', async () => {
+    const seen = [];
+    global.nativeFabricUIManager = {
+      loomPaintExport: (...args) => {
+        seen.push(args);
+        setTimeout(() => global.__loomPaintExported(args[0], true, 'file:///x.png'), 0);
+      },
+    };
+    const p = Paint.paint(() => [Paint.bleed(4), Paint.circle({x: 5, y: 5, radius: 3, fill: 'red'})]);
+    const image = await Paint.toImage(p, {width: 10, height: 10, scale: 2});
+    expect(image).toEqual({uri: 'file:///x.png', width: 36, height: 36});
+    expect(seen[0].slice(2)).toEqual([10, 10, 2, 'png', 0.92]);
+    await expect(Paint.toImage(p, {width: 0, height: 10})).rejects.toThrow(/width and a height/);
+    await expect(Paint.toImage(p, {width: 1, height: 1, format: 'gif'})).rejects.toThrow(/png or jpeg/);
+    await expect(Paint.toImage({}, {width: 1, height: 1})).rejects.toThrow(/value paint\(\) returns/);
+  });
+});

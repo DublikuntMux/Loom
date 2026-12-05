@@ -252,6 +252,33 @@ TEST(LoomPaint, SpringFollowsAndSettles) {
   EXPECT_NEAR(f[op + 1], 100, 0.5);
 }
 
+
+// The program JavaScript's paint() builds for a glowing card (a gradient base, a spotlight under the finger, a sweep
+// border driven by the clock, and a ripple per tap in front).
+TEST(LoomPaint, ProgramBuiltByJavaScript) {
+  Cleanup cleanup;
+  const char* program = R"JSON({"v":1,"bleed":[32,32,32,32],"below":[{"t":"roundRect","x":0,"y":0,"w":["size",0],"h":["size",1],"fill":4279178272,"shadow":{"color":4284603131,"blur":28,"dx":0,"dy":0},"radius":20},{"t":"roundRect","x":0,"y":0,"w":["size",0],"h":["size",1],"fill":{"g":"linear","from":[0,0],"to":[["size",0],["size",1]],"stops":[[0,4280166986],[0.5,4279178272],[1,4280950346]]},"radius":20},{"t":"roundRect","x":0,"y":0,"w":["size",0],"h":["size",1],"fill":{"g":"radial","center":[["touch","x"],["touch","y"]],"radius":160,"stops":[[0,["alpha",4284603131,0.35]],[1,0]]},"radius":20},{"t":"roundRect","x":0,"y":0,"w":["size",0],"h":["size",1],"stroke":{"paint":{"g":"sweep","center":[["div",["size",0],2],["div",["size",1],2]],"start":["add",0,["mul",["sub",360,0],["clamp",["div",["mul",["clock"],1000],6000],0,1]]],"stops":[[0,4284603131],[0.3333333333333333,4290807036],[0.6666666666666666,4294210230],[1,4284603131]]},"width":2},"radius":20}],"above":[{"t":"each","list":"taps","max":8,"life":600,"items":[{"t":"circle","x":["item","x"],"y":["item","y"],"radius":["add",0,["mul",["sub",["size",0],0],["clamp",["div",["mul",["item","age"],1000],600],0,1]]],"fill":["alpha",4284603131,["mul",["sub",1,["clamp",["div",["mul",["item","age"],1000],600],0,1]],0.35]]}]}]})JSON";
+  LoomPaint::shared().setProgram(kTag, json(program));
+  LoomPaint::shared().setSize(kTag, 320, 200);
+  EXPECT_TRUE(LoomPaint::shared().wantsTouch(kTag));
+  std::vector<float> f;
+  ASSERT_TRUE(LoomPaint::shared().frameFor(kTag, 1.0, f));
+  EXPECT_EQ(f[1], 32);
+  auto d = decode(f);
+  EXPECT_EQ(std::count(d.ops.begin(), d.ops.end(), static_cast<int>(LoomPaint::kRRect)), 4);
+  EXPECT_EQ(std::count(d.ops.begin(), d.ops.end(), static_cast<int>(LoomPaint::kCircle)), 0);
+  EXPECT_TRUE(LoomPaint::shared().animating(kTag)); // the border reads the clock
+  LoomPaint::shared().touched(kTag, LoomPaint::kDown, 100, 50, 1.1);
+  ASSERT_TRUE(LoomPaint::shared().frameFor(kTag, 1.2, f));
+  d = decode(f);
+  EXPECT_EQ(std::count(d.ops.begin(), d.ops.end(), static_cast<int>(LoomPaint::kCircle)), 1);
+  // The ripple is in the section drawn in front of the children.
+  const auto above = static_cast<size_t>(f[5]);
+  EXPECT_EQ(f[above], static_cast<float>(LoomPaint::kCircle));
+  EXPECT_FLOAT_EQ(f[above + 1], 100);
+  EXPECT_FLOAT_EQ(f[above + 2], 50);
+}
+
 TEST(LoomPaint, ExportEvaluatesWithoutAView) {
   std::vector<float> f;
   ASSERT_TRUE(LoomPaint::shared().evaluate(

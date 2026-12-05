@@ -222,6 +222,20 @@
       "layer": "core"
     },
     {
+      "type": "patch",
+      "file": "Libraries/NativeComponent/BaseViewConfig.android.js",
+      "area": "js-renderer",
+      "baseHash": "c9fd9d3b6965eb0c5c40e68a4a841b3360a6e7058f3a89411443549888e7e6fa",
+      "layer": "core"
+    },
+    {
+      "type": "patch",
+      "file": "Libraries/NativeComponent/BaseViewConfig.ios.js",
+      "area": "js-renderer",
+      "baseHash": "8294f32a9368046ff6e6bbba21e16ce7e113ba5e4930d37229915fce48d57dac",
+      "layer": "core"
+    },
+    {
       "type": "platform",
       "file": "Libraries/Loom/LoomScreenPrerender.js",
       "area": "js-renderer",
@@ -261,6 +275,13 @@
       "area": "js-renderer",
       "layer": "core",
       "baseHash": "c58d269588bac258318b23b1fcbd5e77afb83b9702d2a11349cdc90610489dbc"
+    },
+    {
+      "type": "platform",
+      "file": "Libraries/Renderer/loom/__tests__/LoomPaint-test.js",
+      "area": "misc",
+      "layer": "core",
+      "devOnly": true
     },
     {
       "type": "platform",
@@ -374,6 +395,12 @@
       "type": "platform",
       "file": "Libraries/Renderer/loom/LoomNativeProblems.js",
       "area": "js-renderer",
+      "layer": "core"
+    },
+    {
+      "type": "platform",
+      "file": "Libraries/Renderer/loom/LoomPaint.js",
+      "area": "misc",
       "layer": "core"
     },
     {
@@ -857,6 +884,12 @@
     },
     {
       "type": "platform",
+      "file": "ReactAndroid/src/main/java/com/facebook/react/fabric/LoomPaintHost.kt",
+      "area": "views",
+      "layer": "android"
+    },
+    {
+      "type": "platform",
       "file": "ReactAndroid/src/main/java/com/facebook/react/fabric/LoomPlatform.kt",
       "area": "sources",
       "layer": "android"
@@ -1182,6 +1215,24 @@
       "layer": "android"
     },
     {
+      "type": "platform",
+      "file": "ReactAndroid/src/main/java/com/facebook/react/views/view/paint/LoomPaintExport.kt",
+      "area": "views",
+      "layer": "android"
+    },
+    {
+      "type": "platform",
+      "file": "ReactAndroid/src/main/java/com/facebook/react/views/view/paint/LoomPaintLayer.kt",
+      "area": "views",
+      "layer": "android"
+    },
+    {
+      "type": "platform",
+      "file": "ReactAndroid/src/main/java/com/facebook/react/views/view/paint/LoomPaintRenderer.kt",
+      "area": "views",
+      "layer": "android"
+    },
+    {
       "type": "patch",
       "file": "ReactAndroid/src/main/java/com/facebook/react/views/view/ReactViewGroup.kt",
       "area": "views",
@@ -1257,6 +1308,12 @@
     },
     {
       "type": "platform",
+      "file": "ReactAndroid/src/main/jni/react/fabric/LoomPaintJni.cpp",
+      "area": "views",
+      "layer": "android"
+    },
+    {
+      "type": "platform",
       "file": "ReactAndroid/src/main/jni/react/fabric/LoomPlatformJni.cpp",
       "area": "sources",
       "layer": "android"
@@ -1315,6 +1372,12 @@
       "type": "test",
       "file": "ReactAndroid/src/test/java/com/facebook/react/views/text/TextLayoutManagerAbsoluteLayoutWithFractionalPixelTest.kt",
       "area": "text",
+      "layer": "android"
+    },
+    {
+      "type": "test",
+      "file": "ReactAndroid/src/test/java/com/facebook/react/views/view/paint/LoomPaintRendererTest.kt",
+      "area": "views",
       "layer": "android"
     },
     {

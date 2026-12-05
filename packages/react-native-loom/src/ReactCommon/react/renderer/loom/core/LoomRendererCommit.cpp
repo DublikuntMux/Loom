@@ -1030,6 +1030,9 @@ void LoomRenderer::finishCommitAfterLayout() {
     if (!stickyNodes_.empty()) {
       publishStickyGeometry();
     }
+    if (!paintNodes_.empty()) {
+      publishPaintSizes();
+    }
     statNodes_.store(nodes_.size(), std::memory_order_relaxed);
     statTextAttributes_.store(textAttributesCache_.size(), std::memory_order_relaxed);
 #if LOOM_PROFILE
