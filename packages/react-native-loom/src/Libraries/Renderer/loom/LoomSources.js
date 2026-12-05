@@ -235,6 +235,17 @@ const proto = {
     const b = treeOf(to, 'lerp');
     return nativeValue(['add', a, ['mul', ['sub', b, a], numberTree(this, 'lerp')]]);
   },
+  /** The remainder after dividing by `other` (always 0 up to `other`, also for negative values). */
+  mod(other) {
+    return nativeValue(['mod', this.tree, treeOf(other, 'mod')]);
+  },
+  /** For a time in seconds: a fraction from 0 to 1 that starts over every `ms` milliseconds. */
+  loop(ms) {
+    if (typeof ms !== 'number' || !(ms > 0)) {
+      throw new TypeError(`Loom: loop() takes a duration in milliseconds above 0, got ${String(ms)}.`);
+    }
+    return nativeValue(['div', ['mod', ['mul', numberTree(this, 'loop'), 1000], ms], ms]);
+  },
   /** A time in seconds as a fraction: 0 at 0 and 1 at `ms` milliseconds, then stays at 1. */
   progress(ms) {
     if (typeof ms !== 'number' || !(ms > 0)) {
@@ -464,6 +475,10 @@ function evaluate(tree, read) {
     case 'div': {
       const divisor = arg(2);
       return divisor === 0 ? 0 : arg(1) / divisor;
+    }
+    case 'mod': {
+      const divisor = arg(2);
+      return divisor === 0 ? 0 : arg(1) - divisor * Math.floor(arg(1) / divisor);
     }
     case 'min':
       return Math.min(arg(1), arg(2));

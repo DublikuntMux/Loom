@@ -62,7 +62,9 @@ describe('Loom paint', () => {
     expect(t.lerp(0, 100).tree).toEqual(['add', 0, ['mul', ['sub', 100, 0], t.tree]]);
     expect(t.fade(0.35).tree).toEqual(['mul', ['sub', 1, t.tree], 0.35]);
     expect(Paint.clock.sub(1).tree).toEqual(['sub', ['clock'], 1]);
+    expect(Paint.clock.loop(500).tree).toEqual(['div', ['mod', ['mul', ['clock'], 1000], 500], 500]);
     expect(() => Paint.clock.progress(0)).toThrow(/duration/);
+    expect(() => Paint.clock.loop(-1)).toThrow(/duration/);
   });
 
   it('builds gradients, color alpha and stops', () => {
@@ -100,6 +102,8 @@ describe('Loom paint', () => {
       ['Z'],
     ]);
     expect(Paint.parsePathData('m1 1 2 2').slice(0, 2)).toEqual([['M', 1, 1], ['L', 3, 3]]);
+    expect(Paint.parsePathData('M0 0 C1 1 2 2 3 3 S5 5 6 6')[2]).toEqual(['C', 4, 4, 5, 5, 6, 6]);
+    expect(Paint.parsePathData('M0 0 Q1 1 2 2 T4 4')[2]).toEqual(['Q', 3, 3, 4, 4]);
     expect(() => Paint.parsePathData('M1 1 A 2 2 0 0 1 3 3')).toThrow(/supports/);
   });
 
