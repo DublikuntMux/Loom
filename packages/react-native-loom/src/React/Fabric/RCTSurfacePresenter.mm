@@ -51,6 +51,7 @@
 #import <react/renderer/components/text/ParagraphEventEmitter.h>
 #import <react/renderer/components/text/ParagraphShadowNode.h>
 #import <react/renderer/components/text/TextComponentDescriptor.h>
+#import <react/renderer/components/iostextinput/TextInputShadowNode.h>
 #import <react/renderer/components/text/TextProps.h>
 #import <react/renderer/components/view/ViewEventEmitter.h>
 #import <react/renderer/core/DynamicEventPayload.h>
@@ -2255,6 +2256,30 @@ static Props::Shared LoomCloneTypedProps(
 
 - (void)schedulerDirectRendererUpdateTextState:(const facebook::react::LoomTextStateUpdate &)update
 {
+  if (update.kind == LoomTextStateKind::TextInput) {
+    // The field's content is written in place after it exists (typing, `setTextAndSelection`); only its first state,
+    // the initial `value` or `defaultValue`, has to reach the view.
+    const Tag inputTag = update.tag;
+    if (_directCompatStates.find(inputTag) != _directCompatStates.end()) {
+      return;
+    }
+    _directSurfaceByTag[inputTag] = update.surfaceId;
+    auto inputData = std::make_shared<const TextInputState>(
+        AttributedStringBox{*update.attributedString},
+        *update.attributedString,
+        update.paragraphAttributes,
+        update.mostRecentEventCount);
+    State::Shared inputState =
+        std::make_shared<const TextInputShadowNode::ConcreteState>(std::move(inputData), ShadowNodeFamily::Weak{});
+    _directCompatStates[inputTag] = inputState;
+    if (auto *view = [_mountingManager.componentViewRegistry findComponentViewWithTag:inputTag]) {
+      [view updateState:inputState oldState:nullptr];
+      [self directDeferFinalize:view mask:RNComponentViewUpdateMaskState];
+    } else {
+      _directPendingStates[inputTag] = std::move(inputState);
+    }
+    return;
+  }
   if (update.kind != LoomTextStateKind::Text && update.kind != LoomTextStateKind::Paragraph) {
     return;
   }
