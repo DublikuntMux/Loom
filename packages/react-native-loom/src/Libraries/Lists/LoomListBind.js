@@ -30,6 +30,17 @@ const {isSignal, signal: makeSignal, computed: makeComputed} = require('../Rende
 /** The cell a component renders in, for the item-scoped signals (LoomHooks.js). */
 const ItemScope: React.Context<any> = React.createContext(null);
 
+let listsUsed = false;
+
+/** A LoomList rendered a cell: from here on a hook may be inside one, so it reads `ItemScope` (LoomHooks.js). */
+function noteList(): void {
+  listsUsed = true;
+}
+
+function listsActive(): boolean {
+  return listsUsed;
+}
+
 const STATIC = 'l';
 
 function isStatic(node: any): boolean {
@@ -1227,6 +1238,8 @@ function signals() {
 
 module.exports = {
   ItemScope,
+  noteList,
+  listsActive,
   signals,
   hb,
   lp,

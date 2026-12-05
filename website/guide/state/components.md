@@ -33,6 +33,21 @@ name updates with no render at all; read in the child's body, it renders the chi
 renders for it. A signal read as `.value` in a view is a binding wherever it
 came from, so passing a signal is the cheapest way to hand a frequently changing value down.
 
+## Several signals in one hook
+
+`useLoomState` makes a signal per key in a single hook, which is cheaper than one `useLoomSignal` call per value
+when a component holds many:
+
+```tsx
+const state = useLoomState({name: 'Ada', count: 0});
+
+<Text>{state.name.value}</Text>;
+state.count.value += 1;
+```
+
+The signals are created once and kept for the component's lifetime. They do not belong to a list item, so inside a
+`LoomList` row keep using `useLoomSignal`.
+
 ## Components whose body runs once
 
 `loomComponent` makes a component whose body runs only once. Every prop arrives as a signal, so when

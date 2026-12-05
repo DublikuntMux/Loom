@@ -10,7 +10,7 @@
 'use strict';
 
 const React = require('react');
-const {signal, computed, effect, observerCount, setRenderProbe, renderTracker, beginTrack, endTrack, stopTrack} = require('./LoomSignals');
+const {signal, computed, effect, observerCount, setRenderProbe, renderTracker, beginTrack, stopTrack} = require('./LoomSignals');
 const {createStore} = require('./LoomStore');
 
 const {useContext, useDebugValue, useEffect, useLayoutEffect, useRef, useSyncExternalStore} = React;
@@ -25,12 +25,24 @@ function listBind() {
 }
 
 /**
+ * The cell this component renders in, or null. Until a LoomList has rendered a cell no component can be inside one, so a
+ * production build skips the context read; development always reads it, which keeps the hooks' order checks stable.
+ */
+function readItemScope() {
+  const lists = listBind();
+  if (!__DEV__ && !lists.listsActive()) {
+    return null;
+  }
+  return useContext(lists.ItemScope); // eslint-disable-line react-hooks/rules-of-hooks
+}
+
+/**
  * The cell this component renders in and this hook's site in it: inside a LoomList cell, with the call site id the
  * Babel plugin injects (`loomId`). The occurrence is fixed at mount, so every cell of a type (and every render) gives
  * the same id. `cellScope`: the signal belongs to the cell (`scope: 'cell'`), reset when it shows another item.
  */
 function useItemSite(options, ref) {
-  const cell = useContext(listBind().ItemScope);
+  const cell = readItemScope();
   if (cell == null || options == null || options.loomId === undefined) {
     return null;
   }
@@ -110,7 +122,7 @@ function useLoomSignal(initial, options) {
  */
 function useLoomSignals() {
   const ref = useRef(null);
-  const cell = useContext(listBind().ItemScope);
+  const cell = readItemScope();
   const count = arguments.length >> 1;
   let state = ref.current;
   if (state === null) {
@@ -137,11 +149,27 @@ function useLoomSignals() {
   return signals;
 }
 
+/**
+ * Several signals as one hook: `useLoomState({name: 'Ada', count: 0})` makes a signal per key, once, and returns them as
+ * an object (`state.count.value`). Not scoped to a LoomList item: inside a row use `useLoomSignal`.
+ */
+function useLoomState(initial) {
+  const ref = useRef(null);
+  if (ref.current === null) {
+    const values = typeof initial === 'function' ? initial() : initial;
+    const state = {};
+    for (const key in values) {
+      state[key] = signal(values[key], {name: key});
+    }
+    ref.current = state;
+  }
+  return ref.current;
+}
+
 /** A computed value created once; `fn` reads through a ref so it always sees the latest closure. */
 function useLoomComputed(fn, options) {
   const ref = useRef(null);
-  const latest = useRef(fn);
-  latest.current = fn;
+  ref.latest = fn; // the computed calls the latest closure through the ref object: one hook, not two
   const scope = useItemSite(options, ref);
   if (scope !== null) {
     // Per item; native evaluates `options.loomProgram`, the compiler's translation of `fn`.
@@ -152,7 +180,7 @@ function useLoomComputed(fn, options) {
     return sig;
   }
   if (ref.current === null) {
-    ref.current = computed(() => latest.current(), options);
+    ref.current = computed(() => ref.latest(), options);
   }
   if (__DEV__) {
     useDebugValue(ref.current, debugValue); // eslint-disable-line react-hooks/rules-of-hooks
@@ -235,7 +263,6 @@ function useLoomTrack(component, place) {
       };
     };
     tracker.getVersion = () => tracker.version;
-    tracker.end = () => endTrack(tracker);
     ref.current = tracker;
   }
   const tracker = ref.current;
@@ -278,6 +305,7 @@ module.exports = {
   useLayout,
   useLoomSignal,
   useLoomSignals,
+  useLoomState,
   useLoomComputed,
   useLoomEffect,
   useLoomLayoutEffect,

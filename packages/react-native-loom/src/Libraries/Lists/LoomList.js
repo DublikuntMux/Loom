@@ -17,7 +17,7 @@ const React = require('react');
 const {Dimensions, StyleSheet, View} = require('react-native');
 const LoomListNativeComponent = require('./LoomListNativeComponent').default;
 const {LoomListController, FLAG_FULL, FLAG_STICKY, INDEX_PATH} = require('./LoomListController');
-const {ItemScope, bindableOf} = require('./LoomListBind');
+const {ItemScope, bindableOf, noteList} = require('./LoomListBind');
 const {flattenSections, addChrome, isChrome, HEADER_ROW, FOOTER_ROW} = require('./LoomListSections');
 const {extractKeys} = require('./LoomListDiff');
 const Snapshot = require('../Renderer/loom/LoomSnapshot');
@@ -198,6 +198,7 @@ const LoomCell = React.memo(function LoomCell({
   const [, force] = React.useReducer(x => x + 1, 0);
   cell.force = force;
   void version;
+  noteList();
   const element = cell.list.renderCell(cell);
   return (
     <View style={flip === null ? styles.cell : [styles.cell, flip]} collapsable={false} loomCell={cell}>

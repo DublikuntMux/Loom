@@ -173,6 +173,7 @@ module.exports = {
   deleteKey: stores.deleteKey,
   useLayout: hooks.useLayout,
   useLoomSignal: hooks.useLoomSignal,
+  useLoomState: hooks.useLoomState,
   useLoomComputed: hooks.useLoomComputed,
   useLoomEffect: hooks.useLoomEffect,
   useLoomLayoutEffect: hooks.useLoomLayoutEffect,

@@ -154,6 +154,11 @@ export function useLoomSignal<T>(
     scope?: 'item' | 'cell';
   },
 ): Signal<T>;
+/**
+ * A signal per key of `initial`, created once as one hook: `const state = useLoomState({name: 'Ada', count: 0})`, then
+ * `state.count.value`. Not scoped to a LoomList item: inside a row use `useLoomSignal`.
+ */
+export function useLoomState<T extends Record<string, unknown>>(initial: T | (() => T)): {[K in keyof T]: Signal<T[K]>};
 /** A computed value created once; `fn` always sees the latest closure. */
 export function useLoomComputed<T>(fn: () => T, options?: {name?: string}): Computed<T>;
 /** An effect with no dependency array: runs after commit and again when a signal it read changes. */

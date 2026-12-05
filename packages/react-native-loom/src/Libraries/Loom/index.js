@@ -85,6 +85,7 @@ const LoomDevtools = __DEV__ ? require('../Renderer/loom/LoomDevtools') : null;
 const {
   useLayout,
   useLoomSignal,
+  useLoomState,
   useLoomComputed,
   useLoomEffect,
   useLoomLayoutEffect,
@@ -150,6 +151,7 @@ module.exports = {
   deleteKey,
   useLayout,
   useLoomSignal,
+  useLoomState,
   useLoomComputed,
   useLoomEffect,
   useLoomLayoutEffect,

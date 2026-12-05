@@ -128,6 +128,7 @@ module.exports = {
   setKey: api.setKey,
   deleteKey: api.deleteKey,
   useLoomSignal: api.useLoomSignal,
+  useLoomState: api.useLoomState,
   useLoomComputed: api.useLoomComputed,
   useLoomEffect: api.useLoomEffect,
   useLoomLayoutEffect: api.useLoomLayoutEffect,
