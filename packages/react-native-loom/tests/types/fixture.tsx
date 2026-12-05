@@ -3,6 +3,8 @@ import {
   Loom,
   useScrollSource,
   usePanSource,
+  useGestureSource,
+  usePointerSource,
   keyboard,
   LoomPerformance,
   useLayout,
@@ -222,7 +224,19 @@ export const codeInput = <TextInput textCase="upper" allowedCharacters="alphanum
 
 export function Phase3Features() {
   const scroll = useScrollSource();
-  const pan = usePanSource();
+  const pan = usePanSource({release: 'stay'});
+  const zoom = useGestureSource({release: 'stay'});
+  const pointer = usePointerSource();
+  void [pan.vx, pan.fingers, zoom.fingers, pointer.inside];
+  const fade = scroll.y.isAbove(50).select(1, 0).timing({duration: 200, easing: 'easeOut'});
+  const tint = scroll.y.isBetween(0, 100).and(keyboard.height.isAbove(0).not()).select('#fff', '#000').spring({damping: 20});
+  const eased = scroll.y.interpolate([0, 150], [200, 60], {easing: [0.2, 0.8, 0.2, 1]});
+  const now: number | boolean | string = fade.get();
+  const subscription = scroll.y.isAbove(50).addListener(value => console.log(value));
+  subscription.remove();
+  void tint;
+  void eased;
+  void now;
   const counters = LoomPerformance.memoryCounters();
   const views: number = counters.views + counters.pooledViews;
   return (

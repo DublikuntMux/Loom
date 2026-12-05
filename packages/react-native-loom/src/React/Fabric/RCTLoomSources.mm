@@ -5,7 +5,8 @@
  * LICENSE file in the root directory of this source tree.
  */
 
-// The iOS producers of Loom's native sources (core/LoomSources.h): pan recognizers on views with a `panSource`, and
+// The iOS producers of Loom's native sources (core/LoomSources.h): pan recognizers on views with a pan source, pinch,
+// rotation and press recognizers on views with a gesture source, a hover recognizer for a pointer source, and
 // the keyboard height every frame (shown, hidden, interactively dismissed). Each runs only once something uses it.
 
 #import <QuartzCore/QuartzCore.h>
@@ -24,7 +25,47 @@ using namespace facebook::react;
 @property (nonatomic, strong) NSArray<UIGestureRecognizer *> *recognizers;
 @end
 
-@implementation RCTLoomPanTarget
+@implementation RCTLoomPanTarget {
+  CGFloat _scale;
+  CGFloat _rotation;
+  BOOL _pressed;
+}
+
+- (instancetype)initWithTag:(Tag)tag kind:(LoomSources::Kind)kind
+{
+  if (self = [super init]) {
+    _tag = tag;
+    _kind = kind;
+    _scale = 1;
+    if (kind == LoomSources::Kind::Pan) {
+      _recognizers = @[ [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(pan:)] ];
+    } else if (kind == LoomSources::Kind::Pointer) {
+      _recognizers = @[ [[UIHoverGestureRecognizer alloc] initWithTarget:self action:@selector(hover:)] ];
+    } else {
+      UILongPressGestureRecognizer *press = [[UILongPressGestureRecognizer alloc] initWithTarget:self
+                                                                                          action:@selector(press:)];
+      press.minimumPressDuration = 0;
+      press.allowableMovement = CGFLOAT_MAX;
+      _recognizers = @[
+        [[UIPinchGestureRecognizer alloc] initWithTarget:self action:@selector(pinch:)],
+        [[UIRotationGestureRecognizer alloc] initWithTarget:self action:@selector(rotate:)],
+        press,
+      ];
+    }
+    for (UIGestureRecognizer *recognizer in _recognizers) {
+      recognizer.delegate = self;
+      // Taps and the root touch handler still get the touches.
+      recognizer.cancelsTouchesInView = kind == LoomSources::Kind::Pan;
+      recognizer.delaysTouchesEnded = NO;
+    }
+  }
+  return self;
+}
+
+- (UIView *)view
+{
+  return _recognizers.firstObject.view;
+}
 
 - (void)pan:(UIPanGestureRecognizer *)recognizer
 {
@@ -32,8 +73,11 @@ using namespace facebook::react;
   const CGPoint translation = [recognizer translationInView:reference];
   switch (recognizer.state) {
     case UIGestureRecognizerStateBegan:
-    case UIGestureRecognizerStateChanged:
-      loom_sources::panned(_tag, translation.x, translation.y, true);
+    case UIGestureRecognizerStateChanged: {
+      // The translation and velocity of the fingers' centroid, so a two-finger drag is a pan too.
+      const CGPoint velocity = [recognizer velocityInView:reference];
+      loom_sources::panned(
+          _tag, translation.x, translation.y, true, velocity.x, velocity.y, (int)recognizer.numberOfTouches);
       break;
     }
     default: {
@@ -42,6 +86,47 @@ using namespace facebook::react;
       break;
     }
   }
+}
+
+- (BOOL)active:(UIGestureRecognizer *)recognizer
+{
+  return recognizer.state == UIGestureRecognizerStateBegan || recognizer.state == UIGestureRecognizerStateChanged;
+}
+
+- (void)pinch:(UIPinchGestureRecognizer *)recognizer
+{
+  _scale = [self active:recognizer] ? recognizer.scale : 1;
+  [self report:recognizer];
+}
+
+- (void)rotate:(UIRotationGestureRecognizer *)recognizer
+{
+  _rotation = [self active:recognizer] ? recognizer.rotation * 180 / M_PI : 0;
+  [self report:recognizer];
+}
+
+- (void)press:(UILongPressGestureRecognizer *)recognizer
+{
+  _pressed = [self active:recognizer];
+  [self report:recognizer];
+}
+
+- (void)report:(UIGestureRecognizer *)recognizer
+{
+  const CGPoint focal = [recognizer locationInView:recognizer.view];
+  NSUInteger fingers = 0;
+  for (UIGestureRecognizer *each in _recognizers) {
+    if ([self active:each]) {
+      fingers = MAX(fingers, each.numberOfTouches);
+    }
+  }
+  loom_sources::gestured(_tag, _scale, _rotation, focal.x, focal.y, _pressed, (int)fingers);
+}
+
+- (void)hover:(UIHoverGestureRecognizer *)recognizer
+{
+  const CGPoint point = [recognizer locationInView:recognizer.view];
+  loom_sources::pointed(_tag, point.x, point.y, [self active:recognizer]);
 }
 
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer

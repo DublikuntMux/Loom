@@ -52,6 +52,24 @@ function usePanSource(options) {
   return ref.current;
 }
 
+/** A gesture source (pinch, rotation, press) for this component's lifetime: pass it to a View as `onTouchStart`. */
+function useGestureSource(options) {
+  const ref = React.useRef(null);
+  if (ref.current === null) {
+    ref.current = Sources.createGestureSource(options);
+  }
+  return ref.current;
+}
+
+/** A pointer source (mouse, trackpad, stylus hover) for this component's lifetime: pass it to a View as `onPointerMove`. */
+function usePointerSource() {
+  const ref = React.useRef(null);
+  if (ref.current === null) {
+    ref.current = Sources.createPointerSource();
+  }
+  return ref.current;
+}
+
 // Development only: the event stream the DevTools panel and the overlay read. Production bundles drop it.
 const LoomDevtools = __DEV__ ? require('../Renderer/loom/LoomDevtools') : null;
 const {
@@ -143,8 +161,12 @@ module.exports = {
   LoomPerformance,
   useScrollSource,
   usePanSource,
+  useGestureSource,
+  usePointerSource,
   createScrollSource: Sources.createScrollSource,
   createPanSource: Sources.createPanSource,
+  createGestureSource: Sources.createGestureSource,
+  createPointerSource: Sources.createPointerSource,
   keyboard: Sources.keyboard,
   useEnv: Sources.useEnv,
 };

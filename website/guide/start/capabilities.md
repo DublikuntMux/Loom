@@ -51,9 +51,9 @@ takes FlatList's props. [Why LoomList](/guide/lists/), [Coming from FlatList](/g
 
 - **View transitions.** React's `<ViewTransition>` animates natively: enter, exit, update and shared
   elements, with timing set per class. [View transitions](/guide/motion/view-transitions)
-- **Scroll, pan and keyboard values.** Drive opacity, colors, radii and transforms from the scroll
+- **Scroll, gesture, pointer and keyboard values.** Drive opacity, colors, radii and transforms from the scroll
   offset, a finger or the keyboard, every frame on the UI thread. Collapsing headers, parallax and
-  sticky views take no JavaScript per frame. [Scroll, pan and keyboard values](/guide/motion/native-values)
+  sticky views take no JavaScript per frame. [Scroll, gesture, pointer and keyboard values](/guide/motion/native-values)
 
   ```tsx
   const scroll = useScrollSource();
