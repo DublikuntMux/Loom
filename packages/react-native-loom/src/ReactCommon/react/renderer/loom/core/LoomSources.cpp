@@ -1,6 +1,7 @@
 /* Copyright (c) Meta Platforms, Inc. and affiliates. */
 
 #include "LoomSources.h"
+#include "LoomPaint.h"
 #include "LoomStyleMath.h"
 #include "LoomInteraction.h"
 
@@ -265,6 +266,12 @@ uint32_t LoomSources::parse(const folly::dynamic& value, std::vector<Expr>& node
     expr.op = Expr::Op::Source;
     expr.source = keyOf(static_cast<uint32_t>(value[1].asInt()), static_cast<uint8_t>(value[2].asInt()));
     sources.push_back(expr.source);
+  } else if (op == "ext") {
+    if (value.size() != 2 || !value[1].isNumber()) {
+      throw std::invalid_argument("expected ['ext', index], got " + describe(value));
+    }
+    expr.op = Expr::Op::Ext;
+    expr.value = value[1].asDouble();
   } else if (op == "add" || op == "sub" || op == "mul" || op == "div" || op == "min" || op == "max") {
     expr.op = op == "add" ? Expr::Op::Add
         : op == "sub"     ? Expr::Op::Sub
@@ -395,6 +402,8 @@ double LoomSources::evaluate(const std::vector<Expr>& nodes, uint32_t index, boo
     }
     case Expr::Op::Const:
       return expr.value;
+    case Expr::Op::Ext:
+      return ext_ != nullptr ? ext_[static_cast<size_t>(expr.value)] : 0;
     case Expr::Op::Source: {
       const auto found = values_.find(expr.source);
       return found != values_.end() ? found->second : 0;
@@ -765,7 +774,14 @@ LoomProps LoomSources::layoutOf(Tag tag) const {
   return props;
 }
 
+thread_local const double* LoomSources::ext_ = nullptr;
+
 void LoomSources::update(const std::vector<uint64_t>& keys, Tag scrollTag, bool onUIThread) {
+  if (LoomPaint::used()) {
+    for (const auto key : keys) {
+      LoomPaint::shared().sourceChanged(key);
+    }
+  }
   std::unordered_set<Tag> tags;
   std::vector<std::pair<Tag, bool>> stuckChanges;
   bool notify = false;
