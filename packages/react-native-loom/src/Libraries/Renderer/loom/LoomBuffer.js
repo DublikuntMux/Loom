@@ -1,8 +1,7 @@
 /**
  * The commit buffer and its writer: opcodes, definitions, string interning,
  * props blocks and style sections. Plain functions over module state, so a
- * template component can write the same entries (see the plan, "Extension
- * points").
+ * template component can write the same entries.
  *
  * Two arrays go to native per commit: `defs` (every definition first needed
  * since the last commit) and `buf` (the ops). Native reads all of `defs` before
@@ -974,7 +973,7 @@ function writeListConfig(tag, words) {
   }
 }
 
-/** `[18, listTag, start, deleteCount, count, (key, type, flags) * count]`: rows replaced at `start` (plan 4.2). */
+/** `[18, listTag, start, deleteCount, count, (key, type, flags) * count]`: rows replaced at `start`. */
 function writeListSplice(tag, start, deleteCount, keys, types, flags) {
   const count = keys.length;
   reserve(count * 3 + 5);

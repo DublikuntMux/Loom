@@ -2,7 +2,7 @@
 
 #pragma once
 
-// LoomList bindings (v2 plan 2, 6): what the compiler proved about how an item reaches a cell's views, as small
+// LoomList bindings: what the compiler proved about how an item reaches a cell's views, as small
 // programs over the item's fields. Native evaluates them for whichever item a cell shows, so scrolling binds rows with
 // no JS. Platform-free: programs are compiled from their JSON form once; values are `LoomValue`s (shared, never copied),
 // with JavaScript's semantics for the operators it has.

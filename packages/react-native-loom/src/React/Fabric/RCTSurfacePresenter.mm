@@ -1905,7 +1905,7 @@ static void RCTLoomNoteFirstMount()
               _directScrollStates.erase(operation.tag);
               _directTextStates.erase(operation.tag);
               _directCompatStates.erase(operation.tag);
-              // [LoomMemory] Padding and overflow-inset operations are recorded for flattened
+              // Padding and overflow-inset operations are recorded for flattened
               // tags too, but only the mounted-view branch below erased them, so they grew with
               // every flattened node ever created.
               _directPendingStates.erase(operation.tag);

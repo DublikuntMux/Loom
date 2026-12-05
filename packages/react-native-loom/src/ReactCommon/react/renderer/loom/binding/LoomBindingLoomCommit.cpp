@@ -99,7 +99,7 @@ void LoomBinding::loomCommit(
     surfaceState = std::make_shared<loom_commit::SurfaceState>();
   }
   if (surfaceState->lists == nullptr) {
-    // LoomList steps run in the worker's queue, in order with commits (plan 8.2).
+    // LoomList steps run in the worker's queue, in order with commits.
     surfaceState->lists = std::make_shared<loom_list::ListManager>(
         [this, token](std::function<void()> work) {
           submitWorkerOperation(token, LoomWorker::Task(std::move(work)), std::function<void()>{}, false, true, false);

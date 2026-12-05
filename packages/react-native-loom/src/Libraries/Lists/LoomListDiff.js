@@ -1,5 +1,5 @@
 /**
- * LoomList's data diff (plan 4.2): one splice per data change, found by identity first and by key second.
+ * LoomList's data diff: one splice per data change, found by identity first and by key second.
  *
  * Pure functions over arrays, with no React and no native calls, so the cases are plain jest tests.
  *
@@ -13,7 +13,7 @@
 class KeyInterner {
   _ids: Map<string, number> = new Map();
   _names: Array<string> = [''];
-  /** Duplicates get a derived key (`key#2`) in production, so every item still renders (plan 4.1). */
+  /** Duplicates get a derived key (`key#2`) in production, so every item still renders. */
   _seen: Map<string, number> = new Map();
 
   intern(name: string): number {

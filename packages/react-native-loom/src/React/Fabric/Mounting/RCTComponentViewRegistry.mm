@@ -26,7 +26,7 @@ using namespace facebook;
 using namespace facebook::react;
 
 const NSInteger RCTComponentViewRegistryRecyclePoolMaxSize = 1024;
-// [LoomMemory] Views a pool keeps once nothing has been recycled or reused for a while. A list that
+// Views a pool keeps once nothing has been recycled or reused for a while. A list that
 // unmounts leaves up to MaxSize views per component type behind (UIView + CALayer each); without this
 // they stay until a memory warning, so an app that scrolled a long list and went home keeps the peak.
 static const NSInteger RCTComponentViewRegistryRecyclePoolIdleSize = 16;

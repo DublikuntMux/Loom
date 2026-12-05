@@ -182,7 +182,7 @@ static void LoomRecordText(NSAttributedString *identity, CGFloat width, bool hit
 #endif
 
 @implementation RCTTextLayoutManager {
-  // [LoomMemory] Replaces SimpleThreadSafeCache<AttributedString, ..., 256>, whose map grew without
+  // Replaces SimpleThreadSafeCache<AttributedString, ..., 256>, whose map grew without
   // bound here (about 2.6 allocations per text node ever shown, measured with a memgraph diff). One
   // slot per hash with a full-equality check, evicted oldest first.
   struct NSAttributedStringSlot {
@@ -392,7 +392,7 @@ static bool LoomSameText(const AttributedString &a, const AttributedString &b)
   }
 }
 
-// [LoomMemory] Each entry is a laid-out TextKit stack (storage, layout manager, container: several KB).
+// Each entry is a laid-out TextKit stack (storage, layout manager, container: several KB).
 // 1024 of them stay alive for as long as the app runs, long after the screen that drew them is gone.
 // One timer at a time, only while the cache is over the idle size: if the cache was written in the last
 // interval it re-arms, otherwise it evicts down to the newest kLoomLaidOutIdleEntries and stops.

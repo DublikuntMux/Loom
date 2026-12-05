@@ -306,7 +306,7 @@ void ListCore::setRowInfo(const RowInfo& info) {
 
 void ListCore::splice(const Splice& s) {
   if (drag_.active) {
-    // A splice during a drag or while the overlay waits for its data: the JS order is the truth (plan 18.5).
+    // A splice during a drag or while the overlay waits for its data: the JS order is the truth.
     cancelOverlay();
   }
   const uint32_t oldCount = static_cast<uint32_t>(keys_.size());
@@ -447,7 +447,7 @@ void ListCore::splice(const Splice& s) {
   rebuildFlagIndexes();
 
   // The placed rows: those between the anchor and the splice keep their positions, the rest are placed again
-  // from the cut (plan 5.1: nothing on the anchor's side of the change moves).
+  // from the cut.
   if (anchorRemoved || !hadAnchor) {
     placed_.clear();
   } else if (start + del <= oldAnchor) {
@@ -499,7 +499,7 @@ void ListCore::replaceAll(const std::vector<RowInfo>& rows) {
   }
   const bool survived = hadAnchor && anchorKey_ == previousAnchor;
   if (!survived) {
-    // A new data set: back to the start, or the end for a chat (plan 13). One jump, so the old rows are never drawn
+    // A new data set: back to the start, or the end for a chat. One jump, so the old rows are never drawn
     // at the new position.
     if (cfg_.alignAtEnd) {
       jumpToEnd();
@@ -635,7 +635,7 @@ void ListCore::recomputeFrontiers() {
   }
   for (int lane = 0; lane < cfg_.columns; ++lane) {
     if (fwdLane_[lane] == -kInf) {
-      // A lane with nothing placed starts level with the window's top (plan 18.2: ragged start).
+      // A lane with nothing placed starts level with the window's top.
       fwdLane_[lane] = minStart - cfg_.gap;
     }
     if (bwdLane_[lane] == kInf) {
@@ -720,7 +720,7 @@ void ListCore::layoutUnit(uint32_t first, uint32_t last, bool forward, bool isAn
     return;
   }
 
-  // Masonry: one row per unit, placed into a lane (plan 18.2).
+  // Masonry: one row per unit, placed into a lane.
   const uint32_t index = first;
   Placed row;
   const bool full = isFull(index);
@@ -967,7 +967,7 @@ void ListCore::moveAnchorBackward() {
   }
 }
 
-// The anchor is the first row whose trailing edge is past the viewport start (plan 5.1). Scrolling moves it a row at a
+// The anchor is the first row whose trailing edge is past the viewport start. Scrolling moves it a row at a
 // time: O(rows crossed).
 void ListCore::advanceAnchor(double scroll) {
   uint32_t guard = 0;
@@ -1053,7 +1053,7 @@ double ListCore::maxScrollFor(float viewport) const {
 }
 
 // Row 0 inside the window with its start off the origin: the estimate above it was wrong. One shift moves the offset and
-// every placed row by the same delta in the same batch, so nothing visible moves (plan 5.5).
+// every placed row by the same delta in the same batch, so nothing visible moves.
 void ListCore::fixEdges(Frame& frame, double& scroll) {
   if (placed_.empty() || keys_.empty()) {
     return;
@@ -1316,13 +1316,13 @@ void ListCore::diffAttached(Frame& frame, const std::vector<Placement>& extra) {
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// Jumps (plan 9.1)
+// Jumps
 
 void ListCore::beginJumpAt(uint32_t index) {
   const uint32_t n = static_cast<uint32_t>(keys_.size());
   index = clampIndex(index, n);
   const uint32_t first = unitFirstOf(index);
-  // O(1): the destination is placed at its estimated position, from the average row (plan 5.6).
+  // O(1): the destination is placed at its estimated position, from the average row.
   Record averageRow;
   averageRow.type = ~0u;
   const double advance = advanceOf(averageRow);
@@ -1436,7 +1436,7 @@ Frame ListCore::plan(const PlanInput& input) {
   Frame frame;
   lastViewport_ = input.viewport;
   if (input.cross != lastCross_) {
-    // A width change makes every measured size an estimate again, and the anchor keeps its offset (plan 13).
+    // A width change makes every measured size an estimate again, and the anchor keeps its offset.
     const bool first = lastCross_ < 0;
     lastCross_ = input.cross;
     if (!first) {
@@ -1504,7 +1504,7 @@ Frame ListCore::plan(const PlanInput& input) {
     advanceAnchor(scroll);
   }
 
-  // The prepare zone (plan 5.3): ahead in the direction of travel by the lead, a quarter viewport behind.
+  // The prepare zone: ahead in the direction of travel by the lead, a quarter viewport behind.
   const double speed = std::fabs(input.velocity);
   const double leadPx = std::clamp(
       speed * (3.0 * input.frameSeconds + 0.02),
@@ -1586,7 +1586,7 @@ ListCore::AnchorInfo ListCore::anchor() const {
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// Drag overlay (plan 18.5)
+// Drag overlay
 
 bool ListCore::beginDrag(Key key) {
   const int64_t index = indexOf(key);

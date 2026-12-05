@@ -536,7 +536,7 @@ void LoomRenderer::mergePropsNow(Node& node, const LoomProps& patch) {
   if (patch.empty()) {
     return;
   }
-  // [LoomMemory] The delta is a second copy of every changed key; only
+  // The delta is a second copy of every changed key; only
   // components that ship diffs ever read it.
   LoomProps* delta = node.collectPropsDelta ? &propsDeltas_[node.tag] : nullptr;
   bool keepRoleFlags = node.roleFlagsValid && !node.roleIsLayoutOnlyView;

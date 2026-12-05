@@ -10,7 +10,7 @@
 NS_ASSUME_NONNULL_BEGIN
 
 /**
- * LoomList's scroll host on iOS (plan 6.2): a UIScrollView that holds the rows at their content positions. It publishes
+ * LoomList's scroll host on iOS: a UIScrollView that holds the rows at their content positions. It publishes
  * its offset to the list core and applies what the core sends in a mount batch (offset, shift, sticky row, hold).
  */
 @interface RCTLoomListView : RCTView
@@ -20,7 +20,7 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, assign) BOOL showsIndicator;
 @property (nonatomic, assign) BOOL bounces;
 @property (nonatomic, assign) BOOL reorderable;
-// The ScrollView surface (plan 6.4). Snapping is computed here from the placed rows; no JS runs while scrolling.
+// The ScrollView surface. Snapping is computed here from the placed rows; no JS runs while scrolling.
 @property (nonatomic, assign) CGFloat snapToInterval;
 @property (nonatomic, assign) BOOL snapToItems;
 @property (nonatomic, copy, nullable) NSArray<NSNumber *> *snapToOffsets;
@@ -45,7 +45,7 @@ NS_ASSUME_NONNULL_BEGIN
 // Bench-only stale-frame check (LoomList `loomTestHooks`): [tag, key, start, size, contentVersion] per bound row.
 @property (nonatomic, copy, nullable) NSArray<NSArray<NSNumber *> *> *loomRows;
 @property (nonatomic, assign) CGFloat loomBlank;
-// The JS component's refreshControl props (plan 6.4): the host's UIRefreshControl, no RN RefreshControl view needed.
+// The JS component's refreshControl props: the host's UIRefreshControl, no RN RefreshControl view needed.
 @property (nonatomic, assign) BOOL loomRefresh;
 @property (nonatomic, assign) BOOL loomRefreshing;
 @property (nonatomic, copy, nullable) NSString *loomRefreshTint;
