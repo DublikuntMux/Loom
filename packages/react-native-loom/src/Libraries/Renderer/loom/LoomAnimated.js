@@ -105,6 +105,9 @@ const pendingConnects = [];
 /** Resolves the Animated nodes in `props` to signals and keeps the view's `AnimatedProps` in step. */
 function resolveAnimated(instance, props) {
   const previous = instance.loomAnimated ?? null;
+  if (previous === null && !holds(props, -1)) {
+    return props; // no Animated node in the props: nothing to resolve or allocate
+  }
   const state = {previous: previous?.signals, signals: new Map(), paths: [], nodes: []};
   let out = props;
   for (const key in props) {

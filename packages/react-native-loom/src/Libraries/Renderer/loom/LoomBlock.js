@@ -1222,9 +1222,10 @@ function placeTemplate(block, placeHole, parentTag) {
   }
   const values = block.values;
   const textSlots = desc.textSlots;
+  let signalTexts = null; // text slot -> the raw text instance that shows a signal there
   for (let i = 0; i < textSlots.length; i++) {
     if (isSignal(values[textSlots[i]])) {
-      return false;
+      (signalTexts || (signalTexts = {}))[textSlots[i]] = null;
     }
   }
   if (bindingUsed()) {
@@ -1238,6 +1239,16 @@ function placeTemplate(block, placeHole, parentTag) {
   }
   const nodes = desc.nodes;
   const plans = desc.templatePlans;
+  if (signalTexts !== null) {
+    for (let i = 0; i < nodes.length; i++) {
+      const textNode = nodes[i];
+      if (textNode.kind === TEXT && textNode.textSlot >= 0 && signalTexts[textNode.textSlot] === null) {
+        const text = Bind.createBlockText(tagOf(block, i), values[textNode.textSlot], block.container);
+        (block.texts || (block.texts = []))[i] = text;
+        signalTexts[textNode.textSlot] = text;
+      }
+    }
+  }
   writeInstantiate(id, block.nativeTag, parentTag, sideIndex(block.internalInstanceHandle));
   for (let i = 0; i < nodes.length; i++) {
     const plan = plans[i];
@@ -1248,7 +1259,7 @@ function placeTemplate(block, placeHole, parentTag) {
     const flags = plan.flags;
     if (plan.kind === T_RAW_TEXT) {
       if ((flags & T_DYNAMIC_TEXT) !== 0) {
-        writeWord(sideIndex(values[node.textSlot]));
+        writeWord(sideIndex(slotText(signalTexts, values, node.textSlot)));
       }
       continue;
     }
@@ -1288,7 +1299,7 @@ function placeTemplate(block, placeHole, parentTag) {
       }
     }
     if ((flags & T_DYNAMIC_TEXT) !== 0) {
-      writeWord(sideIndex(values[node.children[0].textSlot]));
+      writeWord(sideIndex(slotText(signalTexts, values, node.children[0].textSlot)));
     }
   }
   // A hole is its node's last child: its children are appended after the template's nodes, in order.
@@ -1319,7 +1330,25 @@ function placeTemplate(block, placeHole, parentTag) {
       attachRef(block, i, i === 0 ? block : block.instances[i], values[node.refSlot]);
     }
   }
+  if (signalTexts !== null) {
+    for (let i = 0; i < nodes.length; i++) {
+      if (nodes[i].kind === TEXT) {
+        textPlaced(block, nodes[i]);
+      }
+    }
+  }
   return true;
+}
+
+/** The text a template writes for a text slot: a signal's current text, else the slot's value. */
+function slotText(signalTexts, values, slot) {
+  if (signalTexts !== null) {
+    const text = signalTexts[slot];
+    if (text != null) {
+      return text.text;
+    }
+  }
+  return values[slot];
 }
 
 /** Writes only what the changed slots touch. */
