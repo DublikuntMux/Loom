@@ -367,6 +367,7 @@ module.exports = function foldFeature(api) {
   function neverSignal(name, node) {
     return (
       name === 'ref' ||
+      name === 'loomBind' || // list-binding provenance: a record or undefined, never a signal
       (/^on[A-Z]/.test(name) && name !== 'onScroll' && name !== 'onTouchStart' && name !== 'onPointerMove') ||
       t.isFunction(node) ||
       t.isJSXElement(node) ||
