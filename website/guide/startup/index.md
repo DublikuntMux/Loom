@@ -102,8 +102,6 @@ If nothing matches the launch, it is a normal launch with no delay.
 - A native component that keeps state outside its props shows its initial state until React adopts
   it.
 
-Everything unsupported is collected in [Alpha limitations](/guide/start/limitations).
-
 ## Related
 
 - [How snapshots work](/architecture/snapshots) (for contributors)

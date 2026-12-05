@@ -38,7 +38,6 @@ export default defineConfig({
             {text: 'What Loom can do', link: '/guide/start/capabilities'},
             {text: 'Getting started', link: '/guide/start/getting-started'},
             {text: 'Choosing a mode', link: '/guide/start/modes'},
-            {text: 'Alpha limitations', link: '/guide/start/limitations'},
           ],
         },
         {
