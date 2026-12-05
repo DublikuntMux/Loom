@@ -7,15 +7,6 @@ aside: false
 This page collects what Loom does not support in the alpha, so you can check it before you adopt a
 feature. Each item links to the page that explains it.
 
-## Platforms and tooling
-
-- **React version.** Each Loom release line uses the React version of its React Native minor, with
-  the matching `react-reconciler`. The peer dependency enforces it, so upgrading React on its own
-  needs a Loom release for that React version. See
-  [versions](/guide/start/getting-started#loom-and-react-native-versions).
-- **Compile-time options.** `parallelText`, `inlineCommits` and `asyncMeasure` exist only when you
-  build Loom with them. See [Configuration](/reference/configuration#compile-time-options).
-
 ## Threads and text
 
 - Text that changes size, selectable text, clickable text and text with spans that draw themselves
