@@ -70,7 +70,20 @@ function isPureSource(value) {
   return value[HANDLERS] === null;
 }
 
+/** Set by the paint API: maps a Loom signal to the native source it is read as. */
+let signalOperand = null;
+
+function setSignalOperand(resolver) {
+  signalOperand = resolver;
+}
+
 function treeOf(operand, method) {
+  if (signalOperand !== null) {
+    const tree = signalOperand(operand);
+    if (tree !== null) {
+      return tree;
+    }
+  }
   if (isNativeValue(operand)) {
     if (isColorTree(operand.tree)) {
       throw new TypeError(`Loom: ${method}() takes a number or a native number, got a native color.`);
@@ -879,6 +892,7 @@ module.exports = {
   KIND_PAN,
   KIND_GESTURE,
   KIND_POINTER,
+  setSignalOperand,
   isNativeValue,
   isSource,
   isPureSource,
