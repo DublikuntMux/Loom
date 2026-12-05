@@ -52,7 +52,7 @@ value inside the list.
 - JavaScript cannot add `+` to a native value, so native values have methods: `add`, `sub`, `mul`,
   `div`, `min`, `max`, `clamp`, `mod`, `interpolate`, `select`, `timing` and `spring`, plus `lerp`,
   `progress`, `loop` and `fade` for fractions and times (`loop(ms)` starts over every `ms`).
-- A Loom signal can go anywhere a number can. Its value is pushed to the UI thread when it changes.
+- A Loom signal can go anywhere a number can, as a value or as an operand (`w.mul(level)`). Its value is pushed to the UI thread when it changes.
 - The paint draws behind the children, or in front with `above([...])`. It does not change layout,
   touch handling or accessibility.
 - A view with `paint` is never flattened away. A view without it pays nothing.
@@ -170,6 +170,19 @@ are native values.
 
 Seconds since the view first drew. A paint that reads it redraws every frame, and stops when it no
 longer reads anything that moves.
+
+## With Reanimated and Gesture Handler
+
+A view with `paint` is an ordinary view, so it can be an `Animated.View`: Reanimated transforms, opacity and
+size animations move and resize the paint with the view, and the paint always draws at the size the
+view has on screen.
+
+Wrap it in a `GestureDetector` as usual. The paint keeps reading `useTouchSource()` while a pan, a
+scroll or any other gesture runs, and the touch ends when the finger lifts.
+
+A Reanimated shared value is not a native value of the paint, so it cannot go inside the draw list.
+Copy it into a Loom signal with `useAnimatedReaction` and `scheduleOnRN` (one JavaScript hop per
+change), or drive the paint with `clock`, `timing`, `spring` and the touch values, which need none.
 
 ## Saving an image
 

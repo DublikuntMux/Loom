@@ -683,6 +683,9 @@ export type LoomNativeEasing = 'linear' | 'ease' | 'easeIn' | 'easeOut' | 'easeI
  * shadows, `elevation`, a transform operation, or, interpolated to colors, a color) is written in the same frame; a
  * layout length (`height`, `padding`, `top`...) or any other prop a host view takes is applied with a native commit.
  */
+/** A number, a native value, or (in a paint) a signal of a number, as an operand of native arithmetic. */
+export type LoomOperand = number | LoomNativeValue | ReadonlySignal<number>;
+
 export interface LoomNativeValue {
   /**
    * Maps through the ranges (inputs ascending). `extrapolate` 'clamp' (default) holds the end values. `easing` curves
@@ -699,37 +702,37 @@ export interface LoomNativeValue {
     output: ReadonlyArray<string>,
     options?: {extrapolate?: 'clamp' | 'extend'; easing?: LoomNativeEasing},
   ): LoomNativeValue;
-  add(other: number | LoomNativeValue): LoomNativeValue;
-  subtract(other: number | LoomNativeValue): LoomNativeValue;
-  multiply(other: number | LoomNativeValue): LoomNativeValue;
-  divide(other: number | LoomNativeValue): LoomNativeValue;
+  add(other: LoomOperand): LoomNativeValue;
+  subtract(other: LoomOperand): LoomNativeValue;
+  multiply(other: LoomOperand): LoomNativeValue;
+  divide(other: LoomOperand): LoomNativeValue;
   /** `subtract`, `multiply` and `divide` under their short names. */
-  sub(other: number | LoomNativeValue): LoomNativeValue;
-  mul(other: number | LoomNativeValue): LoomNativeValue;
-  div(other: number | LoomNativeValue): LoomNativeValue;
+  sub(other: LoomOperand): LoomNativeValue;
+  mul(other: LoomOperand): LoomNativeValue;
+  div(other: LoomOperand): LoomNativeValue;
   /** For a fraction from 0 to 1: `from` at 0 up to `to` at 1. */
-  lerp(from: number | LoomNativeValue, to: number | LoomNativeValue): LoomNativeValue;
+  lerp(from: LoomOperand, to: LoomOperand): LoomNativeValue;
   /** The remainder after dividing by `other`; never negative for a positive `other`. */
-  mod(other: number | LoomNativeValue): LoomNativeValue;
+  mod(other: LoomOperand): LoomNativeValue;
   /** For a time in seconds: a fraction from 0 to 1 that starts over every `ms` milliseconds. */
   loop(ms: number): LoomNativeValue;
   /** For a time in seconds: 0 at 0 and 1 at `ms` milliseconds, then 1. */
   progress(ms: number): LoomNativeValue;
   /** For a fraction from 0 to 1: `from` (default 1) at 0 down to 0 at 1. */
-  fade(from?: number | LoomNativeValue): LoomNativeValue;
-  min(other: number | LoomNativeValue): LoomNativeValue;
-  max(other: number | LoomNativeValue): LoomNativeValue;
-  clamp(low: number | LoomNativeValue, high: number | LoomNativeValue): LoomNativeValue;
+  fade(from?: LoomOperand): LoomNativeValue;
+  min(other: LoomOperand): LoomNativeValue;
+  max(other: LoomOperand): LoomNativeValue;
+  clamp(low: LoomOperand, high: LoomOperand): LoomNativeValue;
   /** A condition: 1 while the value is above `limit`, else 0 (`true`/`false` in `get()` and listeners). */
-  isAbove(limit: number | LoomNativeValue): LoomNativeValue;
-  isBelow(limit: number | LoomNativeValue): LoomNativeValue;
+  isAbove(limit: LoomOperand): LoomNativeValue;
+  isBelow(limit: LoomOperand): LoomNativeValue;
   /** Inclusive of both ends, in either order. */
-  isBetween(low: number | LoomNativeValue, high: number | LoomNativeValue): LoomNativeValue;
-  and(other: number | LoomNativeValue): LoomNativeValue;
-  or(other: number | LoomNativeValue): LoomNativeValue;
+  isBetween(low: LoomOperand, high: LoomOperand): LoomNativeValue;
+  and(other: LoomOperand): LoomNativeValue;
+  or(other: LoomOperand): LoomNativeValue;
   not(): LoomNativeValue;
   /** `whenTrue` while this condition holds (the value is not 0), else `whenFalse`: two numbers or two colors. */
-  select(whenTrue: number | LoomNativeValue, whenFalse: number | LoomNativeValue): LoomNativeValue;
+  select(whenTrue: LoomOperand, whenFalse: LoomOperand): LoomNativeValue;
   select(whenTrue: string, whenFalse: string): LoomNativeValue;
   /** Moves to each new value over `duration` ms (default 250) along `easing` (default 'easeInOut'), on the UI thread. */
   timing(options?: {duration?: number; easing?: LoomNativeEasing}): LoomNativeValue;
