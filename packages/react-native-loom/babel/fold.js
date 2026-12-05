@@ -360,11 +360,14 @@ module.exports = function foldFeature(api) {
     );
   }
 
-  /** A prop value that can never be a signal (nor hold one): a function, JSX or a computed primitive. */
+  /**
+   * A prop value that can never be a signal (nor hold one): a function, JSX or a computed primitive. `onScroll`,
+   * `onTouchStart` and `onPointerMove` can hold a native source (a callable), so only an inline function rules them out.
+   */
   function neverSignal(name, node) {
     return (
       name === 'ref' ||
-      /^on[A-Z]/.test(name) ||
+      (/^on[A-Z]/.test(name) && name !== 'onScroll' && name !== 'onTouchStart' && name !== 'onPointerMove') ||
       t.isFunction(node) ||
       t.isJSXElement(node) ||
       t.isTemplateLiteral(node) ||

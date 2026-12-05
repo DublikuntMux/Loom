@@ -776,10 +776,55 @@ function hasNativeValue(item) {
   return false;
 }
 
+// The event props a source goes in: `onScroll={scroll}`, `onTouchStart={pan}` (or `pan.with(gesture)`),
+// `onPointerMove={pointer}`.
+const SOURCE_EVENTS = ['onScroll', 'onTouchStart', 'onPointerMove'];
+
+function addProducers(producers, value) {
+  const pairs = Sources.producersOf(value);
+  for (let i = 0; i < pairs.length; i++) {
+    producers[pairs[i][0]] = pairs[i][1];
+  }
+}
+
 /**
- * Native sources in `props`: a `scrollSource` / `panSource` makes the view a producer (the prop does not reach
- * native), and native values in its style bind its paint to them (the first frame shows their value with every
- * source at 0). Returns `props`, or a copy without them.
+ * Sources given to the components that render this host view (`FlatList` → `VirtualizedList` → `ScrollView` →
+ * the native scroll view): they wrap the event prop in handlers of their own, so the source is found in their props,
+ * up to the nearest host parent. Attached at mount, before any event.
+ */
+function wrappedSources(instance, producers) {
+  let fiber = instance.internalInstanceHandle;
+  if (fiber == null || typeof fiber.tag !== 'number') {
+    return producers;
+  }
+  fiber = fiber.return;
+  for (let depth = 0; fiber != null && depth < 16; depth++, fiber = fiber.return) {
+    const tag = fiber.tag;
+    if (tag === 3 || tag === 5 || tag === 26 || tag === 27) {
+      break; // a host parent or the root: its props are its own
+    }
+    const props = fiber.memoizedProps ?? fiber.pendingProps;
+    if (props == null || typeof props !== 'object') {
+      continue;
+    }
+    for (let i = 0; i < SOURCE_EVENTS.length; i++) {
+      const value = props[SOURCE_EVENTS[i]];
+      if (value != null && Sources.isSource(value)) {
+        if (producers === null) {
+          producers = {};
+        }
+        addProducers(producers, value);
+      }
+    }
+  }
+  return producers;
+}
+
+/**
+ * Native sources in `props`: a source in `onScroll` / `onTouchStart` / `onPointerMove` makes the view a producer (attached here, at
+ * mount); native values in style keys (or a transform operation) bind the view to them. Returns the props with the
+ * native values replaced by their first-frame value, and a source with no handler of its own dropped (the view
+ * needs no JavaScript event for it).
  */
 function resolveSources(instance, props) {
   let out = props;
@@ -836,6 +881,20 @@ function resolveSources(instance, props) {
         }
         out.style = copy;
       }
+    }
+  }
+  // Any other prop (a library view's `progress`, a TextInput's `value`): it reaches the view as a prop update.
+  for (const key in props) {
+    if (key === 'style' || key === 'children') {
+      continue;
+    }
+    const value = props[key];
+    if (value !== null && typeof value === 'object' && Sources.isNativeValue(value)) {
+      spec.props[key] = value.tree;
+      if (out === props) {
+        out = {...props};
+      }
+      out[key] = Sources.initialOf(value.tree);
     }
   }
   const bound = Object.keys(spec.props).length > 0 || spec.transform !== null;

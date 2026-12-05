@@ -14,7 +14,7 @@ const scroll = useScrollSource();
 
 A native value is computed by the UI thread each frame from a source (a scroll offset, a finger, the
 keyboard), with no JavaScript. Put it straight in a style. Guide:
-[Scroll, pan and keyboard values](/guide/motion/native-values).
+[Scroll, gesture, pointer and keyboard values](/guide/motion/native-values).
 
 ## Sources
 
@@ -27,14 +27,32 @@ FlatList as `onScroll`.
 
 ### `usePanSource`
 
-A finger's translation on a view as `x` and `y`, and `active` (1 while the finger is down). Give it to the
-View as `panSource`.
+A drag on a view: `x` and `y` (the translation of the fingers' centroid), `vx` and `vy` (velocity in
+points per second), `active` (1 while a finger is down) and `fingers` (how many are down). Give it to
+the View as `onTouchStart`.
 
 <p class="api-meta"><code>usePanSource(options?: LoomPanSourceOptions): LoomPanSource</code></p>
 
-`release` sets what `x` and `y` do when the finger lifts. `'snap'` (the default) returns them to 0 at
-once. `'spring'`, or a spring config `{stiffness?, damping?, mass?, snapX?, snapY?}`, springs natively
-from the finger's velocity to 0, or to the snap point it was heading for.
+`release` sets what `x` and `y` do when the fingers lift. `'snap'` (the default) returns them to 0
+at once. `'stay'` keeps them, and the next drag continues from there. `'spring'`, or a spring config
+`{stiffness?, damping?, mass?, snapX?, snapY?}`, springs natively from the release velocity to 0, or
+to the snap point it was heading for.
+
+### `useGestureSource`
+
+A view's pinch `scale` (1 at rest), two-finger `rotation` in degrees, `focalX`/`focalY` between the
+fingers, `pressed` (1 while a finger is down) and `fingers`. Give it to the View as `onTouchStart`.
+They return to rest on release, or with `release: 'stay'` the scale and rotation stay and the next
+pinch continues from them.
+
+<p class="api-meta"><code>useGestureSource(options?: &#123;release?: &#x27;snap&#x27; | &#x27;stay&#x27;&#125;): LoomGestureSource</code></p>
+
+### `usePointerSource`
+
+A pointer (mouse, trackpad, stylus hover) over a view: `x` and `y` in its coordinates, kept after it
+leaves, and `inside` (1 while over it). Give it to the View as `onPointerMove`.
+
+<p class="api-meta"><code>usePointerSource(): LoomPointerSource</code></p>
 
 ### `createScrollSource`
 
@@ -47,6 +65,18 @@ from the finger's velocity to 0, or to the snap point it was heading for.
 `usePanSource` outside a component.
 
 <p class="api-meta"><code>createPanSource(options?: LoomPanSourceOptions): LoomPanSource</code></p>
+
+### `createGestureSource`
+
+`useGestureSource` outside a component.
+
+<p class="api-meta"><code>createGestureSource(options?: &#123;release?: &#x27;snap&#x27; | &#x27;stay&#x27;&#125;): LoomGestureSource</code></p>
+
+### `createPointerSource`
+
+`usePointerSource` outside a component.
+
+<p class="api-meta"><code>createPointerSource(): LoomPointerSource</code></p>
 
 ### `keyboard`
 
@@ -70,9 +100,9 @@ An `env()` value as a read-only native value, starting at the current value. `na
 
 ## Handlers
 
-### `scrollSource`
-
-Makes this scroll view produce the source's `x` and `y`, natively every frame.
+A source is a function: it goes in the event prop that drives it (`onScroll`, `onTouchStart`,
+`onPointerMove`), and
+Loom attaches it natively when the view mounts.
 
 ### `with`
 

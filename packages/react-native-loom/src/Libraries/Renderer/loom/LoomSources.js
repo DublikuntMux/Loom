@@ -228,6 +228,89 @@ const proto = {
   clamp(low, high) {
     return nativeValue(['clamp', this.tree, treeOf(low, 'clamp'), treeOf(high, 'clamp')]);
   },
+  /** 1 while the value is above `limit`, else 0 (`true`/`false` in `get` and listeners). */
+  isAbove(limit) {
+    return nativeValue(['above', numberTree(this, 'isAbove'), treeOf(limit, 'isAbove')]);
+  },
+  isBelow(limit) {
+    return nativeValue(['below', numberTree(this, 'isBelow'), treeOf(limit, 'isBelow')]);
+  },
+  /** Inclusive of both ends, in either order. */
+  isBetween(low, high) {
+    return nativeValue(['between', numberTree(this, 'isBetween'), treeOf(low, 'isBetween'), treeOf(high, 'isBetween')]);
+  },
+  and(other) {
+    return nativeValue(['and', numberTree(this, 'and'), treeOf(other, 'and')]);
+  },
+  or(other) {
+    return nativeValue(['or', numberTree(this, 'or'), treeOf(other, 'or')]);
+  },
+  not() {
+    return nativeValue(['not', numberTree(this, 'not')]);
+  },
+  /** `whenTrue` while the value is non-zero (a condition holds), else `whenFalse`: numbers, native values or colors. */
+  select(whenTrue, whenFalse) {
+    const condition = numberTree(this, 'select');
+    const colors = typeof whenTrue === 'string' || typeof whenFalse === 'string' ? colorsOf([whenFalse, whenTrue]) : null;
+    if (colors !== null) {
+      // A color pair is the condition (0 or 1) mapped to the two colors, so `timing` and `spring` cross-fade them.
+      return nativeValue(['interpolateColor', ['select', condition, 1, 0], [0, 1], colors, true, true]);
+    }
+    return nativeValue(['select', condition, treeOf(whenTrue, 'select'), treeOf(whenFalse, 'select')]);
+  },
+  /** Moves to each new value over `duration` ms (default 250) along `easing` (default 'easeInOut'), on the UI thread. */
+  timing(options) {
+    const duration = options != null && options.duration != null ? options.duration : 250;
+    if (typeof duration !== 'number' || !(duration >= 0)) {
+      throw new TypeError(`Loom: timing() duration is a number of milliseconds, got ${JSON.stringify(duration)}.`);
+    }
+    const easing = easingOf(options != null && options.easing != null ? options.easing : 'easeInOut');
+    return follow(this.tree, input => ['timing', input, duration, easing]);
+  },
+  /** Springs to each new value from where it is, keeping its speed, on the UI thread. */
+  spring(options) {
+    const spec = {stiffness: 170, damping: 26, mass: 1, ...(options ?? {})};
+    for (const key of ['stiffness', 'mass']) {
+      if (typeof spec[key] !== 'number' || !(spec[key] > 0)) {
+        throw new TypeError(`Loom: spring() ${key} must be a positive number, got ${JSON.stringify(spec[key])}.`);
+      }
+    }
+    if (typeof spec.damping !== 'number' || !(spec.damping >= 0)) {
+      throw new TypeError(`Loom: spring() damping must be a number of 0 or more, got ${JSON.stringify(spec.damping)}.`);
+    }
+    return follow(this.tree, input => ['spring', input, spec.stiffness, spec.damping, spec.mass]);
+  },
+  /** The current value, read from native now (a condition reads `true`/`false`; `timing`/`spring` read their target). */
+  get() {
+    return present(this.tree, evaluate(this.tree, readSource));
+  },
+  /**
+   * Calls `listener(value)` when the value changes, at most once per JavaScript task with the latest value. A condition
+   * (`isAbove`...) calls it only when it flips. Returns `{remove()}`.
+   */
+  addListener(listener) {
+    if (typeof listener !== 'function') {
+      throw new TypeError(`Loom: addListener() takes a function, got ${String(listener)}.`);
+    }
+    used = true;
+    const id = ++nextWatchId;
+    watchers.set(id, {listener, tree: this.tree});
+    installWatchHook();
+    const ui = manager();
+    if (ui != null && typeof ui.loomSourceWatch === 'function') {
+      ui.loomSourceWatch(id, this.tree);
+    }
+    return {
+      remove() {
+        if (watchers.delete(id)) {
+          const native = manager();
+          if (native != null && typeof native.loomSourceUnwatch === 'function') {
+            native.loomSourceUnwatch(id);
+          }
+        }
+      },
+    };
+  },
 };
 proto[IS_NATIVE_VALUE] = true;
 
@@ -311,10 +394,16 @@ function mixColor(from, to, t) {
 
 /** The value of `tree` now, read from native: what a render writes, so it matches what native shows (0 before a source reports). */
 function initialOf(tree) {
+  const value = evaluate(tree, readSource);
+  return isColorTree(tree) && typeof value === 'number' ? mixColor(value, value, 0) : value;
+}
+
+/** `tree` evaluated with `read(sourceId, channel)` for its sources; a color tree gives its host color (ARGB). */
+function evaluate(tree, read) {
   if (typeof tree === 'number') {
     return tree;
   }
-  const arg = i => initialOf(tree[i]);
+  const arg = i => evaluate(tree[i], read);
   switch (tree[0]) {
     case 'source':
       return read(tree[1], tree[2]);
@@ -480,12 +569,14 @@ function createScrollSource() {
  * velocity on release, to 0 or to the snap point it was heading for, instead of returning to 0 at once.
  */
 function createPanSource(options) {
-  const made = source(KIND_PAN, ['x', 'y', 'active']);
+  const made = source(KIND_PAN, ['x', 'y', 'active', 'vx', 'vy', 'fingers']);
   const release = options != null ? options.release : undefined;
-  if (release != null && release !== 'snap') {
+  if (release === 'stay') {
+    setRelease(made.id, {stay: true});
+  } else if (release != null && release !== 'snap') {
     if (release !== 'spring' && (typeof release !== 'object' || Array.isArray(release))) {
       throw new TypeError(
-        `Loom: usePanSource release is 'snap', 'spring' or {stiffness, damping, mass, snapX, snapY}, got ${JSON.stringify(release)}.`,
+        `Loom: usePanSource release is 'snap', 'stay', 'spring' or {stiffness, damping, mass, snapX, snapY}, got ${JSON.stringify(release)}.`,
       );
     }
     const spec = release === 'spring' ? {} : release;
@@ -502,6 +593,39 @@ function createPanSource(options) {
     setRelease(made.id, spec);
   }
   return made;
+}
+
+function setRelease(id, spec) {
+  const ui = manager();
+  if (ui != null && typeof ui.loomSourceRelease === 'function') {
+    ui.loomSourceRelease(id, spec);
+  }
+}
+
+/**
+ * A gesture source: pass it to a View as `onTouchStart` (with a pan source: `pan.with(gesture)`). `scale` is the pinch
+ * scale (1 at rest), `rotation` the two-finger rotation in degrees, `focalX`/`focalY` the point between the fingers in
+ * the view, `pressed` 1 while a finger is down and `fingers` how many are. They return to rest on release, or with
+ * `release: 'stay'` the scale and rotation stay and the next pinch continues from there.
+ */
+function createGestureSource(options) {
+  const made = source(KIND_GESTURE, ['scale', 'rotation', 'focalX', 'focalY', 'pressed', 'fingers']);
+  made.scale = made.scale.add(1);
+  const release = options != null ? options.release : undefined;
+  if (release === 'stay') {
+    setRelease(made.id, {stay: true});
+  } else if (release != null && release !== 'snap') {
+    throw new TypeError(`Loom: useGestureSource release is 'snap' or 'stay', got ${JSON.stringify(release)}.`);
+  }
+  return made;
+}
+
+/**
+ * A pointer source (mouse, trackpad, stylus hover): pass it to a View as `onPointerMove`. `x`/`y` are the pointer in
+ * the view, `inside` 1 while it is over the view.
+ */
+function createPointerSource() {
+  return source(KIND_POINTER, ['x', 'y', 'inside']);
 }
 
 /** The keyboard: `height` in points over the window bottom, `progress` from 0 (hidden) to 1 (shown). */
@@ -719,6 +843,8 @@ module.exports = {
   initialOf,
   createScrollSource,
   createPanSource,
+  createGestureSource,
+  createPointerSource,
   keyboard,
   useEnv,
   markUsed,

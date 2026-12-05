@@ -780,7 +780,21 @@ std::shared_ptr<LoomRenderer> LoomBinding::renderer(SurfaceId surfaceId) {
         }
       }
     }
+    // Views bound to native sources: the batch may write React's copy of a value native moved since.
+    std::vector<Tag> sourceBound;
+    if (LoomSources::used()) {
+      for (const auto& operation : batch.operations) {
+        if (const auto* update = std::get_if<DirectUpdatePropsOperation>(&operation)) {
+          sourceBound.push_back(update->tag);
+        } else if (const auto* create = std::get_if<DirectCreateOperation>(&operation)) {
+          sourceBound.push_back(create->tag);
+        }
+      }
+    }
     host_->applyBatch(surface, std::move(batch));
+    if (!sourceBound.empty()) {
+      LoomSources::shared().repaint(sourceBound);
+    }
     loom::internal::notifyFrameApplied(*apiInstance_, surface);
     for (const auto tag : touched) {
       // Looked up per tag rather than collected up front: applying native props

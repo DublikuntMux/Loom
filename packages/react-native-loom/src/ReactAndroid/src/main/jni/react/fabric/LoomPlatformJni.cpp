@@ -187,6 +187,29 @@ Java_com_facebook_react_fabric_LoomPlatform_nativeScrolled(JNIEnv*, jclass, jint
   loom_sources::scrolled(static_cast<Tag>(tag), x, y);
 }
 
+JNIEXPORT void JNICALL Java_com_facebook_react_fabric_LoomPlatform_nativeGestured(
+    JNIEnv*,
+    jclass,
+    jint tag,
+    jdouble scale,
+    jdouble rotation,
+    jdouble focalX,
+    jdouble focalY,
+    jboolean pressed,
+    jint fingers) {
+  loom_sources::gestured(static_cast<Tag>(tag), scale, rotation, focalX, focalY, pressed != JNI_FALSE, fingers);
+}
+
+JNIEXPORT void JNICALL Java_com_facebook_react_fabric_LoomPlatform_nativePointed(
+    JNIEnv*,
+    jclass,
+    jint tag,
+    jdouble x,
+    jdouble y,
+    jboolean inside) {
+  loom_sources::pointed(static_cast<Tag>(tag), x, y, inside != JNI_FALSE);
+}
+
 JNIEXPORT void JNICALL Java_com_facebook_react_fabric_LoomPlatform_nativePanned(
     JNIEnv*,
     jclass,
@@ -195,8 +218,9 @@ JNIEXPORT void JNICALL Java_com_facebook_react_fabric_LoomPlatform_nativePanned(
     jdouble y,
     jboolean active,
     jdouble vx,
-    jdouble vy) {
-  loom_sources::panned(static_cast<Tag>(tag), x, y, active != JNI_FALSE, vx, vy);
+    jdouble vy,
+    jint fingers) {
+  loom_sources::panned(static_cast<Tag>(tag), x, y, active != JNI_FALSE, vx, vy, fingers);
 }
 
 JNIEXPORT jboolean JNICALL Java_com_facebook_react_fabric_LoomPlatform_nativeStepSprings(JNIEnv*, jclass, jdouble dt) {

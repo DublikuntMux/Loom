@@ -150,8 +150,12 @@ module.exports = {
   LoomPerformance: api.LoomPerformance,
   useScrollSource: api.useScrollSource,
   usePanSource: api.usePanSource,
+  useGestureSource: api.useGestureSource,
+  usePointerSource: api.usePointerSource,
   createScrollSource: api.createScrollSource,
   createPanSource: api.createPanSource,
+  createGestureSource: api.createGestureSource,
+  createPointerSource: api.createPointerSource,
   keyboard: api.keyboard,
   useEnv: api.useEnv,
   // LoomList: the list primitive (needs the Loom renderer; stock React Native has no native component for it, and this
