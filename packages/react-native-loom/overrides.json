@@ -2438,6 +2438,25 @@
       "area": "events",
       "baseHash": "828cc7370323aefb1a31ceabce1e1d1bbe0c8b119605941b538dfd760bbb21d8",
       "layer": "core"
+    },
+    {
+      "type": "platform",
+      "file": "ReactCommon/react/renderer/loom/core/LoomPaint.h",
+      "area": "renderer-core",
+      "layer": "core"
+    },
+    {
+      "type": "platform",
+      "file": "ReactCommon/react/renderer/loom/core/LoomPaint.cpp",
+      "area": "renderer-core",
+      "layer": "core"
+    },
+    {
+      "type": "platform",
+      "file": "ReactCommon/react/renderer/loom/tests/LoomPaintTest.cpp",
+      "devOnly": true,
+      "area": "renderer-core",
+      "layer": "core"
     }
   ]
 }

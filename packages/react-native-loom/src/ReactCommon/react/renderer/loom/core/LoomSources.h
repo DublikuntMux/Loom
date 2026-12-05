@@ -33,6 +33,9 @@ namespace facebook::react {
  * Process-wide, any thread. With nothing bound every producer call is one relaxed load.
  */
 class LoomSources {
+  friend class LoomPaint;
+  friend struct LoomPaintAccess;
+
  public:
   enum class Kind : uint8_t { Scroll = 1, Pan = 2, Gesture = 3, Pointer = 4 };
   /** A gesture source's channels: scale - 1, rotation in degrees, the focal point, and 1 while a finger is down. */
@@ -178,7 +181,7 @@ class LoomSources {
   struct Expr {
     enum class Op : uint8_t {
       Const, Source, Add, Sub, Mul, Div, Min, Max, Clamp, Interpolate,
-      Above, Below, Between, And, Or, Not, Select, Timing, Spring
+      Above, Below, Between, And, Or, Not, Select, Timing, Spring, Ext
     };
     Op op{Op::Const};
     double value{0};
@@ -251,6 +254,8 @@ class LoomSources {
   void update(const std::vector<uint64_t>& keys, Tag scrollTag, bool onUIThread);
   void markKeyboard();
 
+  /** The values `Op::Ext` leaves read (`['ext', index]`), set by the host (`LoomPaint`) around an evaluation. */
+  static thread_local const double* ext_;
   static std::atomic<bool> used_;
   mutable std::mutex mutex_;
   std::unordered_map<uint64_t, double> values_;
