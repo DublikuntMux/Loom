@@ -36,6 +36,7 @@
 #include <react/renderer/loom/core/LoomNodeArena.h>
 #include <react/renderer/loom/core/LoomSignalTable.h>
 #include <react/renderer/loom/core/LoomSnapshot.h>
+#include <react/renderer/loom/mounting/LoomLayoutAnimations.h>
 #include <react/renderer/loom/mounting/LoomMountBatch.h>
 #include <react/renderer/loom/binding/LoomEventManager.h>
 #include <react/renderer/loom/host/LoomLiveReads.h>
@@ -613,6 +614,11 @@ class LoomRenderer final {
    * clones the node. React can replace a raw text, so it is looked up on every write. A node without
    * one keeps its children.
    */
+  /** The native frame `tag` had before the current commit's layout, while a `LayoutAnimation.configureNext` waits. */
+  std::optional<std::array<float, 4>> previousNativeFrame(Tag tag) const {
+    const auto found = previousFrames_.find(tag);
+    return found == previousFrames_.end() ? std::nullopt : std::optional(found->second);
+  }
   void setAnimatedText(Tag tag, std::string text);
   /** Attaches the NativeDOM document-element handle before/at first commit. */
   void setInstanceHandle(Tag tag, InstanceHandle::Shared instanceHandle);
@@ -1643,6 +1649,8 @@ class LoomRenderer final {
   void publishStickyGeometry();
   /** Nodes with a `paint` prop, and the program last handed to `LoomPaint`. */
   std::unordered_map<Tag, LoomValue> paintNodes_;
+  /** Native frames of the views the current commit laid out again, kept while `LayoutAnimation.configureNext` waits. */
+  std::unordered_map<Tag, std::array<float, 4>> previousFrames_;
   /** Gives `LoomPaint` the node's `paint` prop when it changed, and drops it when the prop is gone. */
   void syncPaint(Node& node);
   /** Hands each paint node's laid-out size to `LoomPaint`. */

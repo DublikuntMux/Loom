@@ -87,6 +87,7 @@ export default defineConfig({
           items: [
             {text: 'Animating style changes', link: '/guide/motion/style-transitions'},
             {text: 'View transitions', link: '/guide/motion/view-transitions'},
+            {text: 'LayoutAnimation', link: '/guide/motion/layout-animation'},
             {text: 'Scroll, gesture, pointer and keyboard values', link: '/guide/motion/native-values'},
             {text: 'Interaction states', link: '/guide/motion/interaction-states'},
             {text: 'Drawing with paint', link: '/guide/motion/paint'},

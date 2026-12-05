@@ -10,6 +10,7 @@
 
 #include "LoomBindingInternals.h"
 #include "LoomCommitFormat.h"
+#include "LoomTransitions.h"
 
 #include "../core/LoomMarks.h"
 #include "../core/LoomPaint.h"
@@ -1586,13 +1587,49 @@ jsi::Value LoomBinding::get(
             const jsi::Value&,
             const jsi::Value* args,
             size_t count) {
-          // Direct mounts do not feed LayoutAnimationKeyFrameManager. Never
-          // accept an animation configuration whose callbacks cannot finish.
+          // The next commit that creates, lays out or removes views animates by `config`; its `onAnimationDidEnd`
+          // runs on the JavaScript thread when the animations have ended. The callback stays in a JS-side map, so
+          // that no `jsi::Function` is held or released off the JS thread.
           forceNextCommitSync_ = true;
-          if (count > 2 && args[2].isObject() &&
-              args[2].asObject(rt).isFunction(rt)) {
-            args[2].asObject(rt).asFunction(rt).call(rt);
+          LoomTransitions::NextAnimation next;
+          if (count < 1 || !args[0].isObject() ||
+              !LoomTransitions::parseNext(jsi::dynamicFromValue(rt, args[0]), next)) {
+            return jsi::Value::undefined();
           }
+          static std::atomic<uint32_t> nextEndId{0};
+          const uint32_t id = ++nextEndId;
+          if (count > 1 && args[1].isObject() && args[1].asObject(rt).isFunction(rt)) {
+            auto holder = rt.global().getProperty(rt, "__loomLayoutAnimationEnds");
+            if (!holder.isObject()) {
+              rt.global().setProperty(rt, "__loomLayoutAnimationEnds", jsi::Object(rt));
+              holder = rt.global().getProperty(rt, "__loomLayoutAnimationEnds");
+            }
+            holder.asObject(rt).setProperty(rt, std::to_string(id).c_str(), args[1]);
+            next.onEnd = [id]() {
+              for (const auto& lifetime : bindingSnapshot()) {
+                std::shared_lock lock(lifetime->gate);
+                auto* binding = lifetime->binding;
+                if (binding == nullptr || !binding->runtimeExecutor_) {
+                  continue;
+                }
+                binding->runtimeExecutor_([id](jsi::Runtime& runtime) {
+                  auto ends = runtime.global().getProperty(runtime, "__loomLayoutAnimationEnds");
+                  if (!ends.isObject()) {
+                    return;
+                  }
+                  const auto key = std::to_string(id);
+                  auto holderObject = ends.asObject(runtime);
+                  auto callback = holderObject.getProperty(runtime, key.c_str());
+                  holderObject.setProperty(runtime, key.c_str(), jsi::Value::undefined());
+                  if (callback.isObject() && callback.asObject(runtime).isFunction(runtime)) {
+                    callback.asObject(runtime).asFunction(runtime).call(runtime);
+                  }
+                });
+                return;
+              }
+            };
+          }
+          transitions().armNext(std::move(next));
           return jsi::Value::undefined();
         });
   }

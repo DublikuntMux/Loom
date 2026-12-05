@@ -392,6 +392,9 @@ void LoomRenderer::commit() {
   }
   if (!commitPrepared_)
     return;
+  if (!previousFrames_.empty()) {
+    previousFrames_.clear();
+  }
   calculateCommitLayout();
   finishCommitAfterLayout();
   if (afterCommit_ && !inAfterCommit_) {

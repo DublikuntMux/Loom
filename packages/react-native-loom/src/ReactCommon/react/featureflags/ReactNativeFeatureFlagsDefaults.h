@@ -176,7 +176,7 @@ class ReactNativeFeatureFlagsDefaults : public ReactNativeFeatureFlagsProvider {
   }
 
   bool enableLayoutAnimationsOnAndroid() override {
-    return false;
+    return true;
   }
 
   bool enableLayoutAnimationsOnIOS() override {

@@ -58,6 +58,12 @@ Other static flags are the app's own (`reanimated.staticFeatureFlags` in `packag
 `measure`, `scrollTo` and reading a view's layout from a worklet read Loom's tree through the
 same `UIManager` calls Reanimated makes on Fabric.
 
+## Animated text
+
+`<Animated.Text>{sharedValue}</Animated.Text>` and `animatedProps` with `text` on an animated
+`TextInput` update on Loom as they do on Fabric. Loom writes the value to the paragraph's text or to
+the input's content and measures it again, so a longer number can resize the view.
+
 ## Layout animations
 
 On Fabric, Reanimated runs layout animations by rewriting every mount transaction of a surface,
