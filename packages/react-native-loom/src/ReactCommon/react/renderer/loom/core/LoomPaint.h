@@ -1,0 +1,128 @@
+/* Copyright (c) Meta Platforms, Inc. and affiliates. */
+
+#pragma once
+
+#include <react/renderer/core/ReactPrimitives.h>
+
+#include <folly/dynamic.h>
+
+#include <atomic>
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+namespace facebook::react {
+
+/**
+ * The `paint` prop of a View: a draw list of shapes, gradients and shadows whose numbers and colors may be native
+ * values. `LoomPaint` compiles the program once, then evaluates it into a flat float frame (opcodes in LoomPaint.cpp,
+ * documented in the design notes) that the platform backends rasterize: a hardware canvas on Android, Metal on iOS.
+ * Both platforms read the same frame, so a number or color cannot differ between them.
+ *
+ * Process-wide, any thread. A view without a program costs nothing.
+ */
+class LoomPaint {
+ public:
+  /** The frame's header: `[version, bleedT, bleedR, bleedB, bleedL, aboveStart, total]`. */
+  static constexpr int kHeader = 7;
+
+  enum Op : int {
+    kRRect = 1,
+    kCircle = 2,
+    kOval = 3,
+    kLine = 4,
+    kArc = 5,
+    kPath = 6,
+    kPush = 10,
+    kPop = 11,
+    kClipRRect = 12,
+  };
+  enum TouchPhase : int { kDown = 0, kMove = 1, kUp = 2, kCancel = 3 };
+
+  static LoomPaint& shared();
+  /** True once any program was set. */
+  static bool used() {
+    return used_.load(std::memory_order_relaxed);
+  }
+
+  /** Called with a tag whose frame changed (any thread); the platform marks the view for redraw on the UI thread. */
+  using Invalidator = std::function<void(Tag tag)>;
+  /** Asks the platform to run its display link until `animating` is false for every tag. */
+  using ClockDriver = std::function<void()>;
+  /** Renders `frame` offscreen into an image file and completes with its uri (or an error message). */
+  using ExportHandler = std::function<void(
+      std::vector<float> frame,
+      int width,
+      int height,
+      double scale,
+      std::string format,
+      double quality,
+      std::function<void(bool ok, std::string uriOrError)> done)>;
+  static void setInvalidator(Invalidator invalidator);
+  static void setClockDriver(ClockDriver driver);
+  static void setExportHandler(ExportHandler handler);
+
+  // The renderer (worker thread).
+  /** The view's `paint` prop, or null to remove it. Throws `std::invalid_argument` for a malformed program. */
+  void setProgram(Tag tag, const folly::dynamic& program);
+  void removeProgram(Tag tag);
+  /** The view's laid-out size in points. */
+  void setSize(Tag tag, double width, double height);
+  void dropTag(Tag tag);
+  bool has(Tag tag) const;
+
+  // The platform (UI thread).
+  /** Evaluates `tag`'s program now into `out`; false when `tag` has none. */
+  bool frameFor(Tag tag, double nowSeconds, std::vector<float>& out);
+  /** True while the program reads the clock, a touch list or a follower: the platform draws every display frame. */
+  bool animating(Tag tag) const;
+  /** True when the program reads touch values: the platform observes the view's touches and reports them. */
+  bool wantsTouch(Tag tag) const;
+  /** Every tag that must be drawn each display frame now; the platform's frame loop stops when this is empty. */
+  void animatingTags(std::vector<Tag>& out) const;
+  /** The platform reports a touch on `tag`, in the view's own coordinates. */
+  void touched(Tag tag, TouchPhase phase, double x, double y, double nowSeconds);
+  /** A native source channel changed: invalidates the views whose program reads it. */
+  void sourceChanged(uint64_t key);
+
+  // JavaScript (any thread).
+  /** Evaluates `program` at `width` by `height` with no view (touch idle, source values as they are now). */
+  bool evaluate(const folly::dynamic& program, double width, double height, double nowSeconds, std::vector<float>& out);
+  void exportImage(
+      std::vector<float> frame,
+      int width,
+      int height,
+      double scale,
+      std::string format,
+      double quality,
+      std::function<void(bool ok, std::string uriOrError)> done);
+
+ public:
+  struct Program;
+  struct Touch;
+
+ private:
+  struct State {
+    std::shared_ptr<const Program> program;
+    double width{0};
+    double height{0};
+    std::shared_ptr<Touch> touch;
+    bool animating{false};
+    double clock0{-1};
+    double lastNow{0};
+  };
+  static void pruneTouch(Touch& touch, double now);
+
+  void invalidate(Tag tag);
+
+  static std::atomic<bool> used_;
+  mutable std::mutex mutex_;
+  std::unordered_map<Tag, State> states_;
+  std::unordered_map<uint64_t, std::vector<Tag>> readers_;
+};
+
+} // namespace facebook::react
