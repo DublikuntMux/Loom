@@ -32,7 +32,7 @@ const {OP_TEXT, sideIndex, writeUpdate, writeOp, hasOps, commit, styleTable, pro
 const {allocateTags, getType, Instance, TextInstance} = require('./LoomTypes');
 const {processColor} = require('./LoomRNContract');
 const {inBoundUpdates} = require('./LoomListHost');
-const {isSignal, isSignalsUsed, observeWith, unobserve} = require('./LoomSignals');
+const {isSignal, isSignalsUsed, observeWith, unobserve, linkTable, releaseTableLink, peekBound, BOUND_FAILED} = require('./LoomSignals');
 const Sources = require('./LoomSources');
 const Animated = require('./LoomAnimated');
 
@@ -1308,6 +1308,69 @@ function bindText(instance, signal, text) {
 }
 
 /**
+ * The signal texts of one folded block that are bound by link alone: the table is one observer of all their signals,
+ * and a text costs one link (tagged with its native tag) instead of an instance, a binding and a link of its own. A
+ * write queues the table once; it writes the texts whose signal's version moved.
+ */
+class TextTable {
+  constructor(container) {
+    this.container = container;
+    this.state = 0; // the observer fields (LoomSignals `runEffect`)
+    this.disposed = false;
+    this.deps = null;
+    this.depsTail = null;
+  }
+
+  fire() {
+    for (let l = this.deps; l !== null; l = l.nextDep) {
+      const dep = l.dep;
+      const value = peekBound(dep);
+      if (value === BOUND_FAILED || dep.version === l.version) {
+        continue;
+      }
+      l.version = dep.version;
+      writeTextAt(this.container, l.at, String(plainValue(value)));
+    }
+  }
+}
+
+Object.assign(TextTable.prototype, {isEffect: true, isMulti: true});
+
+function writeTextAt(container, tag, text) {
+  if (inBoundUpdates()) {
+    return; // a LoomList catch-up: the cell's binding already shows this item's value (LoomListHost.js)
+  }
+  writeOp(OP_TEXT, tag, sideIndex(text));
+  scheduleBoundCommit(container);
+}
+
+/** A signal a table can bind: one of Loom's own, on the JS lane, not owned by a LoomList cell. */
+function tableEligible(signal) {
+  return isSignal(signal) && signal.native !== true && !listOwned(signal);
+}
+
+/** The text a signal shows: what a text bound to it starts with. */
+function textOf(signal) {
+  return String(plainValue(signal.peek()));
+}
+
+function createTable(container) {
+  return new TextTable(container);
+}
+
+function tableAdd(table, signal, tag) {
+  return linkTable(table, signal, tag);
+}
+
+function tableRelease(table, tag) {
+  return releaseTableLink(table, tag);
+}
+
+function tableDispose(table) {
+  unobserve(table);
+}
+
+/**
  * The host of a signal child: the raw text node itself, carrying the binding. The value updates with one
  * `OP_TEXT` on its tag, or natively for a native signal. Its tag is final only when it is placed (a text
  * view's only child is folded into the view's CREATE with a reserved tag), so the native binding is made
@@ -1404,6 +1467,12 @@ function repointSignalText(instance, signal) {
 }
 
 module.exports = {
+  tableEligible,
+  textOf,
+  createTable,
+  tableAdd,
+  tableRelease,
+  tableDispose,
   nativeValue,
   resolveProps,
   applyBound,
