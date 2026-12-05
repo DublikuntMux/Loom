@@ -23,6 +23,9 @@ NS_ASSUME_NONNULL_BEGIN
                                     tag:(NSInteger)tag
                            bleedChanged:(dispatch_block_t)bleedChanged;
 
+/** Starts or stops the motion sensors (main thread); they write the motion channels of `LoomPaint`. */
++ (void)setMotion:(BOOL)on;
+
 /** True while the painted frame extends beyond the view's box. */
 @property (nonatomic, readonly) BOOL hasBleed;
 

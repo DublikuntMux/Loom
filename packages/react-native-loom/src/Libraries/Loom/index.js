@@ -33,6 +33,7 @@ const {registerViewTransitionClass} = require('../Renderer/loom/LoomViewTransiti
 const {LoomPerformance} = require('../Renderer/loom/LoomPerformance');
 const Sources = require('../Renderer/loom/LoomSources');
 const Paint = require('../Renderer/loom/LoomPaint');
+const {svg} = require('../Renderer/loom/LoomPaintSvg');
 const React = require('react');
 
 /** A scroll offset source for this component's lifetime: pass it to a ScrollView as `onScroll`. */
@@ -77,6 +78,16 @@ function useTouchSource() {
   if (ref.current === null) {
     ref.current = Paint.createTouchSource();
   }
+  return ref.current;
+}
+
+/** Gravity, rotation rate and shake as native values; the sensors run while this component is mounted. */
+function useMotionSource() {
+  const ref = React.useRef(null);
+  if (ref.current === null) {
+    ref.current = Paint.createMotionSource();
+  }
+  React.useEffect(() => Paint.retainMotion(), []);
   return ref.current;
 }
 
@@ -191,13 +202,16 @@ module.exports = {
   line: Paint.line,
   arc: Paint.arc,
   path: Paint.path,
+  svg,
   linear: Paint.linear,
   radial: Paint.radial,
   sweep: Paint.sweep,
   color: Paint.color,
   clock: Paint.clock,
+  noise: Paint.noise,
   size: Paint.size,
   useTouchSource,
+  useMotionSource,
   createTouchSource: Paint.createTouchSource,
   toImage: Paint.toImage,
 };

@@ -994,8 +994,57 @@ export type LoomPathSegment =
   | readonly ['Q', LoomPaintNumber, LoomPaintNumber, LoomPaintNumber, LoomPaintNumber]
   | readonly ['C', LoomPaintNumber, LoomPaintNumber, LoomPaintNumber, LoomPaintNumber, LoomPaintNumber, LoomPaintNumber]
   | readonly ['Z'];
-/** `d` is an SVG path string (M L H V Q C Z, absolute or relative) or segments. */
-export function path(options: {d: string | ReadonlyArray<LoomPathSegment>; rule?: 'nonzero' | 'evenodd'} & LoomShapeStyle): LoomPaintItem;
+/** `d` is an SVG path string (M L H V Q C S T A Z, absolute or relative) or segments. */
+export function path(
+  options: {
+    d: string | ReadonlyArray<LoomPathSegment>;
+    rule?: 'nonzero' | 'evenodd';
+    /** The stroke is cut to `[start, end]`, fractions of the path's length: `[0, progress]` draws it on. */
+    trim?: readonly [LoomPaintNumber, LoomPaintNumber];
+    /** The stroke is dashed: `[on, off, ...]` lengths. A zero `on` with a round cap draws dots. */
+    dash?: ReadonlyArray<LoomPaintNumber>;
+    /** Where in the dash pattern the stroke starts; animate it to march the dashes. */
+    dashOffset?: LoomPaintNumber;
+  } & LoomShapeStyle,
+): LoomPaintItem;
+/** What a part of an SVG document can be moved by, named by the element's `id`. */
+export interface LoomSvgPart {
+  alpha?: LoomPaintNumber;
+  translate?: LoomPaintPoint;
+  scale?: LoomPaintNumber | LoomPaintPoint;
+  rotate?: LoomPaintNumber;
+  /** The point rotate and scale turn about, in the document's units; the element's center by default. */
+  origin?: LoomPaintPoint;
+  /** Stroke effects for the shapes inside the element, as on `path()`. */
+  trim?: readonly [LoomPaintNumber, LoomPaintNumber];
+  dash?: ReadonlyArray<LoomPaintNumber>;
+  dashOffset?: LoomPaintNumber;
+  /** Replaces the fill or stroke of the shapes inside the element. */
+  fill?: LoomPaintFill;
+  stroke?: LoomPaintFill;
+}
+/**
+ * An SVG document as shapes, parsed once and drawn natively. The box is the whole view unless `x`, `y`, `w` and `h`
+ * are given; `fit` is `'contain'` (default), `'cover'` or `'fill'`. `parts` moves the elements it names by id.
+ * Text, images, masks, clip paths, filters and CSS classes are not drawn.
+ */
+export function svg(
+  source: string,
+  options?: {
+    x?: LoomPaintNumber;
+    y?: LoomPaintNumber;
+    w?: LoomPaintNumber;
+    h?: LoomPaintNumber;
+    fit?: 'contain' | 'cover' | 'fill';
+    /** What `currentColor` means in the document. */
+    color?: LoomPaintColor;
+    parts?: Record<string, LoomSvgPart>;
+  },
+): LoomPaintItem;
+export namespace svg {
+  /** The document's size and the ids that can be named in `parts`. */
+  function info(source: string): {width: number; height: number; ids: string[]};
+}
 /** Draws `items` together under a transform and an alpha; `clip` is a rect, roundRect or circle. */
 export function group(
   options: {
@@ -1051,6 +1100,18 @@ export interface LoomTouchSource {
 }
 export function useTouchSource(): LoomTouchSource;
 export function createTouchSource(): LoomTouchSource;
+/** Smooth noise from -1 to 1 of one number or two, computed on the UI thread: `noise(clock.multiply(0.8))`. */
+export function noise(x: LoomPaintNumber, y?: LoomPaintNumber): LoomNativeValue;
+/** The device's motion, read by the UI thread with no JavaScript per sample. Gravity is in g and points at the ground in the device's axes (upright in portrait is y = -1, face up is z = -1). */
+export interface LoomMotionSource {
+  readonly gravity: {readonly x: LoomNativeValue; readonly y: LoomNativeValue; readonly z: LoomNativeValue};
+  /** Rotation rate in rad/s. */
+  readonly rotation: {readonly x: LoomNativeValue; readonly y: LoomNativeValue; readonly z: LoomNativeValue};
+  /** 0 at rest, above 1 for a hard shake, falling back within a second. */
+  readonly shake: LoomNativeValue;
+}
+/** The motion sensors run while the component is mounted. */
+export function useMotionSource(): LoomMotionSource;
 export interface LoomImage {
   uri: string;
   /** Pixels, including the bleed. */

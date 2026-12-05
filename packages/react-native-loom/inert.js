@@ -127,6 +127,12 @@ const createTouchSource = () => ({
   trail: inertList,
 });
 
+const createMotionSource = () => ({
+  gravity: {x: inertValue(0), y: inertValue(0), z: inertValue(0)},
+  rotation: {x: inertValue(0), y: inertValue(0), z: inertValue(0)},
+  shake: inertValue(0),
+});
+
 module.exports = {
   measureText,
   registerViewTransitionClass: () => {},
@@ -149,14 +155,17 @@ module.exports = {
   line: nothing,
   arc: nothing,
   path: nothing,
+  svg: Object.assign(() => null, {info: () => ({width: 0, height: 0, ids: []})}),
   linear: nothing,
   radial: nothing,
   sweep: nothing,
   color: nothing,
   clock: inertValue(0),
+  noise: () => inertValue(0),
   size: {w: inertValue(0), h: inertValue(0)},
   createTouchSource,
   useTouchSource: () => require('react').useState(createTouchSource)[0],
+  useMotionSource: () => require('react').useState(createMotionSource)[0],
   toImage: () => Promise.reject(new Error('Loom paint: toImage() needs the Loom renderer.')),
   IS_SIGNAL: signals.IS_SIGNAL,
   signal: signals.signal,
