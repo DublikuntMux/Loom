@@ -8,7 +8,7 @@ outline: [2, 3]
 import {useScrollSource} from 'react-native-loom';
 
 const scroll = useScrollSource();
-<ScrollView scrollSource={scroll}>{content}</ScrollView>
+<ScrollView onScroll={scroll}>{content}</ScrollView>
 <View style={{opacity: scroll.y.interpolate([0, 200], [1, 0])}} />
 ```
 
@@ -20,8 +20,8 @@ keyboard), with no JavaScript. Put it straight in a style. Guide:
 
 ### `useScrollSource`
 
-A scroll view's content offset as `x` and `y`. Give it to a ScrollView as `scrollSource`; FlashList,
-LegendList and FlatList pass the prop on to theirs.
+A scroll view's content offset as `x` and `y`. Give it to a ScrollView, FlashList, LegendList or
+FlatList as `onScroll`.
 
 <p class="api-meta"><code>useScrollSource(): LoomScrollSource</code></p>
 
@@ -68,7 +68,7 @@ An `env()` value as a read-only native value, starting at the current value. `na
 
 <p class="api-meta"><code>useEnv(name): LoomNativeValue</code></p>
 
-## Props
+## Handlers
 
 ### `scrollSource`
 
@@ -76,11 +76,15 @@ Makes this scroll view produce the source's `x` and `y`, natively every frame.
 
 ### `with`
 
-### `panSource`
+One handler for this source and other sources or your own functions. The sources are still attached
+at mount.
 
-Makes this view produce the source's pan translation, natively every frame.
+<p class="api-meta"><code>with(...others: Array&lt;LoomSourceHandler | ((event) =&gt; void)&gt;): LoomSourceHandler</code></p>
 
-<p class="api-meta"><code>LoomPanSource</code> · View</p>
+```tsx
+<View onTouchStart={pan.with(gesture)} />
+<ScrollView onScroll={scroll.with(e => track(e.nativeEvent.contentOffset.y))} />
+```
 
 ## LoomNativeValue
 

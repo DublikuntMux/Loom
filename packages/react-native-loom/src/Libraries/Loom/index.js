@@ -34,7 +34,7 @@ const {LoomPerformance} = require('../Renderer/loom/LoomPerformance');
 const Sources = require('../Renderer/loom/LoomSources');
 const React = require('react');
 
-/** A scroll offset source for this component's lifetime: pass it to a ScrollView as `scrollSource`. */
+/** A scroll offset source for this component's lifetime: pass it to a ScrollView as `onScroll`. */
 function useScrollSource() {
   const ref = React.useRef(null);
   if (ref.current === null) {
@@ -43,7 +43,7 @@ function useScrollSource() {
   return ref.current;
 }
 
-/** A pan source for this component's lifetime: pass it to a View as `panSource`. */
+/** A pan source for this component's lifetime: pass it to a View as `onTouchStart`. */
 function usePanSource(options) {
   const ref = React.useRef(null);
   if (ref.current === null) {

@@ -15,7 +15,7 @@ function Screen() {
   const scroll = useScrollSource();
   return (
     <>
-      <ScrollView scrollSource={scroll}>{/* ... */}</ScrollView>
+      <ScrollView onScroll={scroll}>{/* ... */}</ScrollView>
       <View
         style={{
           opacity: scroll.y.interpolate([0, 200], [1, 0]),
@@ -28,11 +28,7 @@ function Screen() {
 }
 ```
 
-| Source | Values |
-| --- | --- |
-| `useScrollSource()`, given to a scroll view as `scrollSource` | `x`, `y`: the content offset. FlashList, LegendList and FlatList pass the prop to their scroll view. |
-| `usePanSource()`, given to any view as `panSource` | `x`, `y`: the finger's translation (back to 0 on release); `active`: 1 while down. |
-| `keyboard` | `height` in points (followed every frame, interactive dismiss included); `progress` from 0 to 1. |
+## Sources
 
 A value combines with numbers and other values: `interpolate(inputs, outputs, {extrapolate})`
 (`'clamp'`, the default, or `'extend'`), `add`, `subtract`, `multiply`, `divide`, `min`, `max`,
@@ -102,7 +98,7 @@ speed, so a flick carries on the way it was going:
 ```tsx
 const pan = usePanSource({release: {snapX: [-120, 0, 120]}});
 
-<View panSource={pan} style={{transform: [{translateX: pan.x}]}} />
+<View onTouchStart={pan} style={{transform: [{translateX: pan.x}]}} />
 ```
 
 | Option | |

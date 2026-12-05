@@ -722,8 +722,18 @@ export interface LoomNativeValue {
   addListener(listener: (value: number | boolean | string) => void): {remove(): void};
 }
 
-/** A scroll view's content offset; give it to a ScrollView (FlashList, LegendList, FlatList pass it on) as `scrollSource`. */
-export interface LoomScrollSource {
+/**
+ * A native source is also an event handler: put it in the event prop that drives it, and the renderer attaches it
+ * natively when the view mounts. `.with()` combines it with other sources or your own handlers in the same prop.
+ */
+export interface LoomSourceHandler {
+  (event: any): void;
+  /** One handler for this source and other sources (`pan.with(gesture)`) or your own handlers (`scroll.with(e => ...)`). */
+  with(...others: Array<LoomSourceHandler | ((event: any) => void)>): LoomSourceHandler;
+}
+
+/** A scroll view's content offset; give it to a ScrollView (or FlashList, LegendList, FlatList) as `onScroll`. */
+export interface LoomScrollSource extends LoomSourceHandler {
   readonly x: LoomNativeValue;
   readonly y: LoomNativeValue;
 }

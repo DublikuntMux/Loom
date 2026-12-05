@@ -8,7 +8,7 @@ path.
 ```
  JavaScript (once)                         UI thread (every frame)
  ─────────────────                         ───────────────────────
- attach(tag, sourceId)  scrollSource ──►   platform reports the source  (scrolled, pan, keyboard)
+ attach(tag, sourceId)  onScroll ─────►   platform reports the source  (scrolled, pan, keyboard)
  bind(tag, {opacity: expr, ...})     ──►   LoomSources re-evaluates the views that read it
                                            and writes their paint in the same frame
 ```
