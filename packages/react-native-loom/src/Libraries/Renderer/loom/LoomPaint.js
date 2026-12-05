@@ -67,6 +67,8 @@ function signalSource(signal) {
   return ['source', SIGNAL_BASE + id, 0];
 }
 
+Sources.setSignalOperand(value => (isSignal(value) ? signalSource(value) : null));
+
 // ---- Values -----------------------------------------------------------------------------------------------------
 
 /** A number, a native number or a signal of a number, as the tree native evaluates. */
