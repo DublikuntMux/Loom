@@ -660,27 +660,6 @@ void LoomSources::setSticky(Tag tag, const StickyGeometry& geometry) {
   stickyDirty_.store(true, std::memory_order_release);
 }
 
-void LoomSources::repaint(const std::vector<Tag>& tags) {
-  Frame frame;
-  {
-    std::lock_guard lock(mutex_);
-    if (bindings_.empty()) {
-      return;
-    }
-    for (const Tag tag : tags) {
-      const auto found = bindings_.find(tag);
-      if (found != bindings_.end() && (!found->second.props.empty() || !found->second.transform.empty())) {
-        frame.emplace_back(tag, paintOf(tag));
-      }
-    }
-  }
-  if (!frame.empty()) {
-    if (auto applier = copyHook(applierHook())) {
-      applier(std::move(frame), true);
-    }
-  }
-}
-
 void LoomSources::flushSticky() {
   if (!stickyDirty_.exchange(false, std::memory_order_acq_rel)) {
     return;
