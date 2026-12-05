@@ -93,7 +93,7 @@ Very little. Your app, React Native's components and the libraries Loom supports
 differs on purpose; [Differences from Fabric](/guide/rendering/differences) lists all of them.
 
 The renderer is in alpha. It is pinned to React 19.3, and both renderers ship in every build so you
-can switch back with a setting. See [Alpha limitations](/guide/start/limitations).
+can switch back with a setting.
 
 ## Next
 

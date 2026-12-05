@@ -93,5 +93,4 @@ takes FlatList's props. [Why LoomList](/guide/lists/), [Coming from FlatList](/g
 ## Compatibility
 
 Libraries work unchanged, including FlashList, LegendList, Reanimated and react-native-screens.
-[Supported libraries](/guide/compatibility/libraries). What's not supported yet is listed in
-[Alpha limitations](/guide/start/limitations).
+[Supported libraries](/guide/compatibility/libraries).
