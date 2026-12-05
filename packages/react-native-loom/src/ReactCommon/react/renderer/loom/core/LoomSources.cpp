@@ -926,6 +926,22 @@ void LoomSources::setValue(uint32_t sourceId, uint8_t channel, double value) {
   update({key}, 0, true);
 }
 
+void LoomSources::signalSet(uint32_t signalId, double value) {
+  used_.store(true, std::memory_order_relaxed);
+  const auto key = keyOf(kSignalBase | signalId, 0);
+  {
+    std::lock_guard lock(mutex_);
+    auto [found, inserted] = values_.try_emplace(key, value);
+    if (!inserted) {
+      if (found->second == value) {
+        return;
+      }
+      found->second = value;
+    }
+  }
+  update({key}, 0, false);
+}
+
 void LoomSources::setSafeArea(double top, double right, double bottom, double left) {
   const double values[4] = {top, right, bottom, left};
   std::vector<uint64_t> keys;

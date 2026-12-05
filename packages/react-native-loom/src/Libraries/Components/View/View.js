@@ -46,6 +46,7 @@ const VIEW_OWN_PROPS: {+[string]: true} = {
   'aria-valuenow': true,
   'aria-valuetext': true,
   'id': true,
+  'paint': true,
   'tabIndex': true,
 };
 
@@ -135,6 +136,12 @@ function View_withRef(
 
   if (id !== undefined) {
     resolvedProps.nativeID = id;
+  }
+
+  // Loom: a view that paints is a real view, never flattened away.
+  if (props.paint != null) {
+    resolvedProps.paint = props.paint;
+    resolvedProps.collapsable = false;
   }
 
   if (tabIndex !== undefined) {

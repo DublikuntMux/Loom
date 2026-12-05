@@ -12,6 +12,7 @@
 #include "LoomCommitFormat.h"
 
 #include "../core/LoomMarks.h"
+#include "../core/LoomPaint.h"
 #include "../core/LoomSnapshot.h"
 #include "../core/LoomSources.h"
 #include "../core/LoomStyleMath.h"
@@ -1251,6 +1252,64 @@ jsi::Value LoomBinding::get(
           } catch (const std::invalid_argument& error) {
             throw jsi::JSError(rt, std::string("Loom: a native value expression is malformed: ") + error.what());
           }
+          return jsi::Value::undefined();
+        });
+  }
+  if (method == "loomPaintSignal") {
+    return jsi::Function::createFromHostFunction(
+        runtime, name, 2, [](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) -> jsi::Value {
+          if (count < 2 || !args[0].isNumber() || !args[1].isNumber()) {
+            throw jsi::JSError(rt, "loomPaintSignal: expected (signalId, number)");
+          }
+          LoomSources::shared().signalSet(static_cast<uint32_t>(args[0].asNumber()), args[1].asNumber());
+          return jsi::Value::undefined();
+        });
+  }
+  if (method == "loomPaintExport") {
+    return jsi::Function::createFromHostFunction(
+        runtime, name, 7, [](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) -> jsi::Value {
+          if (count < 7 || !args[0].isNumber() || !args[1].isObject() || !args[2].isNumber() || !args[3].isNumber() ||
+              !args[4].isNumber() || !args[5].isString() || !args[6].isNumber()) {
+            throw jsi::JSError(rt, "loomPaintExport: expected (id, program, width, height, scale, format, quality)");
+          }
+          const auto id = static_cast<uint32_t>(args[0].asNumber());
+          const double width = args[2].asNumber();
+          const double height = args[3].asNumber();
+          const double scale = args[4].asNumber();
+          std::vector<float> frame;
+          try {
+            LoomPaint::shared().evaluate(jsi::dynamicFromValue(rt, args[1]), width, height, 0, frame);
+          } catch (const std::invalid_argument& error) {
+            throw jsi::JSError(rt, std::string("Loom: a paint program is malformed: ") + error.what());
+          }
+          const double bleedX = frame.size() > 4 ? frame[2] + frame[4] : 0;
+          const double bleedY = frame.size() > 4 ? frame[1] + frame[3] : 0;
+          const int pixelWidth = std::max(1, static_cast<int>(std::lround((width + bleedX) * scale)));
+          const int pixelHeight = std::max(1, static_cast<int>(std::lround((height + bleedY) * scale)));
+          LoomPaint::shared().exportImage(
+              std::move(frame),
+              pixelWidth,
+              pixelHeight,
+              scale,
+              args[5].asString(rt).utf8(rt),
+              args[6].asNumber(),
+              [id](bool ok, std::string result) {
+                for (const auto& lifetime : bindingSnapshot()) {
+                  std::shared_lock lock(lifetime->gate);
+                  auto* binding = lifetime->binding;
+                  if (binding == nullptr || !binding->runtimeExecutor_) {
+                    continue;
+                  }
+                  binding->runtimeExecutor_([id, ok, result](jsi::Runtime& runtime) {
+                    auto hook = runtime.global().getProperty(runtime, "__loomPaintExported");
+                    if (hook.isObject() && hook.asObject(runtime).isFunction(runtime)) {
+                      hook.asObject(runtime).asFunction(runtime).call(
+                          runtime, static_cast<double>(id), ok, jsi::String::createFromUtf8(runtime, result));
+                    }
+                  });
+                  return;
+                }
+              });
           return jsi::Value::undefined();
         });
   }

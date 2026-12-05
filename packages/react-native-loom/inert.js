@@ -114,6 +114,18 @@ const createScrollSource = () => ({x: inertValue(0), y: inertValue(0)});
 const createPanSource = () => ({x: inertValue(0), y: inertValue(0), active: inertValue(0)});
 const keyboard = {height: inertValue(0), progress: inertValue(0)};
 const useEnv = () => inertValue(0);
+// `paint` needs the Loom renderer: elsewhere the prop is ignored and the helpers build nothing.
+const nothing = () => null;
+const inertList = {max: () => inertList, life: () => inertList};
+const createTouchSource = () => ({
+  x: inertValue(0),
+  y: inertValue(0),
+  down: inertValue(0),
+  vx: inertValue(0),
+  vy: inertValue(0),
+  taps: inertList,
+  trail: inertList,
+});
 
 module.exports = {
   measureText,
@@ -125,6 +137,27 @@ module.exports = {
   usePanSource: () => require('react').useState(createPanSource)[0],
   keyboard,
   useEnv,
+  paint: nothing,
+  bleed: nothing,
+  above: nothing,
+  group: nothing,
+  each: nothing,
+  rect: nothing,
+  roundRect: nothing,
+  circle: nothing,
+  oval: nothing,
+  line: nothing,
+  arc: nothing,
+  path: nothing,
+  linear: nothing,
+  radial: nothing,
+  sweep: nothing,
+  color: nothing,
+  clock: inertValue(0),
+  size: {w: inertValue(0), h: inertValue(0)},
+  createTouchSource,
+  useTouchSource: () => require('react').useState(createTouchSource)[0],
+  toImage: () => Promise.reject(new Error('Loom paint: toImage() needs the Loom renderer.')),
   IS_SIGNAL: signals.IS_SIGNAL,
   signal: signals.signal,
   computed: signals.computed,
