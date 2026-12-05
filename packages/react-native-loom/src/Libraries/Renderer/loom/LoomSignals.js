@@ -173,10 +173,46 @@ function link(observer, source) {
   }
   source.linkEpoch = observer.epoch;
   const tail = observer.depsTail;
-  if (tail !== null && tail.dep === source) {
+  // A re-run reads what it read before, in the same order: the next link it had is reused, not made again.
+  const next = tail === null ? observer.deps : tail.nextDep;
+  if (next !== null && next.dep === source) {
+    next.version = source.version;
+    observer.depsTail = next;
     return;
   }
-  addLink(observer, source);
+  const l = {dep: source, sub: observer, prevSub: source.subsTail, nextSub: null, nextDep: next, version: source.version, at: 0, expr: null};
+  if (source.subsTail !== null) {
+    source.subsTail.nextSub = l;
+  } else {
+    source.subs = l;
+  }
+  source.subsTail = l;
+  source.subCount++;
+  if (tail === null) {
+    observer.deps = l;
+  } else {
+    tail.nextDep = l;
+  }
+  observer.depsTail = l;
+}
+
+/** The run is over: links after the last one it used are what it no longer reads. */
+function sweepLinks(observer) {
+  const tail = observer.depsTail;
+  let l = tail === null ? observer.deps : tail.nextDep;
+  if (l === null) {
+    return;
+  }
+  if (tail === null) {
+    observer.deps = null;
+  } else {
+    tail.nextDep = null;
+  }
+  while (l !== null) {
+    const next = l.nextDep;
+    removeSub(l);
+    l = next;
+  }
 }
 
 /** A new link from `source` to `observer`, at the end of both lists. */
@@ -253,11 +289,13 @@ function markDirty(node) {
 
 /** Runs the queued effects. Writes made by an effect join the next pass of this same loop. */
 function flush() {
-  if (flushing) {
-    return; // an effect wrote: the outer loop takes it
+  if (flushing || pendingEffects.length === 0) {
+    return; // an effect wrote: the outer loop takes it; or nothing observes the write
   }
   flushing = true;
-  writtenWhileFlushing.clear();
+  if (writtenWhileFlushing.size !== 0) {
+    writtenWhileFlushing.clear();
+  }
   // One effect throwing must not strand the others of its pass: a node left DIRTY outside the queue
   // would never run again (`markDirty` skips a node that is already DIRTY). Run them all, then
   // rethrow the first error.
@@ -326,12 +364,12 @@ function runEffect(node) {
     Devtools.effectRan(node);
   }
   node.state = CLEAN;
-  unlink(node);
   if (node.cleanup !== null) {
     const cleanup = node.cleanup;
     node.cleanup = null;
     cleanup();
   }
+  node.depsTail = null; // its links stay: a read takes the next one back (`link`), `sweepLinks` drops the rest
   node.epoch = ++runEpoch;
   const previousObserver = activeObserver;
   activeObserver = node;
@@ -340,6 +378,7 @@ function runEffect(node) {
     result = node.fn();
   } finally {
     activeObserver = previousObserver;
+    sweepLinks(node);
   }
   node.cleanup = typeof result === 'function' ? result : null;
 }
@@ -363,7 +402,9 @@ Object.defineProperty(SignalSource.prototype, 'value', {
   },
   set(next) {
     const node = this.node;
-    if (Object.is(node.value, next)) {
+    const previous = node.value;
+    // `Object.is` without the call: the same value, and NaN is NaN, and 0 is not -0.
+    if (next === previous ? next !== 0 || 1 / next === 1 / previous : next !== next && previous !== previous) {
       return; // an equal write changes nothing: no version bump, no effect
     }
     if (__DEV__) {
@@ -444,7 +485,7 @@ function recompute(node) {
   if (node.seed !== null && adoptSeed(node)) {
     return;
   }
-  unlink(node);
+  node.depsTail = null; // its links stay: a read takes the next one back (`link`), `sweepLinks` drops the rest
   node.computing = true;
   node.error = null;
   node.state = CLEAN;
@@ -458,10 +499,12 @@ function recompute(node) {
     node.computing = false;
     node.error = error;
     activeObserver = previousObserver;
+    sweepLinks(node);
     return;
   }
   activeObserver = previousObserver;
   node.computing = false;
+  sweepLinks(node);
   if (__DEV__ && node.source !== undefined) {
     Devtools.computedRan(node.source, node);
   }
