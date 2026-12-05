@@ -255,20 +255,6 @@ internal object LoomPaintHost {
     }
   }
 
-  /** A native gesture took the touch from React: the observed touches end. */
-  @JvmStatic
-  fun cancelTouches() {
-    if (activeTouches.isEmpty()) {
-      return
-    }
-    val at = now()
-    for (ref in activeTouches) {
-      val view = ref.get() ?: continue
-      nativeTouched(view.id, 3, 0.0, 0.0, at)
-    }
-    activeTouches.clear()
-  }
-
   /** Maps a point in `root` to `view`'s own pixels into [point], through scroll offsets and view matrices. */
   private fun toLocal(root: ViewGroup, view: View, x: Float, y: Float): Boolean {
     chain.clear()
