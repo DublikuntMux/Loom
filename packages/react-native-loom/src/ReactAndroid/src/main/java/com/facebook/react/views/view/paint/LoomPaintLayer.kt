@@ -30,7 +30,7 @@ internal class LoomPaintLayer {
 
   /** Pulls the frame and draws the section behind the children. */
   fun drawBelow(view: ViewGroup, canvas: Canvas) {
-    total = LoomPaintRenderer.total(frame, LoomPaintHost.frame(view.id, this))
+    total = LoomPaintRenderer.total(frame, LoomPaintHost.frame(view, this))
     if (total == 0) {
       return
     }

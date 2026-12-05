@@ -160,6 +160,18 @@ TEST(LoomPaint, ExpressionsAndSources) {
   EXPECT_EQ(g[op + 2], 31);
 }
 
+TEST(LoomPaint, FrameUsesTheDrawnSize) {
+  Cleanup cleanup;
+  auto f = frameOf(R"({"v":1,"below":[{"t":"circle","x":["size",0],"y":0,"radius":4,"fill":-1}],"above":[]})", 200, 80);
+  const int op = LoomPaint::kHeader;
+  EXPECT_EQ(f[op + 1], 200);
+  std::vector<float> g;
+  ASSERT_TRUE(LoomPaint::shared().frameFor(kTag, 0.1, g, 120, 60));
+  EXPECT_EQ(g[op + 1], 120);
+  ASSERT_TRUE(LoomPaint::shared().frameFor(kTag, 0.2, g));
+  EXPECT_EQ(g[op + 1], 200);
+}
+
 TEST(LoomPaint, SourceChangeInvalidatesReaders) {
   Cleanup cleanup;
   static std::vector<Tag> invalidated;

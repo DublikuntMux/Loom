@@ -90,11 +90,18 @@ JNIEXPORT jboolean JNICALL Java_com_facebook_react_fabric_LoomPaintHost_nativeHa
 
 /** The frame's float count (0 for none), copied into `out`; the negated count when `out` is too small. */
 JNIEXPORT jint JNICALL
-Java_com_facebook_react_fabric_LoomPaintHost_nativeFrame(JNIEnv* env, jclass, jint tag, jdouble now, jfloatArray out) {
+Java_com_facebook_react_fabric_LoomPaintHost_nativeFrame(
+    JNIEnv* env,
+    jclass,
+    jint tag,
+    jdouble now,
+    jdouble width,
+    jdouble height,
+    jfloatArray out) {
   auto& frame = frameScratch();
   frame.clear();
   try {
-    if (!LoomPaint::shared().frameFor(static_cast<Tag>(tag), now, frame) || frame.empty()) {
+    if (!LoomPaint::shared().frameFor(static_cast<Tag>(tag), now, frame, width, height) || frame.empty()) {
       return 0;
     }
   } catch (...) {

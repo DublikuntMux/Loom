@@ -337,7 +337,7 @@ static UIWindow *RCTLoomPaintKeyWindow(void)
   if (view.window == nil) {
     return;
   }
-  if (!LoomPaint::shared().frameFor(_tag, CACurrentMediaTime(), _frame)) {
+  if (!LoomPaint::shared().frameFor(_tag, CACurrentMediaTime(), _frame, view.bounds.size.width, view.bounds.size.height)) {
     [_below removeFromSuperlayer];
     [_above removeFromSuperlayer];
     return;
