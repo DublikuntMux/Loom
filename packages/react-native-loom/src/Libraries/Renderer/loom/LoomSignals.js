@@ -328,6 +328,59 @@ function runEffect(node) {
   node.cleanup = typeof result === 'function' ? result : null;
 }
 
+/** The public side of a writable signal: one object per signal, its methods shared on the prototype. */
+function SignalSource(node) {
+  this.node = node;
+}
+
+Object.defineProperty(SignalSource.prototype, 'value', {
+  enumerable: true,
+  configurable: true,
+  get() {
+    const node = this.node;
+    if (activeObserver !== null) {
+      link(activeObserver, node);
+    } else if (__DEV__) {
+      checkRenderRead(node);
+    }
+    return node.value;
+  },
+  set(next) {
+    const node = this.node;
+    if (Object.is(node.value, next)) {
+      return; // an equal write changes nothing: no version bump, no effect
+    }
+    if (__DEV__) {
+      Devtools.signalWritten(this, node, node.value, next);
+    }
+    node.value = next;
+    node.version++;
+    if (flushing === true && node.name !== undefined) {
+      writtenWhileFlushing.add(node.name);
+    }
+    if (__DEV__) {
+      writing = node.name;
+    }
+    for (let l = node.subs; l !== null; l = l.nextSub) {
+      markDirty(l.sub);
+    }
+    if (__DEV__) {
+      writing = null;
+    }
+    if (batchDepth === 0) {
+      flush();
+    }
+  },
+});
+SignalSource.prototype.peek = function peek() {
+  return this.node.value;
+};
+SignalSource.prototype.subscribe = function subscribe(listener) {
+  return subscribeTo(this.node, readSource, listener);
+};
+SignalSource.prototype[Symbol.toPrimitive] = toPrimitive;
+SignalSource.prototype[IS_SIGNAL] = true;
+
 /** A writable source. `peek()` and the getters read it without tracking; nothing schedules a render. */
 function signal(initial, options) {
   signalsUsed = true;
@@ -342,49 +395,7 @@ function signal(initial, options) {
     nativeGroup: null, // the one observer of every native-lane binding of this signal (LoomBind.js)
     jsGroup: null, // the same for its JS-lane bindings
   };
-  const source = {
-    get value() {
-      if (activeObserver !== null) {
-        link(activeObserver, node);
-      } else if (__DEV__) {
-        checkRenderRead(node);
-      }
-      return node.value;
-    },
-    set value(next) {
-      if (Object.is(node.value, next)) {
-        return; // an equal write changes nothing: no version bump, no effect
-      }
-      if (__DEV__) {
-        Devtools.signalWritten(source, node, node.value, next);
-      }
-      node.value = next;
-      node.version++;
-      if (flushing === true && node.name !== undefined) {
-        writtenWhileFlushing.add(node.name);
-      }
-      if (__DEV__) {
-        writing = node.name;
-      }
-      for (let l = node.subs; l !== null; l = l.nextSub) {
-        markDirty(l.sub);
-      }
-      if (__DEV__) {
-        writing = null;
-      }
-      if (batchDepth === 0) {
-        flush();
-      }
-    },
-    peek() {
-      return node.value;
-    },
-    subscribe(listener) {
-      return subscribeTo(node, readSource, listener);
-    },
-    [Symbol.toPrimitive]: toPrimitive,
-    [IS_SIGNAL]: true,
-  };
+  const source = new SignalSource(node);
   if (__DEV__) {
     node.name = options != null && options.name != null ? options.name : callSite();
     node.place = options != null && options.source != null ? options.source : undefined; // the Babel plugin's file:line
