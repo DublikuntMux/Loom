@@ -14,6 +14,8 @@
 #include <react/renderer/animationbackend/AnimatedPropsSerializer.h>
 #include <react/renderer/graphics/Color.h>
 #include <chrono>
+#include <optional>
+#include <string>
 #include <utility>
 
 namespace facebook::react {
@@ -27,6 +29,20 @@ void loomApplyPaintFrame(std::vector<std::pair<Tag, LoomProps>> frame);
 void loomFlushAnimationFrames();
 /** Loom's renderer: writes one view's animated text to its first raw text child (a job: it is measured). */
 void loomRecordAnimatedText(Tag tag, std::string text);
+
+/**
+ * Reanimated writes `<Animated.Text>{sharedValue}</Animated.Text>` as a `children` string. Fabric's clone puts it in
+ * the first raw text child; here it is the view's animated text, and never a prop to write onto the view.
+ */
+static void loomTakeChildrenText(LoomProps& props, std::optional<std::string>& text) {
+  static const auto childrenKey = LoomPropKeys::idOf("children");
+  const auto* children = props.get(childrenKey);
+  if (children == nullptr || !(children->isString() || children->isNumber())) {
+    return;
+  }
+  text = children->isString() ? children->getString() : children->toDynamic().asString();
+  props.erase(childrenKey);
+}
 
 static LoomProps loomPropsOf(AnimatedProps& animatedProps) {
   return loomPropsFromAnimatedProps(animatedProps);
@@ -147,10 +163,11 @@ void AnimationBackend::applySurfaceUpdates(
     std::vector<std::pair<Tag, LoomProps>> paintFrame;
     for (auto& [surfaceId, updates] : surfaceUpdates) {
       for (auto& [tag, animatedProps] : updates.propsMap) {
+        auto props = loomPropsOf(animatedProps);
+        loomTakeChildrenText(props, animatedProps.text);
         if (animatedProps.text) {
           loomRecordAnimatedText(tag, std::move(*animatedProps.text));
         }
-        auto props = loomPropsOf(animatedProps);
         if (props.empty()) {
           continue;
         }
@@ -191,10 +208,11 @@ void AnimationBackend::applyMutations(AnimationMutations mutations) {
     std::vector<std::pair<Tag, LoomProps>> paintFrame;
     paintFrame.reserve(mutations.batch.size());
     for (auto& mutation : mutations.batch) {
+      auto props = loomPropsOf(mutation.props);
+      loomTakeChildrenText(props, mutation.props.text);
       if (mutation.props.text) {
         loomRecordAnimatedText(mutation.tag, std::move(*mutation.props.text));
       }
-      auto props = loomPropsOf(mutation.props);
       if (props.empty()) {
         continue;
       }
