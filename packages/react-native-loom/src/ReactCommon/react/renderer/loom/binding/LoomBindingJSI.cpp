@@ -1421,6 +1421,9 @@ jsi::Value LoomBinding::get(
           release.mass = number("mass", release.mass);
           release.snapX = points("snapX");
           release.snapY = points("snapY");
+          if (const auto* stay = spec.get_ptr("stay"); stay != nullptr && stay->isBool()) {
+            release.stay = stay->asBool();
+          }
           LoomSources::shared().setRelease(static_cast<uint32_t>(args[0].asNumber()), std::move(release));
           return jsi::Value::undefined();
         });

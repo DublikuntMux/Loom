@@ -124,7 +124,28 @@ internal object LoomPlatform {
   @JvmStatic private external fun nativeScrolled(tag: Int, x: Double, y: Double)
 
   @JvmStatic
-  private external fun nativePanned(tag: Int, x: Double, y: Double, active: Boolean, vx: Double, vy: Double)
+  private external fun nativePanned(
+      tag: Int,
+      x: Double,
+      y: Double,
+      active: Boolean,
+      vx: Double,
+      vy: Double,
+      fingers: Int,
+  )
+
+  @JvmStatic private external fun nativePointed(tag: Int, x: Double, y: Double, inside: Boolean)
+
+  @JvmStatic
+  private external fun nativeGestured(
+      tag: Int,
+      scale: Double,
+      rotation: Double,
+      focalX: Double,
+      focalY: Double,
+      pressed: Boolean,
+      fingers: Int,
+  )
 
   @JvmStatic private external fun nativeStepSprings(dt: Double): Boolean
 
@@ -447,22 +468,58 @@ internal object LoomPlatform {
 
   /** Native: a view gained or lost a pan (kind 2) or gesture (kind 3) source (any thread). */
   @JvmStatic
-  private fun onAttachPan(tag: Int, attach: Boolean) {
-    main.post { attachPan(tag, attach, 0) }
+  private fun onAttachPan(tag: Int, kind: Int, attach: Boolean) {
+    main.post {
+      val key = tag.toLong() * 8 + kind
+      if (attach) wantedTouch.add(key) else wantedTouch.remove(key)
+      attachTouch(tag, kind, attach, 0)
+    }
   }
 
-  private fun attachPan(tag: Int, attach: Boolean, attempt: Int) {
+  /** The (tag, kind) sources still wanted: a retry for one detached meanwhile stops. */
+  private val wantedTouch = HashSet<Long>()
+
+  private val touchTargets = HashMap<Int, SourceTouchListener>()
+
+  private fun attachTouch(tag: Int, kind: Int, attach: Boolean, attempt: Int) {
     val manager = mounting?.get() ?: return
     val surface = manager.getSurfaceManagerForView(tag)
     val view = if (surface != null && surface.getViewExists(tag)) surface.getView(tag) else null
     if (view == null) {
       // Attached in the commit that creates the view: it mounts in a later frame.
-      if (attach && attempt < 10) {
-        main.postDelayed({ attachPan(tag, true, attempt + 1) }, 16)
+      if (attach && attempt < 120) {
+        main.postDelayed(
+            {
+              if (wantedTouch.contains(tag.toLong() * 8 + kind)) {
+                attachTouch(tag, kind, true, attempt + 1)
+              }
+            },
+            16,
+        )
       }
       return
     }
-    view.setOnTouchListener(if (attach) PanListener(tag) else null)
+    if (kind == KIND_POINTER) {
+      view.setOnHoverListener(
+          if (!attach) null
+          else
+              View.OnHoverListener { v, event ->
+                val d = v.resources.displayMetrics.density.toDouble()
+                val inside = event.actionMasked != MotionEvent.ACTION_HOVER_EXIT
+                nativePointed(tag, event.x / d, event.y / d, inside)
+                false
+              })
+      return
+    }
+    // One listener per view (Android keeps one): it produces whichever sources the view has.
+    val listener = touchTargets.getOrPut(tag) { SourceTouchListener(tag) }
+    if (kind == KIND_PAN) listener.pan = attach else listener.gesture = attach
+    if (listener.pan || listener.gesture) {
+      view.setOnTouchListener(listener)
+    } else {
+      view.setOnTouchListener(null)
+      touchTargets.remove(tag)
+    }
   }
 
   private const val KIND_PAN = 2
@@ -475,28 +532,121 @@ internal object LoomPlatform {
     private var downY = 0f
     private var dragging = false
     private var velocity: VelocityTracker? = null
+    private var startSpan = 0f
+    private var startAngle = 0f
+    private var twoFingers = false
 
-    /** In screen coordinates: the view moves with the finger, so its local coordinates barely change. */
-    private fun track(tracker: VelocityTracker, event: MotionEvent) {
+    private fun span(event: MotionEvent): Float =
+        Math.hypot((event.getX(1) - event.getX(0)).toDouble(), (event.getY(1) - event.getY(0)).toDouble()).toFloat()
+
+    private fun angle(event: MotionEvent): Float =
+        Math.toDegrees(Math.atan2((event.getY(1) - event.getY(0)).toDouble(), (event.getX(1) - event.getX(0)).toDouble()))
+            .toFloat()
+
+    /** Pinch, rotation and focal point from the first two fingers; one finger is a press at rest. */
+    private fun reportGesture(view: View, event: MotionEvent, pressed: Boolean) {
+      val d = view.resources.displayMetrics.density.toDouble()
+      if (pressed && twoFingers && event.pointerCount >= 2) {
+        val scale = if (startSpan > 0f) span(event) / startSpan else 1f
+        var rotation = angle(event) - startAngle
+        if (rotation > 180f) rotation -= 360f
+        if (rotation < -180f) rotation += 360f
+        val fx = (event.getX(0) + event.getX(1)) / 2
+        val fy = (event.getY(0) + event.getY(1)) / 2
+        nativeGestured(tag, scale.toDouble(), rotation.toDouble(), fx / d, fy / d, true, downCount(event))
+      } else {
+        nativeGestured(tag, 1.0, 0.0, event.x / d, event.y / d, pressed, if (pressed) downCount(event) else 0)
+      }
+    }
+
+    override fun onTouch(view: View, event: MotionEvent): Boolean {
+      if (gesture) {
+        when (event.actionMasked) {
+          MotionEvent.ACTION_POINTER_DOWN ->
+              if (event.pointerCount == 2) {
+                twoFingers = true
+                startSpan = span(event)
+                startAngle = angle(event)
+                view.parent?.requestDisallowInterceptTouchEvent(true)
+              }
+          MotionEvent.ACTION_POINTER_UP -> if (event.pointerCount <= 2) twoFingers = false
+          MotionEvent.ACTION_UP,
+          MotionEvent.ACTION_CANCEL -> twoFingers = false
+        }
+        val up = event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL
+        reportGesture(view, event, !up)
+      }
+      if (pan) {
+        panTouch(view, event)
+      }
+      // Kept for the whole gesture (a second finger arrives later); React's taps come from the root, not this view.
+      return true
+    }
+
+    /** The fingers still down: one that is lifting is in the event but no longer counts. */
+    private fun downCount(event: MotionEvent): Int =
+        if (event.actionMasked == MotionEvent.ACTION_POINTER_UP || event.actionMasked == MotionEvent.ACTION_UP)
+            event.pointerCount - 1
+        else event.pointerCount
+
+    /** The centroid of the fingers down, leaving out pointer `skip`, in screen coordinates (the view moves with a drag). */
+    private fun centroidOf(event: MotionEvent, skip: Int, out: FloatArray) {
+      var x = 0f
+      var y = 0f
+      var n = 0
+      for (i in 0 until event.pointerCount) {
+        if (i == skip) continue
+        x += event.getX(i)
+        y += event.getY(i)
+        n++
+      }
+      val offsetX = event.rawX - event.getX(0)
+      val offsetY = event.rawY - event.getY(0)
+      out[0] = if (n > 0) offsetX + x / n else event.rawX
+      out[1] = if (n > 0) offsetY + y / n else event.rawY
+    }
+
+    private fun centroid(event: MotionEvent, out: FloatArray) =
+        centroidOf(event, if (event.actionMasked == MotionEvent.ACTION_POINTER_UP) event.actionIndex else -1, out)
+
+    private val point = FloatArray(2)
+
+    private fun trackCentroid(tracker: VelocityTracker, event: MotionEvent) {
+      centroid(event, point)
       val screen = MotionEvent.obtain(event)
       screen.setLocation(point[0], point[1])
       tracker.addMovement(screen)
       screen.recycle()
     }
 
-    override fun onTouch(view: View, event: MotionEvent): Boolean {
+    /** A pan of the fingers' centroid: a finger landing or lifting moves the start, so the translation does not jump. */
+    private fun panTouch(view: View, event: MotionEvent) {
       val d = view.resources.displayMetrics.density.toDouble()
       when (event.actionMasked) {
         MotionEvent.ACTION_DOWN -> {
-          downX = event.rawX
-          downY = event.rawY
+          centroid(event, point)
+          downX = point[0]
+          downY = point[1]
           dragging = false
-          velocity = VelocityTracker.obtain().also { track(it, event) }
+          velocity = VelocityTracker.obtain().also { trackCentroid(it, event) }
+        }
+        MotionEvent.ACTION_POINTER_DOWN,
+        MotionEvent.ACTION_POINTER_UP -> {
+          // A finger lands or lifts: the centroid moves by the difference, and the start moves with it.
+          val all = FloatArray(2)
+          centroidOf(event, -1, all)
+          centroidOf(event, event.actionIndex, point)
+          val sign = if (event.actionMasked == MotionEvent.ACTION_POINTER_DOWN) 1f else -1f
+          downX += sign * (all[0] - point[0])
+          downY += sign * (all[1] - point[1])
+          velocity?.clear()
         }
         MotionEvent.ACTION_MOVE -> {
-          velocity?.let { track(it, event) }
-          val dx = event.rawX - downX
-          val dy = event.rawY - downY
+          val tracker = velocity
+          tracker?.let { trackCentroid(it, event) }
+          centroid(event, point)
+          val dx = point[0] - downX
+          val dy = point[1] - downY
           if (!dragging) {
             val slop = ViewConfiguration.get(view.context).scaledTouchSlop
             if (dx * dx + dy * dy < slop * slop) {
@@ -505,7 +655,16 @@ internal object LoomPlatform {
             dragging = true
             view.parent?.requestDisallowInterceptTouchEvent(true)
           }
-          nativePanned(tag, dx / d, dy / d, true, 0.0, 0.0)
+          tracker?.computeCurrentVelocity(1000)
+          nativePanned(
+              tag,
+              dx / d,
+              dy / d,
+              true,
+              (tracker?.xVelocity ?: 0f) / d,
+              (tracker?.yVelocity ?: 0f) / d,
+              event.pointerCount,
+          )
         }
         MotionEvent.ACTION_UP,
         MotionEvent.ACTION_CANCEL -> {
@@ -513,6 +672,7 @@ internal object LoomPlatform {
           tracker?.let { trackCentroid(it, event) }
           tracker?.computeCurrentVelocity(1000)
           if (dragging) {
+            centroid(event, point)
             nativePanned(
                 tag,
                 (point[0] - downX) / d,

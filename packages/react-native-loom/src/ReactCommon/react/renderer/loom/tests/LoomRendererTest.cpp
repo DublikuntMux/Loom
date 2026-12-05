@@ -5599,4 +5599,133 @@ TEST(LoomSourcesSpring, ReleaseSpringsToTheSnapPointTheVelocityPointsAt) {
   sources.dropTag(kTag);
 }
 
+TEST(LoomSourcesFollow, ConditionSelectsAndTimingEasesToTheNewTarget) {
+  auto& sources = LoomSources::shared();
+  constexpr Tag kTag = 9911;
+  constexpr uint32_t kSource = 9912;
+  sources.attach(kTag + 1, kSource, LoomSources::Kind::Scroll);
+  // opacity: scroll.y.isAbove(50).select(1, 0).timing(100ms, linear)
+  const auto y = folly::dynamic::array("source", kSource, 1);
+  const auto chosen = folly::dynamic::array("select", folly::dynamic::array("above", y, 50), 1, 0);
+  folly::dynamic spec = folly::dynamic::object(
+      "props", folly::dynamic::object("opacity", folly::dynamic::array("timing", chosen, 100, nullptr)));
+  std::vector<double> shown;
+  LoomSources::setApplier([&shown](LoomSources::Frame frame, bool) {
+    for (const auto& [tag, props] : frame) {
+      if (const auto* opacity = props.get(LoomKey::Opacity); opacity != nullptr) {
+        shown.push_back(opacity->asDouble());
+      }
+    }
+  });
+  sources.bind(kTag, spec);
+  sources.scrolled(kTag + 1, 0, 10);
+  ASSERT_FALSE(shown.empty());
+  EXPECT_EQ(shown.back(), 0); // below 50: no animation from the first value
+  sources.scrolled(kTag + 1, 0, 80);
+  EXPECT_EQ(shown.back(), 0); // the target changed; it moves from the next frame
+  EXPECT_TRUE(sources.stepSprings(0.05));
+  EXPECT_NEAR(shown.back(), 0.5, 1e-6);
+  EXPECT_FALSE(sources.stepSprings(0.05));
+  EXPECT_EQ(shown.back(), 1);
+  LoomSources::setApplier(nullptr);
+  sources.dropTag(kTag);
+  sources.dropTag(kTag + 1);
+}
+
+TEST(LoomSourcesFollow, SpringSettlesOnTheTargetAndWatchesReportChanges) {
+  auto& sources = LoomSources::shared();
+  constexpr Tag kTag = 9921;
+  constexpr uint32_t kSource = 9922;
+  sources.attach(kTag + 1, kSource, LoomSources::Kind::Scroll);
+  const auto y = folly::dynamic::array("source", kSource, 1);
+  folly::dynamic spec = folly::dynamic::object(
+      "props", folly::dynamic::object("height", folly::dynamic::array("spring", y, 170, 26, 1)));
+  double height = -1;
+  LoomSources::setLayoutApplier([&height](LoomSources::Frame frame) {
+    for (const auto& [tag, props] : frame) {
+      if (const auto* value = props.get(LoomKey::Height); value != nullptr) {
+        height = value->asDouble();
+      }
+    }
+  });
+  int notified = 0;
+  LoomSources::setWatchNotifier([&notified] { notified++; });
+  sources.watch(1, folly::dynamic::array("above", y, 50));
+  sources.bind(kTag, spec);
+  sources.scrolled(kTag + 1, 0, 100);
+  bool running = true;
+  for (int frame = 0; frame < 600 && running; frame++) {
+    running = sources.stepSprings(1.0 / 60);
+  }
+  EXPECT_FALSE(running);
+  EXPECT_NEAR(height, 100, 0.2);
+  // The watch changed once (0 -> 1) and notified once; more changes before the drain don't notify again.
+  EXPECT_EQ(notified, 1);
+  sources.scrolled(kTag + 1, 0, 10);
+  EXPECT_EQ(notified, 1);
+  const auto changes = sources.takeWatchChanges();
+  ASSERT_EQ(changes.size(), 2u);
+  EXPECT_EQ(changes[0].second, 1);
+  EXPECT_EQ(changes[1].second, 0);
+  EXPECT_EQ(sources.read(kSource, 1), 10);
+  sources.unwatch(1);
+  LoomSources::setWatchNotifier(nullptr);
+  LoomSources::setLayoutApplier(nullptr);
+  sources.dropTag(kTag);
+  sources.dropTag(kTag + 1);
+}
+
+TEST(LoomSourcesInput, PanStaysAndReportsVelocityAndFingers) {
+  auto& sources = LoomSources::shared();
+  constexpr Tag kTag = 9931;
+  constexpr uint32_t kSource = 9932;
+  sources.attach(kTag, kSource, LoomSources::Kind::Pan);
+  LoomSources::Release stay;
+  stay.stay = true;
+  sources.setRelease(kSource, stay);
+  sources.bind(kTag + 1, folly::dynamic::object("props", folly::dynamic::object("opacity", folly::dynamic::array("source", kSource, 0))));
+  sources.panned(kTag, 40, 10, true, 300, -50, 2);
+  EXPECT_EQ(sources.read(kSource, 3), 300);
+  EXPECT_EQ(sources.read(kSource, 4), -50);
+  EXPECT_EQ(sources.read(kSource, 5), 2);
+  sources.panned(kTag, 40, 10, false, 0, 0, 0);
+  // Released: the translation stays and the live channels rest.
+  EXPECT_EQ(sources.read(kSource, 0), 40);
+  EXPECT_EQ(sources.read(kSource, 3), 0);
+  EXPECT_EQ(sources.read(kSource, 5), 0);
+  // The next drag continues from there.
+  sources.panned(kTag, 5, 0, true, 0, 0, 1);
+  EXPECT_EQ(sources.read(kSource, 0), 45);
+  sources.dropTag(kTag);
+  sources.dropTag(kTag + 1);
+}
+
+TEST(LoomSourcesInput, GestureStaysAcrossPinchesAndPointerKeepsItsLastPosition) {
+  auto& sources = LoomSources::shared();
+  constexpr Tag kTag = 9941;
+  constexpr uint32_t kGesture = 9942;
+  constexpr uint32_t kPointer = 9943;
+  sources.attach(kTag, kGesture, LoomSources::Kind::Gesture);
+  sources.attach(kTag, kPointer, LoomSources::Kind::Pointer);
+  LoomSources::Release stay;
+  stay.stay = true;
+  sources.setRelease(kGesture, stay);
+  sources.bind(kTag + 1, folly::dynamic::object("props", folly::dynamic::object("opacity", folly::dynamic::array("source", kGesture, 0))));
+  sources.gestured(kTag, 2, 30, 0, 0, true, 2);
+  EXPECT_EQ(sources.read(kGesture, 0), 1); // scale - 1
+  sources.gestured(kTag, 1, 0, 0, 0, false, 0);
+  EXPECT_EQ(sources.read(kGesture, 0), 1); // stays at 2x
+  EXPECT_EQ(sources.read(kGesture, 1), 30);
+  sources.gestured(kTag, 1.5, 15, 0, 0, true, 2);
+  EXPECT_EQ(sources.read(kGesture, 0), 2); // 2 * 1.5 = 3x
+  EXPECT_EQ(sources.read(kGesture, 1), 45);
+  sources.pointed(kTag, 12, 34, true);
+  EXPECT_EQ(sources.read(kPointer, 2), 1);
+  sources.pointed(kTag, 0, 0, false);
+  EXPECT_EQ(sources.read(kPointer, 0), 12);
+  EXPECT_EQ(sources.read(kPointer, 2), 0);
+  sources.dropTag(kTag);
+  sources.dropTag(kTag + 1);
+}
+
 } // namespace facebook::react

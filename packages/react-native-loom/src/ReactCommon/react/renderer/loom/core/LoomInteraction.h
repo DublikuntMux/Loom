@@ -56,7 +56,13 @@ void setSafeArea(double top, double right, double bottom, double left);
 /** The platform's producers of native sources (`LoomSources`), light enough for a view to include. UI thread. */
 namespace loom_sources {
 void scrolled(Tag scrollTag, double x, double y);
-void panned(Tag tag, double x, double y, bool active, double vx = 0, double vy = 0);
+/** A view's pan: translation and velocity (points per second) of the fingers' centroid, and how many are down. */
+void panned(Tag tag, double x, double y, bool active, double vx = 0, double vy = 0, int fingers = 1);
+/** A view's pinch scale (1 at rest), rotation in degrees, focal point in its coordinates, whether a finger is down, and
+ * how many are. */
+void gestured(Tag tag, double scale, double rotation, double focalX, double focalY, bool pressed, int fingers = 1);
+/** A pointer over a view, in its coordinates; `inside` false once it leaves. */
+void pointed(Tag tag, double x, double y, bool inside);
 /** The keyboard's height over the window bottom in points, and its progress toward the shown height (0..1). */
 void keyboard(double height, double progress);
 } // namespace loom_sources

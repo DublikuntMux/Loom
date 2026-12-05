@@ -34,7 +34,16 @@ namespace facebook::react {
  */
 class LoomSources {
  public:
-  enum class Kind : uint8_t { Scroll = 1, Pan = 2 };
+  enum class Kind : uint8_t { Scroll = 1, Pan = 2, Gesture = 3, Pointer = 4 };
+  /** A gesture source's channels: scale - 1, rotation in degrees, the focal point, and 1 while a finger is down. */
+  enum GestureChannel : uint8_t {
+    kGestureScale = 0,
+    kGestureRotation,
+    kGestureFocalX,
+    kGestureFocalY,
+    kGesturePressed,
+    kGestureFingers
+  };
 
   /** The keyboard: a global source (channel 0 height in points, 1 progress 0..1 of the final height). */
   static constexpr uint32_t kKeyboardSource = 1;
@@ -106,6 +115,11 @@ class LoomSources {
   void setSticky(Tag tag, const StickyGeometry& geometry);
   /** UI thread, right after a batch is mounted: pins the sticky views whose geometry changed, in the same frame. */
   void flushSticky();
+  /**
+   * UI thread, after a mount batch applied: re-writes the source paint of `tags` that have bindings, which the batch
+   * may have reset to React's copy of the value.
+   */
+  void repaint(const std::vector<Tag>& tags);
   void clearSticky(Tag tag);
 
   // The platform (UI thread).
@@ -117,7 +131,14 @@ class LoomSources {
    * The pan of a view: translation, whether a finger is down, and the finger's velocity (points per second). With a
    * release spring (`setRelease`) the value springs from there on release instead of returning to 0 at once.
    */
-  void panned(Tag tag, double x, double y, bool active, double vx = 0, double vy = 0);
+  void panned(Tag tag, double x, double y, bool active, double vx = 0, double vy = 0, int fingers = 1);
+  /**
+   * A view's pinch scale (1 at rest), rotation in degrees, focal point in its coordinates, whether a finger is down,
+   * and how many are. With `Release::stay` the scale and rotation carry on from where the last pinch left them.
+   */
+  void gestured(Tag tag, double scale, double rotation, double focalX, double focalY, bool pressed, int fingers = 1);
+  /** A pointer (mouse, trackpad, stylus) over a view, in its coordinates; `inside` false once it leaves. */
+  void pointed(Tag tag, double x, double y, bool inside);
 
   /** A pan source's release: a spring to 0 or to the snap point the release velocity points at. */
   struct Release {
@@ -126,6 +147,8 @@ class LoomSources {
     double mass{1};
     std::vector<double> snapX;
     std::vector<double> snapY;
+    /** Values stay where the finger left them, and the next touch continues from there (no spring). */
+    bool stay{false};
   };
   void setRelease(uint32_t sourceId, Release release);
   /** UI thread, every frame while a spring runs; false when every spring settled. */
@@ -172,6 +195,25 @@ class LoomSources {
     bool clampEnd{true};
     /** `interpolateColor`: the outputs are host colors (ARGB), mixed per channel. */
     bool color{false};
+    /** `interpolate`'s easing: a cubic bezier applied within each segment. */
+    bool eased{false};
+    std::array<double, 4> easing{};
+    /** `timing` (ms, with `easing`) and `spring` parameters. */
+    double duration{0};
+    double stiffness{0};
+    double damping{0};
+    double mass{1};
+    /** A follower's state: where it is, where it goes, and how far along (written while evaluating and stepping). */
+    struct Follow {
+      bool started{false};
+      bool moving{false};
+      double value{0};
+      double from{0};
+      double to{0};
+      double elapsed{0};
+      double velocity{0};
+    };
+    mutable Follow follow;
   };
   struct Binding {
     std::vector<Expr> nodes;
@@ -231,6 +273,12 @@ class LoomSources {
     bool dragging{false};
   };
   std::unordered_map<uint32_t, Spring> springs_;
+  /** A gesture source that stays: the scale and rotation the last pinch ended at, and the current one's. */
+  struct Hold {
+    double scale{1}, rotation{0}, lastScale{1}, lastRotation{0};
+    bool pinching{false};
+  };
+  std::unordered_map<uint32_t, Hold> holds_;
   std::unordered_map<Tag, Sticky> stickies_;
   /** The last offset of each scroll view that holds a sticky view or produces a source. */
   std::unordered_map<Tag, std::pair<double, double>> scrollOffsets_;

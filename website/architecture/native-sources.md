@@ -17,14 +17,33 @@ path.
 
 A source is a set of channels the platform produces on the UI thread:
 
-- a **scroll view's** content offset (`x`, `y`), attached with the `scrollSource` prop;
-- a **view's pan** (`x`, `y`, `active`), attached with `panSource`; the platform adds a pan recognizer
-  only while a view produces one;
+- a **scroll view's** content offset (`x`, `y`), from a source in its `onScroll`;
+- a **view's pan** (`x`, `y`, `active`, `vx`, `vy`, `fingers`), from a source in its `onTouchStart`; the
+  translation follows the fingers' centroid, and the platform adds a pan recognizer only while a view
+  produces one;
+- a **view's gesture** (`scale`, `rotation`, `focalX`, `focalY`, `pressed`), also from `onTouchStart`;
+  pinch, rotation and press recognizers run together, alongside the view's other touch handling;
+- a **view's pointer** (`x`, `y`, `inside`), from a source in its `onPointerMove`: a hover recognizer
+  on iOS, a hover listener on Android;
 - the **keyboard**, a global source: channel 0 is the height in points, channel 1 the progress from 0
   to 1 of the final height. The platform tracks the keyboard only while a binding or an
   `env(keyboard-inset-height)` style reads it;
 - the **safe area**, a global source with channels for top, right, bottom and left, stored even before
   anything reads it.
+
+## Attaching
+
+A source is a function, so it goes in an existing event prop and React Native's components need no
+new props. The JS renderer attaches it when it creates or updates the host view, before any event:
+
+- in the host view's own `onScroll`, `onTouchStart` or `onPointerMove`, where Loom also drops it from the props when
+  it has no handler of its own, so the view sends no JavaScript events for it;
+- in the props of the components between the host view and its nearest host parent. `ScrollView`,
+  `VirtualizedList`, FlashList and LegendList pass their own handler down and call the user's from
+  it, so the source is in their props, not the host's. Walking those few fibers finds it at mount.
+
+`with()` keeps several sources and handlers in one function. A source called from a function Loom
+cannot look into attaches from the event's target the first time it runs, which is a frame late.
 
 ## Expressions
 

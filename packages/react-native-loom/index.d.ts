@@ -738,28 +738,74 @@ export interface LoomScrollSource extends LoomSourceHandler {
   readonly y: LoomNativeValue;
 }
 
-/** A finger's translation on a view; give it to the View as `panSource`. `active` is 1 while the finger is down. */
-export interface LoomPanSource {
+/** A finger's translation on a view; give it to the View as `onTouchStart`. `active` is 1 while the finger is down. */
+export interface LoomPanSource extends LoomSourceHandler {
+  /** The translation of the fingers' centroid, so a two-finger drag is a pan too. */
   readonly x: LoomNativeValue;
   readonly y: LoomNativeValue;
   readonly active: LoomNativeValue;
+  /** The velocity in points per second while the fingers are down; 0 at rest. */
+  readonly vx: LoomNativeValue;
+  readonly vy: LoomNativeValue;
+  /** How many fingers are down; 0 at rest. */
+  readonly fingers: LoomNativeValue;
 }
 
 export function useScrollSource(): LoomScrollSource;
 /** How a pan source's `x`/`y` behave on release. */
 export interface LoomPanSourceOptions {
   /**
-   * `'snap'` (default) returns to 0 at once; `'spring'` or a spring config springs natively from the finger's
-   * velocity to 0, or to the snap point it was heading for.
+   * `'snap'` (default) returns to 0 at once; `'stay'` keeps the translation, and the next drag continues from it;
+   * `'spring'` or a spring config springs natively from the finger's velocity to 0, or to the snap point it was
+   * heading for.
    */
   release?:
     | 'snap'
+    | 'stay'
     | 'spring'
     | {stiffness?: number; damping?: number; mass?: number; snapX?: number[]; snapY?: number[]};
 }
 export function usePanSource(options?: LoomPanSourceOptions): LoomPanSource;
+
+/**
+ * Two-finger and press gestures on a view; give it to the View as `onTouchStart` (with a pan source:
+ * `pan.with(gesture)`). They return to rest on release: `.spring()` eases them back, `pressed.timing()` gives a hold
+ * progress.
+ */
+export interface LoomGestureSource extends LoomSourceHandler {
+  /** The pinch scale, 1 at rest. */
+  readonly scale: LoomNativeValue;
+  /** The two-finger rotation in degrees, 0 at rest. */
+  readonly rotation: LoomNativeValue;
+  /** The point between the fingers, in the view's coordinates. */
+  readonly focalX: LoomNativeValue;
+  readonly focalY: LoomNativeValue;
+  /** 1 while a finger is down on the view. */
+  readonly pressed: LoomNativeValue;
+  /** How many fingers are down; 0 at rest. */
+  readonly fingers: LoomNativeValue;
+}
+export interface LoomGestureSourceOptions {
+  /** `'snap'` (default) returns scale and rotation to rest; `'stay'` keeps them, and the next pinch continues from them. */
+  release?: 'snap' | 'stay';
+}
+export function useGestureSource(options?: LoomGestureSourceOptions): LoomGestureSource;
+
+/** A pointer (mouse, trackpad, stylus hover) over a view; give it to the View as `onPointerMove`. */
+export interface LoomPointerSource extends LoomSourceHandler {
+  /** The pointer in the view's coordinates; the last position stays after it leaves. */
+  readonly x: LoomNativeValue;
+  readonly y: LoomNativeValue;
+  /** 1 while the pointer is over the view. */
+  readonly inside: LoomNativeValue;
+}
+export function usePointerSource(): LoomPointerSource;
 export function createScrollSource(): LoomScrollSource;
 export function createPanSource(options?: LoomPanSourceOptions): LoomPanSource;
+/** `useGestureSource` outside a component. */
+export function createGestureSource(options?: LoomGestureSourceOptions): LoomGestureSource;
+/** `usePointerSource` outside a component. */
+export function createPointerSource(): LoomPointerSource;
 /** The keyboard, followed every frame (interactive dismiss too): `height` in points, `progress` 0 hidden to 1 shown. */
 export const keyboard: {readonly height: LoomNativeValue; readonly progress: LoomNativeValue};
 
