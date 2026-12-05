@@ -1100,6 +1100,8 @@ class LoomRenderer final {
      * copied on the first write (`LoomSharedProps`).
      */
     LoomProps props;
+    /** A TextInput's content written by an animation (Reanimated `text`), not by React. */
+    std::string animatedInputText;
     /**
      * What React last wrote for the keys a non-React writer (an animation frame, a native prop
      * write) has overwritten since: the key's value before that write, or null when React never
@@ -1414,6 +1416,8 @@ class LoomRenderer final {
     uint8_t envDependencies{0};
     bool hasEventTarget : 1 {false};
     bool hostCreated : 1 {false};
+    /** `animatedInputText` is a TextInput content the host has not received yet. */
+    bool animatedInputPending : 1 {false};
     bool hostLayoutable : 1 {false};
     /** A StateWrapper emitted before this node's first direct create. */
     bool createdThisCommit : 1 {false};

@@ -361,8 +361,18 @@ void LoomRenderer::updateRawText(Tag tag, std::string text) {
 }
 
 void LoomRenderer::setAnimatedText(Tag tag, std::string text) {
-  const auto* node = find(tag);
+  auto* node = find(tag);
   if (node == nullptr) {
+    return;
+  }
+  if (node->componentRoles.textInput) {
+    // The field has no raw text child: its content is host state, published like a `value` change.
+    if (node->animatedInputText != text) {
+      node->animatedInputText = std::move(text);
+      node->animatedInputPending = true;
+      markTextDirty(tag);
+      commit();
+    }
     return;
   }
   for (const Tag childTag : node->children) {
