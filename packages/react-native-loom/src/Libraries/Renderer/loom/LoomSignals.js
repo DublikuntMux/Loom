@@ -181,7 +181,7 @@ function link(observer, source) {
 /** A new link from `source` to `observer`, at the end of both lists. */
 function addLink(observer, source) {
   // `version`: the source's version when linked, so a render tracker can tell a real change from an eager mark.
-  const l = {dep: source, sub: observer, prevSub: source.subsTail, nextSub: null, nextDep: null, version: source.version};
+  const l = {dep: source, sub: observer, prevSub: source.subsTail, nextSub: null, nextDep: null, version: source.version, at: 0};
   if (source.subsTail !== null) {
     source.subsTail.nextSub = l;
   } else {
@@ -304,6 +304,17 @@ function flush() {
 function runEffect(node) {
   if (node.isTracker === true) {
     runTracker(node);
+    return;
+  }
+  if (node.isMulti === true) {
+    node.state = CLEAN;
+    const previousObserver = activeObserver;
+    activeObserver = null; // what the table reads must not link to the running observer
+    try {
+      node.fire();
+    } finally {
+      activeObserver = previousObserver;
+    }
     return;
   }
   if (node.isListener === true) {
@@ -768,6 +779,58 @@ function observeWith(source, record) {
   return true;
 }
 
+/**
+ * A table observes several signals with one record (LoomBind.js `TextTable`): each signal gets a link of its own, tagged
+ * with `at`, and a write queues the table once. False when `source` is not a Loom signal.
+ */
+function linkTable(table, source, at) {
+  const node = nodeOf(source);
+  if (node === undefined) {
+    return false;
+  }
+  if (node.fn !== undefined) {
+    try {
+      peekComputed(node); // settles its version, and links it to what it reads
+    } catch (error) {
+      reportBoundError(node, error);
+    }
+  }
+  addLink(table, node).at = at;
+  return true;
+}
+
+/** Drops the table's link tagged `at`. False when it has none. */
+function releaseTableLink(table, at) {
+  let previous = null;
+  for (let l = table.deps; l !== null; previous = l, l = l.nextDep) {
+    if (l.at === at) {
+      removeSub(l);
+      if (previous === null) {
+        table.deps = l.nextDep;
+      } else {
+        previous.nextDep = l.nextDep;
+      }
+      if (table.depsTail === l) {
+        table.depsTail = previous;
+      }
+      return true;
+    }
+  }
+  return false;
+}
+
+const BOUND_FAILED = {};
+
+/** The node's current value as a binding sees it; a computed value that throws is reported and gives `BOUND_FAILED`. */
+function peekBound(node) {
+  try {
+    return node.fn !== undefined ? peekComputed(node) : node.value;
+  } catch (error) {
+    reportBoundError(node, error);
+    return BOUND_FAILED;
+  }
+}
+
 function unobserve(observer) {
   if (observer.disposed === true) {
     return;
@@ -944,6 +1007,10 @@ module.exports = {
   notify,
   subscribeBound,
   observeWith,
+  linkTable,
+  releaseTableLink,
+  peekBound,
+  BOUND_FAILED,
   unobserve,
   isSignalsUsed,
   observerCount,
