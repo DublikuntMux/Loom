@@ -974,6 +974,8 @@ class LoomRenderer final {
   void refreshQueries();
   /** Env values (`loom_style_math::Dependency` bits) changed: re-resolves the styles that read them and commits. */
   void refreshEnv(uint8_t changed);
+  /** Native-source layout lengths (LoomSources): patched into their nodes, then one commit. */
+  void applySourceLayout(const std::vector<std::pair<Tag, LoomProps>>& patches);
   /** `LoomPerformance` memory counters, as of the last commit (any thread). */
   size_t nodeCountStat() const {
     return statNodes_.load(std::memory_order_relaxed);

@@ -7,7 +7,9 @@
 #include <folly/json.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstring>
 #include <stdexcept>
 
 namespace facebook::react {
@@ -20,6 +22,18 @@ std::mutex& hooksMutex() {
 }
 LoomSources::Applier& applierHook() {
   static LoomSources::Applier hook;
+  return hook;
+}
+LoomSources::LayoutApplier& layoutHook() {
+  static LoomSources::LayoutApplier hook;
+  return hook;
+}
+LoomSources::SpringDriver& springDriver() {
+  static LoomSources::SpringDriver driver;
+  return driver;
+}
+LoomSources::WatchNotifier& watchNotifierHook() {
+  static LoomSources::WatchNotifier hook;
   return hook;
 }
 LoomSources::PanAttacher& panHook() {
@@ -49,6 +63,51 @@ std::string describe(const folly::dynamic& value) {
   }
 }
 
+// Paint written in the UI frame (mirrors the paint keys of LoomSources.js). Any other key, a layout length or a
+// prop, is patched into the node and committed.
+bool isPaintKey(const std::string& name) {
+  static const std::unordered_set<std::string> keys = {
+      "opacity", "shadowOpacity", "shadowRadius", "elevation", "backgroundColor", "tintColor", "shadowColor"};
+  if (keys.count(name) != 0) {
+    return true;
+  }
+  const bool border = name.rfind("border", 0) == 0;
+  const auto endsWith = [&](const char* suffix) {
+    const size_t n = std::strlen(suffix);
+    return name.size() >= n && name.compare(name.size() - n, n, suffix) == 0;
+  };
+  return border && (endsWith("Radius") || endsWith("Color"));
+}
+
+// The cubic bezier (0,0) (x1,y1) (x2,y2) (1,1) at x = t: Newton steps, then bisection (as CSS engines do).
+double bezier(const std::array<double, 4>& c, double t) {
+  const auto at = [](double a, double b, double u) { return ((1 - 3 * b + 3 * a) * u + (3 * b - 6 * a)) * u * u + 3 * a * u; };
+  double u = t;
+  for (int i = 0; i < 8; ++i) {
+    const double x = at(c[0], c[2], u) - t;
+    const double d = (3 * (1 - 3 * c[2] + 3 * c[0]) * u + 2 * (3 * c[2] - 6 * c[0])) * u + 3 * c[0];
+    if (std::abs(x) < 1e-6) {
+      return at(c[1], c[3], u);
+    }
+    if (std::abs(d) < 1e-6) {
+      break;
+    }
+    u -= x / d;
+  }
+  double lo = 0;
+  double hi = 1;
+  u = t;
+  for (int i = 0; i < 30; ++i) {
+    const double x = at(c[0], c[2], u);
+    if (std::abs(x - t) < 1e-6) {
+      break;
+    }
+    (x < t ? lo : hi) = u;
+    u = (lo + hi) / 2;
+  }
+  return at(c[1], c[3], u);
+}
+
 constexpr const char* kTransformOps[] = {"translateX", "translateY", "scale", "scaleX", "scaleY", "rotate", "rotateZ"};
 
 } // namespace
@@ -71,6 +130,11 @@ void LoomSources::setApplier(Applier applier) {
   applierHook() = std::move(applier);
 }
 
+void LoomSources::setLayoutApplier(LayoutApplier applier) {
+  std::lock_guard lock(hooksMutex());
+  layoutHook() = std::move(applier);
+}
+
 void LoomSources::setPanAttacher(PanAttacher attacher) {
   std::lock_guard lock(hooksMutex());
   panHook() = std::move(attacher);
@@ -88,39 +152,78 @@ void LoomSources::setStuckReporter(StuckReporter reporter) {
 
 void LoomSources::attach(Tag tag, uint32_t sourceId, Kind kind) {
   used_.store(true, std::memory_order_relaxed);
-  bool pan = false;
   {
     std::lock_guard lock(mutex_);
-    const auto previous = producers_.find(tag);
-    if (previous != producers_.end() && previous->second == std::make_pair(sourceId, kind)) {
-      return;
+    auto& list = producers_[tag];
+    const auto same = std::find_if(list.begin(), list.end(), [kind](const auto& entry) { return entry.second == kind; });
+    if (same != list.end()) {
+      if (same->first == sourceId) {
+        return;
+      }
+      same->first = sourceId;
+    } else {
+      list.emplace_back(sourceId, kind);
     }
-    producers_[tag] = {sourceId, kind};
-    pan = kind == Kind::Pan;
   }
-  if (pan) {
+  if (kind != Kind::Scroll) {
     if (auto attacher = copyHook(panHook())) {
-      attacher(tag, true);
+      attacher(tag, kind, true);
     }
   }
 }
 
-void LoomSources::detach(Tag tag) {
-  bool pan = false;
+void LoomSources::detach(Tag tag, Kind kind) {
   {
     std::lock_guard lock(mutex_);
     const auto found = producers_.find(tag);
     if (found == producers_.end()) {
       return;
     }
-    pan = found->second.second == Kind::Pan;
-    producers_.erase(found);
-  }
-  if (pan) {
-    if (auto attacher = copyHook(panHook())) {
-      attacher(tag, false);
+    auto& list = found->second;
+    const auto before = list.size();
+    list.erase(std::remove_if(list.begin(), list.end(), [kind](const auto& entry) { return entry.second == kind; }), list.end());
+    if (list.size() == before) {
+      return;
+    }
+    if (list.empty()) {
+      producers_.erase(found);
     }
   }
+  if (kind != Kind::Scroll) {
+    if (auto attacher = copyHook(panHook())) {
+      attacher(tag, kind, false);
+    }
+  }
+}
+
+void LoomSources::detach(Tag tag) {
+  std::vector<Kind> kinds;
+  {
+    std::lock_guard lock(mutex_);
+    const auto found = producers_.find(tag);
+    if (found == producers_.end()) {
+      return;
+    }
+    for (const auto& entry : found->second) {
+      kinds.push_back(entry.second);
+    }
+  }
+  for (const auto kind : kinds) {
+    detach(tag, kind);
+  }
+}
+
+uint32_t LoomSources::producerOf(Tag tag, Kind kind) const {
+  const auto found = producers_.find(tag);
+  if (found == producers_.end()) {
+    return 0;
+  }
+  for (const auto& [id, entryKind] : found->second) {
+    if (entryKind == kind) {
+      return id;
+    }
+  }
+  return 0;
 }
 
 namespace {
@@ -173,9 +276,46 @@ uint32_t LoomSources::parse(const folly::dynamic& value, std::vector<Expr>& node
   } else if (op == "clamp") {
     expr.op = Expr::Op::Clamp;
     expr.args = {argument(1), argument(2), argument(3)};
+  } else if (op == "above" || op == "below" || op == "and" || op == "or") {
+    expr.op = op == "above" ? Expr::Op::Above : op == "below" ? Expr::Op::Below : op == "and" ? Expr::Op::And : Expr::Op::Or;
+    expr.args = {argument(1), argument(2)};
+  } else if (op == "between") {
+    expr.op = Expr::Op::Between;
+    expr.args = {argument(1), argument(2), argument(3)};
+  } else if (op == "not") {
+    expr.op = Expr::Op::Not;
+    expr.args = {argument(1)};
+  } else if (op == "select") {
+    expr.op = Expr::Op::Select;
+    expr.args = {argument(1), argument(2), argument(3)};
+  } else if (op == "timing") {
+    // ['timing', value, durationMs, [x1, y1, x2, y2] | null]
+    if (value.size() != 4 || !value[2].isNumber() || value[2].asDouble() < 0) {
+      throw std::invalid_argument("expected ['timing', value, durationMs, easing], got " + describe(value));
+    }
+    expr.op = Expr::Op::Timing;
+    expr.args = {argument(1)};
+    expr.duration = value[2].asDouble();
+    if (value[3].isArray() && value[3].size() == 4) {
+      for (size_t i = 0; i < 4; ++i) {
+        expr.easing[i] = value[3][i].asDouble();
+      }
+      expr.eased = true;
+    }
+  } else if (op == "spring") {
+    // ['spring', value, stiffness, damping, mass]
+    if (value.size() != 5 || !value[2].isNumber() || !value[3].isNumber() || !value[4].isNumber() ||
+        value[2].asDouble() <= 0 || value[3].asDouble() < 0 || value[4].asDouble() <= 0) {
+      throw std::invalid_argument("expected ['spring', value, stiffness, damping, mass], got " + describe(value));
+    }
+    expr.op = Expr::Op::Spring;
+    expr.args = {argument(1)};
+    expr.stiffness = value[2].asDouble();
+    expr.damping = value[3].asDouble();
+    expr.mass = value[4].asDouble();
   } else if (op == "interpolate" || op == "interpolateColor") {
     expr.color = op == "interpolateColor";
-    if (value.size() != 6 || !value[2].isArray() || !value[3].isArray() || value[2].size() != value[3].size() ||
+    if ((value.size() != 6 && value.size() != 7) || !value[2].isArray() || !value[3].isArray() || value[2].size() != value[3].size() ||
         value[2].size() < 2) {
       throw std::invalid_argument(
           "expected ['interpolate', value, inputs, outputs, clampStart, clampEnd] with two or more inputs and as many "
@@ -196,6 +336,16 @@ uint32_t LoomSources::parse(const folly::dynamic& value, std::vector<Expr>& node
     }
     expr.clampStart = value[4].isBool() && value[4].asBool();
     expr.clampEnd = value[5].isBool() && value[5].asBool();
+    if (value.size() == 7) {
+      const auto& curve = value[6];
+      if (!curve.isArray() || curve.size() != 4) {
+        throw std::invalid_argument("interpolate easing must be [x1, y1, x2, y2], got " + describe(curve));
+      }
+      for (size_t i = 0; i < 4; ++i) {
+        expr.easing[i] = curve[i].asDouble();
+      }
+      expr.eased = true;
+    }
   } else {
     throw std::invalid_argument("unknown operation '" + op + "' in " + describe(value));
   }
@@ -203,10 +353,46 @@ uint32_t LoomSources::parse(const folly::dynamic& value, std::vector<Expr>& node
   return static_cast<uint32_t>(nodes.size() - 1);
 }
 
-double LoomSources::evaluate(const std::vector<Expr>& nodes, uint32_t index) const {
+double LoomSources::evaluate(const std::vector<Expr>& nodes, uint32_t index, bool follow) const {
   const auto& expr = nodes[index];
-  const auto arg = [&](size_t i) { return evaluate(nodes, expr.args[i]); };
+  const auto arg = [&](size_t i) { return evaluate(nodes, expr.args[i], follow); };
   switch (expr.op) {
+    case Expr::Op::Above:
+      return arg(0) > arg(1) ? 1 : 0;
+    case Expr::Op::Below:
+      return arg(0) < arg(1) ? 1 : 0;
+    case Expr::Op::Between: {
+      const double x = arg(0);
+      const double low = arg(1);
+      const double high = arg(2);
+      return x >= std::min(low, high) && x <= std::max(low, high) ? 1 : 0;
+    }
+    case Expr::Op::And:
+      return arg(0) != 0 && arg(1) != 0 ? 1 : 0;
+    case Expr::Op::Or:
+      return arg(0) != 0 || arg(1) != 0 ? 1 : 0;
+    case Expr::Op::Not:
+      return arg(0) != 0 ? 0 : 1;
+    case Expr::Op::Select:
+      return arg(0) != 0 ? arg(1) : arg(2);
+    case Expr::Op::Timing:
+    case Expr::Op::Spring: {
+      const double target = arg(0);
+      if (!follow) {
+        return target;
+      }
+      auto& state = expr.follow;
+      if (!state.started) {
+        // The first value is where the view already is (its first frame): nothing to animate.
+        state = {.started = true, .value = target, .from = target, .to = target};
+      } else if (target != state.to) {
+        state.from = state.value;
+        state.to = target;
+        state.elapsed = 0;
+        state.moving = true;
+      }
+      return state.value;
+    }
     case Expr::Op::Const:
       return expr.value;
     case Expr::Op::Source: {
@@ -244,7 +430,10 @@ double LoomSources::evaluate(const std::vector<Expr>& nodes, uint32_t index) con
         ++i;
       }
       const double span = in[i] - in[i - 1];
-      const double t = span == 0 ? 0 : (x - in[i - 1]) / span;
+      double t = span == 0 ? 0 : (x - in[i - 1]) / span;
+      if (expr.eased && t > 0 && t < 1) {
+        t = bezier(expr.easing, t);
+      }
       if (expr.color) {
         return mixColor(out[i - 1], out[i], std::clamp(t, 0.0, 1.0));
       }
@@ -260,7 +449,8 @@ void LoomSources::bind(Tag tag, const folly::dynamic& spec) {
   if (const auto* props = spec.get_ptr("props"); props != nullptr && props->isObject()) {
     for (const auto& [name, expression] : props->items()) {
       const auto key = LoomPropKeys::idOf(name.asString());
-      binding.props.emplace_back(key, parse(expression, binding.nodes, binding.sources));
+      (isPaintKey(name.asString()) ? binding.props : binding.layout)
+          .emplace_back(key, parse(expression, binding.nodes, binding.sources));
     }
   }
   if (const auto* transform = spec.get_ptr("transform"); transform != nullptr && transform->isArray()) {
@@ -274,6 +464,9 @@ void LoomSources::bind(Tag tag, const folly::dynamic& spec) {
       }
       binding.transform.emplace_back(name, parse(item[1], binding.nodes, binding.sources));
     }
+  }
+  for (const auto& node : binding.nodes) {
+    binding.followers = binding.followers || node.op == Expr::Op::Timing || node.op == Expr::Op::Spring;
   }
   bool keyboard = false;
   {
@@ -319,9 +512,11 @@ bool LoomSources::owns(Tag tag, LoomPropKey key) const {
   if (found == bindings_.end()) {
     return false;
   }
-  for (const auto& [bound, index] : found->second.props) {
-    if (bound == key) {
-      return true;
+  for (const auto* list : {&found->second.props, &found->second.layout}) {
+    for (const auto& [bound, index] : *list) {
+      if (bound == key) {
+        return true;
+      }
     }
   }
   return false;
@@ -342,6 +537,7 @@ void LoomSources::unbind(Tag tag) {
     dependents_[source].erase(tag);
   }
   bindings_.erase(found);
+  following_.erase(tag);
 }
 
 void LoomSources::dropTag(Tag tag) {
@@ -468,16 +664,42 @@ LoomProps LoomSources::paintOf(Tag tag) const {
   return props;
 }
 
+LoomProps LoomSources::layoutOf(Tag tag) const {
+  LoomProps props;
+  if (const auto found = bindings_.find(tag); found != bindings_.end()) {
+    for (const auto& [key, index] : found->second.layout) {
+      props.set(key, LoomValue(evaluate(found->second.nodes, index)));
+    }
+  }
+  return props;
+}
+
 void LoomSources::update(const std::vector<uint64_t>& keys, Tag scrollTag, bool onUIThread) {
-  Frame frame;
+  std::unordered_set<Tag> tags;
   std::vector<std::pair<Tag, bool>> stuckChanges;
+  bool notify = false;
   {
     std::lock_guard lock(mutex_);
-    std::unordered_set<Tag> tags;
+    std::unordered_set<uint32_t> watched;
     for (const auto key : keys) {
       if (const auto found = dependents_.find(key); found != dependents_.end()) {
         tags.insert(found->second.begin(), found->second.end());
       }
+      if (const auto found = watchDependents_.find(key); found != watchDependents_.end()) {
+        watched.insert(found->second.begin(), found->second.end());
+      }
+    }
+    for (const auto id : watched) {
+      auto& watch = watches_[id];
+      const double value = evaluate(watch.nodes, watch.root, false);
+      if (value != watch.last) {
+        watch.last = value;
+        watchChanges_.emplace_back(id, value);
+      }
+    }
+    if (!watchChanges_.empty() && !watchNotified_) {
+      watchNotified_ = true;
+      notify = true;
     }
     if (scrollTag != 0) {
       if (const auto found = stickiesByScroll_.find(scrollTag); found != stickiesByScroll_.end()) {
@@ -496,18 +718,9 @@ void LoomSources::update(const std::vector<uint64_t>& keys, Tag scrollTag, bool 
         }
       }
     }
-    frame.reserve(tags.size());
-    for (const Tag tag : tags) {
-      auto props = paintOf(tag);
-      if (!props.empty()) {
-        frame.emplace_back(tag, std::move(props));
-      }
-    }
   }
-  if (!frame.empty()) {
-    if (auto applier = copyHook(applierHook())) {
-      applier(std::move(frame), onUIThread);
-    }
+  if (!tags.empty()) {
+    apply(tags, onUIThread);
   }
   if (!stuckChanges.empty()) {
     if (auto reporter = copyHook(stuckHook())) {
@@ -515,6 +728,53 @@ void LoomSources::update(const std::vector<uint64_t>& keys, Tag scrollTag, bool 
         reporter(tag, stuck);
       }
     }
+  }
+  if (notify) {
+    if (auto notifier = copyHook(watchNotifierHook())) {
+      notifier();
+    }
+  }
+}
+
+void LoomSources::apply(const std::unordered_set<Tag>& tags, bool onUIThread) {
+  Frame frame;
+  Frame layout;
+  bool startFollowing = false;
+  {
+    std::lock_guard lock(mutex_);
+    frame.reserve(tags.size());
+    for (const Tag tag : tags) {
+      auto props = paintOf(tag);
+      if (!props.empty()) {
+        frame.emplace_back(tag, std::move(props));
+      }
+      auto lengths = layoutOf(tag);
+      if (!lengths.empty()) {
+        layout.emplace_back(tag, std::move(lengths));
+      }
+      // A follower that got a new target moves from the next frame on.
+      if (const auto found = bindings_.find(tag); found != bindings_.end() && found->second.followers) {
+        for (const auto& node : found->second.nodes) {
+          if (node.follow.moving) {
+            startFollowing = following_.insert(tag).second || startFollowing;
+            break;
+          }
+        }
+      }
+    }
+  }
+  if (!layout.empty()) {
+    if (auto applier = copyHook(layoutHook())) {
+      applier(std::move(layout));
+    }
+  }
+  if (!frame.empty()) {
+    if (auto applier = copyHook(applierHook())) {
+      applier(std::move(frame), onUIThread);
+    }
+  }
+  if (startFollowing && springDriver()) {
+    springDriver()();
   }
 }
 
@@ -578,10 +838,6 @@ void LoomSources::setSafeArea(double top, double right, double bottom, double le
 }
 
 namespace {
-LoomSources::SpringDriver& springDriver() {
-  static LoomSources::SpringDriver driver;
-  return driver;
-}
 
 double nearest(const std::vector<double>& points, double value) {
   if (points.empty()) {
@@ -614,11 +870,10 @@ void LoomSources::panned(Tag tag, double x, double y, bool active, double vx, do
   bool startSpring = false;
   {
     std::lock_guard lock(mutex_);
-    const auto producer = producers_.find(tag);
-    if (producer == producers_.end() || producer->second.second != Kind::Pan) {
+    const auto id = producerOf(tag, Kind::Pan);
+    if (id == 0) {
       return;
     }
-    const auto id = producer->second.first;
     double outX = x;
     double outY = y;
     if (auto found = springs_.find(id); found != springs_.end()) {
@@ -654,7 +909,6 @@ void LoomSources::panned(Tag tag, double x, double y, bool active, double vx, do
     values_[keyOf(id, 2)] = active ? 1 : 0;
     keys = {keyOf(id, 0), keyOf(id, 1), keyOf(id, 2)};
   }
-  update(keys, 0, true);
   if (startSpring && springDriver()) {
     springDriver()();
   }
@@ -694,10 +948,31 @@ bool LoomSources::stepSprings(double dt) {
       keys.push_back(keyOf(id, 1));
     }
   }
+  std::unordered_set<Tag> stepped;
+  {
+    std::lock_guard lock(mutex_);
+    for (auto it = following_.begin(); it != following_.end();) {
+      const auto found = bindings_.find(*it);
+      if (found == bindings_.end()) {
+        it = following_.erase(it);
+        continue;
+      }
+      stepped.insert(*it);
+      if (stepFollowers(found->second.nodes, dt)) {
+        running = true;
+        ++it;
+      } else {
+        it = following_.erase(it);
+      }
+    }
+  }
   if (!keys.empty()) {
     update(keys, 0, true);
   }
-  return running;
+  if (!stepped.empty()) {
+    apply(stepped, true);
+  }
+  return running || !following_.empty();
 }
 
 namespace loom_sources {

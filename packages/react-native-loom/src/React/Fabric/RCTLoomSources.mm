@@ -19,7 +19,9 @@ using namespace facebook::react;
 
 @interface RCTLoomPanTarget : NSObject <UIGestureRecognizerDelegate>
 @property (nonatomic, assign) Tag tag;
-@property (nonatomic, strong) UIPanGestureRecognizer *recognizer;
+@property (nonatomic, assign) LoomSources::Kind kind;
+/** A pan source: one pan recognizer. A gesture source: pinch, rotation and press, recognized together. */
+@property (nonatomic, strong) NSArray<UIGestureRecognizer *> *recognizers;
 @end
 
 @implementation RCTLoomPanTarget
@@ -33,6 +35,7 @@ using namespace facebook::react;
     case UIGestureRecognizerStateChanged:
       loom_sources::panned(_tag, translation.x, translation.y, true);
       break;
+    }
     default: {
       const CGPoint velocity = [recognizer velocityInView:reference];
       loom_sources::panned(_tag, translation.x, translation.y, false, velocity.x, velocity.y);
@@ -44,6 +47,9 @@ using namespace facebook::react;
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer
     shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)other
 {
+  if (_kind != LoomSources::Kind::Pan) {
+    return YES; // pinch, rotation and press together, and alongside everything else
+  }
   // The root touch handler keeps receiving touches; scroll views keep their own pans.
   return ![other isKindOfClass:[UIPanGestureRecognizer class]] || ![other.view isKindOfClass:[UIScrollView class]];
 }
@@ -161,7 +167,12 @@ static void RCTLoomStartSprings(void)
 
 @implementation RCTLoomSources
 
-static NSMutableDictionary<NSNumber *, RCTLoomPanTarget *> *RCTLoomPanTargets;
+static NSMutableDictionary<NSString *, RCTLoomPanTarget *> *RCTLoomPanTargets;
+
+static NSString *RCTLoomTargetKey(Tag tag, LoomSources::Kind kind)
+{
+  return [NSString stringWithFormat:@"%d:%d", (int)tag, (int)kind];
+}
 static RCTLoomKeyboardTracker *RCTLoomKeyboard;
 
 static UIWindow *RCTLoomKeyWindow(void)
@@ -179,10 +190,10 @@ static UIWindow *RCTLoomKeyWindow(void)
   return nil;
 }
 
-static void RCTLoomAttachPan(Tag tag, int attempt)
+static void RCTLoomAttachPan(NSString *key, Tag tag, int attempt)
 {
-  RCTLoomPanTarget *target = RCTLoomPanTargets[@(tag)];
-  if (target == nil || target.recognizer.view != nil) {
+  RCTLoomPanTarget *target = RCTLoomPanTargets[key];
+  if (target == nil || target.view != nil) {
     return;
   }
   UIView *view = [RCTLoomKeyWindow() viewWithTag:tag];
@@ -190,12 +201,14 @@ static void RCTLoomAttachPan(Tag tag, int attempt)
     // Attached while React creates the view: it is mounted within a few frames.
     if (attempt < 120) {
       dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 16 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
-        RCTLoomAttachPan(tag, attempt + 1);
+        RCTLoomAttachPan(key, tag, attempt + 1);
       });
     }
     return;
   }
-  [view addGestureRecognizer:target.recognizer];
+  for (UIGestureRecognizer *recognizer in target.recognizers) {
+    [view addGestureRecognizer:recognizer];
+  }
 }
 
 static void RCTLoomStartKeyboard(void)
@@ -236,24 +249,23 @@ static void RCTLoomStartKeyboard(void)
 + (void)load
 {
   RCTLoomPanTargets = [NSMutableDictionary new];
-  LoomSources::setPanAttacher([](Tag tag, bool attach) {
+  LoomSources::setPanAttacher([](Tag tag, LoomSources::Kind kind, bool attach) {
     dispatch_async(dispatch_get_main_queue(), ^{
-      RCTLoomPanTarget *existing = RCTLoomPanTargets[@(tag)];
+      NSString *key = RCTLoomTargetKey(tag, kind);
+      RCTLoomPanTarget *existing = RCTLoomPanTargets[key];
       if (!attach) {
         if (existing != nil) {
-          [existing.recognizer.view removeGestureRecognizer:existing.recognizer];
-          [RCTLoomPanTargets removeObjectForKey:@(tag)];
+          for (UIGestureRecognizer *recognizer in existing.recognizers) {
+            [recognizer.view removeGestureRecognizer:recognizer];
+          }
+          [RCTLoomPanTargets removeObjectForKey:key];
         }
         return;
       }
       if (existing == nil) {
-        RCTLoomPanTarget *target = [RCTLoomPanTarget new];
-        target.tag = tag;
-        target.recognizer = [[UIPanGestureRecognizer alloc] initWithTarget:target action:@selector(pan:)];
-        target.recognizer.delegate = target;
-        RCTLoomPanTargets[@(tag)] = target;
+        RCTLoomPanTargets[key] = [[RCTLoomPanTarget alloc] initWithTag:tag kind:kind];
       }
-      RCTLoomAttachPan(tag, 0);
+      RCTLoomAttachPan(key, tag, 0);
     });
   });
   LoomSources::setSpringDriver([] {

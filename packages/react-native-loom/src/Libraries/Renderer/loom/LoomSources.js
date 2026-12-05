@@ -16,6 +16,8 @@ const IS_SOURCE = Symbol.for('react-native-loom.nativeSource');
 
 const KIND_SCROLL = 1;
 const KIND_PAN = 2;
+const KIND_GESTURE = 3;
+const KIND_POINTER = 4;
 const KEYBOARD_SOURCE = 1;
 const ENV_SOURCE = 2;
 
@@ -27,8 +29,17 @@ function isColorKey(key) {
   return COLOR_KEYS.has(key) || (key.startsWith('border') && key.endsWith('Color'));
 }
 
+// Layout lengths: each change lays the view out again on the worker, so they follow a frame later than paint.
+const LAYOUT_KEYS = new Set([
+  'width', 'height', 'minWidth', 'minHeight', 'maxWidth', 'maxHeight', 'top', 'left', 'right', 'bottom', 'start',
+  'end', 'inset', 'insetBlock', 'insetInline', 'margin', 'marginTop', 'marginBottom', 'marginLeft', 'marginRight',
+  'marginStart', 'marginEnd', 'marginHorizontal', 'marginVertical', 'padding', 'paddingTop', 'paddingBottom',
+  'paddingLeft', 'paddingRight', 'paddingStart', 'paddingEnd', 'paddingHorizontal', 'paddingVertical', 'gap',
+  'rowGap', 'columnGap', 'flex', 'flexGrow', 'flexShrink', 'flexBasis',
+]);
+
 function isNumberKey(key) {
-  return NUMBER_KEYS.has(key) || (key.startsWith('border') && key.endsWith('Radius'));
+  return NUMBER_KEYS.has(key) || LAYOUT_KEYS.has(key) || (key.startsWith('border') && key.endsWith('Radius'));
 }
 
 function isColorTree(tree) {
@@ -87,6 +98,71 @@ function colorsOf(output) {
   });
 }
 
+// CSS's named curves, as cubic-bezier control points.
+const EASINGS = {
+  linear: null,
+  ease: [0.25, 0.1, 0.25, 1],
+  easeIn: [0.42, 0, 1, 1],
+  easeOut: [0, 0, 0.58, 1],
+  easeInOut: [0.42, 0, 0.58, 1],
+};
+
+/** `interpolate`'s `easing`: a name of EASINGS or `[x1, y1, x2, y2]`; null for linear. */
+function easingOf(easing) {
+  if (easing == null) {
+    return null;
+  }
+  if (typeof easing === 'string' && Object.prototype.hasOwnProperty.call(EASINGS, easing)) {
+    return EASINGS[easing];
+  }
+  if (
+    Array.isArray(easing) &&
+    easing.length === 4 &&
+    easing.every(n => typeof n === 'number' && Number.isFinite(n)) &&
+    easing[0] >= 0 && easing[0] <= 1 && easing[2] >= 0 && easing[2] <= 1
+  ) {
+    return easing.slice();
+  }
+  throw new TypeError(
+    `Loom: interpolate() easing is one of ${Object.keys(EASINGS).join(', ')} or a cubic bezier [x1, y1, x2, y2] with ` +
+      `x1 and x2 in 0..1, got ${JSON.stringify(easing)}.`,
+  );
+}
+
+/** The cubic bezier (0,0) (x1,y1) (x2,y2) (1,1) at x = t: Newton steps, then bisection. Mirrors LoomSources.cpp. */
+function bezier(curve, t) {
+  const [x1, y1, x2, y2] = curve;
+  const at = (a, b, u) => ((1 - 3 * b + 3 * a) * u + (3 * b - 6 * a)) * u * u + 3 * a * u;
+  let u = t;
+  for (let i = 0; i < 8; i++) {
+    const x = at(x1, x2, u) - t;
+    const d = (3 * (1 - 3 * x2 + 3 * x1) * u + 2 * (3 * x2 - 6 * x1)) * u + 3 * x1;
+    if (Math.abs(x) < 1e-6) {
+      return at(y1, y2, u);
+    }
+    if (Math.abs(d) < 1e-6) {
+      break;
+    }
+    u -= x / d;
+  }
+  let lo = 0;
+  let hi = 1;
+  u = t;
+  for (let i = 0; i < 30; i++) {
+    const x = at(x1, x2, u);
+    if (Math.abs(x - t) < 1e-6) {
+      break;
+    }
+    if (x < t) {
+      lo = u;
+    } else {
+      hi = u;
+    }
+    u = (lo + hi) / 2;
+  }
+  return at(y1, y2, u);
+}
+
 const proto = {
   interpolate(input, output, options) {
     if (isColorTree(this.tree)) {
@@ -112,10 +188,12 @@ const proto = {
       throw new TypeError(`Loom: interpolate() extrapolate is 'clamp' or 'extend', got ${String(extrapolate)}.`);
     }
     const clamp = extrapolate === 'clamp';
+    const easing = easingOf(options != null ? options.easing : undefined);
+    const tail = easing !== null ? [easing] : [];
     if (colors !== null) {
-      return nativeValue(['interpolateColor', this.tree, input.slice(), colors, clamp, clamp]);
+      return nativeValue(['interpolateColor', this.tree, input.slice(), colors, clamp, clamp, ...tail]);
     }
-    return nativeValue(['interpolate', this.tree, input.slice(), output.slice(), clamp, clamp]);
+    return nativeValue(['interpolate', this.tree, input.slice(), output.slice(), clamp, clamp, ...tail]);
   },
   add(other) {
     return nativeValue(['add', this.tree, treeOf(other, 'add')]);
@@ -141,6 +219,68 @@ const proto = {
 };
 proto[IS_NATIVE_VALUE] = true;
 
+const CONDITIONS = new Set(['above', 'below', 'between', 'and', 'or', 'not']);
+
+function numberTree(value, method) {
+  if (isColorTree(value.tree)) {
+    throw new TypeError(`Loom: ${method}() is called on a native color; it takes a native number.`);
+  }
+  return value.tree;
+}
+
+/** A follower over `tree`: on a color, it follows the color's input, so the colors mix rather than their bits. */
+function follow(tree, wrap) {
+  if (isColorTree(tree)) {
+    const copy = tree.slice();
+    copy[1] = wrap(tree[1]);
+    return nativeValue(copy);
+  }
+  return nativeValue(wrap(tree));
+}
+
+/** A computed value as JavaScript sees it: a condition as a boolean, a color as a CSS color. */
+function present(tree, value) {
+  if (Array.isArray(tree) && CONDITIONS.has(tree[0])) {
+    return value !== 0;
+  }
+  if (isColorTree(tree) && typeof value === 'number') {
+    return mixColor(value, value, 0);
+  }
+  return value;
+}
+
+function readSource(id, channel) {
+  if (id === ENV_SOURCE) {
+    return envNow()[channel];
+  }
+  const ui = manager();
+  return ui != null && typeof ui.loomSourceRead === 'function' ? ui.loomSourceRead(id, channel) : 0;
+}
+
+let nextWatchId = 0;
+const watchers = new Map();
+let watchHookInstalled = false;
+
+function installWatchHook() {
+  if (watchHookInstalled) {
+    return;
+  }
+  watchHookInstalled = true;
+  // Native calls this with [id, value, id, value, ...]: the changes since the last call, oldest first.
+  global.__loomSourceChanged = changes => {
+    const latest = new Map();
+    for (let i = 0; i < changes.length; i += 2) {
+      latest.set(changes[i], changes[i + 1]);
+    }
+    for (const [id, value] of latest) {
+      const watcher = watchers.get(id);
+      if (watcher !== undefined) {
+        watcher.listener(present(watcher.tree, value));
+      }
+    }
+  };
+}
+
 function nativeValue(tree) {
   const value = Object.create(proto);
   value.tree = tree;
@@ -157,7 +297,7 @@ function mixColor(from, to, t) {
   return `rgba(${channel(16)}, ${channel(8)}, ${channel(0)}, ${channel(24) / 255})`;
 }
 
-/** The value of `tree` with every source at 0: what the view shows before the first native update. */
+/** The value of `tree` now, read from native: what a render writes, so it matches what native shows (0 before a source reports). */
 function initialOf(tree) {
   if (typeof tree === 'number') {
     return tree;
@@ -165,7 +305,28 @@ function initialOf(tree) {
   const arg = i => initialOf(tree[i]);
   switch (tree[0]) {
     case 'source':
-      return tree[1] === ENV_SOURCE ? envNow()[tree[2]] : 0;
+      return read(tree[1], tree[2]);
+    case 'above':
+      return arg(1) > arg(2) ? 1 : 0;
+    case 'below':
+      return arg(1) < arg(2) ? 1 : 0;
+    case 'between': {
+      const x = arg(1);
+      const low = arg(2);
+      const high = arg(3);
+      return x >= Math.min(low, high) && x <= Math.max(low, high) ? 1 : 0;
+    }
+    case 'and':
+      return arg(1) !== 0 && arg(2) !== 0 ? 1 : 0;
+    case 'or':
+      return arg(1) !== 0 || arg(2) !== 0 ? 1 : 0;
+    case 'not':
+      return arg(1) !== 0 ? 0 : 1;
+    case 'select':
+      return arg(1) !== 0 ? arg(2) : arg(3);
+    case 'timing':
+    case 'spring':
+      return arg(1);
     case 'add':
       return arg(1) + arg(2);
     case 'sub':
@@ -199,7 +360,10 @@ function initialOf(tree) {
         i++;
       }
       const span = input[i] - input[i - 1];
-      const t = span === 0 ? 0 : (x - input[i - 1]) / span;
+      let t = span === 0 ? 0 : (x - input[i - 1]) / span;
+      if (tree[6] != null && t > 0 && t < 1) {
+        t = bezier(tree[6], t);
+      }
       if (tree[0] === 'interpolateColor') {
         return mixColor(output[i - 1], output[i], Math.min(Math.max(t, 0), 1));
       }
@@ -374,8 +538,8 @@ function splitTransform(transform, where) {
 }
 
 /**
- * A paint key a native value can drive, or a TypeError message. Layout keys (width, top, padding...) would need a
- * layout pass per frame, which this path skips on purpose.
+ * A key a native value can drive, or a TypeError message: paint (written in the UI frame) or a layout length (laid
+ * out again on the worker).
  */
 function checkKey(key, where, tree) {
   if (isColorKey(key)) {
@@ -391,11 +555,9 @@ function checkKey(key, where, tree) {
   }
   if (!isNumberKey(key)) {
     throw new TypeError(
-      `Loom: ${where} sets style "${key}" to a native value. Native values drive paint that changes without a ` +
-        `layout pass: opacity, colors, border radii, shadows and transform (${[...TRANSFORM_OPS].join(', ')}). ` +
-        (key === 'top' || key === 'left' || key === 'height' || key === 'width' || key === 'marginTop'
-          ? 'Use transform: [{translateY: value}] (or translateX / scale) instead.'
-          : `"${key}" cannot follow a native value.`),
+      `Loom: ${where} sets style "${key}" to a native value. Native values drive opacity, colors, border radii, ` +
+        `shadows, transform (${[...TRANSFORM_OPS].join(', ')}) and layout lengths (width, padding, top, flex...); ` +
+        `"${key}" cannot follow one.`,
     );
   }
 }
@@ -418,10 +580,10 @@ function syncBinding(instance, spec) {
   }
 }
 
-/** Attaches the view as the producer of `src` (or detaches it: `src` null). */
-function syncProducer(instance, src) {
-  const id = src !== null ? src.id : 0;
-  if (id === (instance.loomSourceId ?? 0)) {
+/** Makes the view produce `producers` ({kind: sourceId}), or nothing (null): attaches and detaches what changed. */
+function syncProducers(instance, producers) {
+  const previous = instance.loomSourceIds ?? null;
+  if (previous === null && producers === null) {
     return;
   }
   instance.loomSourceId = id;
@@ -429,10 +591,19 @@ function syncProducer(instance, src) {
   if (ui == null || typeof ui.loomSourceAttach !== 'function') {
     return;
   }
-  if (src === null) {
-    ui.loomSourceDetach(instance.nativeTag);
-  } else {
-    ui.loomSourceAttach(instance.nativeTag, src.id, src[IS_SOURCE]);
+  if (previous !== null) {
+    for (const kind in previous) {
+      if (producers === null || producers[kind] === undefined) {
+        ui.loomSourceDetach(instance.nativeTag, Number(kind));
+      }
+    }
+  }
+  if (producers !== null) {
+    for (const kind in producers) {
+      if (previous === null || previous[kind] !== producers[kind]) {
+        ui.loomSourceAttach(instance.nativeTag, producers[kind], Number(kind));
+      }
+    }
   }
 }
 
@@ -443,13 +614,15 @@ function dispose(instance, viewDeleted) {
     return; // native dropped everything with the node
   }
   syncBinding(instance, null);
-  syncProducer(instance, null);
+  syncProducers(instance, null);
 }
 
 module.exports = {
   IS_SOURCE,
   KIND_SCROLL,
   KIND_PAN,
+  KIND_GESTURE,
+  KIND_POINTER,
   isNativeValue,
   isSource,
   initialOf,
@@ -462,6 +635,6 @@ module.exports = {
   splitTransform,
   checkKey,
   syncBinding,
-  syncProducer,
+  syncProducers,
   dispose,
 };

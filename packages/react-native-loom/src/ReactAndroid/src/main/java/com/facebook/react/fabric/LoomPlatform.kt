@@ -445,7 +445,7 @@ internal object LoomPlatform {
     nativeScrolled(view.id, x / d, y / d)
   }
 
-  /** Native: a view gained or lost a pan source (any thread). */
+  /** Native: a view gained or lost a pan (kind 2) or gesture (kind 3) source (any thread). */
   @JvmStatic
   private fun onAttachPan(tag: Int, attach: Boolean) {
     main.post { attachPan(tag, attach, 0) }
@@ -465,7 +465,12 @@ internal object LoomPlatform {
     view.setOnTouchListener(if (attach) PanListener(tag) else null)
   }
 
-  private class PanListener(private val tag: Int) : View.OnTouchListener {
+  private const val KIND_PAN = 2
+  private const val KIND_POINTER = 4
+
+  private class SourceTouchListener(private val tag: Int) : View.OnTouchListener {
+    var pan = false
+    var gesture = false
     private var downX = 0f
     private var downY = 0f
     private var dragging = false
@@ -474,7 +479,7 @@ internal object LoomPlatform {
     /** In screen coordinates: the view moves with the finger, so its local coordinates barely change. */
     private fun track(tracker: VelocityTracker, event: MotionEvent) {
       val screen = MotionEvent.obtain(event)
-      screen.setLocation(event.rawX, event.rawY)
+      screen.setLocation(point[0], point[1])
       tracker.addMovement(screen)
       screen.recycle()
     }
@@ -495,7 +500,7 @@ internal object LoomPlatform {
           if (!dragging) {
             val slop = ViewConfiguration.get(view.context).scaledTouchSlop
             if (dx * dx + dy * dy < slop * slop) {
-              return true
+              return
             }
             dragging = true
             view.parent?.requestDisallowInterceptTouchEvent(true)
@@ -505,16 +510,17 @@ internal object LoomPlatform {
         MotionEvent.ACTION_UP,
         MotionEvent.ACTION_CANCEL -> {
           val tracker = velocity
-          tracker?.let { track(it, event) }
+          tracker?.let { trackCentroid(it, event) }
           tracker?.computeCurrentVelocity(1000)
           if (dragging) {
             nativePanned(
                 tag,
-                (event.rawX - downX) / d,
-                (event.rawY - downY) / d,
+                (point[0] - downX) / d,
+                (point[1] - downY) / d,
                 false,
                 (tracker?.xVelocity ?: 0f) / d,
                 (tracker?.yVelocity ?: 0f) / d,
+                0,
             )
           }
           tracker?.recycle()
@@ -522,7 +528,6 @@ internal object LoomPlatform {
           dragging = false
         }
       }
-      return true
     }
   }
 
