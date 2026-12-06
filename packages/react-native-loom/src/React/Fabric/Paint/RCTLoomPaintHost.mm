@@ -29,6 +29,7 @@ using namespace facebook::react;
 static const CGFloat kBelowZPosition = -1021; // above the background, border and outline layers, below the children
 static const CGFloat kAboveZPosition = 1e7;
 static const CGFloat kMaxDrawableSide = 8192;
+static const CGFloat kWarpMaxTextureScale = 2;
 
 @class RCTLoomPaintHost;
 
@@ -143,6 +144,15 @@ static const CGFloat kMaxDrawableSide = 8192;
   id<MTLTexture> _warpBelow;
   id<MTLTexture> _warpAbove;
   CGSize _warpPaintPixels;
+  // What the last capture saw, so a frame that changed nothing draws nothing.
+  uint64_t _warpFingerprint;
+  float _warpDrawnUniforms[LoomPaint::kWarpFloats];
+  std::vector<float> _warpPaintDrawn;
+  BOOL _warpPaintWas;
+  BOOL _warpForce;
+  BOOL _warpDrawn;
+  CFTimeInterval _warpLastForce;
+  CADisplayLink *_warpLink;
 }
 
 static NSMapTable<NSNumber *, RCTLoomPaintHost *> *RCTLoomPaintHosts;
@@ -549,11 +559,12 @@ vertex WarpV warpVertex(uint vid [[vertex_id]]) {
 }
 constexpr sampler s(filter::linear, address::clamp_to_zero, coord::pixel);
 // The paint behind the children, the children, and the paint in front of them, as one image at a pixel.
+// `pix` is in texture pixels: the textures are drawn at `u.pad.x` pixels per point, which can be below the screen's.
 float4 comp(float2 pix, texture2d<float> tex, texture2d<float> back, texture2d<float> below, texture2d<float> above, constant WarpU &u) {
   float4 c = tex.sample(s, pix);
   float4 g = back.sample(s, pix);
-  float4 b = below.sample(s, pix + u.bleed * u.scale);
-  float4 a = above.sample(s, pix + u.bleed * u.scale);
+  float4 b = below.sample(s, pix + u.bleed * u.pad.x);
+  float4 a = above.sample(s, pix + u.bleed * u.pad.x);
   float4 under = b + g * (1.0 - b.a);
   return a + (c + under * (1.0 - c.a)) * (1.0 - a.a);
 }
@@ -593,16 +604,17 @@ fragment float4 warpFragment(WarpV in [[stage_in]], texture2d<float> tex [[textu
       src = a.xy + float2(c * d.x - sn * d.y, sn * d.x + c * d.y);
     }
   } else if (k == 5) {
-    float2 o = a.xy * u.scale;
-    float4 r = comp(fc + o, tex, back, below, above, u);
-    float4 g = comp(fc, tex, back, below, above, u);
-    float4 bl = comp(fc - o, tex, back, below, above, u);
+    float2 o = a.xy * u.pad.x;
+    float2 tp = fc * (u.pad.x / u.scale);
+    float4 r = comp(tp + o, tex, back, below, above, u);
+    float4 g = comp(tp, tex, back, below, above, u);
+    float4 bl = comp(tp - o, tex, back, below, above, u);
     return float4(r.r, g.g, bl.b, max(r.a, max(g.a, bl.a)));
   } else if (k == 6) {
     float sz = max(a.x, 1.0);
     src = (floor(q / sz) + 0.5) * sz;
   }
-  return comp(src * u.scale, tex, back, below, above, u);
+  return comp(src * u.pad.x, tex, back, below, above, u);
 }
 )MSL";
 
@@ -633,6 +645,129 @@ static id<MTLRenderPipelineState> RCTLoomWarpPipeline(id<MTLDevice> device)
   return pipeline;
 }
 
+static inline void RCTLoomWarpMix(uint64_t &h, uint64_t v)
+{
+  h = (h ^ v) * 1099511628211ULL;
+}
+
+static inline void RCTLoomWarpMixFloat(uint64_t &h, CGFloat v)
+{
+  const float f = (float)v;
+  uint32_t bits;
+  std::memcpy(&bits, &f, sizeof(bits));
+  RCTLoomWarpMix(h, bits);
+}
+
+// What decides how the layer tree looks, cheaply: geometry, opacity, contents and children. The paint layers (Metal) are
+// not drawn into the warp. `needsContent` is set when a layer waits to be drawn or laid out, which changes its pixels
+// without changing anything here. `animating` is set when a layer runs an animation, whose frames never reach the model.
+static void RCTLoomWarpHash(CALayer *layer, uint64_t &h, BOOL &animating, BOOL &needsContent, BOOL root)
+{
+  if ([layer isKindOfClass:[CAMetalLayer class]]) {
+    return;
+  }
+  CALayer *source = layer;
+  if (layer.animationKeys.count > 0) {
+    animating = YES;
+    source = layer.presentationLayer ?: layer;
+  }
+  if (layer.needsDisplay || layer.needsLayout) {
+    needsContent = YES;
+  }
+  RCTLoomWarpMix(h, (uint64_t)(uintptr_t)(__bridge void *)layer);
+  const CGRect b = source.bounds;
+  RCTLoomWarpMixFloat(h, b.origin.x);
+  RCTLoomWarpMixFloat(h, b.origin.y);
+  RCTLoomWarpMixFloat(h, b.size.width);
+  RCTLoomWarpMixFloat(h, b.size.height);
+  RCTLoomWarpMixFloat(h, source.position.x);
+  RCTLoomWarpMixFloat(h, source.position.y);
+  RCTLoomWarpMixFloat(h, source.zPosition);
+  if (!root) {
+    RCTLoomWarpMixFloat(h, source.opacity);
+  }
+  RCTLoomWarpMix(h, source.hidden ? 1 : 0);
+  RCTLoomWarpMixFloat(h, source.cornerRadius);
+  RCTLoomWarpMixFloat(h, source.borderWidth);
+  const CATransform3D t = source.transform;
+  RCTLoomWarpMixFloat(h, t.m11);
+  RCTLoomWarpMixFloat(h, t.m12);
+  RCTLoomWarpMixFloat(h, t.m21);
+  RCTLoomWarpMixFloat(h, t.m22);
+  RCTLoomWarpMixFloat(h, t.m41);
+  RCTLoomWarpMixFloat(h, t.m42);
+  RCTLoomWarpMix(h, (uint64_t)(uintptr_t)(__bridge void *)layer.contents);
+  if (layer.backgroundColor != NULL) {
+    RCTLoomWarpMix(h, (uint64_t)CFHash(layer.backgroundColor));
+  }
+  for (CALayer *sub in layer.sublayers) {
+    RCTLoomWarpHash(sub, h, animating, needsContent, NO);
+  }
+}
+
+- (uint64_t)warpFingerprintAnimating:(BOOL *)animating needsContent:(BOOL *)needsContent
+{
+  uint64_t h = 1469598103934665603ULL;
+  RCTLoomWarpHash(_view.layer, h, *animating, *needsContent, YES);
+  return h;
+}
+
+static NSHashTable<RCTLoomPaintHost *> *RCTLoomWarpHosts;
+static CFRunLoopObserverRef RCTLoomWarpObserver;
+
+// Before each trip of the main run loop to sleep, and before Core Animation lays out and draws (so a layer that waits for
+// either is seen), each warped view checks whether its content changed. An idle screen runs nothing.
+- (void)warpObserve
+{
+  if (RCTLoomWarpHosts == nil) {
+    RCTLoomWarpHosts = [NSHashTable weakObjectsHashTable];
+  }
+  [RCTLoomWarpHosts addObject:self];
+  if (RCTLoomWarpObserver == NULL) {
+    RCTLoomWarpObserver = CFRunLoopObserverCreateWithHandler(NULL, kCFRunLoopBeforeWaiting, YES, 1000000, ^(CFRunLoopObserverRef, CFRunLoopActivity) {
+      for (RCTLoomPaintHost *host in [RCTLoomWarpHosts allObjects]) {
+        [host warpPoll];
+      }
+    });
+    CFRunLoopAddObserver(CFRunLoopGetMain(), RCTLoomWarpObserver, kCFRunLoopCommonModes);
+  }
+}
+
+- (void)warpUnobserve
+{
+  [RCTLoomWarpHosts removeObject:self];
+  if (RCTLoomWarpHosts.count == 0 && RCTLoomWarpObserver != NULL) {
+    CFRunLoopRemoveObserver(CFRunLoopGetMain(), RCTLoomWarpObserver, kCFRunLoopCommonModes);
+    CFRelease(RCTLoomWarpObserver);
+    RCTLoomWarpObserver = NULL;
+  }
+}
+
+- (void)warpPoll
+{
+  if (_view == nil || _tag == 0 || !_warpDrawn) {
+    return;
+  }
+  BOOL animating = NO;
+  BOOL needsContent = NO;
+  const uint64_t fingerprint = [self warpFingerprintAnimating:&animating needsContent:&needsContent];
+  const CFTimeInterval now = CACurrentMediaTime();
+  // A layer that keeps waiting to be drawn would redraw on every trip; at most once a frame.
+  if ((needsContent && now - _warpLastForce > 0.015) || fingerprint != _warpFingerprint) {
+    _warpLastForce = now;
+    // Drawn after this trip's Core Animation commit has laid out and drawn the layers.
+    _warpForce = YES;
+    dispatch_async(dispatch_get_main_queue(), ^{
+      [self markDirty];
+    });
+  }
+}
+
+- (void)warpTick:(CADisplayLink *)link
+{
+  [self markDirty];
+}
+
 // A transparent 1x1 texture, bound where there is no paint to draw.
 - (id<MTLTexture>)warpDummyTexture:(RCTLoomPaintRenderer *)renderer
 {
@@ -650,6 +785,13 @@ static id<MTLRenderPipelineState> RCTLoomWarpPipeline(id<MTLDevice> device)
 
 - (void)warpRemove
 {
+  [self warpUnobserve];
+  [_warpLink invalidate];
+  _warpLink = nil;
+  _warpDrawn = NO;
+  _warpFingerprint = 0;
+  _warpPaintDrawn.clear();
+  _warpPaintWas = NO;
   [_warpLayer removeFromSuperlayer];
   _warpLayer = nil;
   _warpSource = nil;
@@ -726,6 +868,8 @@ static id<MTLRenderPipelineState> RCTLoomWarpPipeline(id<MTLDevice> device)
   RCTLoomPaintRenderer *renderer = [RCTLoomPaintRenderer shared];
   const CGSize size = view.bounds.size;
   const CGFloat scale = view.traitCollection.displayScale;
+  // The capture is drawn at up to 2 pixels per point: a warp does not show more, and the cost follows the area.
+  const CGFloat texScale = MIN(scale, kWarpMaxTextureScale);
   CALayer *host = view.layer.superlayer;
   if (renderer == nil || host == nil || size.width < 1 || size.height < 1) {
     return;
@@ -739,8 +883,28 @@ static id<MTLRenderPipelineState> RCTLoomWarpPipeline(id<MTLDevice> device)
   if (pipeline == nil) {
     return;
   }
-  const CGSize pixels = CGSizeMake(MIN(ceil(size.width * scale), kMaxDrawableSide), MIN(ceil(size.height * scale), kMaxDrawableSide));
-  if (_warpLayer == nil || !CGSizeEqualToSize(_warpPixels, pixels)) {
+  [self warpObserve];
+  BOOL animating = NO;
+  BOOL needsContent = NO;
+  const uint64_t fingerprint = [self warpFingerprintAnimating:&animating needsContent:&needsContent];
+  if (animating && _warpLink == nil) {
+    _warpLink = [CADisplayLink displayLinkWithTarget:self selector:@selector(warpTick:)];
+    [_warpLink addToRunLoop:[NSRunLoop mainRunLoop] forMode:NSRunLoopCommonModes];
+  } else if (!animating && _warpLink != nil) {
+    [_warpLink invalidate];
+    _warpLink = nil;
+  }
+  const CGSize pixels = CGSizeMake(MIN(ceil(size.width * texScale), kMaxDrawableSide), MIN(ceil(size.height * texScale), kMaxDrawableSide));
+  const CGSize screenPixels = CGSizeMake(MIN(ceil(size.width * scale), kMaxDrawableSide), MIN(ceil(size.height * scale), kMaxDrawableSide));
+  const BOOL resized = _warpLayer == nil || !CGSizeEqualToSize(_warpPixels, pixels);
+  const BOOL paintChanged = painted ? (_frame != _warpPaintDrawn || _warpBelow == nil) : _warpPaintWas;
+  const BOOL recapture = resized || _warpForce || fingerprint != _warpFingerprint || painted != _warpPaintWas;
+  const BOOL uniformsChanged = std::memcmp(u, _warpDrawnUniforms, sizeof(u)) != 0;
+  if (!recapture && !paintChanged && !uniformsChanged && _warpDrawn) {
+    return;
+  }
+  _warpForce = NO;
+  if (resized) {
     _warpPixels = pixels;
     MTLTextureDescriptor *td = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm
                                                                                   width:(NSUInteger)pixels.width
@@ -753,49 +917,54 @@ static id<MTLRenderPipelineState> RCTLoomWarpPipeline(id<MTLDevice> device)
     if (_warpLayer == nil) {
       _warpLayer = [self makeLayerZ:0];
     }
-    _warpLayer.drawableSize = pixels;
+    _warpLayer.drawableSize = screenPixels;
     _warpLayer.contentsScale = scale;
   }
-  // The view's layer tree, drawn without the overlay (a sibling). Its opacity is restored only while it is drawn and set
-  // back before the transaction commits, so the screen never shows it. With paint, the background and border (below the
-  // paint) and the children (above it) are drawn apart, so the paint can go between them.
-  [CATransaction begin];
-  [CATransaction setDisableActions:YES];
-  if (_warpHidden) {
-    view.layer.opacity = _warpOpacity;
-  }
-  if (![self warpCapture:_warpBytes into:_warpSource pixels:pixels size:size part:painted ? 2 : 0]) {
-    [CATransaction commit];
-    return;
-  }
-  if (painted) {
-    if (_warpBack == nil || _warpBack.width != _warpSource.width || _warpBack.height != _warpSource.height) {
-      MTLTextureDescriptor *bd = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm
-                                                                                    width:_warpSource.width
-                                                                                   height:_warpSource.height
-                                                                                mipmapped:NO];
-      bd.storageMode = MTLStorageModeShared;
-      _warpBack = [renderer.device newTextureWithDescriptor:bd];
-      _warpBackBytes = [NSMutableData dataWithLength:_warpBytes.length];
+  if (recapture) {
+    // The view's layer tree, drawn without the overlay (a sibling). Its opacity is restored only while it is drawn and set
+    // back before the transaction commits, so the screen never shows it. With paint, the background and border (below
+    // the paint) and the children (above it) are drawn apart, so the paint can go between them.
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    if (_warpHidden) {
+      view.layer.opacity = _warpOpacity;
     }
-    [self warpCapture:_warpBackBytes into:_warpBack pixels:pixels size:size part:1];
+    if (![self warpCapture:_warpBytes into:_warpSource pixels:pixels size:size part:painted ? 2 : 0]) {
+      [CATransaction commit];
+      return;
+    }
+    if (painted) {
+      if (_warpBack == nil || _warpBack.width != _warpSource.width || _warpBack.height != _warpSource.height) {
+        MTLTextureDescriptor *bd = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm
+                                                                                      width:_warpSource.width
+                                                                                     height:_warpSource.height
+                                                                                  mipmapped:NO];
+        bd.storageMode = MTLStorageModeShared;
+        _warpBack = [renderer.device newTextureWithDescriptor:bd];
+        _warpBackBytes = [NSMutableData dataWithLength:_warpBytes.length];
+      }
+      [self warpCapture:_warpBackBytes into:_warpBack pixels:pixels size:size part:1];
+    }
+    if (!_warpHidden) {
+      _warpOpacity = view.layer.opacity;
+      _warpHidden = YES;
+    }
+    // Not 0: UIKit's hit test skips views below an alpha of 0.01, and the view must keep its touches.
+    view.layer.opacity = 0.011f;
+    if (_warpLayer.superlayer != host) {
+      [host addSublayer:_warpLayer];
+    }
+    _warpLayer.bounds = view.layer.bounds;
+    _warpLayer.position = view.layer.position;
+    _warpLayer.anchorPoint = view.layer.anchorPoint;
+    _warpLayer.transform = view.layer.transform;
+    _warpLayer.zPosition = view.layer.zPosition + 0.5;
+    [CATransaction commit];
+    // The fingerprint is taken again: drawing restored and set back the root's opacity, which it leaves out.
+    _warpFingerprint = fingerprint;
   }
-  if (!_warpHidden) {
-    _warpOpacity = view.layer.opacity;
-    _warpHidden = YES;
-  }
-  // Not 0: UIKit's hit test skips views below an alpha of 0.01, and the view must keep its touches.
-  view.layer.opacity = 0.011f;
-
-  if (_warpLayer.superlayer != host) {
-    [host addSublayer:_warpLayer];
-  }
-  _warpLayer.bounds = view.layer.bounds;
-  _warpLayer.position = view.layer.position;
-  _warpLayer.anchorPoint = view.layer.anchorPoint;
-  _warpLayer.transform = view.layer.transform;
-  _warpLayer.zPosition = view.layer.zPosition + 0.5;
-  [CATransaction commit];
+  std::memcpy(_warpDrawnUniforms, u, sizeof(u));
+  _warpDrawn = YES;
   id<CAMetalDrawable> drawable = [_warpLayer nextDrawable];
   if (drawable == nil) {
     return;
@@ -813,8 +982,8 @@ static id<MTLRenderPipelineState> RCTLoomWarpPipeline(id<MTLDevice> device)
   if (painted && RCTLoomPaintReadHeader(_frame.data(), _frame.size(), &head)) {
     bleed = simd_make_float2((float)head.bleedLeft, (float)head.bleedTop);
     const CGSize paintPixels = CGSizeMake(
-        MIN(ceil((size.width + head.bleedLeft + head.bleedRight) * scale), kMaxDrawableSide),
-        MIN(ceil((size.height + head.bleedTop + head.bleedBottom) * scale), kMaxDrawableSide));
+        MIN(ceil((size.width + head.bleedLeft + head.bleedRight) * texScale), kMaxDrawableSide),
+        MIN(ceil((size.height + head.bleedTop + head.bleedBottom) * texScale), kMaxDrawableSide));
     if (_warpBelow == nil || !CGSizeEqualToSize(_warpPaintPixels, paintPixels)) {
       _warpPaintPixels = paintPixels;
       MTLTextureDescriptor *pd = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm
@@ -826,15 +995,22 @@ static id<MTLRenderPipelineState> RCTLoomWarpPipeline(id<MTLDevice> device)
       _warpBelow = [renderer.device newTextureWithDescriptor:pd];
       _warpAbove = [renderer.device newTextureWithDescriptor:pd];
     }
-    if (head.aboveStart > (size_t)LoomPaint::kHeader &&
-        [renderer encodeFrame:_frame.data() count:_frame.size() section:0 scale:(float)scale clear:YES texture:_warpBelow commandBuffer:cb]) {
-      below = _warpBelow;
+    const BOOL redrawPaint = paintChanged || recapture || resized;
+    if (head.aboveStart > (size_t)LoomPaint::kHeader) {
+      if (!redrawPaint || [renderer encodeFrame:_frame.data() count:_frame.size() section:0 scale:(float)texScale clear:YES texture:_warpBelow commandBuffer:cb]) {
+        below = _warpBelow;
+      }
     }
-    if (head.total > head.aboveStart &&
-        [renderer encodeFrame:_frame.data() count:_frame.size() section:1 scale:(float)scale clear:YES texture:_warpAbove commandBuffer:cb]) {
-      above = _warpAbove;
+    if (head.total > head.aboveStart) {
+      if (!redrawPaint || [renderer encodeFrame:_frame.data() count:_frame.size() section:1 scale:(float)texScale clear:YES texture:_warpAbove commandBuffer:cb]) {
+        above = _warpAbove;
+      }
     }
+    _warpPaintDrawn = _frame;
+  } else {
+    _warpPaintDrawn.clear();
   }
+  _warpPaintWas = painted;
   id<MTLRenderCommandEncoder> enc = [cb renderCommandEncoderWithDescriptor:pass];
   RCTLoomWarpU uniforms;
   uniforms.kind = u[0];
@@ -843,7 +1019,7 @@ static id<MTLRenderPipelineState> RCTLoomWarpPipeline(id<MTLDevice> device)
   uniforms.scale = (float)scale;
   uniforms.size = simd_make_float2((float)size.width, (float)size.height);
   uniforms.bleed = bleed;
-  uniforms.pad = simd_make_float2(0, 0);
+  uniforms.pad = simd_make_float2((float)texScale, 0);
   [enc setRenderPipelineState:pipeline];
   [enc setFragmentTexture:_warpSource atIndex:0];
   [enc setFragmentTexture:below atIndex:1];

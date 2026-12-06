@@ -64,17 +64,16 @@ background and the children, and the whole picture is warped.
 - **Android:** Android 13 (API 33) and later, through a runtime shader on the view. It reads the view
   live, so anything that changes inside the view shows in the warp at once. Older versions draw the
   view without the effect.
-- **iOS:** the view is drawn to a texture each frame and a shader reads it. A warp that animates
-  (it reads the clock, a touch, a scroll or any native value) redraws every frame. A warp with only
-  fixed numbers redraws when the view or its props change, so give a warp that must follow changes in
-  its children an animated number, such as a `phase` that follows `clock`.
+- **iOS:** the view is drawn to a texture and a shader reads it. The texture is redrawn only when
+  the view's content changes (a child, its layout, its text, its paint, an animation inside it), so a
+  warp that animates over still content costs one shader pass per frame and an idle warp costs
+  nothing. The texture is drawn at up to 2 pixels per point. Views with their own `paint` inside a
+  warped view are not part of the picture.
 
 ## Cost
 
 Nothing is paid by a view without `warp`. A warped view costs a shader pass over its own area, so
-the cost follows the pixels warped: a card is cheap and a full screen is not. On iOS the view is also
-drawn to a texture on the CPU each frame, about 0.9 ms for a 160 by 120 point view on a simulator, so
-keep warped views small and few. For effects beyond these six, or for a whole screen, use a graphics
+the cost follows the pixels warped: a card is cheap and a full screen is not. On iOS a change inside the view also redraws it to a texture on the CPU, about 0.9 ms for a 160 by 120 point view on a simulator, and only when something changed. Keep warped views small and few. For effects beyond these six, or for a whole screen, use a graphics
 library such as Skia or WebGPU.
 
 ## What it does not do
