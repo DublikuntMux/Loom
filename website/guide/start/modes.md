@@ -244,7 +244,7 @@ taps.
 
 |                                                          | Main thread (`loom.js=main`)                            | Background JS thread (`loom.js=background`)                      |
 | -------------------------------------------------------- | ------------------------------------------------------- | ---------------------------------------------------------------- |
-| Tap to visible change                                    | Same frame, like a native app | Usually one frame later                         |
+| Tap to visible change                                    | Same frame, like a native app                           | Usually one frame later                                          |
 | When JavaScript is slower than a frame                   | The frame waits: **jank**                               | Frames stay on time, content is late: **stale or blank content** |
 | What the screen shows                                    | Always consistent with your state                       | Can trail your state by a frame or more                          |
 | Scrolling and native animations while JavaScript is busy | Pause with it                                           | Keep running                                                     |

@@ -102,4 +102,5 @@ or with `/// <reference types="react-native-loom/props" />` in one file.
 - View styles and Image styles: `transition`, `when`, and the state keys such as `':pressed'`
   ([Motion](/reference/motion), [Layout and text](/reference/layout)).
 - Text styles: `when`.
+- `paint` on `View`, `Text`, `ScrollView` and `TextInput`, and `warp` on the same four ([Drawing with paint](/guide/motion/paint), [Warping views](/guide/motion/warp)).
 - TextInput: `textCase` and `allowedCharacters` ([Layout and text](/reference/layout#text)).
