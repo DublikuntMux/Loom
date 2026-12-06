@@ -1509,6 +1509,13 @@ internal object TextLayoutManager {
         // `result.layout.text` may be ellipsized; keep the full text for a11y.
         sourceText = text,
     ).also {
+      if (
+          allowSimplePlainTextFastPath &&
+              (reactTags.isEmpty() || (reactTags.size == 1 && ReactNativeFeatureFlags.enablePreparedTextLayout())) &&
+              isSingleStyleText(text, fragments, attributedString, paragraphAttributes, baseTextAttributes)
+      ) {
+        it.plainSource = PlainTextSource(paint, attributedString, paragraphAttributes)
+      }
       if (profile != null) {
         it.profileEnabled = true
         it.profileSpannableBuildNanos = profile.spannableBuildNanos
@@ -1520,6 +1527,100 @@ internal object TextLayoutManager {
         it.profileSimplePlainTextFastPath = simpleText != null
       }
     }
+  }
+
+  /**
+   * One fragment, one set of attributes over the whole text, and nothing that depends on the string: another string
+   * with the same attributes is this layout's spans over the new text.
+   */
+  private fun isSingleStyleText(
+      text: Spannable,
+      fragments: MapBuffer,
+      attributedString: MapBuffer,
+      paragraphAttributes: MapBuffer,
+      baseTextAttributes: TextAttributeProps,
+  ): Boolean {
+    if (fragments.count != 1 || text.length == 0 || baseTextAttributes.textEffects.isNotEmpty()) return false
+    if (
+        paragraphAttributes.contains(PA_KEY_ADJUST_FONT_SIZE_TO_FIT) &&
+            paragraphAttributes.getBoolean(PA_KEY_ADJUST_FONT_SIZE_TO_FIT)
+    ) {
+      return false
+    }
+    val fragment = fragments.getMapBuffer(0)
+    if (
+        (fragment.contains(FR_KEY_IS_ATTACHMENT) && fragment.getBoolean(FR_KEY_IS_ATTACHMENT)) ||
+            fragment.getMapBuffer(FR_KEY_TEXT_ATTRIBUTES) !=
+                attributedString.getMapBuffer(AS_KEY_BASE_ATTRIBUTES)
+    ) {
+      return false
+    }
+    val role = baseTextAttributes.role
+    if (
+        role == ReactAccessibilityDelegate.Role.LINK ||
+            (role == null &&
+                baseTextAttributes.accessibilityRole == ReactAccessibilityDelegate.AccessibilityRole.LINK)
+    ) {
+      return false
+    }
+    for (span in text.getSpans(0, text.length, Any::class.java)) {
+      if (text.getSpanStart(span) != 0 || text.getSpanEnd(span) != text.length) return false
+    }
+    return true
+  }
+
+  /**
+   * A layout for `string` from a single-style layout with the same attributes: no attribute decoding, no paint, and
+   * the template's spans put over the new text. Null when `template` is not one.
+   */
+  @JvmStatic
+  @OptIn(UnstableReactNativeAPI::class)
+  fun createPlainPreparedLayout(
+      template: PreparedLayout,
+      string: String,
+      reactTag: Int,
+      width: Float,
+      widthYogaMeasureMode: YogaMeasureMode,
+      height: Float,
+      heightYogaMeasureMode: YogaMeasureMode,
+  ): PreparedLayout? {
+    val source = template.plainSource ?: return null
+    val content = TextTransform.apply(string, template.baseTextAttributes.textTransform)
+    if (content.isEmpty()) return null
+    val text = SpannableString(content)
+    val templateText = template.sourceText as Spannable
+    for (span in templateText.getSpans(0, templateText.length, Any::class.java)) {
+      text.setSpan(span, 0, text.length, templateText.getSpanFlags(span))
+    }
+    val result =
+        createLayout(
+            text,
+            source.paint,
+            source.attributedString,
+            source.paragraphAttributes,
+            width,
+            widthYogaMeasureMode,
+            height,
+            heightYogaMeasureMode,
+        )
+    val verticalOffset =
+        getVerticalOffset(
+            result.layout,
+            source.paragraphAttributes,
+            height,
+            heightYogaMeasureMode,
+            template.maximumNumberOfLines,
+        )
+    return PreparedLayout(
+        result.layout,
+        template.maximumNumberOfLines,
+        verticalOffset,
+        if (template.reactTags.isEmpty()) EMPTY_REACT_TAGS else intArrayOf(reactTag),
+        result.textBreakStrategy,
+        result.justificationMode,
+        template.baseTextAttributes,
+        sourceText = text,
+    ).also { it.plainSource = source }
   }
 
   /**
