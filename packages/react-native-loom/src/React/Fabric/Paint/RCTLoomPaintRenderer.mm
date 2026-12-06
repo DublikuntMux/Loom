@@ -20,7 +20,7 @@
 namespace {
 
 enum Op { kRRect = 1, kCircle = 2, kOval = 3, kLine = 4, kArc = 5, kPath = 6, kText = 7, kPush = 10, kPop = 11, kClip = 12 };
-constexpr int kHeader = 10;
+constexpr int kHeader = 12;
 constexpr int kMaxStops = 16;
 constexpr int kMaxClips = 4;
 constexpr float kPi = 3.14159265358979f;
@@ -310,6 +310,19 @@ fragment float4 loomPaintFragment(VOut in [[stage_in]], constant ShapeU *SA [[bu
     res *= clamp(0.5 - d * S.clips[i].t.z, 0.0, 1.0);
   }
   return res;
+}
+
+struct QuadOut { float4 pos [[position]]; float2 uv; };
+vertex QuadOut loomQuadVertex(uint vid [[vertex_id]]) {
+  float2 p = float2((vid << 1) & 2, vid & 2);
+  QuadOut o;
+  o.pos = float4(p * 2.0 - 1.0, 0.0, 1.0);
+  o.uv = float2(p.x, 1.0 - p.y);
+  return o;
+}
+fragment float4 loomQuadFragment(QuadOut in [[stage_in]], texture2d<float> tex [[texture(0)]]) {
+  constexpr sampler s(filter::nearest, address::clamp_to_edge);
+  return tex.sample(s, in.uv);
 }
 )MSL";
 
@@ -975,16 +988,19 @@ bool RCTLoomPaintReadHeader(const float *f, size_t n, RCTLoomPaintHeader *h)
   h->bleedLeft = std::max(0.0f, f[4]);
   h->aboveStart = (size_t)above;
   h->total = (size_t)total;
-  const float sb = f[7], sa = f[8];
-  h->staticBelowEnd = (sb >= kHeader && sb <= above) ? (size_t)sb : (size_t)kHeader;
-  h->staticAboveEnd = (sa >= above && sa <= total) ? (size_t)sa : (size_t)above;
-  h->programId = f[9];
+  const auto inside = [](float v, float lo, float hi, size_t fallback) { return (v >= lo && v <= hi) ? (size_t)v : fallback; };
+  h->belowRunStart = inside(f[7], kHeader, above, kHeader);
+  h->belowRunEnd = std::max(h->belowRunStart, inside(f[8], kHeader, above, kHeader));
+  h->aboveRunStart = inside(f[9], above, total, (size_t)above);
+  h->aboveRunEnd = std::max(h->aboveRunStart, inside(f[10], above, total, (size_t)above));
+  h->programId = f[11];
   return true;
 }
 
 @implementation RCTLoomPaintRenderer {
   id<MTLLibrary> _library;
   id<MTLRenderPipelineState> _pipelines[5];
+  id<MTLRenderPipelineState> _quadPipeline;
   id<MTLTexture> _dummy;
   std::mutex _lock;
   std::unordered_map<uint64_t, Mask> _masks;
@@ -1248,6 +1264,40 @@ static PaintU makePaint(const PaintD &p)
   return u;
 }
 
+- (BOOL)compositeTexture:(id<MTLTexture>)source onto:(id<MTLTexture>)texture commandBuffer:(id<MTLCommandBuffer>)cb
+{
+  if (source == nil || texture == nil || [self pipelineForBlend:0 pass:0] == nil) {
+    return NO;
+  }
+  if (_quadPipeline == nil) {
+    MTLRenderPipelineDescriptor *desc = [MTLRenderPipelineDescriptor new];
+    desc.vertexFunction = [_library newFunctionWithName:@"loomQuadVertex"];
+    desc.fragmentFunction = [_library newFunctionWithName:@"loomQuadFragment"];
+    MTLRenderPipelineColorAttachmentDescriptor *c = desc.colorAttachments[0];
+    c.pixelFormat = MTLPixelFormatBGRA8Unorm;
+    c.blendingEnabled = YES;
+    c.rgbBlendOperation = c.alphaBlendOperation = MTLBlendOperationAdd;
+    c.sourceRGBBlendFactor = c.sourceAlphaBlendFactor = MTLBlendFactorOne;
+    c.destinationRGBBlendFactor = c.destinationAlphaBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
+    NSError *error = nil;
+    _quadPipeline = [_device newRenderPipelineStateWithDescriptor:desc error:&error];
+    if (_quadPipeline == nil) {
+      NSLog(@"Loom paint: pipeline creation failed: %@", error);
+      return NO;
+    }
+  }
+  MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
+  pass.colorAttachments[0].texture = texture;
+  pass.colorAttachments[0].loadAction = MTLLoadActionLoad;
+  pass.colorAttachments[0].storeAction = MTLStoreActionStore;
+  id<MTLRenderCommandEncoder> enc = [cb renderCommandEncoderWithDescriptor:pass];
+  [enc setRenderPipelineState:_quadPipeline];
+  [enc setFragmentTexture:source atIndex:0];
+  [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+  [enc endEncoding];
+  return YES;
+}
+
 - (BOOL)encodeFrame:(const float *)f
               count:(size_t)count
             section:(int)section
@@ -1275,11 +1325,15 @@ static PaintU makePaint(const PaintD &p)
   }
   size_t from = section == 0 ? (size_t)kHeader : head.aboveStart;
   size_t to = section == 0 ? head.aboveStart : head.total;
-  const size_t split = section == 0 ? head.staticBelowEnd : head.staticAboveEnd;
+  const size_t staticFrom = section == 0 ? head.belowRunStart : head.aboveRunStart;
+  const size_t staticTo = section == 0 ? head.belowRunEnd : head.aboveRunEnd;
   if (part == 1) {
-    to = split;
+    from = staticFrom;
+    to = staticTo;
   } else if (part == 2) {
-    from = split;
+    to = staticFrom;
+  } else if (part == 3) {
+    from = staticTo;
   }
   if (_texts.size() > 64) {
     _texts.clear();

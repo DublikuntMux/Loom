@@ -28,11 +28,12 @@ namespace facebook::react {
 class LoomPaint {
  public:
   /**
-   * The frame's header: `[version, bleedT, bleedR, bleedB, bleedL, aboveStart, total, staticBelowEnd, staticAboveEnd,
-   * programId]`. The ops in `[kHeader, staticBelowEnd)` and `[aboveStart, staticAboveEnd)` hold no native value, so they
-   * are the same in every frame of the program `programId`: a platform can draw them once and keep the result.
+   * The frame's header: `[version, bleedT, bleedR, bleedB, bleedL, aboveStart, total, belowRunStart, belowRunEnd,
+   * aboveRunStart, aboveRunEnd, programId]`. Each section has a run of consecutive ops that hold no native value, so
+   * they are the same in every frame of the program `programId`: a platform can draw them once and keep the result,
+   * and draw the ops before and after the run each frame. An empty run starts and ends at its section's start.
    */
-  static constexpr int kHeader = 10;
+  static constexpr int kHeader = 12;
 
   enum Op : int {
     kRRect = 1,

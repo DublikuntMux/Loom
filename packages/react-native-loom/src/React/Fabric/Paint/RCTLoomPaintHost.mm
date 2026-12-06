@@ -550,8 +550,9 @@ static UIWindow *RCTLoomPaintKeyWindow(void)
   RCTLoomPaintReadHeader(_frame.data(), _frame.size(), &head);
   const size_t from = section == 0 ? (size_t)LoomPaint::kHeader : head.aboveStart;
   const size_t to = section == 0 ? head.aboveStart : head.total;
-  const size_t split = section == 0 ? head.staticBelowEnd : head.staticAboveEnd;
-  if (split > from && split < to) {
+  const size_t runStart = section == 0 ? head.belowRunStart : head.aboveRunStart;
+  const size_t runEnd = section == 0 ? head.belowRunEnd : head.aboveRunEnd;
+  if (runEnd > runStart && (runStart > from || runEnd < to)) {
     ok = [self renderSplitSection:section frame:head scale:scale drawable:drawable commandBuffer:cb renderer:renderer];
   } else {
     _staticTex[section] = nil;
@@ -592,7 +593,7 @@ static UIWindow *RCTLoomPaintKeyWindow(void)
                                                                                   width:target.width
                                                                                  height:target.height
                                                                               mipmapped:NO];
-    td.usage = MTLTextureUsageRenderTarget;
+    td.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
     td.storageMode = MTLStorageModePrivate;
     id<MTLTexture> tex = [renderer.device newTextureWithDescriptor:td];
     if (tex == nil ||
@@ -607,10 +608,25 @@ static UIWindow *RCTLoomPaintKeyWindow(void)
   }
   CAMetalLayer *layer = section == 0 ? _below : _above;
   layer.framebufferOnly = NO;
-  id<MTLBlitCommandEncoder> blit = [cb blitCommandEncoder];
-  [blit copyFromTexture:_staticTex[section] toTexture:target];
-  [blit endEncoding];
-  return [renderer encodeFrame:_frame.data() count:_frame.size() section:section part:2 scale:(float)scale clear:NO texture:target commandBuffer:cb];
+  const size_t runStart = section == 0 ? head.belowRunStart : head.aboveRunStart;
+  const size_t from = section == 0 ? (size_t)LoomPaint::kHeader : head.aboveStart;
+  if (runStart == from) {
+    // The run opens the section: it is copied in as the starting contents.
+    id<MTLBlitCommandEncoder> blit = [cb blitCommandEncoder];
+    [blit copyFromTexture:_staticTex[section] toTexture:target];
+    [blit endEncoding];
+  } else {
+    if (![renderer encodeFrame:_frame.data() count:_frame.size() section:section part:2 scale:(float)scale clear:YES texture:target commandBuffer:cb] ||
+        ![renderer compositeTexture:_staticTex[section] onto:target commandBuffer:cb]) {
+      return NO;
+    }
+  }
+  const size_t to = section == 0 ? head.aboveStart : head.total;
+  const size_t runEnd = section == 0 ? head.belowRunEnd : head.aboveRunEnd;
+  if (runEnd >= to) {
+    return YES;
+  }
+  return [renderer encodeFrame:_frame.data() count:_frame.size() section:section part:3 scale:(float)scale clear:NO texture:target commandBuffer:cb];
 }
 
 #pragma mark - Warp
