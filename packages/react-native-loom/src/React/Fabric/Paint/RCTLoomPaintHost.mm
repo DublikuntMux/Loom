@@ -1063,6 +1063,13 @@ fragment float4 warpFragment(WarpV in [[stage_in]], texture2d<float> tex [[textu
       if (h.back && tq < F) {
         float4 flat = curlLit(comp(q * u.pad.x, tex, back, below, above, kids, u), 0.0, false, a.w);
         col = col + flat * (1.0 - col.a);
+      } else if (h.back && tq < F + r) {
+        // Over the roll the upper arc lies on the lower one, which shows through where the upper is clear.
+        float th1 = asin(clamp((tq - F) / r, 0.0, 1.0));
+        if (F + r * th1 <= len) {
+          float4 lower = curlLit(comp((q + dir * (F + r * th1 - tq)) * u.pad.x, tex, back, below, above, kids, u), th1, false, a.w);
+          col = col + lower * (1.0 - col.a);
+        }
       }
     }
     bool raised = h.on && h.theta > 0.0;
