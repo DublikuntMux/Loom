@@ -164,8 +164,8 @@ child, on the reserved tag `nativeTag + 2`.
 under a probe observer:
 
 ```js
-function derive(fn) {
-  const value = runUnderProbe(fn);       // what did fn read?
+function derive(fn) {                    // trimmed from LoomSignals.js
+  const value = runUnderProbe(fn);       // fn runs once, and the probe records what it read
   if (probe.deps === null) {
     return value;                        // no Loom state: exactly what the JSX would have passed
   }

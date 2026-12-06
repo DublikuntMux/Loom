@@ -177,8 +177,10 @@ The full interface:
 | `dispatchCommand`, `sendAccessibilityEvent`, `setIsJSResponder` | UI                                            | `UIManager` operations addressed by tag.                                                                                                                                                                                               |
 | `getScrollOffset(surface, tag)`                                 | UI, or any thread with `liveReadsOnAnyThread` | Live scroll position in DIP. Default `{0, 0}`.                                                                                                                                                                                         |
 | `getViewLocationInSurface(surface, tag)`                        | UI, or any thread with `liveReadsOnAnyThread` | A mounted view's origin relative to its surface root, or `nullopt`.                                                                                                                                                                    |
+| `getLiveReads(surface, scrollTags, locationTag)`                | UI, or any thread with `liveReadsOnAnyThread` | The scroll offsets of `scrollTags` and the origin of `locationTag` in one call, so a measurement crosses to the UI thread once. The default calls `getScrollOffset` and `getViewLocationInSurface`. |
 | `textServices()`                                                | once                                          | The text engine, or null (text then uses an estimate).                                                                                                                                                                                 |
 | `traits()`                                                      | once, in `registerIn`                         | See below.                                                                                                                                                                                                                             |
+| `pooledViewCount()`                                             | UI                                            | Native views waiting in the platform's recycle pool, for `LoomPerformance` memory counters. Default 0.                                                                                                                                  |
 
 ## Props
 
@@ -361,7 +363,8 @@ already has everything a replay recreates.
 ## Build switches
 
 `LOOM_RENDERER`, `LOOM_WORKER` and `LOOM_PROFILE` select the renderer, the worker
-thread, whether JS runs on the UI thread, and profiling. `RN_JANK_REPORTER=1` turns on the debug
+thread and profiling. Where JavaScript runs is not a build switch: it is `loom.js`, or
+`LoomHost::setJavaScriptOnUIThread` for a custom host. `RN_JANK_REPORTER=1` turns on the debug
 main-thread jank reporter; its settings come from `runtime.readIntSetting`.
 
 ## Starting from the headless host

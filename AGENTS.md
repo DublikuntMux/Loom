@@ -17,7 +17,7 @@ A change is one unit of work: a feature, a fix, a refactor. It can span several 
 
 ## Overrides
 
-- Loom is a package of hash-tracked overrides applied to the unmodified `react-native` from npm; see [Maintaining Loom](website/architecture/maintaining.md).
+- Loom is a package of hash-tracked overrides applied to the unmodified `react-native` from npm; see [Overrides model](website/architecture/overrides.md).
 - A new file under `packages/react-native-loom/src/` must be listed in `overrides.json`.
 - To try JS changes in an app, run `npx loom materialize --force` in it, and restart Metro with `--reset-cache` when needed.
 - Libraries must work unchanged: emulate Fabric's contracts, and pay any cost only when a feature is used.
