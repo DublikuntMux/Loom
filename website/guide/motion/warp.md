@@ -54,6 +54,31 @@ Splits the red and blue channels apart by `dx` and `dy` points, as a glitch or a
 
 Coarse square pixels, `size` points wide.
 
+## `warp.curl`
+
+Peels the view back over a cylinder, like a sticker, a protective film or a page. The film rolls
+round the fold, the turned-over part shows its back, lit from the upper left, and it casts a
+shadow. Where the view has left, what is beneath it shows: put the curled view on top of the
+content it covers.
+
+```tsx
+const pan = usePanSource({release: {snapX: [-width, 0]}});
+
+<View onTouchStart={pan} warp={warp.curl({fold: pan.x.add(width).clamp(0, width)})}>
+  {/* the film */}
+</View>
+```
+
+`fold` is how far from the held edge the fold is, in points: the view is flat at its full length
+and gone at 0. `radius` is the roll's radius in points (18 by default). `angle` points from the
+held edge to the free one, in degrees: 0 holds the left edge and peels from the right. `light` and
+`shadow` scale the shading, from 0 to 1.
+
+On Android the view is drawn into a bitmap and bent as a mesh, so it works on every Android
+version, and the turned-over part can leave the view's box. The bitmap is redrawn only when the
+view's content changes. On iOS the curl is a shader and stays inside the view's box: leave room
+in the view for the part that folds back.
+
 ## Frames per second
 
 Every effect takes `fps`, for example `warp.wave({fps: 30})`: the most frames a second it redraws
@@ -66,7 +91,7 @@ background and the children, and the whole picture is warped.
 
 ## Where it runs
 
-- **Android:** Android 13 (API 33) and later, through a runtime shader on the view. It reads the view
+- **Android:** Android 13 (API 33) and later, through a runtime shader on the view, except `warp.curl`, which works on every version. It reads the view
   live, so anything that changes inside the view shows in the warp at once. Older versions draw the
   view without the effect.
 - **iOS:** the view is drawn to a texture and a shader reads it. The texture is redrawn only when
