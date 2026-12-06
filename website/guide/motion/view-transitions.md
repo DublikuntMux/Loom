@@ -45,6 +45,8 @@ registerViewTransitionClass('slow', {duration: 600, easing: 'ease-out'});
 registerViewTransitionClass('late', {delay: 150});
 
 <ViewTransition name="card" update="slow" enter="late">
+  <Card />
+</ViewTransition>
 ```
 
 | Option | Default | |

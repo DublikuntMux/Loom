@@ -95,7 +95,7 @@ const files = samples.map((sample, n) => {
 });
 
 const program = ts.createProgram(
-  files.map(f => f.name),
+  [...files.map(f => f.name), path.join(repo, 'packages/react-native-loom/props.d.ts')],
   {
     strict: true,
     noEmit: true,
@@ -106,6 +106,9 @@ const program = ts.createProgram(
     moduleResolution: ts.ModuleResolutionKind.Bundler,
     skipLibCheck: true,
     types: [],
+    // Loom's tree of React Native's types, which accept native values and signals in styles.
+    paths: {'react-native': [path.join(app, 'node_modules/.loom/react-native/types_generated/index.d.ts')]},
+    pathsBasePath: app,
   },
 );
 

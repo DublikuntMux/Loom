@@ -144,6 +144,7 @@ import {ViewTransition} from 'react';
 
 <LoomList
   data={messages}
+  keyExtractor={m => m.id}
   renderItem={({item}) => (
     <ViewTransition>
       <Message item={item} />
