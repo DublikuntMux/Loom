@@ -16,6 +16,7 @@ import android.view.Choreographer
 import android.view.MotionEvent
 import android.view.VelocityTracker
 import android.view.View
+import com.facebook.react.uimanager.IllegalViewOperationException
 import android.view.ViewConfiguration
 import android.view.ViewGroup
 import androidx.core.view.ViewCompat
@@ -172,7 +173,12 @@ internal object LoomPlatform {
 
   internal fun viewFor(tag: Int): View? {
     val surface = mounting?.get()?.getSurfaceManagerForView(tag) ?: return null
-    return if (surface.getViewExists(tag)) surface.getView(tag) else null
+    return try {
+      if (surface.getViewExists(tag)) surface.getView(tag) else null
+    } catch (ignored: IllegalViewOperationException) {
+      // The surface stopped between the check and the lookup.
+      null
+    }
   }
 
   private fun windowRect(view: View): android.graphics.Rect {
