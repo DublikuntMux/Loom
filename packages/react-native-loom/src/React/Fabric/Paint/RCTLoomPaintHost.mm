@@ -153,6 +153,11 @@ static const CGFloat kWarpMaxTextureScale = 2;
   BOOL _warpDrawn;
   CFTimeInterval _warpLastForce;
   CADisplayLink *_warpLink;
+  // The constant leading ops of each section, drawn once into a texture and copied in before the moving ones.
+  id<MTLTexture> _staticTex[2];
+  float _staticProgram[2];
+  CGSize _staticPixels[2];
+  CGFloat _staticScale[2];
 }
 
 static NSMapTable<NSNumber *, RCTLoomPaintHost *> *RCTLoomPaintHosts;
@@ -540,7 +545,18 @@ static UIWindow *RCTLoomPaintKeyWindow(void)
     return;
   }
   id<MTLCommandBuffer> cb = [renderer.queue commandBuffer];
-  const BOOL ok = [renderer encodeFrame:_frame.data() count:_frame.size() section:section scale:(float)scale clear:YES texture:drawable.texture commandBuffer:cb];
+  BOOL ok = NO;
+  RCTLoomPaintHeader head;
+  RCTLoomPaintReadHeader(_frame.data(), _frame.size(), &head);
+  const size_t from = section == 0 ? (size_t)LoomPaint::kHeader : head.aboveStart;
+  const size_t to = section == 0 ? head.aboveStart : head.total;
+  const size_t split = section == 0 ? head.staticBelowEnd : head.staticAboveEnd;
+  if (split > from && split < to) {
+    ok = [self renderSplitSection:section frame:head scale:scale drawable:drawable commandBuffer:cb renderer:renderer];
+  } else {
+    _staticTex[section] = nil;
+    ok = [renderer encodeFrame:_frame.data() count:_frame.size() section:section scale:(float)scale clear:YES texture:drawable.texture commandBuffer:cb];
+  }
   if (!ok) {
     return;
   }
@@ -557,6 +573,44 @@ static UIWindow *RCTLoomPaintKeyWindow(void)
     [cb presentDrawable:drawable];
     [cb commit];
   }
+}
+
+// A section with constant leading ops and moving ones after: the constant ones are drawn into a texture once per
+// program and size, copied into each drawable, and only the moving ones are encoded per frame.
+- (BOOL)renderSplitSection:(int)section
+                     frame:(const RCTLoomPaintHeader &)head
+                     scale:(CGFloat)scale
+                  drawable:(id<CAMetalDrawable>)drawable
+             commandBuffer:(id<MTLCommandBuffer>)cb
+                  renderer:(RCTLoomPaintRenderer *)renderer
+{
+  id<MTLTexture> target = drawable.texture;
+  const CGSize pixels = CGSizeMake(target.width, target.height);
+  if (_staticTex[section] == nil || _staticProgram[section] != head.programId || !CGSizeEqualToSize(_staticPixels[section], pixels) ||
+      _staticScale[section] != scale) {
+    MTLTextureDescriptor *td = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:target.pixelFormat
+                                                                                  width:target.width
+                                                                                 height:target.height
+                                                                              mipmapped:NO];
+    td.usage = MTLTextureUsageRenderTarget;
+    td.storageMode = MTLStorageModePrivate;
+    id<MTLTexture> tex = [renderer.device newTextureWithDescriptor:td];
+    if (tex == nil ||
+        ![renderer encodeFrame:_frame.data() count:_frame.size() section:section part:1 scale:(float)scale clear:YES texture:tex commandBuffer:cb]) {
+      _staticTex[section] = nil;
+      return NO;
+    }
+    _staticTex[section] = tex;
+    _staticProgram[section] = head.programId;
+    _staticPixels[section] = pixels;
+    _staticScale[section] = scale;
+  }
+  CAMetalLayer *layer = section == 0 ? _below : _above;
+  layer.framebufferOnly = NO;
+  id<MTLBlitCommandEncoder> blit = [cb blitCommandEncoder];
+  [blit copyFromTexture:_staticTex[section] toTexture:target];
+  [blit endEncoding];
+  return [renderer encodeFrame:_frame.data() count:_frame.size() section:section part:2 scale:(float)scale clear:NO texture:target commandBuffer:cb];
 }
 
 #pragma mark - Warp

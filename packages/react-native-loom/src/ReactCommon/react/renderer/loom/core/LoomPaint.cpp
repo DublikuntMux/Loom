@@ -165,6 +165,10 @@ struct LoomPaint::Program {
   bool hasPaint{true};
   /** Frames per second the program asks for while it animates; 0 is the display's rate. */
   double fps{0};
+  /** How many leading items of `below` and of `above` are constant, and the id the platform keys its caches by. */
+  size_t staticBelow{0};
+  size_t staticAbove{0};
+  uint32_t id{0};
   int warpKind{0};
   Num warpArgs[LoomPaint::kWarpArgs];
   bool clock{false};
@@ -187,6 +191,97 @@ struct LoomPaint::Touch {
 namespace {
 
 using Program = LoomPaint::Program;
+
+
+// ---- Constant items ------------------------------------------------------------------------------------------
+
+bool isConst(const ColorX& color) {
+  switch (color.kind) {
+    case ColorX::Kind::Const:
+      return true;
+    case ColorX::Kind::Node:
+      return false;
+    case ColorX::Kind::Alpha:
+      return color.a != nullptr && isConst(*color.a) && color.amount.constant;
+    case ColorX::Kind::Mix:
+      return color.a != nullptr && color.b != nullptr && isConst(*color.a) && isConst(*color.b) && color.amount.constant;
+  }
+  return false;
+}
+
+bool isConst(const PaintX& paint) {
+  if (paint.kind == PaintX::Kind::None) {
+    return true;
+  }
+  if (!isConst(paint.color) || !paint.x0.constant || !paint.y0.constant || !paint.x1.constant || !paint.y1.constant ||
+      !paint.radius.constant || !paint.start.constant) {
+    return false;
+  }
+  for (const auto& stop : paint.stops) {
+    if (!stop.position.constant || !isConst(stop.color)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+bool isConst(const StyleX& style) {
+  return isConst(style.fill) && isConst(style.stroke) && style.strokeWidth.constant && style.shadowBlur.constant &&
+      style.shadowDx.constant && style.shadowDy.constant && isConst(style.shadowColor) && style.opacity.constant;
+}
+
+/** True when the item draws the same in every frame: no number or color of it reads a native value. */
+bool isStatic(const ItemX& item) {
+  if (item.kind == ItemX::Kind::Each) {
+    return false;
+  }
+  for (const auto& n : item.n) {
+    if (!n.constant) {
+      return false;
+    }
+  }
+  for (const auto& r : item.r) {
+    if (!r.constant) {
+      return false;
+    }
+  }
+  for (const auto& seg : item.path) {
+    for (const auto& p : seg.p) {
+      if (!p.constant) {
+        return false;
+      }
+    }
+  }
+  if (!item.trimStart.constant || !item.trimEnd.constant || !item.dashOffset.constant) {
+    return false;
+  }
+  for (const auto& d : item.dash) {
+    if (!d.constant) {
+      return false;
+    }
+  }
+  if (!isConst(item.style) || !item.alpha.constant || !item.tx.constant || !item.ty.constant || !item.sx.constant ||
+      !item.sy.constant || !item.rotate.constant || !item.ox.constant || !item.oy.constant) {
+    return false;
+  }
+  if (item.clip != nullptr && !isStatic(*item.clip)) {
+    return false;
+  }
+  for (const auto& child : item.items) {
+    if (!isStatic(child)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+size_t staticPrefix(const std::vector<ItemX>& items) {
+  size_t count = 0;
+  while (count < items.size() && isStatic(items[count])) {
+    ++count;
+  }
+  return count;
+}
 
 struct Compiler {
   Program& program;
@@ -605,6 +700,10 @@ std::shared_ptr<Program> compile(const folly::dynamic& source) {
   program->below = compiler.items(source.getDefault("below", folly::dynamic::array()));
   program->above = compiler.items(source.getDefault("above", folly::dynamic::array()));
   program->hasPaint = !program->below.empty() || !program->above.empty();
+  program->staticBelow = staticPrefix(program->below);
+  program->staticAbove = staticPrefix(program->above);
+  static std::atomic<uint32_t> nextProgramId{0};
+  program->id = ++nextProgramId;
   program->fps = std::clamp(source.getDefault("fps", 0).asDouble(), 0.0, 240.0);
   if (const auto* warp = source.get_ptr("warp"); warp != nullptr && warp->isObject()) {
     program->hasWarp = true;
@@ -1533,12 +1632,23 @@ void emitFrame(
     out[1 + i] = static_cast<float>(std::clamp(evalNum(c, program.bleed[i]), 0.0, kMaxBleed));
   }
   out[0] = 1;
-  emitItems(c, program.below);
+  const auto emitRange = [&](const std::vector<ItemX>& items, size_t from, size_t to) {
+    for (size_t i = from; i < to; ++i) {
+      emitItem(c, items[i]);
+    }
+  };
+  emitRange(program.below, 0, program.staticBelow);
+  out[7] = static_cast<float>(out.size());
+  emitRange(program.below, program.staticBelow, program.below.size());
   out[5] = static_cast<float>(out.size());
-  emitItems(c, program.above);
+  emitRange(program.above, 0, program.staticAbove);
+  out[8] = static_cast<float>(out.size());
+  emitRange(program.above, program.staticAbove, program.above.size());
+  out[9] = static_cast<float>(program.id);
   if (out.size() > kMaxFloats) {
     out.resize(LoomPaint::kHeader);
     out[5] = static_cast<float>(LoomPaint::kHeader);
+    out[7] = out[8] = static_cast<float>(LoomPaint::kHeader);
   }
   out[6] = static_cast<float>(out.size());
   live = c.listsLive;

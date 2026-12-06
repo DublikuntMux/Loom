@@ -20,7 +20,7 @@
 namespace {
 
 enum Op { kRRect = 1, kCircle = 2, kOval = 3, kLine = 4, kArc = 5, kPath = 6, kText = 7, kPush = 10, kPop = 11, kClip = 12 };
-constexpr int kHeader = 7;
+constexpr int kHeader = 10;
 constexpr int kMaxStops = 16;
 constexpr int kMaxClips = 4;
 constexpr float kPi = 3.14159265358979f;
@@ -975,6 +975,10 @@ bool RCTLoomPaintReadHeader(const float *f, size_t n, RCTLoomPaintHeader *h)
   h->bleedLeft = std::max(0.0f, f[4]);
   h->aboveStart = (size_t)above;
   h->total = (size_t)total;
+  const float sb = f[7], sa = f[8];
+  h->staticBelowEnd = (sb >= kHeader && sb <= above) ? (size_t)sb : (size_t)kHeader;
+  h->staticAboveEnd = (sa >= above && sa <= total) ? (size_t)sa : (size_t)above;
+  h->programId = f[9];
   return true;
 }
 
@@ -1252,13 +1256,31 @@ static PaintU makePaint(const PaintD &p)
             texture:(id<MTLTexture>)texture
       commandBuffer:(id<MTLCommandBuffer>)cb
 {
+  return [self encodeFrame:f count:count section:section part:0 scale:scale clear:clear texture:texture commandBuffer:cb];
+}
+
+- (BOOL)encodeFrame:(const float *)f
+              count:(size_t)count
+            section:(int)section
+               part:(int)part
+              scale:(float)scale
+              clear:(BOOL)clear
+            texture:(id<MTLTexture>)texture
+      commandBuffer:(id<MTLCommandBuffer>)cb
+{
   std::lock_guard<std::mutex> guard(_lock);
   RCTLoomPaintHeader head;
   if (!RCTLoomPaintReadHeader(f, count, &head) || !(scale > 0) || texture == nil) {
     return NO;
   }
-  const size_t from = section == 0 ? (size_t)kHeader : head.aboveStart;
-  const size_t to = section == 0 ? head.aboveStart : head.total;
+  size_t from = section == 0 ? (size_t)kHeader : head.aboveStart;
+  size_t to = section == 0 ? head.aboveStart : head.total;
+  const size_t split = section == 0 ? head.staticBelowEnd : head.staticAboveEnd;
+  if (part == 1) {
+    to = split;
+  } else if (part == 2) {
+    from = split;
+  }
   if (_texts.size() > 64) {
     _texts.clear();
   }

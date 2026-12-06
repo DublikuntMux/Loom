@@ -17,6 +17,10 @@ struct RCTLoomPaintHeader {
   float bleedTop, bleedRight, bleedBottom, bleedLeft;
   size_t aboveStart;
   size_t total;
+  /** End of the leading ops of each section that never change while `programId` stays the same. */
+  size_t staticBelowEnd;
+  size_t staticAboveEnd;
+  float programId;
 };
 
 /** Validates the frame header; false for a malformed or truncated frame. */
@@ -36,6 +40,19 @@ bool RCTLoomPaintReadHeader(const float *frame, size_t count, RCTLoomPaintHeader
 - (BOOL)encodeFrame:(const float *)frame
               count:(size_t)count
             section:(int)section
+              scale:(float)scale
+              clear:(BOOL)clear
+            texture:(id<MTLTexture>)texture
+      commandBuffer:(id<MTLCommandBuffer>)commandBuffer;
+
+/**
+ * As above, drawing only `part` of the section: 0 all of it, 1 its constant leading ops, 2 the rest (which goes on
+ * top of the constant ops, drawn or copied in before with `clear:NO`).
+ */
+- (BOOL)encodeFrame:(const float *)frame
+              count:(size_t)count
+            section:(int)section
+               part:(int)part
               scale:(float)scale
               clear:(BOOL)clear
             texture:(id<MTLTexture>)texture

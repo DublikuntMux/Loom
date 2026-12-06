@@ -226,6 +226,13 @@ times a second, which is enough for slow ambient motion and costs a fraction of 
 that is off screen, hidden, or scrolled out of its list draws nothing, and starts again when it
 comes back.
 
+## Constant shapes are drawn once
+
+Shapes at the start of a paint that read no native value (no clock, touch, size or list) are drawn
+once and reused while the others animate, so a paint with a large static scene and one moving shape
+costs about the moving shape. Put the constant shapes first. This needs Android 10 or later on
+Android; older versions draw everything each frame.
+
 ## Pressing shapes
 
 Any shape or group takes `onPress`, `onPressIn` and `onPressOut`. Each gets `{x, y}`, the point in the view in points.
