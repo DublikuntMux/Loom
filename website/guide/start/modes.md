@@ -27,10 +27,8 @@ is gone:
   a render, [native values](/guide/motion/native-values) and [transitions](/guide/motion/style-transitions)
   animate on the UI thread, and [LoomList](/guide/lists/) binds recycled rows on the worker.
 
-On a low-end Android phone this makes large updates about three times faster than stock React Native,
-and scrolling while JavaScript is busy drops 0.3% of frames instead of 8.2%
-([Benchmarks](/benchmarks#low-end-android)). Slow JavaScript of your own can still show as late
-content, as the next sections explain, but much less JavaScript runs per frame.
+Slow JavaScript of your own can still show as late content, as the next sections explain, but much
+less JavaScript runs per frame.
 
 ## Late frames or late content
 
@@ -239,9 +237,8 @@ the app. It is a build-time setting: nothing in a built or running app can chang
 `LoomHost::setJavaScriptOnUIThread()` once before the first surface starts. The same
 JavaScript runs in both modes.
 
-Measured on a low-end Android phone and on an iPhone, background mode is faster for large
-updates and keeps scrolling smooth; main-thread mode gives the fastest taps. See
-[Benchmarks](/benchmarks).
+Background mode suits large updates and keeps scrolling smooth; main-thread mode gives the fastest
+taps.
 
 ## The short version
 

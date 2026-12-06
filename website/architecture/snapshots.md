@@ -255,5 +255,3 @@ With `snapshotTrace` on, each step also logs a line.
 | `snapshotIgnoreSystemScheme` | `debug.loom.snapshot_ignore_system_scheme` | `LoomSnapshotIgnoreSystemScheme` |
 | Prune margin | `debug.loom.prune_margin` | `LOOM_PRUNE_MARGIN` |
 | Rows past the fold | `debug.loom.prune_min_rows` | `LOOM_PRUNE_MIN_ROWS` |
-
-Measured launches are on [Benchmarks](/benchmarks).

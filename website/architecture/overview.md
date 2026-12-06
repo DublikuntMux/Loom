@@ -103,7 +103,6 @@ How JavaScript is scheduled depends on the mode ([Choosing a mode](/guide/start/
 - **A snapshot is read before JavaScript.** It is read and parsed when the surface starts (on
   Android, before the runtime exists). On iOS it is replayed in time-boxed slices on the main
   thread, so JavaScript starts while the replay is mounted.
-  [Benchmarks](/benchmarks#snapshots-first-launch) has the measured results.
 
 ## How Loom changes React Native's source
 
