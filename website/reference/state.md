@@ -170,7 +170,7 @@ reactive too, and every change is tracked: new keys, `delete`, index and `length
 <p class="api-meta"><code>createStore&lt;T extends object&gt;(initial: T, options?: StoreOptions): T</code></p>
 
 ```ts
-const app = createStore({user: {name: 'Ada'}, todos: []});
+const app = createStore({user: {name: 'Ada'}, todos: [] as Todo[]});
 app.user.name = 'Bo';
 app.todos.push(todo);
 ```

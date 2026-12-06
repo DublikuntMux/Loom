@@ -486,7 +486,8 @@ export type LoomSplashKeyframes = {[percent: string]: LoomSplashKeyframe};
 export type LoomSplashTarget =
   | LoomSplashKeyframes
   | {keyframes: LoomSplashKeyframes; duration?: number; delay?: number}
-  | {definitions: LoomSplashKeyframes; durationV?: number; delayV?: number};
+  | {definitions: {[percent: string]: object}; durationV?: number; delayV?: number}
+  | {duration(durationMs: number): unknown; delay(delayMs: number): unknown};
 
 /**
  * A screen that opens at once from a picture of its last visit (native views laid out again), while its children
@@ -1004,7 +1005,7 @@ export const warp: {
   curl(options?: {fold?: LoomPaintNumber; radius?: LoomPaintNumber; angle?: LoomPaintNumber; light?: LoomPaintNumber; shadow?: LoomPaintNumber; fps?: number}): LoomWarp;
 };
 /** `fps`: how many frames a second the view redraws while it animates (1 to 240); the display's rate when omitted. */
-export function paint(build: (size: {w: LoomNativeValue; h: LoomNativeValue}) => LoomPaintList, options?: {fps?: number}): LoomPaint;
+export function paint(build: (size: {w: LoomNativeValue; h: LoomNativeValue}) => LoomPaintList | LoomPaintItem, options?: {fps?: number}): LoomPaint;
 /** How far, in points, the paint may draw outside the view: one number, or top, right, bottom, left. */
 export function bleed(all: number): LoomPaintBleed;
 export function bleed(top: number, right: number, bottom: number, left: number): LoomPaintBleed;

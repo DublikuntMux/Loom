@@ -204,5 +204,6 @@ module.exports = {preset: '@react-native/jest-preset', ...loomJestConfig(__dirna
   main thread. See [Choosing a mode](/guide/start/modes).
 - **Opt into features.** [What Loom can do](/guide/start/capabilities) lists them, each with its guide.
 - **See the new props in TypeScript.** Add `"react-native-loom/props"` to `compilerOptions.types` in
-  `tsconfig.json`. Without it, React Native's types stay as they are.
+  `tsconfig.json`. Without it, React Native's types stay as they are. To also type native values, signals and `Animated` values in styles, add the `paths` entry
+  described in [Babel and Metro](/reference/build-tools#native-values-signals-and-animated-values-in-styles).
 - **Every setting** is on [Configuration](/reference/configuration).

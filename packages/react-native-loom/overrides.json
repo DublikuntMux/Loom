@@ -2540,6 +2540,13 @@
       "layer": "core"
     },
     {
+      "type": "patch",
+      "file": "types_generated/Libraries/StyleSheet/private/_StyleSheetTypesOverrides.d.ts",
+      "area": "types",
+      "baseHash": "cadc9a5ae7a88836de871811abe97f5b47902b18a35272443eaf52d058b5ca96",
+      "layer": "core"
+    },
+    {
       "type": "platform",
       "file": "ReactCommon/react/renderer/loom/core/LoomPaint.h",
       "area": "renderer-core",

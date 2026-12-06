@@ -8,8 +8,10 @@ outline: [2, 3]
 import {useScrollSource} from 'react-native-loom';
 
 const scroll = useScrollSource();
-<ScrollView onScroll={scroll}>{content}</ScrollView>
-<View style={{opacity: scroll.y.interpolate([0, 200], [1, 0])}} />
+<>
+  <ScrollView onScroll={scroll}>{content}</ScrollView>
+  <View style={{opacity: scroll.y.interpolate([0, 200], [1, 0])}} />
+</>
 ```
 
 A native value is computed by the UI thread each frame from a source (a scroll offset, a finger, the
