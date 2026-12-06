@@ -1274,6 +1274,27 @@ public open class ReactEditText public constructor(context: Context) :
     invalidate()
   }
 
+  override fun draw(canvas: Canvas) {
+    if (loomPaintState.curling) {
+      loomPaintState.drawCurl(canvas, ::drawFlat)
+    } else {
+      super.draw(canvas)
+    }
+  }
+
+  private fun drawFlat(canvas: Canvas) {
+    super.draw(canvas)
+  }
+
+  override fun invalidate() {
+    // Called by the base constructor, before the property exists.
+    @Suppress("SENSELESS_COMPARISON")
+    if (loomPaintState != null) {
+      loomPaintState.contentChanged()
+    }
+    super.invalidate()
+  }
+
   public override fun onDraw(canvas: Canvas) {
     loomPaintState.drawBelow(canvas, true)
     val paintToken = canvas.save()

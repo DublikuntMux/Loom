@@ -220,6 +220,35 @@ internal class PreparedLayoutTextView(context: Context) : ViewGroup(context), Re
     }
   }
 
+  override fun draw(canvas: Canvas) {
+    if (loomPaintState.curling) {
+      loomPaintState.drawCurl(canvas, ::drawFlat)
+    } else {
+      super.draw(canvas)
+    }
+  }
+
+  private fun drawFlat(canvas: Canvas) {
+    super.draw(canvas)
+  }
+
+  override fun invalidate() {
+    // Called by the base constructor, before the property exists.
+    @Suppress("SENSELESS_COMPARISON")
+    if (loomPaintState != null) {
+      loomPaintState.contentChanged()
+    }
+    super.invalidate()
+  }
+
+  override fun onDescendantInvalidated(child: View, target: View) {
+    @Suppress("SENSELESS_COMPARISON")
+    if (loomPaintState != null) {
+      loomPaintState.contentChanged()
+    }
+    super.onDescendantInvalidated(child, target)
+  }
+
   @OptIn(UnstableReactNativeAPI::class)
   override fun onDraw(canvas: Canvas) {
     loomPaintState.drawBelow(canvas)

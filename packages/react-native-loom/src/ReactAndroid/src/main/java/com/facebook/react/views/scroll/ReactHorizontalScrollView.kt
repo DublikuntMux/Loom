@@ -1061,6 +1061,31 @@ constructor(context: Context, private val fpsListener: FpsListener? = null) :
   }
 
   override fun draw(canvas: Canvas) {
+    if (loomPaintState.curling) {
+      loomPaintState.drawCurl(canvas, ::drawFlat)
+    } else {
+      drawFlat(canvas)
+    }
+  }
+
+  override fun invalidate() {
+    // Called by the base constructor, before the property exists.
+    @Suppress("SENSELESS_COMPARISON")
+    if (loomPaintState != null) {
+      loomPaintState.contentChanged()
+    }
+    super.invalidate()
+  }
+
+  override fun onDescendantInvalidated(child: View, target: View) {
+    @Suppress("SENSELESS_COMPARISON")
+    if (loomPaintState != null) {
+      loomPaintState.contentChanged()
+    }
+    super.onDescendantInvalidated(child, target)
+  }
+
+  private fun drawFlat(canvas: Canvas) {
     if (endFillColor != Color.TRANSPARENT) {
       val content = getContentView()
       val bg = endBackground
