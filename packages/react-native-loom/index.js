@@ -169,6 +169,7 @@ module.exports = {
   oval: api.oval,
   line: api.line,
   arc: api.arc,
+  warp: api.warp,
   path: api.path,
   text: api.text,
   svg: api.svg,

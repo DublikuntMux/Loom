@@ -251,6 +251,7 @@ const validAttributesForNonEventProps = {
   collapsable: true,
   collapsableChildren: true,
   paint: true,
+  warp: true,
   filter: filterAttribute,
   boxShadow: boxShadowAttribute,
   mixBlendMode: true,

@@ -249,4 +249,18 @@ describe('Loom paint', () => {
       expect(() => Paint.text({text: 'x'.repeat(600)})).toThrow(/up to 512/);
     });
   });
+
+  describe('warp', () => {
+    it('is a program of a kind and eight numbers, native values kept as expressions', () => {
+      const ripple = Paint.warp.ripple({amplitude: 5, phase: Paint.clock.mul(2)});
+      expect(ripple.v).toBe(1);
+      expect(ripple.kind).toBe(1);
+      expect(ripple.args).toHaveLength(8);
+      expect(ripple.args[2]).toBe(5);
+      expect(Array.isArray(ripple.args[4])).toBe(true);
+      expect(Array.isArray(ripple.args[0])).toBe(true); // the center follows the view's size
+      expect(Paint.warp.pixelate({size: 4}).args[0]).toBe(4);
+      expect(() => Paint.warp.pinch({center: 3})).toThrow(/center is \[x, y\]/);
+    });
+  });
 });

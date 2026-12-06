@@ -67,6 +67,7 @@ import com.facebook.react.uimanager.style.LogicalEdge
 import com.facebook.react.uimanager.style.Overflow
 import com.facebook.react.views.view.CanvasUtil.enableZ
 import com.facebook.react.views.view.paint.LoomPaintLayer
+import com.facebook.react.views.view.paint.LoomWarpEffect
 import java.util.ArrayList
 import kotlin.concurrent.Volatile
 import kotlin.math.max
@@ -161,6 +162,9 @@ public open class ReactViewGroup public constructor(context: Context?) :
 
   /** Loom: the `paint` prop's state; null for a view without a program. */
   private var loomPaint: LoomPaintLayer? = null
+  /** Loom: the `warp` prop's shader (Android 13+); null for a view without one. */
+  private var loomWarp: LoomWarpEffect? = null
+  private var loomWarpTouch = false
 
   init {
     initView()
@@ -581,6 +585,9 @@ public open class ReactViewGroup public constructor(context: Context?) :
 
   override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
     super.onSizeChanged(w, h, oldw, oldh)
+    if (LoomPaintHost.seen) {
+      loomWarpFrame()
+    }
     if (_removeClippedSubviews) {
       updateClippingRect()
     }
@@ -613,11 +620,19 @@ public open class ReactViewGroup public constructor(context: Context?) :
 
   /** Loom: C++ changed this view's `paint`: add or drop its draw state and redraw. */
   internal fun loomPaintChanged() {
+    loomWarpFrame()
     if (!LoomPaintHost.has(id)) {
       if (loomPaint != null) {
         loomPaint = null
         LoomPaintHost.untrack(this)
         invalidate()
+      }
+      // A warp alone has no draw state, but may read the touch.
+      val warped = LoomPaintHost.hasWarp(id)
+      val wantsWarpTouch = warped && LoomPaintHost.wantsTouch(id)
+      if (wantsWarpTouch != loomWarpTouch) {
+        loomWarpTouch = wantsWarpTouch
+        LoomPaintHost.setWantsTouch(this, wantsWarpTouch)
       }
       return
     }
@@ -636,10 +651,31 @@ public open class ReactViewGroup public constructor(context: Context?) :
     invalidate()
   }
 
+  /** Loom: writes this frame's `warp` values into the shader, or drops the effect when the prop is gone. */
+  internal fun loomWarpFrame() {
+    if (Build.VERSION.SDK_INT < 33) {
+      return
+    }
+    if (!LoomPaintHost.hasWarp(id)) {
+      if (loomWarp != null) {
+        loomWarp = null
+        setRenderEffect(null)
+      }
+      return
+    }
+    var effect = loomWarp
+    if (effect == null) {
+      effect = LoomWarpEffect()
+      loomWarp = effect
+    }
+    effect.update(this)
+  }
+
   override fun onDetachedFromWindow() {
     super.onDetachedFromWindow()
-    if (loomPaint != null) {
+    if (loomPaint != null || loomWarpTouch) {
       loomPaint = null
+      loomWarpTouch = false
       LoomPaintHost.untrack(this)
     }
   }
@@ -650,7 +686,7 @@ public open class ReactViewGroup public constructor(context: Context?) :
       val layer = loomPaint
       if (layer != null) {
         layer.attached()
-      } else if (LoomPaintHost.has(id)) {
+      } else if (LoomPaintHost.has(id) || LoomPaintHost.hasWarp(id)) {
         loomPaintChanged()
       }
     }

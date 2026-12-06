@@ -201,6 +201,7 @@ module.exports = {
   oval: Paint.oval,
   line: Paint.line,
   arc: Paint.arc,
+  warp: Paint.warp,
   path: Paint.path,
   text: Paint.text,
   svg,
