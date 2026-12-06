@@ -223,4 +223,19 @@ describe('Loom paint', () => {
       expect(d.length).toBeGreaterThanOrEqual(3);
     });
   });
+
+  describe('press handlers', () => {
+    it('give a shape and its group a hit id, keep the functions off the program, and reject a non-function', () => {
+      const onPress = jest.fn();
+      const program = Paint.paint(() => [
+        Paint.group({onPress}, [Paint.circle({x: 1, y: 1, radius: 4, fill: '#fff', onPressIn: () => {}})]),
+      ]);
+      const group = program.below[0];
+      expect(group.hit).toBeGreaterThan(0);
+      expect(group.items[0].hit).toBeGreaterThan(0);
+      expect(group.items[0].hit).not.toBe(group.hit);
+      expect(JSON.stringify(program)).not.toContain('onPress');
+      expect(() => Paint.rect({w: 1, h: 1, onPress: 3})).toThrow(/onPress is a function/);
+    });
+  });
 });

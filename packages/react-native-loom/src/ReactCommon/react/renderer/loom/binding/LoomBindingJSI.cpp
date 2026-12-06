@@ -1276,6 +1276,34 @@ jsi::Value LoomBinding::get(
           return jsi::Value::undefined();
         });
   }
+  if (method == "loomPaintHits") {
+    return jsi::Function::createFromHostFunction(
+        runtime, name, 0, [](jsi::Runtime&, const jsi::Value&, const jsi::Value*, size_t) -> jsi::Value {
+          // A press on a paint shape with handlers runs `global.__loomPaintHit(kind, ids, x, y)` on the JS thread.
+          LoomPaint::setHitHandler([](Tag, int kind, std::vector<int> ids, double x, double y) {
+            for (const auto& lifetime : bindingSnapshot()) {
+              std::shared_lock lock(lifetime->gate);
+              auto* binding = lifetime->binding;
+              if (binding == nullptr || !binding->runtimeExecutor_) {
+                continue;
+              }
+              binding->runtimeExecutor_([kind, ids = std::move(ids), x, y](jsi::Runtime& runtime) {
+                auto hook = runtime.global().getProperty(runtime, "__loomPaintHit");
+                if (!hook.isObject() || !hook.asObject(runtime).isFunction(runtime)) {
+                  return;
+                }
+                jsi::Array list(runtime, ids.size());
+                for (size_t i = 0; i < ids.size(); ++i) {
+                  list.setValueAtIndex(runtime, i, static_cast<double>(ids[i]));
+                }
+                hook.asObject(runtime).asFunction(runtime).call(runtime, static_cast<double>(kind), list, x, y);
+              });
+              return;
+            }
+          });
+          return jsi::Value::undefined();
+        });
+  }
   if (method == "loomPaintExport") {
     return jsi::Function::createFromHostFunction(
         runtime, name, 7, [](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) -> jsi::Value {

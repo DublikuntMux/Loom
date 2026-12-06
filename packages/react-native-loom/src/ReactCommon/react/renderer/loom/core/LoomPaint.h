@@ -42,6 +42,8 @@ class LoomPaint {
     kClipRRect = 12,
   };
   enum TouchPhase : int { kDown = 0, kMove = 1, kUp = 2, kCancel = 3 };
+  /** What a shape's handlers are told: a finger went down on it, lifted off it, or tapped it. */
+  enum HitKind : int { kPressIn = 0, kPressOut = 1, kPress = 2 };
 
   static LoomPaint& shared();
   /** True once any program was set. */
@@ -69,6 +71,9 @@ class LoomPaint {
   static void setInvalidator(Invalidator invalidator);
   static void setClockDriver(ClockDriver driver);
   static void setMotionHandler(MotionHandler handler);
+  /** Called (UI thread) with the handler ids of the shapes a touch pressed, innermost first, and the view-local point. */
+  using HitHandler = std::function<void(Tag tag, int kind, std::vector<int> ids, double x, double y)>;
+  static void setHitHandler(HitHandler handler);
   /** JavaScript: the first reader starts the sensors, the last one stops them. */
   static void motion(bool on);
   static void setExportHandler(ExportHandler handler);
@@ -124,6 +129,8 @@ class LoomPaint {
     bool animating{false};
     double clock0{-1};
     double lastNow{0};
+    /** The handler ids the finger went down on. */
+    std::vector<int> pressed;
   };
   static void pruneTouch(Touch& touch, double now);
 

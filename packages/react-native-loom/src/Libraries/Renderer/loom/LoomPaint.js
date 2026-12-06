@@ -254,6 +254,7 @@ function box(shape, filled) {
       w: num(options.w, `${shape}() w`),
       h: num(options.h, `${shape}() h`),
       ...styleOf(options, shape, filled),
+      ...hitOf(options, shape),
     };
     if (options.radius !== undefined && shape === 'roundRect') {
       out.radius = Array.isArray(options.radius)
@@ -265,6 +266,77 @@ function box(shape, filled) {
     }
     return out;
   };
+}
+
+// ---- Press handlers ------------------------------------------------------------------------------------------------
+
+const HANDLERS = Symbol.for('react-native-loom.paintHandlers');
+const HANDLER_KEYS = ['onPressIn', 'onPressOut', 'onPress'];
+let nextHit = 0;
+let hitsInstalled = false;
+/** hit id -> the handlers object, held weakly: the program that holds it is what keeps it alive. */
+const hitHandlers = new Map();
+
+function installHits() {
+  if (hitsInstalled) {
+    return;
+  }
+  const ui = manager();
+  if (ui == null || typeof ui.loomPaintHits !== 'function') {
+    return;
+  }
+  hitsInstalled = true;
+  ui.loomPaintHits();
+  global.__loomPaintHit = (kind, ids, x, y) => {
+    for (const id of ids) {
+      const held = hitHandlers.get(id);
+      const handlers = held === undefined ? undefined : typeof WeakRef === 'function' ? held.deref() : held;
+      if (handlers === undefined) {
+        hitHandlers.delete(id);
+        continue;
+      }
+      const handler = handlers[HANDLER_KEYS[kind]];
+      if (handler !== undefined) {
+        handler({x, y});
+      }
+    }
+  };
+}
+
+/** `{hit, [HANDLERS]}` for the press handlers in `options` (`onPressIn`, `onPressOut`, `onPress`), or nothing. */
+function hitOf(options, shape) {
+  let handlers;
+  for (const key of HANDLER_KEYS) {
+    const handler = options[key];
+    if (handler === undefined || handler === null) {
+      continue;
+    }
+    if (typeof handler !== 'function') {
+      fail(`${shape}() ${key} is a function`, handler);
+    }
+    handlers = handlers || {};
+    handlers[key] = handler;
+  }
+  if (handlers === undefined) {
+    return {};
+  }
+  const id = ++nextHit;
+  hitHandlers.set(id, typeof WeakRef === 'function' ? new WeakRef(handlers) : handlers);
+  installHits();
+  return {hit: id, [HANDLERS]: handlers};
+}
+
+/** Keeps the handlers of every item in `items` alive with the program. */
+function collectHandlers(items, out) {
+  for (const item of items) {
+    if (item[HANDLERS] !== undefined) {
+      out.push(item[HANDLERS]);
+    }
+    if (Array.isArray(item.items)) {
+      collectHandlers(item.items, out);
+    }
+  }
+  return out;
 }
 
 const rect = box('rect', true);
@@ -280,6 +352,7 @@ function circle(options) {
     y: optionalNum(options.y, 'circle() y', 0),
     radius: num(options.radius, 'circle() radius'),
     ...styleOf(options, 'circle', true),
+    ...hitOf(options, 'circle'),
   };
 }
 
@@ -293,6 +366,7 @@ function line(options) {
     x1: num(options.x1, 'line() x1'),
     y1: num(options.y1, 'line() y1'),
     ...styleOf(options, 'line', false),
+    ...hitOf(options, 'line'),
   };
 }
 
@@ -309,6 +383,7 @@ function arc(options) {
     sweep: optionalNum(options.sweep, 'arc() sweep', 360),
     center: options.center === true,
     ...styleOf(options, 'arc', true),
+    ...hitOf(options, 'arc'),
   };
 }
 
@@ -507,7 +582,7 @@ function path(options) {
   if (options.rule !== undefined && options.rule !== 'nonzero' && options.rule !== 'evenodd') {
     fail("path() rule is 'nonzero' or 'evenodd'", options.rule);
   }
-  const out = {[IS_ITEM]: true, t: 'path', d, rule: options.rule, ...styleOf(options, 'path', true)};
+  const out = {[IS_ITEM]: true, t: 'path', d, rule: options.rule, ...styleOf(options, 'path', true), ...hitOf(options, 'path')};
   if (options.trim !== undefined) {
     if (!Array.isArray(options.trim) || options.trim.length !== 2) {
       fail('path() trim is [start, end], fractions of the path length', options.trim);
@@ -557,7 +632,7 @@ function clipOf(value) {
 /** `group({alpha, translate, scale, rotate, origin, clip}, items)`: items drawn together under one transform and alpha. */
 function group(options, items) {
   checkOptions(options, 'group');
-  const out = {[IS_ITEM]: true, t: 'group', items: flatten(items, [], 'group()')};
+  const out = {[IS_ITEM]: true, t: 'group', items: flatten(items, [], 'group()'), ...hitOf(options, 'group')};
   if (options.alpha !== undefined) {
     out.alpha = num(options.alpha, 'group() alpha');
   }
@@ -690,7 +765,12 @@ function paint(build) {
     }
   };
   visit(list);
-  return {v: 1, bleed: bleeds, below: clean(below), above: clean(front)};
+  const program = {v: 1, bleed: bleeds, below: clean(below), above: clean(front)};
+  const handlers = collectHandlers(front, collectHandlers(below, []));
+  if (handlers.length !== 0) {
+    program[HANDLERS] = handlers;
+  }
+  return program;
 }
 
 // ---- Touch ------------------------------------------------------------------------------------------------------

@@ -387,4 +387,42 @@ TEST(LoomPaint, NoiseIsSmoothBoundedAndRepeatable) {
   EXPECT_EQ(frameOf(program, 100, 50, 0.37), frameOf(program, 100, 50, 0.37));
 }
 
+TEST(LoomPaint, PressesGoToTheTopmostShapeWithHandlersAndItsGroups) {
+  Cleanup cleanup;
+  std::vector<std::pair<int, std::vector<int>>> got;
+  LoomPaint::setHitHandler([&](Tag, int kind, std::vector<int> ids, double, double) { got.emplace_back(kind, ids); });
+  LoomPaint::shared().setProgram(
+      kTag,
+      json(R"({"v":1,"below":[
+        {"t":"rect","x":0,"y":0,"w":100,"h":50,"fill":-1},
+        {"t":"group","hit":9,"translate":[50,0],"items":[
+          {"t":"circle","x":10,"y":25,"radius":10,"fill":-1,"hit":3},
+          {"t":"circle","x":10,"y":25,"radius":4,"fill":-1}]}],"above":[]})"));
+  LoomPaint::shared().setSize(kTag, 100, 50);
+  const auto press = [&](double x, double y) {
+    LoomPaint::shared().touched(kTag, LoomPaint::kDown, x, y, 1);
+    LoomPaint::shared().touched(kTag, LoomPaint::kUp, x, y, 1.1);
+  };
+  press(5, 5); // the background has no handlers: nothing is pressed
+  EXPECT_TRUE(got.empty());
+  press(60, 25); // the group's own small circle on top: the group's handlers
+  ASSERT_EQ(got.size(), 3u);
+  EXPECT_EQ(got[1].second, (std::vector<int>{9}));
+  got.clear();
+  press(52, 25); // the big circle with its own handlers
+  ASSERT_EQ(got.size(), 3u);
+  EXPECT_EQ(got[0].first, static_cast<int>(LoomPaint::kPressIn));
+  EXPECT_EQ(got[1].first, static_cast<int>(LoomPaint::kPress));
+  EXPECT_EQ(got[2].first, static_cast<int>(LoomPaint::kPressOut));
+  EXPECT_EQ(got[1].second, (std::vector<int>{3, 9}));
+  got.clear();
+  press(95, 25); // outside the circle
+  EXPECT_TRUE(got.empty());
+  LoomPaint::shared().touched(kTag, LoomPaint::kDown, 52, 25, 2);
+  LoomPaint::shared().touched(kTag, LoomPaint::kUp, 95, 25, 2.1); // lifted off the shape: out without press
+  ASSERT_EQ(got.size(), 2u);
+  EXPECT_EQ(got[1].first, static_cast<int>(LoomPaint::kPressOut));
+  LoomPaint::setHitHandler(nullptr);
+}
+
 } // namespace facebook::react
