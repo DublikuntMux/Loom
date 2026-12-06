@@ -37,6 +37,8 @@ class LoomPaint {
     kLine = 4,
     kArc = 5,
     kPath = 6,
+    /** `[x, y, size, weight, align, familyLength, family..., textLength, text...]`, code points as floats, then a style. */
+    kText = 7,
     kPush = 10,
     kPop = 11,
     kClipRRect = 12,

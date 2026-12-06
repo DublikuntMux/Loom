@@ -238,4 +238,15 @@ describe('Loom paint', () => {
       expect(() => Paint.rect({w: 1, h: 1, onPress: 3})).toThrow(/onPress is a function/);
     });
   });
+
+  describe('text', () => {
+    it('keeps the string, defaults to a black fill, and rejects what it cannot draw', () => {
+      const item = Paint.text({x: 2, y: 20, text: 'Hi', size: 16, align: 'center'});
+      expect(item).toMatchObject({t: 'text', text: 'Hi', size: 16, weight: 400, align: 'center', x: 2, y: 20});
+      expect(item.fill).toBe(-16777216);
+      expect(() => Paint.text({text: 3})).toThrow(/takes the string/);
+      expect(() => Paint.text({text: 'a', align: 'top'})).toThrow(/align is left, center or right/);
+      expect(() => Paint.text({text: 'x'.repeat(600)})).toThrow(/up to 512/);
+    });
+  });
 });
