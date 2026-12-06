@@ -14,14 +14,12 @@ animation driver.
 
 One C++ TurboModule, `LoomExample`, with six methods:
 
-| Method                     | What it asks of the renderer                                    |
-| -------------------------- | --------------------------------------------------------------- |
-| `renderer()`               | which renderer answered: `'loom'` or `'fabric'`                 |
-| `measure(tag)`             | the node's frame in its surface, from the renderer's layout     |
-| `setOpacity(tag, opacity)` | write a prop of a node from native code                         |
-| `frames()`                 | how many frames (Loom) or mounts (Fabric) the renderer reported |
-| `animate(tags)`            | animate views from C++ every frame, with no JavaScript          |
-| `stopAnimating()`          | stop that animation                                             |
+- `renderer()`: which renderer answered: `'loom'` or `'fabric'`
+- `measure(tag)`: the node's frame in its surface, from the renderer's layout
+- `setOpacity(tag, opacity)`: write a prop of a node from native code
+- `frames()`: how many frames (Loom) or mounts (Fabric) the renderer reported
+- `animate(tags)`: animate views from C++ every frame, with no JavaScript
+- `stopAnimating()`: stop that animation
 
 ## 1. Detect Loom
 
