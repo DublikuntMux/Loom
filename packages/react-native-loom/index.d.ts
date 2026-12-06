@@ -992,6 +992,22 @@ export function roundRect(
     radius?: LoomPaintNumber | readonly [LoomPaintNumber, LoomPaintNumber, LoomPaintNumber, LoomPaintNumber];
   } & LoomShapeStyle,
 ): LoomPaintItem;
+/** One line of text drawn from the font's outlines at `x`, with its baseline at `y`: it takes gradients, strokes and shadows like a shape. It does not wrap; use a `Text` view for that. Not pressable: put a shape behind it. */
+export function text(
+  options: {
+    text: string;
+    x?: LoomPaintNumber;
+    y?: LoomPaintNumber;
+    /** Points. Default 14. */
+    size?: LoomPaintNumber;
+    /** 100 to 900. Default 400. */
+    weight?: LoomPaintNumber;
+    /** Which side of `x` the text sits on. Default `'left'`. */
+    align?: 'left' | 'center' | 'right';
+    /** A font family name; the system font when omitted or not installed. */
+    family?: string;
+  } & Omit<LoomShapeStyle, 'onPress' | 'onPressIn' | 'onPressOut'>,
+): LoomPaintItem;
 export function oval(options: {x?: LoomPaintNumber; y?: LoomPaintNumber; w: LoomPaintNumber; h: LoomPaintNumber} & LoomShapeStyle): LoomPaintItem;
 /** `x` and `y` are the center. */
 export function circle(options: {x?: LoomPaintNumber; y?: LoomPaintNumber; radius: LoomPaintNumber} & LoomShapeStyle): LoomPaintItem;

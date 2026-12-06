@@ -21,6 +21,7 @@ import android.graphics.RadialGradient
 import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.SweepGradient
+import android.graphics.Typeface
 import android.os.Build
 
 /**
@@ -42,6 +43,15 @@ internal class LoomPaintRenderer {
   private val values = FloatArray(9)
   private val radii = FloatArray(8)
   private val xfermodes = arrayOfNulls<PorterDuffXfermode>(4)
+
+  /** A line of text as an outline at its origin, and its width, kept by the hash of what made it. */
+  private class TextShape(val path: Path, val width: Float)
+
+  private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+  private val textShapes =
+      object : LinkedHashMap<Long, TextShape>(32, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Long, TextShape>?) = size > TEXT_CACHE
+      }
 
   private var colors = IntArray(16)
   private var positions = FloatArray(16)
@@ -110,6 +120,7 @@ internal class LoomPaintRenderer {
           OP_LINE -> if (!line(canvas)) break
           OP_ARC -> if (!arc(canvas)) break
           OP_PATH -> if (!pathOp(canvas)) break
+          OP_TEXT -> if (!textOp(canvas)) break
           OP_PUSH -> {
             if (!has(7)) break
             push(canvas)
@@ -295,6 +306,52 @@ internal class LoomPaintRenderer {
         else -> return false
       }
     }
+    return shape(canvas)
+  }
+
+  private fun textOp(canvas: Canvas): Boolean {
+    if (!has(6)) return false
+    val x = f[p]
+    val y = f[p + 1]
+    val size = f[p + 2]
+    val weight = f[p + 3]
+    val align = f[p + 4].toInt()
+    val familyLength = f[p + 5].toInt()
+    p += 6
+    if (familyLength < 0 || !has(familyLength + 1)) return false
+    val familyAt = p
+    p += familyLength
+    val textLength = f[p].toInt()
+    p++
+    if (textLength < 0 || !has(textLength)) return false
+    val textAt = p
+    p += textLength
+    var key = 1469598103934665603L
+    key = (key xor size.toRawBits().toLong()) * 1099511628211L
+    key = (key xor weight.toRawBits().toLong()) * 1099511628211L
+    for (i in familyAt until familyAt + familyLength) key = (key xor f[i].toRawBits().toLong()) * 1099511628211L
+    key = (key xor 0x7fL) * 1099511628211L
+    for (i in textAt until textAt + textLength) key = (key xor f[i].toRawBits().toLong()) * 1099511628211L
+    var shape = textShapes[key]
+    if (shape == null) {
+      val family = StringBuilder()
+      for (i in familyAt until familyAt + familyLength) family.appendCodePoint(f[i].toInt())
+      val text = StringBuilder()
+      for (i in textAt until textAt + textLength) text.appendCodePoint(f[i].toInt())
+      val base = if (family.isEmpty()) Typeface.DEFAULT else Typeface.create(family.toString(), Typeface.NORMAL)
+      textPaint.typeface =
+          if (Build.VERSION.SDK_INT >= 28) Typeface.create(base, weight.toInt().coerceIn(1, 1000), false)
+          else if (weight >= 600f) Typeface.create(base, Typeface.BOLD) else base
+      textPaint.textSize = size
+      val outline = Path()
+      textPaint.getTextPath(text.toString(), 0, text.length, 0f, 0f, outline)
+      shape = TextShape(outline, textPaint.measureText(text.toString()))
+      textShapes[key] = shape
+    }
+    op = OP_PATH
+    path.rewind()
+    path.fillType = Path.FillType.WINDING
+    path.addPath(shape.path, x - (if (align == 1) shape.width / 2f else if (align == 2) shape.width else 0f), y)
     return shape(canvas)
   }
 
@@ -682,6 +739,8 @@ internal class LoomPaintRenderer {
     const val OP_LINE = 4
     const val OP_ARC = 5
     const val OP_PATH = 6
+    const val OP_TEXT = 7
+    const val TEXT_CACHE = 48
     const val OP_PUSH = 10
     const val OP_POP = 11
     const val OP_CLIP = 12
