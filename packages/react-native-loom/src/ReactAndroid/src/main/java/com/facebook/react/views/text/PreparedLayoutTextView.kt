@@ -37,6 +37,8 @@ import com.facebook.react.views.text.internal.span.CanvasEffectSpan
 import com.facebook.react.views.text.internal.span.ReactFragmentIndexSpan
 import com.facebook.react.views.text.internal.span.ReactLinkSpan
 import com.facebook.react.views.text.internal.span.TouchableSpan
+import com.facebook.react.views.view.paint.LoomPaintState
+import com.facebook.react.views.view.paint.LoomPaintView
 import kotlin.collections.ArrayList
 import kotlin.math.roundToInt
 
@@ -47,7 +49,9 @@ import kotlin.math.roundToInt
  * measurements, and avoid duplicate work.
  */
 @DoNotStrip
-internal class PreparedLayoutTextView(context: Context) : ViewGroup(context), ReactCompoundView {
+internal class PreparedLayoutTextView(context: Context) : ViewGroup(context), ReactCompoundView, LoomPaintView {
+
+  override val loomPaintState: LoomPaintState = LoomPaintState(this)
 
   private var clickableSpans: List<ClickableSpan> = emptyList()
   private var selection: TextSelection? = null
@@ -196,6 +200,7 @@ internal class PreparedLayoutTextView(context: Context) : ViewGroup(context), Re
   }
 
   fun recycleView() {
+    loomPaintState.reset()
     BackgroundStyleApplicator.reset(this)
     overflow = Overflow.VISIBLE
     clickableSpans = emptyList()
@@ -216,6 +221,8 @@ internal class PreparedLayoutTextView(context: Context) : ViewGroup(context), Re
 
   @OptIn(UnstableReactNativeAPI::class)
   override fun onDraw(canvas: Canvas) {
+    loomPaintState.drawBelow(canvas)
+    val paintToken = canvas.save()
     if (overflow != Overflow.VISIBLE) {
       BackgroundStyleApplicator.clipToPaddingBox(this, canvas)
     }
@@ -299,6 +306,23 @@ internal class PreparedLayoutTextView(context: Context) : ViewGroup(context), Re
         }
       }
     }
+    canvas.restoreToCount(paintToken)
+    loomPaintState.drawAbove(canvas)
+  }
+
+  override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+    super.onSizeChanged(w, h, oldw, oldh)
+    loomPaintState.sized()
+  }
+
+  override fun onAttachedToWindow() {
+    super.onAttachedToWindow()
+    loomPaintState.attached()
+  }
+
+  override fun onDetachedFromWindow() {
+    super.onDetachedFromWindow()
+    loomPaintState.detached()
   }
 
   override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {

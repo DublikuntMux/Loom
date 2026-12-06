@@ -58,6 +58,8 @@ import com.facebook.react.views.scroll.ReactScrollViewHelper.SNAP_ALIGNMENT_DISA
 import com.facebook.react.views.scroll.ReactScrollViewHelper.SNAP_ALIGNMENT_END
 import com.facebook.react.views.scroll.ReactScrollViewHelper.SNAP_ALIGNMENT_START
 import com.facebook.react.views.scroll.ReactScrollViewHelper.findNextFocusableView
+import com.facebook.react.views.view.paint.LoomPaintState
+import com.facebook.react.views.view.paint.LoomPaintView
 import com.facebook.react.views.view.ImportantForInteractionHelper
 import com.facebook.systrace.Systrace
 import kotlin.math.abs
@@ -90,7 +92,10 @@ constructor(context: Context, private val fpsListener: FpsListener? = null) :
     HasScrollEventThrottle,
     HasSmoothScroll,
     VirtualViewContainer,
-    HasChildPressedStateDelay {
+    HasChildPressedStateDelay,
+    LoomPaintView {
+
+  override val loomPaintState: LoomPaintState = LoomPaintState(this)
 
   private companion object {
     private var scrollerField: java.lang.reflect.Field? = null
@@ -438,6 +443,7 @@ constructor(context: Context, private val fpsListener: FpsListener? = null) :
 
   override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
     super.onSizeChanged(w, h, oldw, oldh)
+    loomPaintState.sized()
     if (_removeClippedSubviews) {
       updateClippingRect()
     }
@@ -446,6 +452,7 @@ constructor(context: Context, private val fpsListener: FpsListener? = null) :
 
   override fun onAttachedToWindow() {
     super.onAttachedToWindow()
+    loomPaintState.attached()
     if (_removeClippedSubviews) {
       updateClippingRect()
     }
@@ -454,6 +461,7 @@ constructor(context: Context, private val fpsListener: FpsListener? = null) :
 
   override fun onDetachedFromWindow() {
     super.onDetachedFromWindow()
+    loomPaintState.detached()
     maintainVisibleContentPositionHelper?.stop()
   }
 
@@ -814,7 +822,13 @@ constructor(context: Context, private val fpsListener: FpsListener? = null) :
     super.draw(canvas)
   }
 
+  override fun dispatchDraw(canvas: Canvas) {
+    super.dispatchDraw(canvas)
+    loomPaintState.drawAbove(canvas, true)
+  }
+
   public override fun onDraw(canvas: Canvas) {
+    loomPaintState.drawBelow(canvas, true)
     if (_overflow != Overflow.VISIBLE) {
       BackgroundStyleApplicator.clipToPaddingBox(this, canvas)
     }

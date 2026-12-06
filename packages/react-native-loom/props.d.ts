@@ -12,6 +12,12 @@ declare module 'react-native' {
     /** An effect that distorts the view and its children, from `warp.ripple()` and the others. Android 13+ and iOS. */
     warp?: LoomWarp;
   }
+  interface TextProps {
+    /** A draw list behind and in front of the text, from `paint()`. */
+    paint?: LoomPaint;
+    /** An effect that distorts the text, from `warp.ripple()` and the others. Android 13+ and iOS. */
+    warp?: LoomWarp;
+  }
   interface TextInputProps {
     /** Typed and pasted text is changed to this case natively, before it shows (iOS; Android is coming). */
     textCase?: 'upper' | 'lower';

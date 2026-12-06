@@ -16,9 +16,9 @@ import android.view.Choreographer
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
-import com.facebook.react.views.view.ReactViewGroup
 import com.facebook.react.views.view.paint.LoomPaintLayer
 import com.facebook.react.views.view.paint.LoomPaintExport
+import com.facebook.react.views.view.paint.LoomPaintView
 import java.lang.ref.WeakReference
 import java.util.concurrent.Executors
 
@@ -150,7 +150,7 @@ internal object LoomPaintHost {
       drainPosted = false
     }
     for (i in 0 until n) {
-      (LoomPlatform.viewFor(drained[i]) as? ReactViewGroup)?.loomPaintChanged()
+      (LoomPlatform.viewFor(drained[i]) as? LoomPaintView)?.loomPaintChanged()
     }
     if (overflow) {
       // More changes than fit: every painted view redraws.
@@ -161,15 +161,15 @@ internal object LoomPaintHost {
   }
 
   /** The views with a program, to redraw them when the queue overflows. */
-  private val painted = java.util.WeakHashMap<ReactViewGroup, Boolean>()
+  private val painted = java.util.WeakHashMap<View, Boolean>()
 
   @JvmStatic
-  fun track(view: ReactViewGroup) {
+  fun track(view: View) {
     painted[view] = true
   }
 
   @JvmStatic
-  fun untrack(view: ReactViewGroup) {
+  fun untrack(view: View) {
     painted.remove(view)
     if (touchViews.isNotEmpty()) {
       touchViews.removeAll { val v = it.get(); v == null || v === view }
@@ -218,7 +218,7 @@ internal object LoomPaintHost {
             if (!onScreen(view) || !nativeFrameDue(animating[i], at)) {
               continue
             }
-            (view as? ReactViewGroup)?.loomWarpFrame()
+            (view as? LoomPaintView)?.loomWarpFrame()
             view.invalidate()
           }
           Choreographer.getInstance().postFrameCallback(this)
@@ -226,8 +226,8 @@ internal object LoomPaintHost {
       }
 
   // Touches: observed from the root's touch stream, which a view that does not consume never receives itself.
-  private val touchViews = ArrayList<WeakReference<ReactViewGroup>>()
-  private val activeTouches = ArrayList<WeakReference<ReactViewGroup>>()
+  private val touchViews = ArrayList<WeakReference<View>>()
+  private val activeTouches = ArrayList<WeakReference<View>>()
   private val chain = ArrayList<View>()
   private val inverse = Matrix()
   private val point = FloatArray(2)
@@ -235,7 +235,7 @@ internal object LoomPaintHost {
   private var lastAction = -1
 
   @JvmStatic
-  fun setWantsTouch(view: ReactViewGroup, wants: Boolean) {
+  fun setWantsTouch(view: View, wants: Boolean) {
     touchViews.removeAll { val v = it.get(); v == null || v === view }
     if (wants) {
       touchViews.add(WeakReference(view))
