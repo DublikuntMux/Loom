@@ -813,6 +813,96 @@ function paint(build) {
   return program;
 }
 
+// ---- Warp -------------------------------------------------------------------------------------------------------
+
+const WARP_ARGS = 8;
+
+const opt = (value, what, fallback) => num(value === undefined || value === null ? fallback : value, what);
+
+function warpOf(kind, args) {
+  return {v: 1, kind, args: args.concat(new Array(WARP_ARGS).fill(0)).slice(0, WARP_ARGS)};
+}
+
+const center = (options, what) => {
+  const at = options.center === undefined ? [SIZE.w.mul(0.5), SIZE.h.mul(0.5)] : options.center;
+  if (!Array.isArray(at) || at.length !== 2) {
+    fail(`${what}() center is [x, y]`, options.center);
+  }
+  return at;
+};
+
+const optionsOf = (options, what) => {
+  const given = options === undefined ? {} : options;
+  checkOptions(given, what);
+  return given;
+};
+
+/**
+ * Effects for `<View warp={...}>`: they distort what the view and its children draw, per pixel, on the GPU. Every
+ * number may be a native value, so an effect follows the clock, a touch or a scroll with no JavaScript per frame.
+ * Lengths are points.
+ */
+const warp = {
+  /** Rings that travel out from `center`: `phase` (radians) moves them, `radius` fades them out (0: no fade). */
+  ripple(options) {
+    const o = optionsOf(options, 'warp.ripple');
+    const [cx, cy] = center(o, 'warp.ripple');
+    return warpOf(1, [
+      num(cx, 'warp.ripple() center x'),
+      num(cy, 'warp.ripple() center y'),
+      opt(o.amplitude, 'warp.ripple() amplitude', 8),
+      opt(o.wavelength, 'warp.ripple() wavelength', 40),
+      opt(o.phase, 'warp.ripple() phase', clock.mul(6)),
+      opt(o.radius, 'warp.ripple() radius', 0),
+    ]);
+  },
+  /** A sine wave across the view, displacing sideways to the direction it travels (`angle`, degrees). */
+  wave(options) {
+    const o = optionsOf(options, 'warp.wave');
+    return warpOf(2, [
+      opt(o.amplitude, 'warp.wave() amplitude', 6),
+      opt(o.wavelength, 'warp.wave() wavelength', 60),
+      opt(o.phase, 'warp.wave() phase', clock.mul(4)),
+      opt(o.angle, 'warp.wave() angle', 0),
+    ]);
+  },
+  /** Magnifies (`strength` above 0, up to 1) or squeezes (below 0) the view around `center`, within `radius`. */
+  pinch(options) {
+    const o = optionsOf(options, 'warp.pinch');
+    const [cx, cy] = center(o, 'warp.pinch');
+    return warpOf(3, [
+      num(cx, 'warp.pinch() center x'),
+      num(cy, 'warp.pinch() center y'),
+      opt(o.radius, 'warp.pinch() radius', 80),
+      opt(o.strength, 'warp.pinch() strength', 0.5),
+    ]);
+  },
+  /** Twists the view around `center`, by `angle` degrees at the center fading to none at `radius`. */
+  swirl(options) {
+    const o = optionsOf(options, 'warp.swirl');
+    const [cx, cy] = center(o, 'warp.swirl');
+    return warpOf(4, [
+      num(cx, 'warp.swirl() center x'),
+      num(cy, 'warp.swirl() center y'),
+      opt(o.radius, 'warp.swirl() radius', 100),
+      opt(o.angle, 'warp.swirl() angle', 90),
+    ]);
+  },
+  /** Splits the red and blue channels apart by `[dx, dy]` points, as a glitch or a lens does. */
+  shift(options) {
+    const o = optionsOf(options, 'warp.shift');
+    return warpOf(5, [
+      opt(o.dx, 'warp.shift() dx', 3),
+      opt(o.dy, 'warp.shift() dy', 0),
+    ]);
+  },
+  /** Coarse square pixels, `size` points wide. */
+  pixelate(options) {
+    const o = optionsOf(options, 'warp.pixelate');
+    return warpOf(6, [opt(o.size, 'warp.pixelate() size', 8)]);
+  },
+};
+
 // ---- Touch ------------------------------------------------------------------------------------------------------
 
 /** The touch on the view that holds the paint (observed only: its children and handlers work as without it). */
@@ -938,6 +1028,7 @@ function toImage(program, options) {
 
 module.exports = {
   paint,
+  warp,
   bleed,
   above,
   group,

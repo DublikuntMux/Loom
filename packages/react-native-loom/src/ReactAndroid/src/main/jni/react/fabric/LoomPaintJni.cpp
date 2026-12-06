@@ -88,6 +88,31 @@ JNIEXPORT void JNICALL Java_com_facebook_react_fabric_LoomPaintHost_nativeInstal
   });
 }
 
+JNIEXPORT jboolean JNICALL Java_com_facebook_react_fabric_LoomPaintHost_nativeHasWarp(JNIEnv*, jclass, jint tag) {
+  return LoomPaint::shared().hasWarp(static_cast<Tag>(tag)) ? JNI_TRUE : JNI_FALSE;
+}
+
+/** The view's warp as `[kind, args..., width, height]` in `out` (`LoomPaint::kWarpFloats` floats); false when it has none. */
+JNIEXPORT jboolean JNICALL Java_com_facebook_react_fabric_LoomPaintHost_nativeWarp(
+    JNIEnv* env,
+    jclass,
+    jint tag,
+    jdouble now,
+    jdouble width,
+    jdouble height,
+    jfloatArray out) {
+  float values[LoomPaint::kWarpFloats];
+  try {
+    if (!LoomPaint::shared().warpFor(static_cast<Tag>(tag), now, width, height, values)) {
+      return JNI_FALSE;
+    }
+  } catch (...) {
+    return JNI_FALSE;
+  }
+  env->SetFloatArrayRegion(out, 0, LoomPaint::kWarpFloats, values);
+  return JNI_TRUE;
+}
+
 JNIEXPORT jboolean JNICALL Java_com_facebook_react_fabric_LoomPaintHost_nativeHas(JNIEnv*, jclass, jint tag) {
   return LoomPaint::shared().has(static_cast<Tag>(tag)) ? JNI_TRUE : JNI_FALSE;
 }

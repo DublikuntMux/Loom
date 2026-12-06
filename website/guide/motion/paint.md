@@ -318,6 +318,6 @@ that moment. `format` is `'png'` (default) or `'jpeg'`.
 ## What it does not do
 
 - Text is one line, from outlines. It does not wrap, and it is not pressable: put a shape behind it. Use `Text` views for paragraphs.
-- It does not warp or distort the view's own children, as a shader would.
+- It does not warp or distort the view's own children: that is [warp](/guide/motion/warp).
 - A press ignores a path's `trim` and `dash`: the whole path is pressed.
 - On a build without the Loom renderer the prop is ignored and the helpers return nothing.

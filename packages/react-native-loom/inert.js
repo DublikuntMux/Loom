@@ -154,6 +154,7 @@ module.exports = {
   oval: nothing,
   line: nothing,
   arc: nothing,
+  warp: new Proxy({}, {get: () => nothing}),
   path: nothing,
   text: nothing,
   svg: Object.assign(() => null, {info: () => ({width: 0, height: 0, ids: []})}),

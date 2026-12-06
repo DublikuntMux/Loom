@@ -170,6 +170,7 @@ void LoomRenderer::dropSubtree(Tag tag) {
   }
   signalTable_.unbindTag(tag);
   if (!paintNodes_.empty() && paintNodes_.erase(tag) != 0) {
+    warpNodes_.erase(tag);
     LoomPaint::shared().dropTag(tag);
   }
   if (LoomSources::used()) {

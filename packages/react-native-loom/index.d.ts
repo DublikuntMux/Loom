@@ -975,6 +975,27 @@ export type LoomPaintList = ReadonlyArray<LoomPaintItem | LoomPaintBleed | LoomP
 export interface LoomPaint {
   readonly v: 1;
 }
+/** What `warp.*()` returns: the value of a View's `warp` prop. */
+export interface LoomWarp {
+  readonly v: 1;
+  readonly kind: number;
+}
+type LoomWarpCenter = readonly [LoomPaintNumber, LoomPaintNumber];
+/** Effects for a View's `warp` prop. Every number may be a native value; lengths are points. */
+export const warp: {
+  /** Rings travelling out from `center` (default: the middle); `phase` in radians moves them, `radius` fades them out (0: no fade). */
+  ripple(options?: {center?: LoomWarpCenter; amplitude?: LoomPaintNumber; wavelength?: LoomPaintNumber; phase?: LoomPaintNumber; radius?: LoomPaintNumber}): LoomWarp;
+  /** A sine wave across the view, displacing sideways to the direction it travels (`angle` in degrees). */
+  wave(options?: {amplitude?: LoomPaintNumber; wavelength?: LoomPaintNumber; phase?: LoomPaintNumber; angle?: LoomPaintNumber}): LoomWarp;
+  /** Magnifies (`strength` above 0, up to 1) or squeezes (below 0) around `center`, within `radius`. */
+  pinch(options?: {center?: LoomWarpCenter; radius?: LoomPaintNumber; strength?: LoomPaintNumber}): LoomWarp;
+  /** Twists around `center`: `angle` degrees at the center, fading to none at `radius`. */
+  swirl(options?: {center?: LoomWarpCenter; radius?: LoomPaintNumber; angle?: LoomPaintNumber}): LoomWarp;
+  /** Splits the red and blue channels apart by `dx`, `dy` points. */
+  shift(options?: {dx?: LoomPaintNumber; dy?: LoomPaintNumber}): LoomWarp;
+  /** Coarse square pixels, `size` points wide. */
+  pixelate(options?: {size?: LoomPaintNumber}): LoomWarp;
+};
 export function paint(build: (size: {w: LoomNativeValue; h: LoomNativeValue}) => LoomPaintList): LoomPaint;
 /** How far, in points, the paint may draw outside the view: one number, or top, right, bottom, left. */
 export function bleed(all: number): LoomPaintBleed;
