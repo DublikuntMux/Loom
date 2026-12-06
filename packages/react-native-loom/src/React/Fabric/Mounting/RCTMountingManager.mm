@@ -12,6 +12,7 @@
 #import <React/RCTAssert.h>
 #import <React/RCTComponent.h>
 #import <React/RCTLog.h>
+#import <React/RCTLoomPaintHost.h>
 #import <React/RCTUtils.h>
 #import <cxxreact/TraceSection.h>
 #import <react/featureflags/ReactNativeFeatureFlags.h>
@@ -277,6 +278,7 @@ static void RCTPerformMountInstructions(
       [&](const MountingTransaction &transaction, const SurfaceTelemetry &surfaceTelemetry) {
         _observerCoordinator.notifyObserversMountingTransactionDidMount(transaction, surfaceTelemetry);
         [self.delegate mountingManager:self didMountComponentsWithRootTag:surfaceId];
+        RCTLoomLayersChanged();
       });
 }
 
@@ -344,6 +346,7 @@ static void RCTPerformMountInstructions(
   }
 
   [componentView finalizeUpdates:RNComponentViewUpdateMaskProps];
+  RCTLoomLayersChanged();
 }
 
 - (void)synchronouslyDispatchCommandOnUIThread:(ReactTag)reactTag

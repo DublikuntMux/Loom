@@ -12,6 +12,12 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
+/**
+ * A view's layers changed outside the paint host's sight (a mount, a synchronous prop update): warped views check
+ * their content again. Main thread.
+ */
+FOUNDATION_EXPORT void RCTLoomLayersChanged(void);
+
 @interface RCTLoomPaintHost : NSObject
 
 /**
