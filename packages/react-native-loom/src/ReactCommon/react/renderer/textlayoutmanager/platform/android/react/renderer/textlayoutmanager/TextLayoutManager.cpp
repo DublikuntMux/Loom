@@ -404,8 +404,7 @@ TextLayoutManager::PreparedTextLayout TextLayoutManager::prepareLayout(
                 layoutConstraints.minimumSize.height,
                 layoutConstraints.maximumSize.height);
             if (fromText) {
-              const bool fromTextHasTags = LoomTextWarm::hasReactTags(fromText.get());
-              return PreparedTextLayout{jni::make_global(std::move(fromText)), fromTextHasTags};
+              return PreparedTextLayout{jni::make_global(std::move(fromText)), source.hasReactTags()};
             }
             std::lock_guard lock(plainTemplatesMutex_);
             for (auto& entry : plainTemplates_) {

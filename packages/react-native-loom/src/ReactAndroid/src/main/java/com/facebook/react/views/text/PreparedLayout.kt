@@ -41,4 +41,6 @@ internal class PlainTextSource(
     val paint: android.text.TextPaint,
     val attributedString: com.facebook.react.common.mapbuffer.ReadableMapBuffer,
     val paragraphAttributes: com.facebook.react.common.mapbuffer.ReadableMapBuffer,
+    val spans: Array<Any>,
+    val spanFlags: IntArray,
 )
