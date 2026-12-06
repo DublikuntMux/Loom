@@ -366,6 +366,15 @@ bool isLayoutOnlyView(bool isBox, const LoomProps& props) {
   if (collapsable != nullptr && collapsable->isBool() && !collapsable->asBool()) {
     return false;
   }
+  // A view that paints or warps draws into its own view, however its props reached here.
+  static const auto paintKey = LoomPropKeys::idOf("paint");
+  static const auto warpKey = LoomPropKeys::idOf("warp");
+  for (const auto key : {paintKey, warpKey}) {
+    const auto* value = props.get(key);
+    if (value != nullptr && !value->isNull()) {
+      return false;
+    }
+  }
   // Fast path: a props map with only layout and paint keys that can never form a view needs no parse.
   bool needsParse = false;
   for (const auto& entry : props) {
