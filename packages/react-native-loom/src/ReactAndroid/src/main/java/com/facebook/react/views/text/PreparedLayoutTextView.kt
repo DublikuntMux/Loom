@@ -38,6 +38,7 @@ import com.facebook.react.views.text.internal.span.ReactFragmentIndexSpan
 import com.facebook.react.views.text.internal.span.ReactLinkSpan
 import com.facebook.react.views.text.internal.span.TouchableSpan
 import com.facebook.react.views.view.paint.LoomPaintState
+import com.facebook.react.fabric.LoomPaintHost
 import com.facebook.react.views.view.paint.LoomPaintView
 import kotlin.collections.ArrayList
 import kotlin.math.roundToInt
@@ -308,6 +309,22 @@ internal class PreparedLayoutTextView(context: Context) : ViewGroup(context), Re
     }
     canvas.restoreToCount(paintToken)
     loomPaintState.drawAbove(canvas)
+  }
+
+  override fun setScaleX(scaleX: Float) {
+    val changed = getScaleX() != scaleX
+    super.setScaleX(scaleX)
+    if (changed) {
+      LoomPaintHost.scaleChanged(this)
+    }
+  }
+
+  override fun setScaleY(scaleY: Float) {
+    val changed = getScaleY() != scaleY
+    super.setScaleY(scaleY)
+    if (changed) {
+      LoomPaintHost.scaleChanged(this)
+    }
   }
 
   override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {

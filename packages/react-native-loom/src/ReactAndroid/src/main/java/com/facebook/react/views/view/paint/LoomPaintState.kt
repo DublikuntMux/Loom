@@ -91,6 +91,13 @@ public class LoomPaintState(private val view: View) {
     effect.update(view)
   }
 
+  /** A scale transform on this view or an ancestor changed: the static texture may need another resolution. */
+  public fun scaleChanged() {
+    if (layer != null) {
+      view.invalidate()
+    }
+  }
+
   public fun sized() {
     if (LoomPaintHost.seen) {
       warpFrame()
