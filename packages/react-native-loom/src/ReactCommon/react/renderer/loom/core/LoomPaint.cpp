@@ -142,8 +142,8 @@ struct ItemX {
   StyleX style;
   // Group
   Num alpha;
-  bool hasTranslate{false}, hasScale{false}, hasRotate{false}, hasOrigin{false};
-  Num tx, ty, sx, sy, rotate, ox, oy;
+  bool hasTranslate{false}, hasScale{false}, hasRotate{false}, hasOrigin{false}, hasTilt{false};
+  Num tx, ty, sx, sy, rotate, ox, oy, rotX, rotY;
   std::shared_ptr<ItemX> clip;
   // Each
   int list{0};
@@ -261,7 +261,8 @@ bool isStatic(const ItemX& item) {
     }
   }
   if (!isConst(item.style) || !item.alpha.constant || !item.tx.constant || !item.ty.constant || !item.sx.constant ||
-      !item.sy.constant || !item.rotate.constant || !item.ox.constant || !item.oy.constant) {
+      !item.sy.constant || !item.rotate.constant || !item.ox.constant || !item.oy.constant || !item.rotX.constant ||
+      !item.rotY.constant) {
     return false;
   }
   if (item.clip != nullptr && !isStatic(*item.clip)) {
@@ -663,6 +664,14 @@ struct Compiler {
         out.hasRotate = true;
         out.rotate = num(*v);
       }
+      if (const auto* v = value.get_ptr("rotateX"); v != nullptr && !v->isNull()) {
+        out.hasTilt = true;
+        out.rotX = num(*v);
+      }
+      if (const auto* v = value.get_ptr("rotateY"); v != nullptr && !v->isNull()) {
+        out.hasTilt = true;
+        out.rotY = num(*v);
+      }
       if (const auto* v = value.get_ptr("origin"); v != nullptr && !v->isNull()) {
         out.hasOrigin = true;
         point(*v, out.ox, out.oy, "origin");
@@ -969,34 +978,50 @@ void emitItems(Context& c, const std::vector<ItemX>& items) {
   }
 }
 
-void emitGroup(Context& c, const ItemX& item) {
-  const double alpha = std::clamp(evalNum(c, item.alpha), 0.0, 1.0);
-  if (alpha <= 0) {
-    return;
-  }
+/** A group's transform as `[a c tx; b d ty]`: translate, scale, tilt (rotateX and rotateY, seen from above) and rotate about `origin`. */
+struct GroupMatrix {
+  double a, b, c, d, tx, ty;
+};
+
+GroupMatrix groupMatrix(Context& c, const ItemX& item) {
   double tx = item.hasTranslate ? evalNum(c, item.tx) : 0;
   double ty = item.hasTranslate ? evalNum(c, item.ty) : 0;
   const double sx = item.hasScale ? evalNum(c, item.sx) : 1;
   const double sy = item.hasScale ? evalNum(c, item.sy) : 1;
   const double angle = item.hasRotate ? evalNum(c, item.rotate) * M_PI / 180.0 : 0;
+  const double rx = item.hasTilt ? evalNum(c, item.rotX) * M_PI / 180.0 : 0;
+  const double ry = item.hasTilt ? evalNum(c, item.rotY) * M_PI / 180.0 : 0;
   const double ox = item.hasOrigin ? evalNum(c, item.ox) : 0;
   const double oy = item.hasOrigin ? evalNum(c, item.oy) : 0;
   const double cs = std::cos(angle);
   const double sn = std::sin(angle);
-  const double a = cs * sx;
-  const double b = sn * sx;
-  const double cc = -sn * sy;
-  const double d = cs * sy;
-  tx += ox - (a * ox + cc * oy);
-  ty += oy - (b * ox + d * oy);
+  const double lx = sx * std::cos(ry);
+  const double shear = sy * std::sin(rx) * std::sin(ry);
+  const double ly = sy * std::cos(rx);
+  GroupMatrix m;
+  m.a = cs * lx - sn * shear;
+  m.b = sn * lx + cs * shear;
+  m.c = -sn * ly;
+  m.d = cs * ly;
+  m.tx = tx + ox - (m.a * ox + m.c * oy);
+  m.ty = ty + oy - (m.b * ox + m.d * oy);
+  return m;
+}
+
+void emitGroup(Context& c, const ItemX& item) {
+  const double alpha = std::clamp(evalNum(c, item.alpha), 0.0, 1.0);
+  if (alpha <= 0) {
+    return;
+  }
+  const GroupMatrix m = groupMatrix(c, item);
   c.out.push_back(static_cast<float>(LoomPaint::kPush));
   push(c, alpha);
-  push(c, a);
-  push(c, b);
-  push(c, cc);
-  push(c, d);
-  push(c, tx);
-  push(c, ty);
+  push(c, m.a);
+  push(c, m.b);
+  push(c, m.c);
+  push(c, m.d);
+  push(c, m.tx);
+  push(c, m.ty);
   if (item.clip != nullptr) {
     ItemX clip = *item.clip;
     if (clip.kind == ItemX::Kind::Circle) {
@@ -1530,21 +1555,8 @@ bool hitItems(Context& c, const std::vector<ItemX>& items, double px, double py,
       if (std::clamp(evalNum(c, item.alpha), 0.0, 1.0) <= 0) {
         continue;
       }
-      double tx = item.hasTranslate ? evalNum(c, item.tx) : 0;
-      double ty = item.hasTranslate ? evalNum(c, item.ty) : 0;
-      const double sx = item.hasScale ? evalNum(c, item.sx) : 1;
-      const double sy = item.hasScale ? evalNum(c, item.sy) : 1;
-      const double angle = item.hasRotate ? evalNum(c, item.rotate) * M_PI / 180.0 : 0;
-      const double ox = item.hasOrigin ? evalNum(c, item.ox) : 0;
-      const double oy = item.hasOrigin ? evalNum(c, item.oy) : 0;
-      const double cs = std::cos(angle);
-      const double sn = std::sin(angle);
-      const double a = cs * sx;
-      const double b = sn * sx;
-      const double cc = -sn * sy;
-      const double d = cs * sy;
-      tx += ox - (a * ox + cc * oy);
-      ty += oy - (b * ox + d * oy);
+      const GroupMatrix m = groupMatrix(c, item);
+      const double a = m.a, b = m.b, cc = m.c, d = m.d, tx = m.tx, ty = m.ty;
       const double det = a * d - b * cc;
       if (std::abs(det) < 1e-9) {
         continue;

@@ -208,6 +208,11 @@ blends two colors.
 Draws `items` together under `alpha`, `translate`, `scale`, `rotate` (degrees) and `origin`, with
 an optional `clip` that is a `rect`, `roundRect` or `circle`.
 
+`rotateX` and `rotateY` (degrees) tilt the group in 3D about its `origin`: 0 is flat, 90 is
+edge-on and 180 is turned over, so a card flips by animating `rotateY` from 0 to 180. The tilt is
+seen straight on, without perspective: shapes squash and shear, but a rectangle stays a
+parallelogram.
+
 ### `bleed(n)`
 
 How far, in points, the paint may draw outside the view's box. `bleed(top, right, bottom, left)`

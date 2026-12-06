@@ -1112,6 +1112,10 @@ export function group(
     scale?: LoomPaintNumber | LoomPaintPoint;
     /** Degrees. */
     rotate?: LoomPaintNumber;
+    /** Degrees: tilts the group about its horizontal axis as if seen from above (0 flat, 90 edge-on, 180 turned over). */
+    rotateX?: LoomPaintNumber;
+    /** Degrees: tilts the group about its vertical axis (0 flat, 90 edge-on, 180 turned over). */
+    rotateY?: LoomPaintNumber;
     origin?: LoomPaintPoint;
     clip?: LoomPaintItem;
   } & LoomPaintHandlers,
