@@ -357,9 +357,6 @@ callback_ = backend->start([views](AnimationTimestamp now) {
 - **Paint and layout:** paint-only writes to mounted views reach the views in one host call per
   frame. A layout prop, a text node or a view not mounted yet takes the animation lane, as
   `updateAnimatedProps` would, so the same driver can animate `width` or `top`.
-- **Cost:** 60 views, `opacity` and `translateX`, take 1.95 ms of main-thread time per frame on a
-  low-end Android phone. That is less than `Animated` (2.67 ms) and Reanimated (7.94 ms) on Loom
-  ([Benchmarks](/benchmarks#animation-frame-cost)).
 
 The complete driver, including the easing, `stopAnimating()` and stopping in the destructor, is
 `examples/loom-example-library/cpp/LoomExample.cpp`.

@@ -82,8 +82,7 @@ placeholders first and the content arrives a moment later. Pick a shell where th
 between launches, where the content is private, or where showing old data would be wrong. Pick a
 plain snapshot where the last screen is what the user wants to see again.
 
-Most screens mix both: wrap the data part in `LoomShell` and leave the rest plain. For measured
-launches see [Benchmarks](/benchmarks).
+Most screens mix both: wrap the data part in `LoomShell` and leave the rest plain.
 
 ## What happens on a replayed launch
 

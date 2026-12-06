@@ -35,14 +35,12 @@ one call instead of recording every glyph run on the main thread.
 | changes size                                                       | waits for its recording, same frame   |
 | is selectable, has clickable spans, or spans that draw themselves  | on the main thread                    |
 
-On an Infinix X6516 with 80 labels changing every 50 ms, the main thread's draw phase went from
-12.7 ms to 2.1 ms a frame (86 to 120 frames in 6 s). Turn it off with
+Turn it off with
 `adb shell setprop debug.loom.async_text 0` (read at launch).
 
 ## Cost
 
-Moving the drawing off the main thread cuts main-thread time when many labels change at once. See
-[Benchmarks](/benchmarks) for measurements.
+Moving the drawing off the main thread cuts main-thread time when many labels change at once.
 
 ## Switching it off
 

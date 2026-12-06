@@ -74,7 +74,7 @@ Loom's native side keeps one mutable tree, so its JavaScript side can be much si
 
 What you get is less JavaScript time per update, less garbage, and fewer frames lost while React
 is busy. It matters most where JavaScript is the bottleneck: low-end Android phones, large lists,
-and screens that update often. [Benchmarks](/benchmarks) has the measured results.
+and screens that update often.
 
 ## What it also enables
 

@@ -29,15 +29,7 @@ typed props, with no `folly::dynamic` in between, and remembers each view's node
 Then the frame takes the same path as `Animated`'s: paint-only writes reach the views in one call
 to the platform.
 
-60 views animating `opacity` and `translateX` with `withTiming`, on a low-end Android phone
-(Infinix X6516), main-thread time spent on animation per frame:
-
-|                               | Stock   | Loom        |
-| ----------------------------- | ------- | ----------- |
-| Reanimated, per frame         | 31.0 ms | **7.94 ms** |
-
-About two thirds of Loom's time is Reanimated's own worklets, which run the same on both. Most of
-the rest is reading the style objects from JavaScript. Every read is a call into the JS engine, and
+Most of what remains is Reanimated's own worklets, which run the same on both renderers. The rest is reading the style objects from JavaScript. Every read is a call into the JS engine, and
 Reanimated's worklet runtime takes a lock on each call, so the cost grows with the number of
 animated props, not the number of frames Loom paints.
 
