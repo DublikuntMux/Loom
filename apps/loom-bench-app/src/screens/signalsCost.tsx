@@ -300,7 +300,7 @@ export function SignalsCostScreen() {
           windowStart(label);
           for (let i = 1; i <= frames; i++) {
             if (arm !== 'idle') {
-              write?.(i);
+              (write as ((i: number) => void) | null)?.(i);
               if (arm === 'loomburn') {
                 // Control: the Loom write plus as much JS thread work as React state costs, to see whether the UI
                 // thread's CPU time follows the CPU clock the JS thread's load keeps up (same cycles, fewer ms).

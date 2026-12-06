@@ -27,7 +27,7 @@ export function LongList() {
   // Registers the screen as ready, which is also where the snapshot capture is called.
   useScreenReady(route.name, true);
   return (
-    <View style={[styles.root, {backgroundColor: colors.background}]}>
+    <View style={[styles.root, {backgroundColor: colors.bg}]}>
       <Text style={[styles.header, {color: colors.text}]}>Long list {centered ? '(centered)' : ''}</Text>
       <ScrollView
         testID="longlist-scroll"
