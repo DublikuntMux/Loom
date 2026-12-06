@@ -163,6 +163,8 @@ struct LoomPaint::Program {
   /** A `warp` effect: its kind and numbers, evaluated for the platform's shader each frame. */
   bool hasWarp{false};
   bool hasPaint{true};
+  /** Frames per second the program asks for while it animates; 0 is the display's rate. */
+  double fps{0};
   int warpKind{0};
   Num warpArgs[LoomPaint::kWarpArgs];
   bool clock{false};
@@ -603,8 +605,12 @@ std::shared_ptr<Program> compile(const folly::dynamic& source) {
   program->below = compiler.items(source.getDefault("below", folly::dynamic::array()));
   program->above = compiler.items(source.getDefault("above", folly::dynamic::array()));
   program->hasPaint = !program->below.empty() || !program->above.empty();
+  program->fps = std::clamp(source.getDefault("fps", 0).asDouble(), 0.0, 240.0);
   if (const auto* warp = source.get_ptr("warp"); warp != nullptr && warp->isObject()) {
     program->hasWarp = true;
+    if (const auto* fps = warp->get_ptr("fps"); fps != nullptr && fps->isNumber()) {
+      program->fps = std::clamp(fps->asDouble(), 0.0, 240.0);
+    }
     program->warpKind = static_cast<int>(std::clamp<int64_t>(warp->getDefault("kind", 0).asInt(), 0, 31));
     if (const auto* args = warp->get_ptr("args"); args != nullptr && args->isArray()) {
       for (size_t i = 0; i < args->size() && i < static_cast<size_t>(LoomPaint::kWarpArgs); ++i) {
@@ -1676,6 +1682,21 @@ bool LoomPaint::has(Tag tag) const {
   std::lock_guard lock(mutex_);
   const auto found = states_.find(tag);
   return found != states_.end() && found->second.program->hasPaint;
+}
+
+bool LoomPaint::frameDue(Tag tag, double nowSeconds) {
+  std::lock_guard lock(mutex_);
+  const auto found = states_.find(tag);
+  if (found == states_.end() || found->second.program->fps <= 0) {
+    return true;
+  }
+  auto& state = found->second;
+  // A little under the interval: display frames come in steps of the refresh period, not of the requested one.
+  if (nowSeconds - state.lastDraw < 1.0 / state.program->fps - 0.002) {
+    return false;
+  }
+  state.lastDraw = nowSeconds;
+  return true;
 }
 
 bool LoomPaint::hasWarp(Tag tag) const {

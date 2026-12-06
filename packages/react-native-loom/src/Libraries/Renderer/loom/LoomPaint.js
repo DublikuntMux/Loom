@@ -784,11 +784,29 @@ function clean(value) {
   return value;
 }
 
+/** The `fps` of an options object: how many frames a second the view redraws while it animates, or undefined. */
+function fpsOf(options, what) {
+  if (options === undefined || options === null) {
+    return undefined;
+  }
+  if (typeof options !== 'object' || Array.isArray(options)) {
+    fail(`${what} takes an options object`, options);
+  }
+  if (options.fps === undefined) {
+    return undefined;
+  }
+  if (typeof options.fps !== 'number' || !(options.fps >= 1) || options.fps > 240) {
+    fail(`${what} fps is a number from 1 to 240`, options.fps);
+  }
+  return options.fps;
+}
+
 /** Builds the program for `<View paint={...}>`. */
-function paint(build) {
+function paint(build, options) {
   if (typeof build !== 'function') {
     fail('paint() takes a function that returns the shapes', build);
   }
+  const fps = fpsOf(options, 'paint()');
   const list = build({w: SIZE.w, h: SIZE.h});
   const below = [];
   const front = [];
@@ -806,6 +824,9 @@ function paint(build) {
   };
   visit(list);
   const program = {v: 1, bleed: bleeds, below: clean(below), above: clean(front)};
+  if (fps !== undefined) {
+    program.fps = fps;
+  }
   const handlers = collectHandlers(front, collectHandlers(below, []));
   if (handlers.length !== 0) {
     program[HANDLERS] = handlers;
@@ -819,8 +840,13 @@ const WARP_ARGS = 8;
 
 const opt = (value, what, fallback) => num(value === undefined || value === null ? fallback : value, what);
 
-function warpOf(kind, args) {
-  return {v: 1, kind, args: args.concat(new Array(WARP_ARGS).fill(0)).slice(0, WARP_ARGS)};
+function warpOf(kind, args, options) {
+  const fps = fpsOf(options, 'warp');
+  const out = {v: 1, kind, args: args.concat(new Array(WARP_ARGS).fill(0)).slice(0, WARP_ARGS)};
+  if (fps !== undefined) {
+    out.fps = fps;
+  }
+  return out;
 }
 
 const center = (options, what) => {
@@ -854,7 +880,7 @@ const warp = {
       opt(o.wavelength, 'warp.ripple() wavelength', 40),
       opt(o.phase, 'warp.ripple() phase', clock.mul(6)),
       opt(o.radius, 'warp.ripple() radius', 0),
-    ]);
+    ], o);
   },
   /** A sine wave across the view, displacing sideways to the direction it travels (`angle`, degrees). */
   wave(options) {
@@ -864,7 +890,7 @@ const warp = {
       opt(o.wavelength, 'warp.wave() wavelength', 60),
       opt(o.phase, 'warp.wave() phase', clock.mul(4)),
       opt(o.angle, 'warp.wave() angle', 0),
-    ]);
+    ], o);
   },
   /** Magnifies (`strength` above 0, up to 1) or squeezes (below 0) the view around `center`, within `radius`. */
   pinch(options) {
@@ -875,7 +901,7 @@ const warp = {
       num(cy, 'warp.pinch() center y'),
       opt(o.radius, 'warp.pinch() radius', 80),
       opt(o.strength, 'warp.pinch() strength', 0.5),
-    ]);
+    ], o);
   },
   /** Twists the view around `center`, by `angle` degrees at the center fading to none at `radius`. */
   swirl(options) {
@@ -886,7 +912,7 @@ const warp = {
       num(cy, 'warp.swirl() center y'),
       opt(o.radius, 'warp.swirl() radius', 100),
       opt(o.angle, 'warp.swirl() angle', 90),
-    ]);
+    ], o);
   },
   /** Splits the red and blue channels apart by `[dx, dy]` points, as a glitch or a lens does. */
   shift(options) {
@@ -894,12 +920,12 @@ const warp = {
     return warpOf(5, [
       opt(o.dx, 'warp.shift() dx', 3),
       opt(o.dy, 'warp.shift() dy', 0),
-    ]);
+    ], o);
   },
   /** Coarse square pixels, `size` points wide. */
   pixelate(options) {
     const o = optionsOf(options, 'warp.pixelate');
-    return warpOf(6, [opt(o.size, 'warp.pixelate() size', 8)]);
+    return warpOf(6, [opt(o.size, 'warp.pixelate() size', 8)], o);
   },
 };
 

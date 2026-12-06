@@ -54,6 +54,11 @@ Splits the red and blue channels apart by `dx` and `dy` points, as a glitch or a
 
 Coarse square pixels, `size` points wide.
 
+## Frames per second
+
+Every effect takes `fps`, for example `warp.wave({fps: 30})`: the most frames a second it redraws
+while it animates. A warp that is off screen, hidden, or scrolled out of its list draws nothing.
+
 ## Paint and warp together
 
 A view with both `paint` and `warp` bends its paint with its children: the paint stays between the

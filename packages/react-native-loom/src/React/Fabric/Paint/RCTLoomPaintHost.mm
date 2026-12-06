@@ -282,9 +282,25 @@ static UIWindow *RCTLoomPaintKeyWindow(void)
     RCTLoomPaintLink = nil;
     return;
   }
+  const CFTimeInterval now = CACurrentMediaTime();
   for (Tag tag : tags) {
-    [[RCTLoomPaintHosts objectForKey:@(tag)] renderNow];
+    RCTLoomPaintHost *host = [RCTLoomPaintHosts objectForKey:@(tag)];
+    // A view that is off screen, or that asked for fewer frames per second, is left alone this frame.
+    if (host != nil && [host isOnScreen] && LoomPaint::shared().frameDue(tag, now)) {
+      [host renderNow];
+    }
   }
+}
+
+// Whether any part of the view is inside its window: not hidden, and not scrolled or moved out of it.
+- (BOOL)isOnScreen
+{
+  UIView *view = _view;
+  UIWindow *window = view.window;
+  if (view == nil || window == nil || view.hidden) {
+    return NO;
+  }
+  return CGRectIntersectsRect([view convertRect:view.bounds toView:nil], window.bounds);
 }
 
 + (void)flush
