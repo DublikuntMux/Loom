@@ -73,7 +73,8 @@ background and the children, and the whole picture is warped.
   the view's content changes (a child, its layout, its text, its paint, an animation inside it), so a
   warp that animates over still content costs one shader pass per frame and an idle warp costs
   nothing. The texture is drawn at up to 2 pixels per point. Views with their own `paint` inside a
-  warped view are not part of the picture.
+  warped view are drawn into the warp too, laid over the other children, at the place the view
+  is laid out (a transform on such a view is not applied).
 
 ## Cost
 
