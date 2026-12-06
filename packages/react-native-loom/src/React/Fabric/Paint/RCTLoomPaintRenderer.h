@@ -58,6 +58,17 @@ bool RCTLoomPaintReadHeader(const float *frame, size_t count, RCTLoomPaintHeader
             texture:(id<MTLTexture>)texture
       commandBuffer:(id<MTLCommandBuffer>)commandBuffer;
 
+/** As above, drawn at `origin` (points from the texture's top left) instead of at its corner. */
+- (BOOL)encodeFrame:(const float *)frame
+              count:(size_t)count
+            section:(int)section
+               part:(int)part
+             origin:(CGPoint)origin
+              scale:(float)scale
+              clear:(BOOL)clear
+            texture:(id<MTLTexture>)texture
+      commandBuffer:(id<MTLCommandBuffer>)commandBuffer;
+
 /** Draws `source` (the same size, premultiplied) over `texture`. */
 - (BOOL)compositeTexture:(id<MTLTexture>)source onto:(id<MTLTexture>)texture commandBuffer:(id<MTLCommandBuffer>)commandBuffer;
 

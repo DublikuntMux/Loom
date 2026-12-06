@@ -153,6 +153,9 @@ static const CGFloat kWarpMaxTextureScale = 2;
   BOOL _warpDrawn;
   CFTimeInterval _warpLastForce;
   CADisplayLink *_warpLink;
+  id<MTLTexture> _warpKids;
+  std::vector<std::vector<float>> _warpKidFrames;
+  std::vector<Tag> _warpKidTags;
   // The constant leading ops of each section, drawn once into a texture and copied in before the moving ones.
   id<MTLTexture> _staticTex[2];
   float _staticProgram[2];
@@ -164,6 +167,7 @@ static NSMapTable<NSNumber *, RCTLoomPaintHost *> *RCTLoomPaintHosts;
 static NSMutableSet<RCTLoomPaintHost *> *RCTLoomPaintPending;
 static CADisplayLink *RCTLoomPaintLink;
 static BOOL RCTLoomPaintFlushScheduled;
+static NSInteger RCTLoomPaintWarpedCount;
 
 static UIWindow *RCTLoomPaintKeyWindow(void)
 {
@@ -484,6 +488,22 @@ static UIWindow *RCTLoomPaintKeyWindow(void)
   _drawn = _frame;
   [self renderSection:0 wanted:hasBelow layer:&_below z:kBelowZPosition rect:rect pixels:pixels scale:scale sync:sync renderer:renderer];
   [self renderSection:1 wanted:hasAbove layer:&_above z:kAboveZPosition rect:rect pixels:pixels scale:scale sync:sync renderer:renderer];
+  [self warpedAncestorRedraw];
+}
+
+// This view's paint is part of an ancestor's warp when that ancestor is warped: the warp draws it again.
+- (void)warpedAncestorRedraw
+{
+  if (RCTLoomPaintWarpedCount == 0) {
+    return;
+  }
+  for (UIView *v = _view.superview; v != nil; v = v.superview) {
+    RCTLoomPaintHost *host = [RCTLoomPaintHosts objectForKey:@(v.tag)];
+    if (host != nil && host->_warpLayer != nil) {
+      [host markDirty];
+      return;
+    }
+  }
 }
 
 - (void)renderSection:(int)section
@@ -646,15 +666,17 @@ vertex WarpV warpVertex(uint vid [[vertex_id]]) {
 constexpr sampler s(filter::linear, address::clamp_to_zero, coord::pixel);
 // The paint behind the children, the children, and the paint in front of them, as one image at a pixel.
 // `pix` is in texture pixels: the textures are drawn at `u.pad.x` pixels per point, which can be below the screen's.
-float4 comp(float2 pix, texture2d<float> tex, texture2d<float> back, texture2d<float> below, texture2d<float> above, constant WarpU &u) {
+float4 comp(float2 pix, texture2d<float> tex, texture2d<float> back, texture2d<float> below, texture2d<float> above, texture2d<float> kids, constant WarpU &u) {
   float4 c = tex.sample(s, pix);
+  float4 k = kids.sample(s, pix);
+  c = k + c * (1.0 - k.a);
   float4 g = back.sample(s, pix);
   float4 b = below.sample(s, pix + u.bleed * u.pad.x);
   float4 a = above.sample(s, pix + u.bleed * u.pad.x);
   float4 under = b + g * (1.0 - b.a);
   return a + (c + under * (1.0 - c.a)) * (1.0 - a.a);
 }
-fragment float4 warpFragment(WarpV in [[stage_in]], texture2d<float> tex [[texture(0)]], texture2d<float> below [[texture(1)]], texture2d<float> above [[texture(2)]], texture2d<float> back [[texture(3)]], constant WarpU &u [[buffer(0)]]) {
+fragment float4 warpFragment(WarpV in [[stage_in]], texture2d<float> tex [[texture(0)]], texture2d<float> below [[texture(1)]], texture2d<float> above [[texture(2)]], texture2d<float> back [[texture(3)]], texture2d<float> kids [[texture(4)]], constant WarpU &u [[buffer(0)]]) {
   float2 fc = in.uv * u.size * u.scale;
   float2 q = fc / u.scale;
   float2 src = q;
@@ -692,15 +714,15 @@ fragment float4 warpFragment(WarpV in [[stage_in]], texture2d<float> tex [[textu
   } else if (k == 5) {
     float2 o = a.xy * u.pad.x;
     float2 tp = fc * (u.pad.x / u.scale);
-    float4 r = comp(tp + o, tex, back, below, above, u);
-    float4 g = comp(tp, tex, back, below, above, u);
-    float4 bl = comp(tp - o, tex, back, below, above, u);
+    float4 r = comp(tp + o, tex, back, below, above, kids, u);
+    float4 g = comp(tp, tex, back, below, above, kids, u);
+    float4 bl = comp(tp - o, tex, back, below, above, kids, u);
     return float4(r.r, g.g, bl.b, max(r.a, max(g.a, bl.a)));
   } else if (k == 6) {
     float sz = max(a.x, 1.0);
     src = (floor(q / sz) + 0.5) * sz;
   }
-  return comp(src * u.pad.x, tex, back, below, above, u);
+  return comp(src * u.pad.x, tex, back, below, above, kids, u);
 }
 )MSL";
 
@@ -785,6 +807,43 @@ static void RCTLoomWarpHash(CALayer *layer, uint64_t &h, BOOL &animating, BOOL &
   RCTLoomWarpMix(h, (uint64_t)(uintptr_t)(__bridge void *)layer.contents);
   if (layer.backgroundColor != NULL) {
     RCTLoomWarpMix(h, (uint64_t)CFHash(layer.backgroundColor));
+  }
+  RCTLoomWarpMixFloat(h, source.anchorPoint.x);
+  RCTLoomWarpMixFloat(h, source.anchorPoint.y);
+  RCTLoomWarpMix(h, source.masksToBounds ? 1 : 0);
+  RCTLoomWarpMix(h, (uint64_t)(uintptr_t)(__bridge void *)layer.mask);
+  const CGRect cr = source.contentsRect;
+  RCTLoomWarpMixFloat(h, cr.origin.x);
+  RCTLoomWarpMixFloat(h, cr.origin.y);
+  RCTLoomWarpMixFloat(h, cr.size.width);
+  RCTLoomWarpMixFloat(h, cr.size.height);
+  if (layer.borderColor != NULL) {
+    RCTLoomWarpMix(h, (uint64_t)CFHash(layer.borderColor));
+  }
+  if (source.shadowOpacity > 0) {
+    RCTLoomWarpMixFloat(h, source.shadowOpacity);
+    RCTLoomWarpMixFloat(h, source.shadowRadius);
+    RCTLoomWarpMixFloat(h, source.shadowOffset.width);
+    RCTLoomWarpMixFloat(h, source.shadowOffset.height);
+    if (layer.shadowColor != NULL) {
+      RCTLoomWarpMix(h, (uint64_t)CFHash(layer.shadowColor));
+    }
+  }
+  if ([layer isKindOfClass:[CAShapeLayer class]]) {
+    CAShapeLayer *shape = (CAShapeLayer *)layer;
+    RCTLoomWarpMix(h, (uint64_t)(uintptr_t)shape.path);
+    RCTLoomWarpMixFloat(h, shape.lineWidth);
+    RCTLoomWarpMixFloat(h, shape.strokeStart);
+    RCTLoomWarpMixFloat(h, shape.strokeEnd);
+    if (shape.fillColor != NULL) {
+      RCTLoomWarpMix(h, (uint64_t)CFHash(shape.fillColor));
+    }
+    if (shape.strokeColor != NULL) {
+      RCTLoomWarpMix(h, (uint64_t)CFHash(shape.strokeColor));
+    }
+  } else if ([layer isKindOfClass:[CATextLayer class]]) {
+    id string = ((CATextLayer *)layer).string;
+    RCTLoomWarpMix(h, (uint64_t)[string hash]);
   }
   for (CALayer *sub in layer.sublayers) {
     RCTLoomWarpHash(sub, h, animating, needsContent, NO);
@@ -878,9 +937,15 @@ static CFRunLoopObserverRef RCTLoomWarpObserver;
   _warpFingerprint = 0;
   _warpPaintDrawn.clear();
   _warpPaintWas = NO;
+  if (_warpLayer != nil) {
+    RCTLoomPaintWarpedCount--;
+  }
   [_warpLayer removeFromSuperlayer];
   _warpLayer = nil;
   _warpSource = nil;
+  _warpKids = nil;
+  _warpKidFrames.clear();
+  _warpKidTags.clear();
   _warpPixels = CGSizeZero;
   _warpBytes = nil;
   _warpBackBytes = nil;
@@ -948,6 +1013,86 @@ static CFRunLoopObserverRef RCTLoomWarpObserver;
   return context != NULL;
 }
 
+// The paint of views inside the warped one is not part of the captured layers (it is Metal); it is drawn here into one
+// texture, each at its place in the warped view, and the shader lays it over the children. Returns a clear texture when
+// there is none.
+- (id<MTLTexture>)warpEncodeKids:(id<MTLCommandBuffer>)cb
+                        renderer:(RCTLoomPaintRenderer *)renderer
+                            size:(CGSize)size
+                        texScale:(CGFloat)texScale
+                          redraw:(BOOL)redraw
+{
+  UIView *view = _view;
+  std::vector<Tag> tags;
+  std::vector<CGPoint> origins;
+  for (RCTLoomPaintHost *host in RCTLoomPaintHosts.objectEnumerator.allObjects) {
+    UIView *kid = host->_view;
+    if (host == self || kid == nil || !LoomPaint::shared().has(host->_tag) || LoomPaint::shared().hasWarp(host->_tag) || ![kid isDescendantOfView:view]) {
+      continue;
+    }
+    tags.push_back(host->_tag);
+    origins.push_back([kid convertPoint:CGPointZero toView:view]);
+  }
+  if (tags.empty()) {
+    _warpKids = nil;
+    _warpKidFrames.clear();
+    _warpKidTags.clear();
+    return [self warpDummyTexture:renderer];
+  }
+  const NSUInteger w = MAX(1, (NSUInteger)MIN(ceil(size.width * texScale), kMaxDrawableSide));
+  const NSUInteger h = MAX(1, (NSUInteger)MIN(ceil(size.height * texScale), kMaxDrawableSide));
+  if (_warpKids == nil || _warpKids.width != w || _warpKids.height != h) {
+    MTLTextureDescriptor *td = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm width:w height:h mipmapped:NO];
+    td.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
+    td.storageMode = MTLStorageModePrivate;
+    _warpKids = [renderer.device newTextureWithDescriptor:td];
+    redraw = YES;
+  }
+  std::vector<std::vector<float>> frames(tags.size());
+  const CFTimeInterval now = CACurrentMediaTime();
+  for (size_t i = 0; i < tags.size(); i++) {
+    UIView *kid = ((RCTLoomPaintHost *)[RCTLoomPaintHosts objectForKey:@(tags[i])])->_view;
+    LoomPaint::shared().frameFor(tags[i], now, frames[i], kid.bounds.size.width, kid.bounds.size.height);
+  }
+  if (!redraw && frames == _warpKidFrames && tags == _warpKidTags) {
+    return _warpKids;
+  }
+  BOOL first = YES;
+  for (size_t i = 0; i < tags.size(); i++) {
+    for (int section = 0; section < 2; section++) {
+      RCTLoomPaintHeader head;
+      if (!RCTLoomPaintReadHeader(frames[i].data(), frames[i].size(), &head)) {
+        continue;
+      }
+      const BOOL has = section == 0 ? head.aboveStart > (size_t)LoomPaint::kHeader : head.total > head.aboveStart;
+      if (!has) {
+        continue;
+      }
+      if ([renderer encodeFrame:frames[i].data() count:frames[i].size() section:section part:0 origin:origins[i] scale:(float)texScale clear:first texture:_warpKids commandBuffer:cb]) {
+        first = NO;
+      }
+    }
+  }
+  if (first) {
+    // Nothing drawn: the texture still holds the last frame.
+    id<MTLRenderCommandEncoder> clear = [cb renderCommandEncoderWithDescriptor:[self warpClearPass:_warpKids]];
+    [clear endEncoding];
+  }
+  _warpKidFrames = std::move(frames);
+  _warpKidTags = tags;
+  return _warpKids;
+}
+
+- (MTLRenderPassDescriptor *)warpClearPass:(id<MTLTexture>)texture
+{
+  MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
+  pass.colorAttachments[0].texture = texture;
+  pass.colorAttachments[0].loadAction = MTLLoadActionClear;
+  pass.colorAttachments[0].clearColor = MTLClearColorMake(0, 0, 0, 0);
+  pass.colorAttachments[0].storeAction = MTLStoreActionStore;
+  return pass;
+}
+
 - (void)warpNowPainted:(BOOL)painted
 {
   UIView *view = _view;
@@ -1002,6 +1147,7 @@ static CFRunLoopObserverRef RCTLoomWarpObserver;
     _warpBytes = [NSMutableData dataWithLength:(NSUInteger)(pixels.width * pixels.height * 4)];
     if (_warpLayer == nil) {
       _warpLayer = [self makeLayerZ:0];
+      RCTLoomPaintWarpedCount++;
     }
     _warpLayer.drawableSize = screenPixels;
     _warpLayer.contentsScale = scale;
@@ -1097,6 +1243,7 @@ static CFRunLoopObserverRef RCTLoomWarpObserver;
     _warpPaintDrawn.clear();
   }
   _warpPaintWas = painted;
+  id<MTLTexture> kidsTex = [self warpEncodeKids:cb renderer:renderer size:size texScale:texScale redraw:recapture || resized];
   id<MTLRenderCommandEncoder> enc = [cb renderCommandEncoderWithDescriptor:pass];
   RCTLoomWarpU uniforms;
   uniforms.kind = u[0];
@@ -1111,6 +1258,7 @@ static CFRunLoopObserverRef RCTLoomWarpObserver;
   [enc setFragmentTexture:below atIndex:1];
   [enc setFragmentTexture:above atIndex:2];
   [enc setFragmentTexture:(painted && _warpBack != nil ? _warpBack : below) atIndex:3];
+  [enc setFragmentTexture:kidsTex atIndex:4];
   [enc setFragmentBytes:&uniforms length:sizeof(uniforms) atIndex:0];
   [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
   [enc endEncoding];

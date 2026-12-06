@@ -1318,6 +1318,19 @@ static PaintU makePaint(const PaintD &p)
             texture:(id<MTLTexture>)texture
       commandBuffer:(id<MTLCommandBuffer>)cb
 {
+  return [self encodeFrame:f count:count section:section part:part origin:CGPointZero scale:scale clear:clear texture:texture commandBuffer:cb];
+}
+
+- (BOOL)encodeFrame:(const float *)f
+              count:(size_t)count
+            section:(int)section
+               part:(int)part
+             origin:(CGPoint)origin
+              scale:(float)scale
+              clear:(BOOL)clear
+            texture:(id<MTLTexture>)texture
+      commandBuffer:(id<MTLCommandBuffer>)cb
+{
   std::lock_guard<std::mutex> guard(_lock);
   RCTLoomPaintHeader head;
   if (!RCTLoomPaintReadHeader(f, count, &head) || !(scale > 0) || texture == nil) {
@@ -1391,7 +1404,7 @@ static PaintU makePaint(const PaintD &p)
     runCount = 0;
   };
 
-  Xf cur{scale, 0, 0, scale, head.bleedLeft * scale, head.bleedTop * scale};
+  Xf cur{scale, 0, 0, scale, (head.bleedLeft + (float)origin.x) * scale, (head.bleedTop + (float)origin.y) * scale};
   float alpha = 1;
   struct Saved { Xf xf; float alpha; size_t clips; };
   std::vector<Saved> stack;
