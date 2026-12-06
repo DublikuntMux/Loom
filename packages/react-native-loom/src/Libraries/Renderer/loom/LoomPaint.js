@@ -774,6 +774,51 @@ const SIZE = {w: nativeValue(['size', 0]), h: nativeValue(['size', 1])};
 const clock = nativeValue(['clock']);
 
 /** A copy without `undefined` values or the item marker: what is sent to native. */
+/**
+ * The version of what a drawing is encoded as: the compiler (babel/paint.js) ships parts of drawings it built ahead
+ * of time, and one built for another version is refused instead of misread.
+ */
+const ENCODING = 1;
+const BRAND_PREFIX = 'react-native-loom.';
+
+function checkEncoding(encoding) {
+  if (encoding !== ENCODING) {
+    throw new Error('Loom paint: a drawing was compiled by another version of react-native-loom. Restart Metro with --reset-cache.');
+  }
+}
+
+/** A part of a drawing the compiler built ahead of time: its brands (`$b`) become the symbols the builders set. */
+function constant(value, encoding) {
+  checkEncoding(encoding);
+  return revive(typeof value === 'string' ? JSON.parse(value) : value);
+}
+
+/** A whole program the compiler built ahead of time (`paint()`, `warp.xxx()`): it holds no brands, so it is used as it is. */
+function program(value, encoding) {
+  checkEncoding(encoding);
+  return typeof value === 'string' ? JSON.parse(value) : value;
+}
+
+function revive(value) {
+  if (Array.isArray(value)) {
+    for (let i = 0; i < value.length; i++) {
+      value[i] = revive(value[i]);
+    }
+  } else if (value !== null && typeof value === 'object') {
+    const brands = value.$b;
+    if (brands !== undefined) {
+      delete value.$b;
+      for (let i = 0; i < brands.length; i++) {
+        value[Symbol.for(BRAND_PREFIX + brands[i])] = true;
+      }
+    }
+    for (const key of Object.keys(value)) {
+      value[key] = revive(value[key]);
+    }
+  }
+  return value;
+}
+
 function clean(value) {
   if (Array.isArray(value)) {
     return value.map(clean);
@@ -1070,6 +1115,9 @@ function toImage(program, options) {
 }
 
 module.exports = {
+  ENCODING,
+  constant,
+  program,
   paint,
   warp,
   bleed,
