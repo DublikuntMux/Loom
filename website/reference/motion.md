@@ -5,7 +5,7 @@ outline: [2, 3]
 # Motion
 
 The style keys and functions that animate natively. Style keys need the
-[`react-native-loom/props` types](/reference/build-tools#props-types) to type-check.
+[`react-native-loom/props` types](/reference/build-tools#prop-types) to type-check.
 
 ## transition style
 
@@ -128,6 +128,21 @@ registerViewTransitionClass('slow', {duration: 600, easing: 'ease-in-out'});
 
 `duration` and `delay` are milliseconds (defaults 250 and 0); `easing` takes the same values as in
 `transition`.
+
+## Paint and warp
+
+The `paint` and `warp` props, and the helpers that build them, are documented with their guides, one
+heading for each shape, option and effect.
+
+### `paint`
+
+Draws shapes, gradients, text and images behind and in front of a view's children, on `View`, `Text`,
+`ScrollView` and `TextInput`. Guide: [Drawing with paint](/guide/motion/paint).
+
+### `warp`
+
+Distorts a view and its children on the GPU: `warp.ripple`, `warp.wave`, `warp.pinch` and the other
+effects, and `warp.curl`, which peels the view back. Guide: [Warping views](/guide/motion/warp).
 
 ## Types
 
