@@ -224,7 +224,8 @@ The items are drawn in front of the children.
 A paint that animates redraws every display frame. `paint(build, {fps: 30})` redraws it at most 30
 times a second, which is enough for slow ambient motion and costs a fraction of the work. A view
 that is off screen, hidden, or scrolled out of its list draws nothing, and starts again when it
-comes back.
+comes back. After a second off screen it also gives back the memory of its drawing surfaces, which
+it allocates again when it returns.
 
 ## Constant shapes are drawn once
 

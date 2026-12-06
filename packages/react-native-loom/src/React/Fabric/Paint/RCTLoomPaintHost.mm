@@ -153,6 +153,7 @@ static const CGFloat kWarpMaxTextureScale = 2;
   BOOL _warpDrawn;
   CFTimeInterval _warpLastForce;
   CADisplayLink *_warpLink;
+  CFTimeInterval _offScreenSince;
   id<MTLTexture> _warpKids;
   std::vector<std::vector<float>> _warpKidFrames;
   std::vector<Tag> _warpKidTags;
@@ -295,10 +296,39 @@ static UIWindow *RCTLoomPaintKeyWindow(void)
   for (Tag tag : tags) {
     RCTLoomPaintHost *host = [RCTLoomPaintHosts objectForKey:@(tag)];
     // A view that is off screen, or that asked for fewer frames per second, is left alone this frame.
-    if (host != nil && [host isOnScreen] && LoomPaint::shared().frameDue(tag, now)) {
+    if (host == nil) {
+      continue;
+    }
+    if (![host isOnScreen]) {
+      [host trimIfOffScreenAt:now];
+    } else if (LoomPaint::shared().frameDue(tag, now)) {
+      if (host->_offScreenSince != 0 && host->_below == nil) { NSLog(@"LoomTrimDbg redraw tag=%d", (int)tag); }
+      host->_offScreenSince = 0;
       [host renderNow];
     }
   }
+}
+
+// An animating view that stays off screen gives back its layers (two drawables each) and cached textures; the tick
+// draws it again when it comes back, since nothing it drew is left.
+- (void)trimIfOffScreenAt:(CFTimeInterval)now
+{
+  if (_offScreenSince == 0) {
+    _offScreenSince = now;
+    return;
+  }
+  if (now - _offScreenSince < 1.0 || (_below == nil && _above == nil && _staticTex[0] == nil && _staticTex[1] == nil)) {
+    return;
+  }
+  NSLog(@"LoomTrimDbg trimmed tag=%d", (int)_tag);
+  [_below removeFromSuperlayer];
+  [_above removeFromSuperlayer];
+  _below = nil;
+  _above = nil;
+  _staticTex[0] = nil;
+  _staticTex[1] = nil;
+  _drawn.clear();
+  _sync = YES;
 }
 
 // Whether any part of the view is inside its window: not hidden, and not scrolled or moved out of it.
