@@ -158,6 +158,16 @@ class LoomPaint {
 
   static std::atomic<bool> used_;
   mutable std::mutex mutex_;
+
+  /** Programs compiled before, by content: views that paint the same thing share one compiled program. */
+  struct CachedProgram {
+    folly::dynamic source;
+    std::shared_ptr<const Program> program;
+  };
+  std::mutex programCacheMutex_;
+  std::unordered_map<size_t, std::vector<CachedProgram>> programCache_;
+  size_t programCacheSize_{0};
+  std::shared_ptr<const Program> compiled(const folly::dynamic& source);
   std::unordered_map<Tag, State> states_;
   std::unordered_map<uint64_t, std::vector<Tag>> readers_;
 };

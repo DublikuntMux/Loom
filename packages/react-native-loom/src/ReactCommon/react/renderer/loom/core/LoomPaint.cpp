@@ -1770,8 +1770,33 @@ void LoomPaint::invalidate(Tag tag) {
 
 // ---- Renderer -------------------------------------------------------------------------------------------------
 
+std::shared_ptr<const LoomPaint::Program> LoomPaint::compiled(const folly::dynamic& source) {
+  constexpr size_t kMaxPrograms = 256;
+  const size_t key = source.hash();
+  {
+    std::lock_guard lock(programCacheMutex_);
+    const auto bucket = programCache_.find(key);
+    if (bucket != programCache_.end()) {
+      for (const auto& entry : bucket->second) {
+        if (entry.source == source) {
+          return entry.program;
+        }
+      }
+    }
+  }
+  std::shared_ptr<const Program> program = compile(source);
+  std::lock_guard lock(programCacheMutex_);
+  if (programCacheSize_ >= kMaxPrograms) {
+    programCache_.clear();
+    programCacheSize_ = 0;
+  }
+  programCache_[key].push_back({source, program});
+  ++programCacheSize_;
+  return program;
+}
+
 void LoomPaint::setProgram(Tag tag, const folly::dynamic& source) {
-  auto program = compile(source);
+  auto program = compiled(source);
   used_.store(true, std::memory_order_relaxed);
   LoomPaintAccess::markUsed();
   {
