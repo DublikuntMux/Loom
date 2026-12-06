@@ -58,5 +58,3 @@ Because both renderers are in the same build, an A/B comparison needs only a rel
 phone, alternate the two (A, B, A, B) in one sitting rather than running all of A and then all of B:
 these phones slow down by 15 to 20 percent as they warm up, which is bigger than many of the
 differences you want to see.
-
-[Benchmarks](/benchmarks) describes what Loom's own measurements record and how.

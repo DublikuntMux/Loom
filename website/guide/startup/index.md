@@ -34,8 +34,7 @@ The replayed screen shows what was on screen last time: the same text and images
 whatever differs. To show placeholders instead of last session's data, use
 [LoomShell](/guide/startup/loomshell).
 
-Snapshots move the moment the screen is visible, not the moment it can be used. See
-[Benchmarks](/benchmarks) for measured launches.
+Snapshots move the moment the screen is visible, not the moment it can be used.
 
 ## In code
 

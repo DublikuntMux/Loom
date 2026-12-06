@@ -152,7 +152,7 @@ background and the children, and the whole picture is warped.
 ## Cost
 
 Nothing is paid by a view without `warp`. A warped view costs a shader pass over its own area, so
-the cost follows the pixels warped: a card is cheap and a full screen is not. On iOS a change inside the view also redraws it to a texture on the CPU, about 0.9 ms for a 160 by 120 point view on a simulator, and only when something changed. Keep warped views small and few. For effects beyond these seven, or for a whole screen, use a graphics
+the cost follows the pixels warped: a card is cheap and a full screen is not. On iOS a change inside the view also redraws it to a texture on the CPU, and only when something changed. Keep warped views small and few. For effects beyond these seven, or for a whole screen, use a graphics
 library such as Skia or WebGPU.
 
 ## What it does not do

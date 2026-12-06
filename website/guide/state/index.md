@@ -51,11 +51,6 @@ those views and nothing else: no component renders and React compares nothing. W
 own logic depends on the value (which screen to show, whether a branch exists), that component, and
 only that one, renders again, just as it would with React state.
 
-On a low-end Android phone, writing one value 150 times took 645 ms of JavaScript time with React
-state and 263 ms with Loom state for a single text view. Next to 50 sibling views, it was 1430 ms
-against 319 ms. [Benchmarks](/benchmarks#loom-state-signals-against-react-state) has the full table,
-the device and the command that reproduces it.
-
 ## The pieces
 
 - A **signal** holds one value. Make one inside a component with `useLoomSignal`, or anywhere with

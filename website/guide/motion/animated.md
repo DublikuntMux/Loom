@@ -39,14 +39,6 @@ update order is worked out once and reused until the graph changes. Each frame's
 written in place into the props from the frame before, so a running animation allocates nothing.
 All of a frame's paint-only writes reach the views in one call to the platform.
 
-60 views animating `opacity` and `translateX` with the native driver, on a low-end Android phone
-(Infinix X6516), main-thread time spent on animation per frame:
-
-|                         | Stock   | Loom        |
-| ----------------------- | ------- | ----------- |
-| `Animated`, per frame   | 7.98 ms | **2.67 ms** |
-
-See [Benchmarks](/benchmarks#animation-frame-cost) for the other animation drivers.
 
 It works the same on iOS and Android, with JavaScript on the main thread or on its own thread. With
 JavaScript on its own thread, animations keep running while JavaScript is busy. With JavaScript on

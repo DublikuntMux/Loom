@@ -66,7 +66,7 @@ cd ../../website && npm run check-samples  # every TypeScript sample in the docs
   `react-native`.
 - **The core's C++ tests** run on a desktop with the headless host
   ([Implementing a platform](/architecture/platforms#building-the-core-on-a-desktop)).
-- **Device benchmarks** use `apps/loom-bench-app/bench/run.js` ([Benchmarks](/benchmarks)).
+- **Device benchmarks** use `apps/loom-bench-app/bench/run.js`.
 
 ## Licensing of the overrides
 
