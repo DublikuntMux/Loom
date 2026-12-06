@@ -23,31 +23,50 @@ paint(() => [circle({x: clock.loop(8000).lerp(0, 300), y: 40, radius: 20, fill: 
 A view that is off screen, hidden, or scrolled out of its list draws nothing, and starts again when it
 comes back. After a second off screen it also gives its drawing memory back.
 
-## Built once by the compiler
+## Built when your app is built
 
 Building a drawing costs JavaScript time: your function runs, and every shape and option is checked.
-With Loom's Babel plugin you do not need to hoist a `paint` out of your component yourself. A `paint(...)`
-that reads nothing from the component is built once, the first time it is needed, and reused on every
-render:
+Loom's Babel plugin does that work for you when the app is built, wherever it can. You do not change your
+code.
+
+- **A drawing made only of fixed values is built by the compiler.** The app ships the finished drawing, so
+  at run time there is nothing to build, even if you wrote the drawing inside a component, and even if it
+  uses loops. Fixed values are numbers, strings and colors, `w` and `h`, `clock`, `const`s, and small helper
+  functions in the same file that only build shapes.
+- **A drawing that also reads something that changes is still a function, but only the changing part
+  runs.** If one shape uses a prop or a touch value, that shape is built at run time. Every other shape,
+  gradient and group in the same drawing is built by the compiler.
+- **A drawing that reads constants from other files is built once, the first time it is needed,** instead of on
+  every render.
 
 ```tsx
 import {View} from 'react-native';
-import {paint, roundRect} from 'react-native-loom';
+import {circle, paint, roundRect, useTouchSource} from 'react-native-loom';
+
+const RADIUS = 20;
 
 export function Card() {
-  // Built once, not on every render.
-  const card = paint(({w, h}) => [roundRect({w, h, radius: 20, fill: '#4f7cff'})]);
+  const touch = useTouchSource();
+  const card = paint(({w, h}) => [
+    // Fixed: built when the app is built.
+    roundRect({w, h, radius: RADIUS, fill: '#4f7cff'}),
+    // Reads the touch: built at run time, and only this one.
+    circle({x: touch.x, y: touch.y, radius: 24, fill: '#fff'}),
+  ]);
   return <View style={{width: 300, height: 180}} paint={card} />;
 }
 ```
 
-What a drawing may read and still be built once: `w` and `h`, anything declared inside it, imports, and
-`const` values and functions at the top of the file. A drawing that reads a prop, a hook result (such as a
-touch source) or any other value from the component is built where you wrote it, as before, so wrap it in
-`useMemo` if it is large. A drawing that uses `Math.random()`, `Date` or `this` is also left alone.
+What keeps a part from being built ahead of time: a prop, a hook result (a touch source, a signal), a call
+to a function that is not one of Loom's drawing functions or a pure helper in the same file, `Math.random`,
+`Date`, a `let` variable, and a constant the file changes somewhere (such as an array it pushes to). That
+part simply stays code and works as before, so nothing a drawing can do is lost. If the compiler cannot
+build something, for example because a value is not valid, it leaves it alone and you see the error at run
+time as usual.
 
-A `paint` at the top level of a file is built when the file loads. Inside a component it is built only when
-the screen first shows, so prefer writing it in the component.
+The compiler needs to know the platform it builds for, which Metro provides. After upgrading Loom, restart
+Metro with `--reset-cache`; a drawing built by another version of Loom is refused with a clear error. You
+can turn this off with `['react-native-loom/babel', {paint: false}]`.
 
 ## Still shapes are free
 

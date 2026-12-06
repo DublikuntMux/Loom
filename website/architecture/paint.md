@@ -91,3 +91,29 @@ Touches are not mapped through the bend: they land where the view is laid out.
 Code: `react/renderer/loom/core/LoomPaint.h`, `LoomPaint.cpp`; `src/Libraries/Renderer/loom/LoomPaint.js`;
 on Android `views/view/paint/` (`LoomPaintLayer`, `LoomPaintState`, `LoomPaintRenderer`, `LoomWarpEffect`,
 `LoomCurl`) and `fabric/LoomPaintHost.kt`; on iOS `React/Fabric/Paint/`.
+
+## Built at build time
+
+The `paint` feature of the Babel plugin (`babel/paint.js`) runs Loom's own paint code in Node while the app is
+being compiled. It loads the package's `LoomPaint.js` with a small module loader, with colors processed the
+way React Native does for the platform Metro is building, so what comes out is byte for byte what the same
+call would make on the device.
+
+It works on the code before any other transform runs, in a pass at the start of the program. For each
+`paint(...)` call:
+
+1. If everything it reads is fixed (literals, `w` and `h`, Loom's drawing functions, `clock`, `Math`,
+   constants at the top of the file or in the component whose values are such expressions and that nothing
+   changes, and helper functions whose own bodies read only such things), the call is run by the compiler. The
+   program it makes is plain data, shipped as a literal (or as a JSON string when it is large, which Hermes
+   parses natively) and handed to `paintProgram` or `paintConst` in the block runtime.
+2. Otherwise each shape call inside the build function that is fixed is built the same way, with its brands
+   (`paintItem`, `paintAbove` and so on) recorded as `$b` and put back by `paintConst`, and the build function
+   keeps running for the rest.
+3. A call that reads only constants the compiler cannot evaluate is hoisted into a module-level slot and built
+   on first use.
+
+Anything the compiler cannot evaluate, or that throws while it tries, stays as written. Built data carries
+`ENCODING`, a number in `LoomPaint.js` that changes whenever the program format does; a drawing built for
+another number is refused at run time instead of being misread. `warp.xxx(...)` calls with fixed numbers are
+built the same way.
