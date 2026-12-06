@@ -1235,6 +1235,13 @@
       "baseHash": "0512f5bb95b8ac47464527edb72ebbe05fe31a885e6786fa7df79604a44a05c1"
     },
     {
+      "type": "patch",
+      "file": "ReactAndroid/src/main/java/com/facebook/react/views/textinput/ReactEditText.kt",
+      "area": "text",
+      "baseHash": "3b8106298bf18237fa240b936418157435bd9f960ed57b9aff32edced0ac827c",
+      "layer": "android"
+    },
+    {
       "type": "platform",
       "file": "ReactAndroid/src/main/java/com/facebook/react/views/view/LoomInvalidationBatch.kt",
       "area": "views",
@@ -1255,6 +1262,12 @@
     {
       "type": "platform",
       "file": "ReactAndroid/src/main/java/com/facebook/react/views/view/paint/LoomPaintRenderer.kt",
+      "area": "views",
+      "layer": "android"
+    },
+    {
+      "type": "platform",
+      "file": "ReactAndroid/src/main/java/com/facebook/react/views/view/paint/LoomPaintState.kt",
       "area": "views",
       "layer": "android"
     },
