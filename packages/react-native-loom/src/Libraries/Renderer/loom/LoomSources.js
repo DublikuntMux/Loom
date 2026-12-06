@@ -7,7 +7,7 @@
  *   <View style={{opacity: scroll.y.interpolate([0, 120], [1, 0]), transform: [{translateY: scroll.y.multiply(-0.5)}]}} />
  *
  * A native value goes in a paint style key (`opacity`, a border radius, a shadow; a color from `interpolate` with color
- * outputs) or a transform operation (`translateX`, `translateY`, `scale`, `scaleX`, `scaleY`, `rotate` in degrees). Its first-frame value is computed here with every source at 0.
+ * outputs) or a transform operation (`translateX`, `translateY`, `scale`, `scaleX`, `scaleY`, `rotate`, `rotateX` and `rotateY` in degrees, `perspective`). Its first-frame value is computed here with every source at 0.
  */
 'use strict';
 
@@ -47,7 +47,8 @@ function isNumberKey(key) {
 function isColorTree(tree) {
   return Array.isArray(tree) && tree[0] === 'interpolateColor';
 }
-const TRANSFORM_OPS = new Set(['translateX', 'translateY', 'scale', 'scaleX', 'scaleY', 'rotate', 'rotateZ']);
+const TRANSFORM_OPS = new Set(['translateX', 'translateY', 'scale', 'scaleX', 'scaleY', 'rotate', 'rotateZ', 'rotateX', 'rotateY', 'perspective']);
+const DEGREE_OPS = new Set(['rotate', 'rotateZ', 'rotateX', 'rotateY']);
 
 let nextSourceId = ENV_SOURCE;
 let used = false;
@@ -811,10 +812,10 @@ function splitTransform(transform, where) {
       }
       spec.push([op, value.tree]);
       const start = initialOf(value.tree);
-      initial.push({[op]: op === 'rotate' || op === 'rotateZ' ? `${start}deg` : start});
+      initial.push({[op]: DEGREE_OPS.has(op) ? `${start}deg` : start});
       continue;
     }
-    const constant = op === 'rotate' || op === 'rotateZ' ? degrees(value) : value;
+    const constant = DEGREE_OPS.has(op) ? degrees(value) : value;
     if (typeof constant !== 'number' || !Number.isFinite(constant)) {
       throw new TypeError(`Loom: ${where} has transform ${op}: ${JSON.stringify(value)}, which is not a number.`);
     }
