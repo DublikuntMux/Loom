@@ -1253,6 +1253,28 @@ public class FabricUIManager
             && ((ReactTextViewManagerCallback) textViewManager).supportsSimplePlainTextLayout());
   }
 
+  /** A layout of `text` from a plain layout with the same attributes, or null when `template` is not one. */
+  @AnyThread
+  @ThreadConfined(ANY)
+  @UnstableReactNativeAPI
+  public PreparedLayout prepareTextLayoutWithText(
+      PreparedLayout template,
+      String text,
+      int reactTag,
+      float minWidth,
+      float maxWidth,
+      float minHeight,
+      float maxHeight) {
+    return TextLayoutManager.createPlainPreparedLayout(
+        template,
+        text,
+        reactTag,
+        getYogaSize(minWidth, maxWidth),
+        getYogaMeasureMode(minWidth, maxWidth),
+        getYogaSize(minHeight, maxHeight),
+        getYogaMeasureMode(minHeight, maxHeight));
+  }
+
   @AnyThread
   @ThreadConfined(ANY)
   @UnstableReactNativeAPI

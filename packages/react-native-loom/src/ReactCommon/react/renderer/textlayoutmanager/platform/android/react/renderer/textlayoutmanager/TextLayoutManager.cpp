@@ -17,6 +17,7 @@
 #include <react/debug/react_native_assert.h>
 #include <react/featureflags/ReactNativeFeatureFlags.h>
 #include <react/jni/NativeArray.h>
+#include <algorithm>
 #include <react/renderer/attributedstring/conversions.h>
 #include <react/renderer/core/conversions.h>
 #include <react/renderer/mapbuffer/MapBuffer.h>
@@ -369,6 +370,50 @@ TextLayoutManager::PreparedTextLayout TextLayoutManager::prepareLayout(
           }
           return layout;
         }
+        const auto& fragments = attributedString.getFragments();
+        const bool plainCandidate = fragments.size() == 1 && !fragments[0].isAttachment() &&
+            fragments[0].textAttributes == attributedString.getBaseTextAttributes();
+        if (plainCandidate) {
+          PreparedTextLayout source;
+          {
+            std::lock_guard lock(plainTemplatesMutex_);
+            for (const auto& entry : plainTemplates_) {
+              if (entry.plain && entry.pointScaleFactor == layoutContext.pointScaleFactor &&
+                  entry.attributes == attributedString.getBaseTextAttributes() &&
+                  entry.paragraph == paragraphAttributes) {
+                source = entry.layout;
+                break;
+              }
+            }
+          }
+          if (source) {
+            static auto prepareTextLayoutWithText =
+                jni::findClassStatic("com/facebook/react/fabric/FabricUIManager")
+                    ->getMethod<JPreparedLayout::javaobject(
+                        JPreparedLayout::javaobject, jni::JString::javaobject, jint, jfloat, jfloat, jfloat, jfloat)>(
+                        "prepareTextLayoutWithText");
+            auto text = jni::make_jstring(fragments[0].string);
+            auto fromText = prepareTextLayoutWithText(
+                fabricUIManager,
+                source.get(),
+                text.get(),
+                static_cast<jint>(fragments[0].parentShadowView.tag),
+                layoutConstraints.minimumSize.width,
+                layoutConstraints.maximumSize.width,
+                layoutConstraints.minimumSize.height,
+                layoutConstraints.maximumSize.height);
+            if (fromText) {
+              const bool fromTextHasTags = LoomTextWarm::hasReactTags(fromText.get());
+              return PreparedTextLayout{jni::make_global(std::move(fromText)), fromTextHasTags};
+            }
+            std::lock_guard lock(plainTemplatesMutex_);
+            for (auto& entry : plainTemplates_) {
+              if (entry.layout.get() == source.get()) {
+                entry.plain = false;
+              }
+            }
+          }
+        }
         auto attributedStringBuffer = toMapBuffer(attributedString);
         auto recording =
             LoomTextWarm::begin(cacheKey, attributedStringBuffer, paragraphAttributesBuffer);
@@ -391,7 +436,28 @@ TextLayoutManager::PreparedTextLayout TextLayoutManager::prepareLayout(
             profile != nullptr);
         LoomTextWarm::commit(std::move(recording));
         const bool hasReactTags = LoomTextWarm::hasReactTags(result.get());
-        return PreparedTextLayout{jni::make_global(std::move(result)), hasReactTags};
+        PreparedTextLayout created{jni::make_global(std::move(result)), hasReactTags};
+        if (plainCandidate) {
+          std::lock_guard lock(plainTemplatesMutex_);
+          constexpr size_t kPlainTemplateLimit = 16;
+          const bool known = std::any_of(plainTemplates_.begin(), plainTemplates_.end(), [&](const PlainTemplate& entry) {
+            return entry.pointScaleFactor == layoutContext.pointScaleFactor &&
+                entry.attributes == attributedString.getBaseTextAttributes() && entry.paragraph == paragraphAttributes;
+          });
+          if (known) {
+            return created;
+          }
+          if (plainTemplates_.size() >= kPlainTemplateLimit) {
+            plainTemplates_.erase(plainTemplates_.begin());
+          }
+          plainTemplates_.push_back(
+              {attributedString.getBaseTextAttributes(),
+               paragraphAttributes,
+               layoutContext.pointScaleFactor,
+               created,
+               true});
+        }
+        return created;
       });
 
   if (profile != nullptr) {
