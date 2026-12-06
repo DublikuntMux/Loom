@@ -995,6 +995,13 @@ export const warp: {
   shift(options?: {dx?: LoomPaintNumber; dy?: LoomPaintNumber; fps?: number}): LoomWarp;
   /** Coarse square pixels, `size` points wide. */
   pixelate(options?: {size?: LoomPaintNumber; fps?: number}): LoomWarp;
+  /**
+   * Peels the view back over a cylinder, with its back, lighting and a shadow. `angle` (degrees, 0 by default) points
+   * from the held edge to the free one, and `fold` is how far from the held edge the fold is, in points: the view is
+   * flat at its full length and gone at 0. `radius` is the roll's radius; `light` and `shadow` (0 to 1) scale the shading.
+   * What is beneath the view shows through where it has left.
+   */
+  curl(options?: {fold?: LoomPaintNumber; radius?: LoomPaintNumber; angle?: LoomPaintNumber; light?: LoomPaintNumber; shadow?: LoomPaintNumber; fps?: number}): LoomWarp;
 };
 /** `fps`: how many frames a second the view redraws while it animates (1 to 240); the display's rate when omitted. */
 export function paint(build: (size: {w: LoomNativeValue; h: LoomNativeValue}) => LoomPaintList, options?: {fps?: number}): LoomPaint;

@@ -10,6 +10,7 @@ package com.facebook.react.views.view.paint
 import android.graphics.Canvas
 import android.os.Build
 import android.view.View
+import android.view.ViewGroup
 import com.facebook.react.fabric.LoomPaintHost
 
 /** A view that draws a `paint` and `warp`: C++ and the frame loop reach it through these. */
@@ -27,12 +28,40 @@ public interface LoomPaintView {
 
 /** The `paint` and `warp` state of one view, shared by every view class that supports them. */
 public class LoomPaintState(private val view: View) {
+  private companion object {
+    const val CURL = 7
+  }
+
   private var layer: LoomPaintLayer? = null
   private var warp: LoomWarpEffect? = null
+  private var curl: LoomCurl? = null
+  private val warpValues = FloatArray(LoomPaintHost.WARP_FLOATS)
   private var warpTouch = false
 
   public val painting: Boolean
     get() = layer != null
+
+  /** The view is drawn bent by `warp.curl`. */
+  public val curling: Boolean
+    get() = curl != null
+
+  /** Only the curl moves: the picture it bends is unchanged, so it needs no redraw of the view itself. */
+  public val curlOnly: Boolean
+    get() = curl != null && layer?.moves != true
+
+  public fun contentChanged() {
+    curl?.contentChanged()
+  }
+
+  /** Draws the view bent; `content` draws it flat. */
+  public fun drawCurl(canvas: Canvas, content: (Canvas) -> Unit) {
+    val current = curl
+    if (current == null) {
+      content(canvas)
+    } else {
+      current.draw(canvas, content)
+    }
+  }
 
   public fun reset() {
     layer = null
@@ -73,14 +102,35 @@ public class LoomPaintState(private val view: View) {
 
   /** Writes this frame's `warp` values into the shader, or drops the effect when the prop is gone. */
   public fun warpFrame() {
-    if (Build.VERSION.SDK_INT < 33) {
+    if (!LoomPaintHost.hasWarp(view.id)) {
+      dropWarp()
       return
     }
-    if (!LoomPaintHost.hasWarp(view.id)) {
+    if (view.width == 0 || view.height == 0 || !LoomPaintHost.warp(view, warpValues)) {
+      return
+    }
+    if (warpValues[0].toInt() == CURL) {
       if (warp != null) {
         warp = null
         view.setRenderEffect(null)
       }
+      var current = curl
+      if (current == null) {
+        current = LoomCurl(view)
+        curl = current
+        view.setWillNotDraw(false)
+        allowBleed()
+        view.invalidate()
+      }
+      if (current.update(warpValues)) {
+        view.invalidate(0, 0, view.width, view.height)
+      }
+      return
+    }
+    if (curl != null) {
+      dropCurl()
+    }
+    if (Build.VERSION.SDK_INT < 33) {
       return
     }
     var effect = warp
@@ -88,7 +138,34 @@ public class LoomPaintState(private val view: View) {
       effect = LoomWarpEffect()
       warp = effect
     }
-    effect.update(view)
+    effect.update(view, warpValues)
+  }
+
+  private fun dropWarp() {
+    if (warp != null) {
+      warp = null
+      view.setRenderEffect(null)
+    }
+    if (curl != null) {
+      dropCurl()
+    }
+  }
+
+  private fun dropCurl() {
+    curl?.release()
+    curl = null
+    view.invalidate()
+  }
+
+  /** The curl draws past the view's box: its ancestors must not clip their children to theirs. */
+  private fun allowBleed() {
+    var parent = view.parent
+    while (parent is ViewGroup) {
+      if (parent.clipChildren) {
+        parent.clipChildren = false
+      }
+      parent = parent.parent
+    }
   }
 
   /** A scale transform on this view or an ancestor changed: the static texture may need another resolution. */
@@ -117,6 +194,7 @@ public class LoomPaintState(private val view: View) {
   }
 
   public fun detached() {
+    curl?.release()
     if (layer != null || warpTouch) {
       layer = null
       warpTouch = false

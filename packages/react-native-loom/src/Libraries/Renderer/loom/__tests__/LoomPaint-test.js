@@ -260,6 +260,9 @@ describe('Loom paint', () => {
       expect(Array.isArray(ripple.args[4])).toBe(true);
       expect(Array.isArray(ripple.args[0])).toBe(true); // the center follows the view's size
       expect(Paint.warp.pixelate({size: 4}).args[0]).toBe(4);
+      const curl = Paint.warp.curl({fold: 120, angle: 90});
+      expect(curl.kind).toBe(7);
+      expect(curl.args.slice(0, 5)).toEqual([120, 18, 90, 1, 1]);
       expect(() => Paint.warp.pinch({center: 3})).toThrow(/center is \[x, y\]/);
     });
   });
