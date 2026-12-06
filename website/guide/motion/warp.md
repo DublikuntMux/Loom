@@ -57,27 +57,74 @@ Coarse square pixels, `size` points wide.
 ## `warp.curl`
 
 Peels the view back over a cylinder, like a sticker, a protective film or a page. The film rolls
-round the fold, the turned-over part shows its back, lit from the upper left, and it casts a
-shadow. Where the view has left, what is beneath it shows: put the curled view on top of the
-content it covers.
+round the fold and the turned-over part shows its back, lit from the upper left. A shadow falls on
+the film and on what lies beneath. Where the view has left, what is beneath it shows, so put the
+curled view on top of the content it covers.
 
 ```tsx
-const pan = usePanSource({release: {snapX: [-width, 0]}});
+import {linear, paint, roundRect, usePanSource, warp} from 'react-native-loom';
 
-<View onTouchStart={pan} warp={warp.curl({fold: pan.x.add(width).clamp(0, width)})}>
-  {/* the film */}
-</View>
+const W = 240;
+const H = 84;
+
+const film = paint(() => [
+  roundRect({w: W, h: H, radius: H / 2, fill: 'rgba(226,235,255,0.2)'}),
+  roundRect({w: W, h: H, radius: H / 2, fill: linear([0, 0], [W, H], ['rgba(255,255,255,0.6)', 'rgba(255,255,255,0.05)'])}),
+]);
+
+function SaveButton() {
+  // Dragging left peels the film from the right edge; letting go snaps it open or shut.
+  const pan = usePanSource({release: {snapX: [-W, 0]}});
+  return (
+    <View style={{width: W, height: H}}>
+      <Button title="Save" />
+      <View
+        onTouchStart={pan}
+        paint={film}
+        warp={warp.curl({fold: pan.x.add(W).clamp(0, W)})}
+        style={{position: 'absolute', width: W, height: H}}
+      />
+    </View>
+  );
+}
 ```
 
-`fold` is how far from the held edge the fold is, in points: the view is flat at its full length
-and gone at 0. `radius` is the roll's radius in points (18 by default). `angle` points from the
-held edge to the free one, in degrees: 0 holds the left edge and peels from the right. `light` and
-`shadow` scale the shading, from 0 to 1.
+Everything runs on the UI thread: the drag moves the fold with no JavaScript per frame.
 
-On Android the view is drawn into a bitmap and bent as a mesh, so it works on every Android
-version, and the turned-over part can leave the view's box. The bitmap is redrawn only when the
-view's content changes. On iOS the curl is a shader and stays inside the view's box: leave room
-in the view for the part that folds back.
+### `fold`
+
+How far from the held edge the fold is, in points, measured along the direction of the peel. The
+view is flat when `fold` is its full length in that direction (its width for the default angle) and
+gone when it is 0. The default is 0, so set it.
+
+### `radius`
+
+The radius of the roll, in points. 18 by default. A larger radius makes a wider, softer roll.
+
+### `angle`
+
+Degrees, 0 by default: the direction from the held edge to the free edge. 0 holds the left edge and
+peels from the right, 90 holds the top and peels from the bottom, 180 holds the right edge and 270
+holds the bottom. Other angles peel from a corner.
+
+### `light` and `shadow`
+
+How strong the lighting and the shadow are, from 0 to 1. Both are 1 by default.
+
+### Where it works
+
+`warp.curl` works on `View`, `Text`, `ScrollView` and `TextInput`, and bends the view's children and
+its paint with it. On Android it works on every version, unlike the other effects. On iOS it is a
+shader like the others.
+
+On Android the view is drawn once into a bitmap and bent as a mesh. The bitmap is at most about
+1.6 million pixels (about 6 MB), drawn at a lower resolution for a bigger view, and is drawn again
+only when the view's content changes: moving the fold costs a few hundred vertices. A paint that
+moves inside a curled view draws the bitmap again every frame. The bitmap is released when the
+curl is removed or the view goes away.
+
+The turned-over part can reach past the view's box, up to the length of the view past the held
+edge. An ancestor with `overflow: 'hidden'` clips it.
 
 ## Frames per second
 
@@ -104,12 +151,13 @@ background and the children, and the whole picture is warped.
 ## Cost
 
 Nothing is paid by a view without `warp`. A warped view costs a shader pass over its own area, so
-the cost follows the pixels warped: a card is cheap and a full screen is not. On iOS a change inside the view also redraws it to a texture on the CPU, about 0.9 ms for a 160 by 120 point view on a simulator, and only when something changed. Keep warped views small and few. For effects beyond these six, or for a whole screen, use a graphics
+the cost follows the pixels warped: a card is cheap and a full screen is not. On iOS a change inside the view also redraws it to a texture on the CPU, about 0.9 ms for a 160 by 120 point view on a simulator, and only when something changed. Keep warped views small and few. For effects beyond these seven, or for a whole screen, use a graphics
 library such as Skia or WebGPU.
 
 ## What it does not do
 
 - Touches land where the view is laid out, not where the warp moves its pixels.
 - The warp does not draw outside the view's own box: a paint's bleed is clipped, and displaced
-  content that leaves the box is cut off.
-- Effects are the built-in six. A custom shader is not part of Loom.
+  content that leaves the box is cut off. `warp.curl` is the exception: its turned-over part may
+  reach past the box.
+- Effects are the built-in seven. A custom shader is not part of Loom.
