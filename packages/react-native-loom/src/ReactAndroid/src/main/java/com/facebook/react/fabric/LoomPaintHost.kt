@@ -179,6 +179,23 @@ internal object LoomPaintHost {
     }
   }
 
+  /** `view`'s scale changed: it and the painted views inside it redraw to make their textures at the new scale. */
+  @JvmStatic
+  fun scaleChanged(view: View) {
+    if (painted.isEmpty()) {
+      return
+    }
+    for (v in painted.keys.toList()) {
+      var p: View? = v
+      while (p != null && p !== view) {
+        p = p.parent as? View
+      }
+      if (p === view) {
+        (v as? LoomPaintView)?.loomPaintState?.scaleChanged()
+      }
+    }
+  }
+
   private val visibleRect = android.graphics.Rect()
 
   /** Whether any part of the view shows: attached, visible, and inside what its scrolling parents clip to. */
