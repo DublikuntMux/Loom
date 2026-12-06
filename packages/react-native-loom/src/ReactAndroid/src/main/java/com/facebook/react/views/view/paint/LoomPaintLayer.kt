@@ -25,8 +25,10 @@ internal class LoomPaintLayer {
   private var total = 0
   private var above = 0
   private var unclipped = false
-  private var staticBelow = 0
-  private var staticAbove = 0
+  private var belowRunStart = 0
+  private var belowRunEnd = 0
+  private var aboveRunStart = 0
+  private var aboveRunEnd = 0
   private val belowCache = StaticSection()
   private val aboveCache = StaticSection()
 
@@ -41,29 +43,31 @@ internal class LoomPaintLayer {
       return
     }
     above = LoomPaintRenderer.aboveStart(frame, total)
-    staticBelow = clampEnd(frame[7], LoomPaintRenderer.HEADER, above)
-    staticAbove = clampEnd(frame[8], above, total)
+    belowRunStart = clampTo(frame[7], LoomPaintRenderer.HEADER, above)
+    belowRunEnd = maxOf(belowRunStart, clampTo(frame[8], LoomPaintRenderer.HEADER, above))
+    aboveRunStart = clampTo(frame[9], above, total)
+    aboveRunEnd = maxOf(aboveRunStart, clampTo(frame[10], above, total))
     if (!unclipped) {
       allowBleed(view)
     }
-    drawSection(view, canvas, LoomPaintRenderer.HEADER, above, staticBelow, belowCache)
+    drawSection(view, canvas, LoomPaintRenderer.HEADER, above, belowRunStart, belowRunEnd, belowCache)
   }
 
   /** Draws the section in front of the children from the frame `drawBelow` pulled. */
   fun drawAbove(view: ViewGroup, canvas: Canvas) {
     if (above < total) {
-      drawSection(view, canvas, above, total, staticAbove, aboveCache)
+      drawSection(view, canvas, above, total, aboveRunStart, aboveRunEnd, aboveCache)
     }
   }
 
-  private fun clampEnd(end: Float, from: Int, to: Int): Int = if (end >= from && end <= to) end.toInt() else from
+  private fun clampTo(at: Float, from: Int, to: Int): Int = if (at >= from && at <= to) at.toInt() else from
 
   /**
-   * Draws `frame[from, to)` clipped to the view's box grown by the header's bleed. The leading ops up to `staticEnd`
-   * never change while the program does, so with a program that also has moving ops they are recorded once into a
-   * render node and replayed, which leaves only the moving ops to turn into draw calls each frame.
+   * Draws `frame[from, to)` clipped to the view's box grown by the header's bleed. The ops of `[runStart, runEnd)`
+   * never change while the program does, so they are recorded once into a render node and replayed in their place,
+   * which leaves only the moving ops to turn into draw calls each frame.
    */
-  private fun drawSection(view: ViewGroup, canvas: Canvas, from: Int, to: Int, staticEnd: Int, cache: StaticSection) {
+  private fun drawSection(view: ViewGroup, canvas: Canvas, from: Int, to: Int, runStart: Int, runEnd: Int, cache: StaticSection) {
     val density = view.resources.displayMetrics.density
     val left = LoomPaintRenderer.bleed(frame, LoomPaintRenderer.BLEED_L) * density
     val top = LoomPaintRenderer.bleed(frame, LoomPaintRenderer.BLEED_T) * density
@@ -71,29 +75,31 @@ internal class LoomPaintLayer {
     val bottom = LoomPaintRenderer.bleed(frame, LoomPaintRenderer.BLEED_B) * density
     val token = canvas.save()
     canvas.clipRect(-left, -top, view.width + right, view.height + bottom)
-    var drawnFrom = from
-    if (staticEnd > from && staticEnd < total && canvas.isHardwareAccelerated && Build.VERSION.SDK_INT >= 29) {
+    if (runEnd > runStart && (runStart > from || runEnd < to) && canvas.isHardwareAccelerated && Build.VERSION.SDK_INT >= 29) {
       val w = Math.ceil((view.width + left + right).toDouble()).toInt()
       val h = Math.ceil((view.height + top + bottom).toDouble()).toInt()
       if (w > 0 && h > 0) {
-        val program = frame[9]
-        if (!cache.matches(program, from, staticEnd, w, h, density, left, top)) {
+        val program = frame[11]
+        if (!cache.matches(program, runStart, runEnd, w, h, density, left, top)) {
           val node = cache.node ?: RenderNode("loom-paint-static").also { cache.node = it }
           node.setPosition(0, 0, w, h)
           val rec = node.beginRecording(w, h)
           rec.translate(left, top)
-          renderer.draw(rec, frame, total, from, staticEnd, density)
+          renderer.draw(rec, frame, total, runStart, runEnd, density)
           node.endRecording()
-          cache.remember(program, from, staticEnd, w, h, density, left, top)
+          cache.remember(program, runStart, runEnd, w, h, density, left, top)
         }
+        renderer.draw(canvas, frame, total, from, runStart, density)
         canvas.save()
         canvas.translate(-left, -top)
         canvas.drawRenderNode(cache.node!!)
         canvas.restore()
-        drawnFrom = staticEnd
+        renderer.draw(canvas, frame, total, runEnd, to, density)
+        canvas.restoreToCount(token)
+        return
       }
     }
-    renderer.draw(canvas, frame, total, drawnFrom, to, density)
+    renderer.draw(canvas, frame, total, from, to, density)
     canvas.restoreToCount(token)
   }
 

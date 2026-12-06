@@ -413,7 +413,7 @@ TEST(LoomPaint, NoiseIsSmoothBoundedAndRepeatable) {
   }
   auto x1 = frameOf(program, 100, 50, 0.37);
   auto x2 = frameOf(program, 100, 50, 0.37);
-  x1[9] = x2[9] = 0; // each setProgram gets its own id
+  x1[11] = x2[11] = 0; // each setProgram gets its own id
   EXPECT_EQ(x1, x2);
 }
 
@@ -482,28 +482,33 @@ TEST(LoomPaint, AProgramWithFpsIsDueOnlyOnceEveryInterval) {
   EXPECT_TRUE(LoomPaint::shared().frameDue(kTag, 1.0335));
 }
 
-TEST(LoomPaint, TheConstantPrefixOfEachSectionIsMarkedAndStaysTheSameAcrossFrames) {
+TEST(LoomPaint, TheLongestConstantRunOfEachSectionIsMarkedAndStaysTheSameAcrossFrames) {
   Cleanup cleanup;
   const char* program =
       R"({"v":1,"below":[
+        {"t":"circle","x":["mul",["clock"],10],"y":5,"radius":3,"fill":-1},
         {"t":"rect","x":0,"y":0,"w":50,"h":20,"fill":-1},
         {"t":"group","translate":[5,5],"items":[{"t":"circle","x":2,"y":2,"radius":4,"fill":-16776961}]},
-        {"t":"circle","x":["mul",["clock"],10],"y":5,"radius":3,"fill":-1},
+        {"t":"circle","x":["mul",["clock"],10],"y":6,"radius":3,"fill":-1},
         {"t":"rect","x":0,"y":0,"w":9,"h":9,"fill":-1}],
         "above":[{"t":"line","x0":0,"y0":0,"x1":9,"y1":9,"stroke":{"paint":-1,"width":1}}]})";
   const auto a = frameOf(program, 100, 50, 0.0);
   std::vector<float> b;
   ASSERT_TRUE(LoomPaint::shared().frameFor(kTag, 0.5, b));
-  const size_t staticEnd = static_cast<size_t>(a[7]);
-  ASSERT_GT(staticEnd, static_cast<size_t>(LoomPaint::kHeader));
-  ASSERT_LT(staticEnd, static_cast<size_t>(a[5]));
+  const size_t start = static_cast<size_t>(a[7]), end = static_cast<size_t>(a[8]);
+  ASSERT_GT(start, static_cast<size_t>(LoomPaint::kHeader)); // a moving circle comes first
+  ASSERT_GT(end, start);
+  ASSERT_LT(end, static_cast<size_t>(a[5]));
   EXPECT_EQ(a[7], b[7]);
-  EXPECT_TRUE(std::equal(a.begin() + LoomPaint::kHeader, a.begin() + staticEnd, b.begin() + LoomPaint::kHeader)); // same bits
-  EXPECT_NE(std::vector<float>(a.begin() + staticEnd, a.end()), std::vector<float>(b.begin() + staticEnd, b.end())); // the clock-driven circle moved
-  EXPECT_EQ(a[8], a[6]); // the whole above section is constant
+  EXPECT_EQ(a[8], b[8]);
+  EXPECT_TRUE(std::equal(a.begin() + start, a.begin() + end, b.begin() + start)); // the run has the same bits
+  EXPECT_NE(std::vector<float>(a.begin() + LoomPaint::kHeader, a.begin() + start), std::vector<float>(b.begin() + LoomPaint::kHeader, b.begin() + start));
+  EXPECT_EQ(a[9], a[5]); // a single constant item is too short to keep
+  EXPECT_EQ(a[10], a[5]);
   const auto c = frameOf(R"({"v":1,"below":[{"t":"rect","x":0,"y":0,"w":["size",0],"h":5,"fill":-1}],"above":[]})");
-  EXPECT_EQ(c[7], static_cast<float>(LoomPaint::kHeader)); // a size-driven first item: no static prefix
-  EXPECT_NE(a[9], c[9]); // another program, another id
+  EXPECT_EQ(c[7], static_cast<float>(LoomPaint::kHeader)); // nothing constant
+  EXPECT_EQ(c[8], static_cast<float>(LoomPaint::kHeader));
+  EXPECT_NE(a[11], c[11]); // another program, another id
 }
 
 } // namespace facebook::react
