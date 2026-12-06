@@ -11,7 +11,7 @@ per file:
 
 ```json
 {
-  "upstream": {"package": "react-native", "minor": "0.88", "version": "0.88.1", "supported": ["0.88.1"]},
+  "upstream": {"package": "react-native", "minor": "0.89", "version": "0.89.0-rc.4", "supported": ["0.89.0-rc.4"]},
   "overrides": [
     {"type": "patch", "file": "Libraries/Components/View/View.js", "area": "js-renderer", "layer": "core",
      "baseHash": "dd100d02b96a665bc16773bc5b68f01007a11680803046c598610a19ff134f7e"},
@@ -62,12 +62,13 @@ loom status                            # what Loom carries, by area
 ```
 
 ```text
-react-native@0.89.0-rc.0: 271 overrides
+react-native@0.89.0-rc.4: 386 overrides
 
 area               files    +lines   -lines  types
-renderer-core         50     30429        0  platform:50
-lists                 36     13143      237  patch:4 platform:32
-js-renderer           48     13011       97  patch:9 platform:39
+renderer-core         66     40920        0  patch:1 platform:65
+js-renderer           63     17534       97  patch:11 platform:52
+lists                 36     14077      237  patch:4 platform:32
+mounting              23      8571      169  patch:14 platform:8 test:1
 ...
 ```
 
