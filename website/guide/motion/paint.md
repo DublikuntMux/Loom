@@ -219,6 +219,13 @@ An ancestor with `overflow: 'hidden'` still clips the paint. Touches stay on the
 
 The items are drawn in front of the children.
 
+## Frames per second and off-screen views
+
+A paint that animates redraws every display frame. `paint(build, {fps: 30})` redraws it at most 30
+times a second, which is enough for slow ambient motion and costs a fraction of the work. A view
+that is off screen, hidden, or scrolled out of its list draws nothing, and starts again when it
+comes back.
+
 ## Pressing shapes
 
 Any shape or group takes `onPress`, `onPressIn` and `onPressOut`. Each gets `{x, y}`, the point in the view in points.
