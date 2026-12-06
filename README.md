@@ -7,7 +7,7 @@
 
 # Loom
 
-**A faster renderer for React Native**
+**The renderer React Native should have shipped with.**
 
 <a href="website/guide/start/what-is-loom.md">Documentation</a> ·
 <a href="website/guide/start/getting-started.md">Getting started</a> ·
@@ -18,27 +18,23 @@
 
 <!-- The documentation links point at the docs sources in this repository. They move to the docs site URL once it is deployed. -->
 
-## Overview
+Loom is a drop-in replacement for Fabric, React Native's renderer. Your app and its libraries run as they are, with less work in every commit.
 
-Loom replaces Fabric's renderer with its own: a retained node tree, layout on a worker thread, and one batch of typed view operations per commit. JavaScript runs on the main thread, like a native app, or on its own thread, chosen by a build switch. React code, components and libraries work unchanged.
+## Same API
 
-Loom is not a fork. It is a package of overrides applied to the unmodified `react-native` from npm.
+Nothing in your code changes. Components, libraries and Reanimated work unchanged, because Loom presents Fabric's C++ contracts on its own node tree. It is not a fork: Loom is a package of hash-tracked overrides applied to the unmodified `react-native` from npm, so taking a React Native release is a version bump plus `loom upgrade`. A build switch turns it off and gives you stock React Native back.
 
-## Highlights
+## Faster
 
-- **Updates in the same frame.** With JavaScript on the main thread, a tap reaches your handler during Android's input handling and the result is drawn in the frame a native app would draw it in.
-- **Your libraries, unchanged.** Loom presents Fabric's C++ contracts on its own tree, so libraries work without changes, Reanimated's layout animations and shared element transitions included.
-- **Your choice of thread.** JavaScript on the main thread, or on its own thread so heavy JavaScript never blocks a frame.
-- **Native values.** Touch, scroll, gesture and clock values drive styles, layout lengths and transforms (3D tilt included) on the UI thread, with no JavaScript per frame.
-- **`paint`.** Draw shapes, paths, gradients, text and images in a view from a small program, animated natively and shared between views.
-- **`warp`.** Bend a view and its children on the GPU: ripple, wave, pinch, and `warp.curl` to peel a view back like a sticker.
-- **`LoomList`.** Lists whose rows are recycled and filled in native code, so scrolling runs no JavaScript.
-- **State and signals.** Native state that updates views without re-rendering components.
-- **Faster startup.** Work starts at process start and what the first frame does not need is deferred.
-- **Debug-time jank reports.** Debug builds report main-thread blocks longer than 50 ms, with the cause and sampled JavaScript stacks mapped to your source.
-- **Not a fork.** Hash-tracked overrides on top of stock `react-native`; taking a React Native release is a version bump plus `loom upgrade`.
+On a low-end Android phone (Infinix X6516, 1.9 GB RAM), Release builds, JavaScript on its own thread, against stock React Native:
 
-Features beyond the renderer are opt-in: an app that does not use them pays nothing for them. [Benchmarks](website/benchmarks.md) compare Loom with Fabric.
+- A 300-cell re-render takes 66.9 ms instead of 209.5 ms (3.1x faster), with 45% less CPU.
+- The first content appears 30% sooner (509 ms instead of 724 ms).
+- Scrolling while JavaScript is busy janks 0.3% of frames instead of 8.2%.
+
+On an iPhone XS Max, updating the text of 300 cells takes 16.8 ms instead of 34.1 ms, and a 1000-cell update lands in 62 ms instead of 80 ms.
+
+JavaScript can also run on the main thread, which draws a tap's result in the frame a native app would, with smaller gains on a low-end phone. See the [benchmarks](website/benchmarks.md) for every scenario, device and thread mode.
 
 ## Install
 
@@ -46,13 +42,11 @@ Features beyond the renderer are opt-in: an app that does not use them pays noth
 npm install react-native-loom
 ```
 
-See [Getting started](website/guide/start/getting-started.md) for the Android, iOS, Metro and Jest setup.
-
-Loom tracks React Native releases and supports React Native 0.87 and newer.
+See [Getting started](website/guide/start/getting-started.md) for the Android, iOS, Metro and Jest setup. Loom tracks React Native releases and supports React Native 0.87 and newer.
 
 ## Status
 
-Pre-release. Android and iOS are supported, and the documentation covers every feature above.
+Alpha. Android and iOS are supported.
 
 ## License
 
