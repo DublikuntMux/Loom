@@ -31,6 +31,8 @@ static const CGFloat kBelowZPosition = -1021; // above the background, border an
 static const CGFloat kAboveZPosition = 1e7;
 static const CGFloat kMaxDrawableSide = 8192;
 static const CGFloat kWarpMaxTextureScale = 2;
+// The warped view's own opacity while its warp layer is shown: not 0, because UIKit's hit test skips views below 0.01.
+static const float kWarpHiddenOpacity = 0.011f;
 
 @class RCTLoomPaintHost;
 
@@ -1057,6 +1059,11 @@ fragment float4 warpFragment(WarpV in [[stage_in]], texture2d<float> tex [[textu
     float4 col = float4(0.0);
     if (h.on) {
       col = curlLit(comp(h.p * u.pad.x, tex, back, below, above, kids, u), h.theta, h.back, a.w);
+      float tq = dot(q - mid, dir) + len * 0.5;
+      if (h.back && tq < F) {
+        float4 flat = curlLit(comp(q * u.pad.x, tex, back, below, above, kids, u), 0.0, false, a.w);
+        col = col + flat * (1.0 - col.a);
+      }
     }
     bool raised = h.on && h.theta > 0.0;
     float t = dot(q - mid, dir) + len * 0.5;
@@ -1243,11 +1250,28 @@ static CFRunLoopObserverRef RCTLoomWarpObserver;
   }
 }
 
+// Opacity is written to the view's layer (a prop, or a native value): it moves to the warp layer, and the view goes
+// back to hidden before the next commit.
+- (void)warpAdoptOpacity
+{
+  CALayer *layer = _view.layer;
+  if (!_warpHidden || _warpLayer == nil || layer.opacity == kWarpHiddenOpacity) {
+    return;
+  }
+  _warpOpacity = layer.opacity;
+  [CATransaction begin];
+  [CATransaction setDisableActions:YES];
+  layer.opacity = kWarpHiddenOpacity;
+  _warpLayer.opacity = _warpOpacity;
+  [CATransaction commit];
+}
+
 - (void)warpPoll
 {
   if (_view == nil || _tag == 0 || !_warpDrawn) {
     return;
   }
+  [self warpAdoptOpacity];
   BOOL animating = NO;
   BOOL needsContent = NO;
   const uint64_t fingerprint = [self warpFingerprintAnimating:&animating needsContent:&needsContent];
@@ -1526,10 +1550,13 @@ static CFRunLoopObserverRef RCTLoomWarpObserver;
     // the paint) and the children (above it) are drawn apart, so the paint can go between them.
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
-    if (_warpHidden) {
-      view.layer.opacity = _warpOpacity;
+    // The root's opacity belongs to the warp layer, so the capture is drawn at full opacity.
+    if (!_warpHidden || view.layer.opacity != kWarpHiddenOpacity) {
+      _warpOpacity = view.layer.opacity;
     }
+    view.layer.opacity = 1;
     if (![self warpCapture:_warpBytes into:_warpSource pixels:pixels size:size part:painted ? 2 : 0]) {
+      view.layer.opacity = _warpHidden ? kWarpHiddenOpacity : _warpOpacity;
       [CATransaction commit];
       return;
     }
@@ -1545,12 +1572,9 @@ static CFRunLoopObserverRef RCTLoomWarpObserver;
       }
       [self warpCapture:_warpBackBytes into:_warpBack pixels:pixels size:size part:1];
     }
-    if (!_warpHidden) {
-      _warpOpacity = view.layer.opacity;
-      _warpHidden = YES;
-    }
-    // Not 0: UIKit's hit test skips views below an alpha of 0.01, and the view must keep its touches.
-    view.layer.opacity = 0.011f;
+    _warpHidden = YES;
+    view.layer.opacity = kWarpHiddenOpacity;
+    _warpLayer.opacity = _warpOpacity;
     if (_warpLayer.superlayer != host) {
       [host addSublayer:_warpLayer];
     }
