@@ -210,8 +210,10 @@ Before the first native update a view shows its value with every source at 0.
 ```tsx
 const compact = scroll.y.isAbove(50);
 
-<View style={{backgroundColor: compact.select('#1d9bf0', '#7c3aed')}} />
-<Text style={{opacity: compact.and(keyboard.height.isBelow(1)).select(1, 0)}}>Title</Text>
+<>
+  <View style={{backgroundColor: compact.select('#1d9bf0', '#7c3aed')}} />
+  <Text style={{opacity: compact.and(keyboard.height.isBelow(1)).select(1, 0)}}>Title</Text>
+</>
 ```
 
 A JavaScript `scroll.y > 50 ? 1 : 0` runs once when the component renders, so it doesn't follow the

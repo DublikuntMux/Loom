@@ -97,6 +97,33 @@ types stay unchanged until you ask for them. Add them in `tsconfig.json`:
 
 or with `/// <reference types="react-native-loom/props" />` in one file.
 
+### `Native values, signals and Animated values in styles`
+
+React Native's style types accept only plain numbers and strings, so `opacity: scroll.y.interpolate(...)`
+or `backgroundColor: signal` is a type error on a plain `View`. To accept them, resolve `react-native`'s
+types from the tree `loom materialize` writes, in `tsconfig.json`:
+
+```json
+{
+  "compilerOptions": {
+    "paths": {
+      "react-native": ["./node_modules/.loom/react-native/types_generated/index.d.ts"]
+    },
+    "types": ["react-native-loom/props"]
+  }
+}
+```
+
+Loom's tree replaces React Native's own `_StyleSheetTypesOverrides.d.ts`, the file React Native keeps for
+this. With it, the keys a value can drive accept a native value, a Loom signal or an `Animated` value:
+`opacity`, the border radii, `shadowOpacity`, `shadowRadius`, `elevation`, `flex`, `flexGrow`,
+`flexShrink`, `gap`, the layout lengths (`width`, `height`, their min and max, `top`, `left`, `right`,
+`bottom`, `margin*`, `padding*`, `flexBasis`), `backgroundColor`, `borderColor`, `transform`
+(`perspective`, `rotate`, `rotateX`, `rotateY`, `scale`, `translateX` and the others), and a Text's
+`color`, `fontSize`, `letterSpacing` and `lineHeight`. `display` also accepts a signal. Everything else,
+and a wrong value such as `opacity: 'x'`, is still an error. Without the `paths` entry, React Native's
+types stay as they are.
+
 ### `What they add`
 
 - View styles and Image styles: `transition`, `when`, and the state keys such as `':pressed'`

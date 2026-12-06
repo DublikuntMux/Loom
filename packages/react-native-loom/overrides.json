@@ -2491,6 +2491,13 @@
       "area": "events",
       "baseHash": "eb58839c803793ce665a3698c0034a041ad04c11fa59a9693284b76eb6f857f3",
       "layer": "core"
+    },
+    {
+      "type": "patch",
+      "file": "types_generated/Libraries/StyleSheet/private/_StyleSheetTypesOverrides.d.ts",
+      "area": "types",
+      "baseHash": "cadc9a5ae7a88836de871811abe97f5b47902b18a35272443eaf52d058b5ca96",
+      "layer": "core"
     }
   ]
 }
