@@ -32,4 +32,13 @@ internal class PreparedLayout(
   @DoNotStrip var profileEnabled: Boolean = false
   @DoNotStrip var profileLayoutKind: Int = 0
   @DoNotStrip var profileSimplePlainTextFastPath: Boolean = false
+
+  /** Set on a single-style plain layout: a later string with the same attributes lays out from it. */
+  var plainSource: PlainTextSource? = null
 }
+
+internal class PlainTextSource(
+    val paint: android.text.TextPaint,
+    val attributedString: com.facebook.react.common.mapbuffer.ReadableMapBuffer,
+    val paragraphAttributes: com.facebook.react.common.mapbuffer.ReadableMapBuffer,
+)

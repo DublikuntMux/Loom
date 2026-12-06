@@ -20,6 +20,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <vector>
 #include <cstdint>
 
 namespace facebook::react {
@@ -195,6 +196,18 @@ class TextLayoutManager {
   TextMeasureCache textMeasureCache_;
   LineMeasureCache lineMeasureCache_;
   SimpleThreadSafeCache<PreparedTextCacheKey, PreparedTextLayout, -1 /* Set dynamically*/> preparedTextCache_;
+
+  // Loom: single-style plain layouts by attributes. A new string with the same attributes lays out from one on the
+  // platform, without encoding or decoding the attributes again.
+  struct PlainTemplate {
+    TextAttributes attributes;
+    ParagraphAttributes paragraph;
+    Float pointScaleFactor;
+    PreparedTextLayout layout;
+    bool plain{true};
+  };
+  mutable std::mutex plainTemplatesMutex_;
+  mutable std::vector<PlainTemplate> plainTemplates_;
 };
 
 } // namespace facebook::react
