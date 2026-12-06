@@ -127,6 +127,12 @@ curl is removed or the view goes away.
 The turned-over part can reach past the view's box, up to the length of the view past the held
 edge. An ancestor with `overflow: 'hidden'` clips it.
 
+### Touch and bleed
+
+Touches land where the view is laid out, not on the bent pixels: a press on the turned-over flap
+reaches whatever is under it in the layout. A paint's bleed is not drawn in a curl, which bends the
+view's own box.
+
 ## Frames per second
 
 Every effect takes `fps`, for example `warp.wave({fps: 30})`: the most frames a second it redraws
