@@ -112,7 +112,7 @@ module.exports = withLoom(getDefaultConfig(__dirname), __dirname);
 
 ## Maintainer commands
 
-Run these inside the Loom repository ([Maintaining Loom](/architecture/maintaining)).
+Run these inside the Loom repository ([Overrides model](/architecture/overrides)).
 
 ```sh
 loom status                                  # overrides by area, lines carried

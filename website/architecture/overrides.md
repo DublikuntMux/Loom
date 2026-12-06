@@ -74,5 +74,3 @@ mounting              23      8571      169  patch:14 platform:8 test:1
 
 Taking an upstream fix is a version bump and `loom upgrade`, not a fork rebase. `loom status` is
 the measure of the patch surface: a smaller `patch` count is less to merge on each upgrade.
-
-The workflow for changing the overrides is in [Maintaining Loom](/architecture/maintaining).
