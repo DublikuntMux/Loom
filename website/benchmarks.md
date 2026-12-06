@@ -250,7 +250,7 @@ around the writes: JavaScript thread, UI thread and all threads. The idle row is
 writes, so it is the floor. One run per cell, not a median.
 
 Device: Sony SO-01M (Android 11, arm64-v8a), Loom JS renderer, commit `b431c2b` with local changes,
-2026-11-25. Results: [`signals-cost-sony-so01m-2026-11-26-run2.jsonl`](https://github.com/ammarahm-ed/Loom/blob/main/apps/loom-bench-app/bench/results/signals-cost-sony-so01m-2026-11-26-run2.jsonl).
+2026-11-25. Results: [`signals-cost-sony-so01m-2026-11-26-run2.jsonl`](https://github.com/streetwriters/Loom/blob/main/apps/loom-bench-app/bench/results/signals-cost-sony-so01m-2026-11-26-run2.jsonl).
 
 | Case (150 writes) | Arm | JS thread | UI thread | All threads |
 | ----------------- | --- | --------- | --------- | ----------- |
@@ -288,9 +288,9 @@ frames. Two runs per cell, the arm order reversed in the second; the tables show
 
 Device: Infinix X6516 (Android, armeabi-v7a, 60 Hz), release builds with the Loom JS renderer and folding, React
 Native 0.89.0-rc.4, 2026-12-01. Results:
-[`loomlist-infinix-js-2026-12-01.md`](https://github.com/ammarahm-ed/Loom/blob/main/apps/loom-bench-app/bench/results/loomlist-infinix-js-2026-12-01.md)
+[`loomlist-infinix-js-2026-12-01.md`](https://github.com/streetwriters/Loom/blob/main/apps/loom-bench-app/bench/results/loomlist-infinix-js-2026-12-01.md)
 and
-[`loomlist-infinix-on-2026-12-01.md`](https://github.com/ammarahm-ed/Loom/blob/main/apps/loom-bench-app/bench/results/loomlist-infinix-on-2026-12-01.md).
+[`loomlist-infinix-on-2026-12-01.md`](https://github.com/streetwriters/Loom/blob/main/apps/loom-bench-app/bench/results/loomlist-infinix-on-2026-12-01.md).
 
 ### JavaScript on its own thread
 

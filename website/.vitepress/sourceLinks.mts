@@ -5,7 +5,7 @@ import {execSync} from 'node:child_process';
 import path from 'node:path';
 import type MarkdownIt from 'markdown-it';
 
-const REPO = 'https://github.com/ammarahm-ed/Loom';
+const REPO = 'https://github.com/streetwriters/Loom';
 // The branch or tag the links point at. Set it to the release a published site documents.
 const REF = process.env.LOOM_DOCS_SOURCE_REF ?? 'main';
 
