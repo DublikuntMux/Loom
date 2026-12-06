@@ -10,6 +10,7 @@ package com.facebook.react.views.view.paint
 import android.graphics.Canvas
 import android.graphics.RenderNode
 import android.os.Build
+import android.view.View
 import android.view.ViewGroup
 import com.facebook.react.fabric.LoomPaintHost
 
@@ -37,7 +38,7 @@ internal class LoomPaintLayer {
   }
 
   /** Pulls the frame and draws the section behind the children. */
-  fun drawBelow(view: ViewGroup, canvas: Canvas) {
+  fun drawBelow(view: View, canvas: Canvas) {
     total = LoomPaintRenderer.total(frame, LoomPaintHost.frame(view, this))
     if (total == 0) {
       return
@@ -54,7 +55,7 @@ internal class LoomPaintLayer {
   }
 
   /** Draws the section in front of the children from the frame `drawBelow` pulled. */
-  fun drawAbove(view: ViewGroup, canvas: Canvas) {
+  fun drawAbove(view: View, canvas: Canvas) {
     if (above < total) {
       drawSection(view, canvas, above, total, aboveRunStart, aboveRunEnd, aboveCache)
     }
@@ -67,7 +68,7 @@ internal class LoomPaintLayer {
    * never change while the program does, so they are recorded once into a render node and replayed in their place,
    * which leaves only the moving ops to turn into draw calls each frame.
    */
-  private fun drawSection(view: ViewGroup, canvas: Canvas, from: Int, to: Int, runStart: Int, runEnd: Int, cache: StaticSection) {
+  private fun drawSection(view: View, canvas: Canvas, from: Int, to: Int, runStart: Int, runEnd: Int, cache: StaticSection) {
     val density = view.resources.displayMetrics.density
     val left = LoomPaintRenderer.bleed(frame, LoomPaintRenderer.BLEED_L) * density
     val top = LoomPaintRenderer.bleed(frame, LoomPaintRenderer.BLEED_T) * density
@@ -136,7 +137,7 @@ internal class LoomPaintLayer {
   }
 
   /** The paint draws past the view's box: the view and its ancestors must not clip their children to theirs. */
-  private fun allowBleed(view: ViewGroup) {
+  private fun allowBleed(view: View) {
     val bleeds =
         LoomPaintRenderer.bleed(frame, LoomPaintRenderer.BLEED_T) > 0f ||
             LoomPaintRenderer.bleed(frame, LoomPaintRenderer.BLEED_R) > 0f ||
@@ -146,7 +147,7 @@ internal class LoomPaintLayer {
       return
     }
     unclipped = true
-    view.clipToPadding = false
+    (view as? ViewGroup)?.clipToPadding = false
     var parent = view.parent
     while (parent is ViewGroup) {
       if (parent.clipChildren) {

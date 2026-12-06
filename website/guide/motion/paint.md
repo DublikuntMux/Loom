@@ -243,8 +243,9 @@ are recorded once and every such view replays them.
 
 ## Which components can paint
 
-`paint` works on `View` on both platforms. On iOS it also works on `Text`, `ScrollView` and
-`TextInput`. On Android it is `View` only: wrap a `Text` or `TextInput` in a painted `View`.
+`paint` works on `View`, `Text`, `ScrollView` and `TextInput`, on both platforms. On a `Text` and a
+`TextInput` the paint is behind and in front of the text. On a `ScrollView` it stays fixed to the
+view's box while the content scrolls.
 
 ## Pressing shapes
 
