@@ -10,7 +10,7 @@ const path = require('path');
 const {spawnSync} = require('child_process');
 
 const MARK = 'react-native-loom';
-const DOCS = 'https://ammarahm-ed.github.io/Loom/guide/start/getting-started';
+const DOCS = 'https://streetwriters.github.io/Loom/guide/start/getting-started';
 const TREE = 'node_modules/.loom/react-native';
 
 // ---- text helpers ---------------------------------------------------------------------------------
@@ -205,6 +205,26 @@ function babelConfig(text) {
   return {...done(), contents: `${text.slice(0, presets.index)}${presets[1]}plugins: [${plugin}],\n${text.slice(presets.index)}`};
 }
 
+const TYPES_CONFIG = './node_modules/.loom/tsconfig.json';
+
+/** Makes the app's tsconfig extend the one `loom materialize` writes: Loom's props and style types. */
+function tsconfig(text) {
+  if (text.includes('.loom/tsconfig.json')) return already();
+  const manual = `In tsconfig.json, extend Loom's types:\n  "extends": ["<your current base>", "${TYPES_CONFIG}"]`;
+  const array = /("extends"\s*:\s*\[)([^\]]*)\]/.exec(text);
+  if (array) {
+    const items = array[2].trimEnd();
+    const joined = items.trim() === '' ? `"${TYPES_CONFIG}"` : `${items}, "${TYPES_CONFIG}"`;
+    return {...done(), contents: text.replace(array[0], `${array[1]}${joined}]`)};
+  }
+  const single = /("extends"\s*:\s*)("[^"]*")/.exec(text);
+  if (single) return {...done(), contents: text.replace(single[0], `${single[1]}[${single[2]}, "${TYPES_CONFIG}"]`)};
+  const open = /^(?:\s*(?:\/\/[^\n]*\n|\/\*[\s\S]*?\*\/))*\s*\{/.exec(text);
+  if (!open) return skipped('tsconfig.json does not start with an object', manual);
+  const at = open[0].length;
+  return {...done(), contents: `${text.slice(0, at)}\n  "extends": "${TYPES_CONFIG}",${text.slice(at)}`};
+}
+
 function gradleProperties(text, values) {
   let out = text || '';
   let changed = false;
@@ -366,6 +386,8 @@ function plan(root, options) {
   if (metro) steps.push({name: 'Metro', file: metro, docs: '#install', run: metroConfig});
   else missing('Metro', 'metro.config.js', '#install', `module.exports = withLoom(<your config>, __dirname);`);
   steps.push({name: 'React Native CLI', file: rnc, docs: '#install', create: true, run: rnConfig});
+  const tsconfigFile = firstExisting(root, ['tsconfig.json']);
+  if (tsconfigFile) steps.push({name: 'TypeScript', file: tsconfigFile, docs: '/reference/build-tools#prop-types', run: tsconfig});
   if (babel) steps.push({name: 'Babel plugin', file: babel, docs: '/guide/state/compiler', run: babelConfig});
   else missing('Babel plugin', 'babel.config.js', '/guide/state/compiler', `plugins: ['${MARK}/babel']`);
   return steps;
@@ -404,7 +426,7 @@ async function ask(question, choices, fallback) {
 }
 
 function link(docs) {
-  return docs.startsWith('/') ? `https://ammarahm-ed.github.io/Loom${docs}` : `${DOCS}${docs}`;
+  return docs.startsWith('/') ? `https://streetwriters.github.io/Loom${docs}` : `${DOCS}${docs}`;
 }
 
 async function setup(args, log = console.log) {
@@ -448,6 +470,16 @@ async function setup(args, log = console.log) {
     if (r.status === 'skipped' || r.status === 'failed') manual.push({step, r});
   }
 
+  if (!dryRun) {
+    // The tree holds the style types and the tsconfig the app now extends; the first build would make it anyway.
+    try {
+      require('./materialize').materialize({projectRoot: root, log: () => {}});
+      log(`✓ Loom tree (${TREE}): ready`);
+    } catch (e) {
+      manual.push({step: {name: 'Loom tree', docs: '#install'}, r: {detail: e.message.split('\n')[0], manual: 'npx loom materialize'}});
+    }
+  }
+
   if (fs.existsSync(path.join(root, 'ios', 'Podfile')) && process.platform === 'darwin' && !dryRun && !args['skip-pods']) {
     const run = args.yes ? true : await ask('\nRun pod install now? [Y/n] ', [{keys: ['y', 'yes'], value: true}, {keys: ['n', 'no'], value: false}], true);
     if (run) {
@@ -471,4 +503,4 @@ async function setup(args, log = console.log) {
   return manual.length ? 2 : 0;
 }
 
-module.exports = {setup, settingsGradle, appBuildGradle, podfile, metroConfig, rnConfig, babelConfig, gradleProperties, podfileProperties, androidManifest, infoPlist, plan};
+module.exports = {setup, tsconfig, settingsGradle, appBuildGradle, podfile, metroConfig, rnConfig, babelConfig, gradleProperties, podfileProperties, androidManifest, infoPlist, plan};
