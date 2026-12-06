@@ -49,6 +49,9 @@ npx expo prebuild
 npx expo run:android   # or run:ios
 ```
 
+**5. Add Loom's types** (TypeScript only): add `"./node_modules/.loom/tsconfig.json"` to `extends` in
+`tsconfig.json`; prebuild writes it ([Prop types](/reference/build-tools#prop-types)).
+
 Every plugin option is on [Expo plugin](/reference/expo-plugin).
 
 </template>
@@ -203,7 +206,8 @@ module.exports = {preset: '@react-native/jest-preset', ...loomJestConfig(__dirna
   `android/gradle.properties` and `ios/Podfile.properties.json` (Expo: `"js": "main"`) to run it on the
   main thread. See [Choosing a mode](/guide/start/modes).
 - **Opt into features.** [What Loom can do](/guide/start/capabilities) lists them, each with its guide.
-- **See the new props in TypeScript.** Add `"react-native-loom/props"` to `compilerOptions.types` in
-  `tsconfig.json`. Without it, React Native's types stay as they are. To also type native values, signals and `Animated` values in styles, add the `paths` entry
-  described in [Babel and Metro](/reference/build-tools#native-values-signals-and-animated-values-in-styles).
+- **See the new props and style types in TypeScript.** `loom setup` makes `tsconfig.json` extend
+  `./node_modules/.loom/tsconfig.json`; on Expo, add that to `extends` yourself. It types `paint`, `warp`,
+  `transition` and `when`, and accepts native values and signals in styles
+  ([Prop types](/reference/build-tools#prop-types)). Without it, React Native's types stay as they are.
 - **Every setting** is on [Configuration](/reference/configuration).

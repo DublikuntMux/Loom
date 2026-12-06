@@ -19,9 +19,9 @@ the new one. You write no animation code and no JavaScript runs per frame.
 ```
 
 ::: tip TypeScript
-Loom's additions to React Native's types are opt-in. Add them in `tsconfig.json`:
-`"compilerOptions": {"types": ["react-native-loom/props"]}` (keep the other entries you list there).
-Without it, React Native's types stay as they are.
+Loom's additions to React Native's types are opt-in: `loom setup` makes `tsconfig.json` extend
+`./node_modules/.loom/tsconfig.json` ([Prop types](/reference/build-tools#prop-types)). Without it, React
+Native's types stay as they are.
 :::
 
 What animates: `opacity`, `backgroundColor`, `borderColor`, `borderRadius`, `transform`, the view's
