@@ -24,6 +24,7 @@ function transform(file, dev) {
     babelrc: false,
     configFile: false,
     sourceType: 'script',
+    parserOpts: {plugins: ['jsx', 'flow']},
     comments: false,
     plugins: [
       [inlinePlugin, {dev, inlinePlatform: false, isWrapped: false, platform: 'ios'}],
