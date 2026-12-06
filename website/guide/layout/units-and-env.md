@@ -16,14 +16,12 @@ that read that value are laid out again, with no React render.
 </View>
 ```
 
-| Part | |
-| --- | --- |
-| Numbers | Points, as everywhere in React Native (`px` is accepted and means the same). |
-| `vw`, `vh`, `vmin`, `vmax` | Percent of the surface's width, height, smaller or larger side. |
-| `env(safe-area-inset-top)` (and `-right`, `-bottom`, `-left`) | The window's safe area insets. |
-| `env(keyboard-inset-height)` | The keyboard's height over the window bottom, followed every frame while it moves (interactive dismiss included). 0 when hidden. |
-| `calc()`, `+ - * /` | Arithmetic. As in CSS, `+` and `-` need spaces around them. |
-| `min()`, `max()`, `clamp(min, value, max)` | |
+- Numbers: Points, as everywhere in React Native (`px` is accepted and means the same).
+- `vw`, `vh`, `vmin`, `vmax`: Percent of the surface's width, height, smaller or larger side.
+- `env(safe-area-inset-top)` (and `-right`, `-bottom`, `-left`): The window's safe area insets.
+- `env(keyboard-inset-height)`: The keyboard's height over the window bottom, followed every frame while it moves (interactive dismiss included). 0 when hidden.
+- `calc()`, `+ - * /`: Arithmetic. As in CSS, `+` and `-` need spaces around them.
+- `min()`, `max()`, `clamp(min, value, max)`
 
 - It works in layout lengths: `width`, `height`, their min/max, `margin*`, `padding*`, `top`/`left`/
   `right`/`bottom`, `gap`, `flexBasis`. Plain numbers and percentages keep their fast path.
