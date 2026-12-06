@@ -69,7 +69,7 @@ binding writes the same `TEXT` op straight away.
 | Background | Reads and parses a snapshot; warms the Android text stack at startup |
 
 How JavaScript is scheduled depends on the mode ([Choosing a mode](/guide/start/modes)):
-- **Main-thread mode** runs JavaScript on Android's main looper. Taps reach JavaScript during input
+- **Main-thread mode** runs JavaScript on the main thread (Android's main looper). Taps reach JavaScript during input
   handling, `requestAnimationFrame` callbacks run before the frame's traversal, and non-urgent React
   work yields to frames.
 - **Background mode** runs JavaScript on React Native's JS thread. Events reach it without waiting
@@ -84,11 +84,12 @@ How JavaScript is scheduled depends on the mode ([Choosing a mode](/guide/start/
 | Loom state | Writes ops for bound props and text directly, with no React render; native signals skip the JS commit too | [Signals](/architecture/signals) |
 | First-screen snapshots | Replays a saved tree into `LoomRenderer` before JavaScript loads; React adopts it later | [Snapshots](/architecture/snapshots) |
 | LoomList | Binds recycled cells to items on the worker from compiled binding programs | [LoomList](/architecture/lists) |
+| `paint` and `warp` | Compiles a draw list to a float frame that each platform rasterizes; warps a view and its children with a shader, or a mesh for `warp.curl` | [Paint and warp](/architecture/paint) |
 | Native values and sticky views | Evaluates expressions over UI-thread sources and writes paint each frame | [Native sources](/architecture/native-sources) |
 | `transition` and `<ViewTransition>` | Rewrites mount batches to the value on screen and animates on one display link | [Transitions](/architecture/transitions) |
 | State keys, `when`, style math | Overrides React's keys through the node's query; resolves lengths before Yoga | [State and conditional styles](/architecture/styles) |
 | Performance reporter | Attributes UI-thread time to phases; records long frames and launch marks | [Frame monitoring](/architecture/performance) |
-| Asynchronous text (iOS) | Rasterizes paragraph text on a background queue and swaps it in when ready | [Text](/architecture/text) |
+| Asynchronous text | Draws paragraph text on a background queue (iOS) or records it on a background thread (Android) and swaps it in when ready | [Text](/architecture/text) |
 | Libraries | Fabric's C++ contracts, presented on Loom's tree, or the native API in `<react/loom/Loom.h>` | [Supporting Loom in your library](/guide/compatibility/supporting-loom) |
 
 ## Startup

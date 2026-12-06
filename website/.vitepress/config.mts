@@ -178,6 +178,7 @@ export default defineConfig({
             {text: 'Signals', link: '/architecture/signals'},
             {text: 'LoomList', link: '/architecture/lists'},
             {text: 'Native sources', link: '/architecture/native-sources'},
+            {text: 'Paint and warp', link: '/architecture/paint'},
             {text: 'Transitions', link: '/architecture/transitions'},
             {text: 'State and conditional styles', link: '/architecture/styles'},
             {text: 'Text', link: '/architecture/text'},

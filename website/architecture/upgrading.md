@@ -1,7 +1,7 @@
 # Upgrading React Native
 
-Loom pins the exact React Native version it supports. When a new React Native release is
-supported, upgrading is a version bump of both packages:
+Each Loom release line matches one React Native minor, and Loom supports React Native 0.87 and
+newer. When you move to a new React Native minor, upgrading is a version bump of both packages:
 
 ```sh
 npm install react-native@<version> react-native-loom@<matching version>
