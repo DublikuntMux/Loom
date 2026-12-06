@@ -13,6 +13,7 @@ import android.graphics.Color
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.PorterDuff
+import android.graphics.RectF
 import android.graphics.PorterDuffColorFilter
 import android.graphics.PorterDuffXfermode
 import android.view.View
@@ -38,6 +39,7 @@ internal class LoomCurl(private val view: View) {
   private val matrix = Matrix()
   private val inverse = Matrix()
   private val bitmapPaint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
+  private val bounds = RectF()
   private val plainPaint = Paint()
   private val maskPaint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG).apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN) }
   private val shadowPaint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
@@ -113,8 +115,6 @@ internal class LoomCurl(private val view: View) {
       colors = IntArray((n + 1) * 2)
       stripColors = IntArray((n + 1) * 2)
     }
-    val camera = 1400f * unit
-    val half = length / 2f
     val mid = bh / 2f
     val quarter = Math.PI.toFloat() * r / 2f
     val half2 = Math.PI.toFloat() * r
@@ -146,9 +146,8 @@ internal class LoomCurl(private val view: View) {
           vl = 1f
         }
       }
-      val k = camera / (camera - z)
-      xs[i] = half + (x - half) * k
-      zs[i] = k
+      xs[i] = x
+      zs[i] = 1f
       val d = vr
       val spec = Math.pow(d.toDouble(), 42.0).toFloat()
       val white = (if (vl > 0f) 0.1f else 0.03f) + light * (0.16f * d * d + 0.95f * spec)
@@ -198,10 +197,18 @@ internal class LoomCurl(private val view: View) {
       canvas.drawBitmapMesh(bmp, cols, 1, verts, 0, null, 0, bitmapPaint)
       return
     }
-    val layer = canvas.saveLayer(null, null)
+    // The layers' bounds are given: left to the clip they would be cut to the view's box, and the folded-back part lies outside it.
+    var left = Float.MAX_VALUE
+    var right = -Float.MAX_VALUE
+    for (i in from..to) {
+      left = Math.min(left, xs[i])
+      right = Math.max(right, xs[i])
+    }
+    bounds.set(left - 2f, -2f, right + 2f, bh + 2f)
+    val layer = canvas.saveLayer(bounds, null)
     canvas.drawBitmapMesh(bmp, cols, 1, verts, 0, null, 0, bitmapPaint)
     // The lighting, kept only where the film is.
-    val lit = canvas.saveLayer(null, null)
+    val lit = canvas.saveLayer(bounds, null)
     for (i in 0..cols) {
       val c = i.coerceIn(from, to)
       strip[i * 4] = xs[c]
