@@ -1796,7 +1796,15 @@ std::shared_ptr<const LoomPaint::Program> LoomPaint::compiled(const folly::dynam
 }
 
 void LoomPaint::setProgram(Tag tag, const folly::dynamic& source) {
-  auto program = compiled(source);
+  setProgram(tag, compileProgram(source));
+}
+
+std::shared_ptr<const void> LoomPaint::compileProgram(const folly::dynamic& source) {
+  return compiled(source);
+}
+
+void LoomPaint::setProgram(Tag tag, const std::shared_ptr<const void>& handle) {
+  auto program = std::static_pointer_cast<const Program>(handle);
   used_.store(true, std::memory_order_relaxed);
   LoomPaintAccess::markUsed();
   {

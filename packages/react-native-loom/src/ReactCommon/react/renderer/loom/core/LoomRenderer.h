@@ -1651,6 +1651,9 @@ class LoomRenderer final {
   std::unordered_map<Tag, LoomValue> paintNodes_;
   /** Nodes with a `warp` prop (they are in `paintNodes_` too). */
   std::unordered_map<Tag, LoomValue> warpNodes_;
+  /** The last `paint` value compiled and its program: views given the same value skip the conversion. */
+  LoomValue lastPaintValue_;
+  std::shared_ptr<const void> lastPaintProgram_;
   /** Native frames of the views the current commit laid out again, kept while `LayoutAnimation.configureNext` waits. */
   std::unordered_map<Tag, std::array<float, 4>> previousFrames_;
   /** Gives `LoomPaint` the node's `paint` prop when it changed, and drops it when the prop is gone. */

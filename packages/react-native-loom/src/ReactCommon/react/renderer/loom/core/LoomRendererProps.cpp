@@ -1337,11 +1337,20 @@ void LoomRenderer::syncPaint(Node& node) {
     return;
   }
   try {
-    folly::dynamic program = hasPaint ? value->toDynamic() : folly::dynamic::object("v", 1)("below", folly::dynamic::array())("above", folly::dynamic::array());
-    if (hasWarp) {
-      program["warp"] = warp->toDynamic();
+    if (hasPaint && !hasWarp && value->isObject() && lastPaintProgram_ != nullptr && value->identical(lastPaintValue_)) {
+      LoomPaint::shared().setProgram(node.tag, lastPaintProgram_);
+    } else {
+      folly::dynamic program = hasPaint ? value->toDynamic() : folly::dynamic::object("v", 1)("below", folly::dynamic::array())("above", folly::dynamic::array());
+      if (hasWarp) {
+        program["warp"] = warp->toDynamic();
+      }
+      auto handle = LoomPaint::shared().compileProgram(program);
+      LoomPaint::shared().setProgram(node.tag, handle);
+      if (hasPaint && !hasWarp) {
+        lastPaintValue_ = *value;
+        lastPaintProgram_ = std::move(handle);
+      }
     }
-    LoomPaint::shared().setProgram(node.tag, program);
     paintNodes_[node.tag] = hasPaint ? *value : LoomValue();
     if (hasWarp) {
       warpNodes_[node.tag] = *warp;
