@@ -669,7 +669,7 @@ function clipOf(value) {
   return geometry;
 }
 
-/** `group({alpha, translate, scale, rotate, origin, clip}, items)`: items drawn together under one transform and alpha. */
+/** `group({alpha, translate, scale, rotate, rotateX, rotateY, origin, clip}, items)`: items drawn together under one transform and alpha. */
 function group(options, items) {
   checkOptions(options, 'group');
   const out = {[IS_ITEM]: true, t: 'group', items: flatten(items, [], 'group()'), ...hitOf(options, 'group')};
@@ -684,6 +684,12 @@ function group(options, items) {
   }
   if (options.rotate !== undefined) {
     out.rotate = num(options.rotate, 'group() rotate');
+  }
+  if (options.rotateX !== undefined) {
+    out.rotateX = num(options.rotateX, 'group() rotateX');
+  }
+  if (options.rotateY !== undefined) {
+    out.rotateY = num(options.rotateY, 'group() rotateY');
   }
   if (options.origin !== undefined) {
     out.origin = pair(options.origin, 'group() origin');
