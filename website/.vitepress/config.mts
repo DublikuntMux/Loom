@@ -98,6 +98,10 @@ export default defineConfig({
           text: 'Paint and warp',
           items: [
             {text: 'Drawing with paint', link: '/guide/motion/paint'},
+            {text: 'Shapes and text', link: '/guide/motion/paint-shapes'},
+            {text: 'SVG', link: '/guide/motion/paint-svg'},
+            {text: 'Fills, strokes and gradients', link: '/guide/motion/paint-style'},
+            {text: 'Touch, time and motion', link: '/guide/motion/paint-interaction'},
             {text: 'Warping views', link: '/guide/motion/warp'},
           ],
         },
