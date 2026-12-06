@@ -73,3 +73,8 @@ yarn-error.log
 !.yarn/releases
 !.yarn/sdks
 !.yarn/versions
+
+# Generated or downloaded
+loom-snapshots/
+server/assets/showcase/photos/
+server/assets/showcase/avatars/

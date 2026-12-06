@@ -1,5 +1,6 @@
 import React from 'react';
-import {StyleSheet, Text, View} from 'react-native';
+import {StyleSheet, View} from 'react-native';
+import {LoomMark} from './components/LoomMark';
 import {useApp} from './store';
 
 // The splash screen JS keeps up until the first screen's data arrives, hidden from an effect
@@ -11,12 +12,11 @@ export function Splash() {
   }
   return (
     <View style={styles.splash} pointerEvents="auto">
-      <Text style={styles.logo}>Loom Bench</Text>
+      <LoomMark size={120} tile={false} />
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  splash: {...StyleSheet.absoluteFill, backgroundColor: '#1d9bf0', alignItems: 'center', justifyContent: 'center', zIndex: 100},
-  logo: {color: '#fff', fontSize: 32, fontWeight: '800'},
+  splash: {...StyleSheet.absoluteFill, backgroundColor: '#20232A', alignItems: 'center', justifyContent: 'center', zIndex: 100},
 });

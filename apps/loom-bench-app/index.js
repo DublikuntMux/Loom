@@ -4,6 +4,12 @@ import {AppRegistry} from 'react-native';
 import App from './App';
 import {launchConfig} from './src/bench/probe';
 import {name as appName} from './app.json';
+import {LoomPerformance} from 'react-native-loom';
+
+// The in-app performance reporter, opt-in: only on the feat-perf screen or with a `reporter` launch flag.
+if (launchConfig.screen?.startsWith('feat-perf') || launchConfig.reporter) {
+  LoomPerformance.enableReporter();
+}
 
 // Bench-only: hold JS before React renders so the native replay frame stays on screen to be
 // screenshotted (launch 2 with `--ei holdMs 6000`). Default 0: no change.

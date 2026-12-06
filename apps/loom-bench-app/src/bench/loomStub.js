@@ -14,6 +14,7 @@ module.exports = {
   LoomShell: ({id, ready, color, ...props}) => React.createElement(View, props, ready === false ? null : props.children),
   LoomSnapshot: {isReplayed: () => false, capture: noop},
   LoomDevOverlay: () => null,
+  registerViewTransitionClass: noop,
   batch: fn => fn(),
   loomComponent: component => component,
   useLoomSignal: initial => ({value: initial, peek: () => initial}),

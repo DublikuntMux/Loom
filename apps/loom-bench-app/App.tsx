@@ -19,10 +19,13 @@ import {SUITES} from './src/suites/definitions';
 import {ThemeProvider, useTheme} from './src/theme';
 import {useSession} from './src/store';
 
-// Which screen the app boots into: the deep link / launch argument, else the suite's start, else home.
+// Which screen the app boots into: the deep link / launch argument, else the suite's start, else the Explore page.
 function startScreen(): string {
   const wanted = launchConfig.screen ?? (launchConfig.suite ? SUITES[launchConfig.suite.replace(/^busy:/, '')]?.start : undefined);
-  return wanted && SCREEN_TAB[wanted] ? wanted : 'home';
+  if (!wanted) {
+    return 'explore';
+  }
+  return SCREEN_TAB[wanted] ? wanted : 'home';
 }
 const START = startScreen();
 arm(START);

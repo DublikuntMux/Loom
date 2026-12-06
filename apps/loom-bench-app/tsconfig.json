@@ -1,5 +1,11 @@
 {
   "extends": "@react-native/typescript-config",
+  "compilerOptions": {
+    "types": [
+      "jest",
+      "react-native-loom/props"
+    ]
+  },
   "include": [
     "**/*.ts",
     "**/*.tsx"

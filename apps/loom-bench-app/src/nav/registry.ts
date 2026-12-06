@@ -8,6 +8,8 @@ export type TabName = 'FeedTab' | 'ChatsTab' | 'ShopTab' | 'NotesTab' | 'Profile
 export const SCREEN_TAB: Record<string, TabName> = {
   home: 'FeedTab',
   'home-legend': 'FeedTab',
+  'showcase-loom': 'FeedTab',
+  'showcase-legend': 'FeedTab',
   'feed-detail': 'FeedTab',
   search: 'FeedTab',
   dashboard: 'FeedTab',
@@ -20,8 +22,23 @@ export const SCREEN_TAB: Record<string, TabName> = {
   editor: 'NotesTab',
   reader: 'NotesTab',
   sheets: 'NotesTab',
-  inline: 'NotesTab',
-  signals: 'NotesTab',
+  inline: 'ProfileTab',
+  signals: 'ProfileTab',
+  'ticker-loom': 'ProfileTab',
+  'ticker-stock': 'ProfileTab',
+  'cart-loom': 'ProfileTab',
+  'cart-stock': 'ProfileTab',
+  'reanimated-price': 'ProfileTab',
+  'mount-bench': 'ProfileTab',
+  'mount-signal': 'ProfileTab',
+  'mount-state': 'ProfileTab',
+  'mount-hooks': 'ProfileTab',
+  'mount-one': 'ProfileTab',
+  'mount-plain': 'ProfileTab',
+  'mount-native': 'ProfileTab',
+  'mount-notrack': 'ProfileTab',
+  'mount-derive': 'ProfileTab',
+  'primitives': 'ProfileTab',
   profile: 'ProfileTab',
   settings: 'ProfileTab',
   calendar: 'ProfileTab',
@@ -32,6 +49,10 @@ export const SCREEN_TAB: Record<string, TabName> = {
   'signals-cost': 'ProfileTab',
   reactive: 'ProfileTab',
   animated: 'ProfileTab',
+  'post-block': 'ProfileTab',
+  'post-any': 'ProfileTab',
+  'post-style': 'ProfileTab',
+  'post-vt': 'ProfileTab',
   'anim-paint': 'ProfileTab',
   'anim-layout': 'ProfileTab',
   'commit-heavy': 'ProfileTab',
@@ -43,9 +64,81 @@ export const SCREEN_TAB: Record<string, TabName> = {
   'input-format-multiline': 'ProfileTab',
   'input-format-signal-multiline': 'ProfileTab',
   'input-upper': 'ProfileTab',
+  'input-upper-native': 'ProfileTab',
+  'input-upper-native-multiline': 'ProfileTab',
+  'loomlist-chat-anim': 'ProfileTab',
+  'feat-transition': 'ProfileTab',
+  'feat-when': 'ProfileTab',
+  'feat-measure': 'ProfileTab',
+  'feat-activity': 'ProfileTab',
+  'feat-perf': 'ProfileTab',
+  'feat-states': 'ProfileTab',
+  'feat-sources': 'ProfileTab',
+  'feat-src-header': 'ProfileTab',
+  'feat-src-kb': 'ProfileTab',
+  'feat-src-pan': 'ProfileTab',
+  'jank-test': 'ProfileTab',
+  'source-layout': 'ProfileTab',
+  'feat-src-sticky': 'ProfileTab',
+  'feat-src-hscroll': 'ProfileTab',
+  'feat-prerender': 'ProfileTab',
+  'feat-pre-open': 'ProfileTab',
+  'feat-sticky-list': 'ProfileTab',
+  'feat-counters': 'ProfileTab',
+  'feat-values-feed': 'ProfileTab',
+  'feat-rea-row': 'ProfileTab',
+  'feat-inverted': 'ProfileTab',
+  'feat-pre-nav': 'ProfileTab',
+  'feat-pre-nav-target': 'ProfileTab',
+  'feat-flash-reverse': 'ProfileTab',
+  'feat-env': 'ProfileTab',
+  'feat-vt': 'ProfileTab',
+  'feat-spring': 'ProfileTab',
+  'feat-text-churn': 'ProfileTab',
+  'feat-screen-snap': 'ProfileTab',
+  'feat-vt-flash': 'ProfileTab',
+  'feat-vt-legend': 'ProfileTab',
+  'feat-env-chat': 'ProfileTab',
+  'feat-env-form': 'ProfileTab',
   'input-upper-multiline': 'ProfileTab',
   'input-upper-state': 'ProfileTab',
   'input-upper-state-multiline': 'ProfileTab',
+  'live-market': 'ProfileTab',
+  'live-ranks': 'ProfileTab',
+  'paint-card': 'ProfileTab',
+  'paint-stress': 'ProfileTab',
+  'paint-signals': 'ProfileTab',
+  'paint-resize': 'ProfileTab',
+  'paint-interop': 'ProfileTab',
+  'paint-scroll': 'ProfileTab',
+  'paint-svg': 'ProfileTab',
+  'paint-hit': 'ProfileTab',
+  'paint-text': 'ProfileTab',
+  'warp': 'ProfileTab',
+  'warp-off': 'ProfileTab',
+  'warp-live': 'ProfileTab',
+  'warp-list': 'ProfileTab',
+  'warp-kid': 'ProfileTab',
+  'paint-static': 'ProfileTab',
+  'paint-list': 'ProfileTab',
+  'mount-cost': 'ProfileTab',
+  'paint-hosts': 'ProfileTab',
+  'paint-perf': 'ProfileTab',
+  'paint-perf0': 'ProfileTab',
+  'paint-scale': 'ProfileTab',
+  'paint-film': 'ProfileTab',
+  'paint-curl': 'ProfileTab',
+  'paint-curl-hosts': 'ProfileTab',
+  'paint-tilt': 'ProfileTab',
+  'paint-cases-a': 'ProfileTab',
+  'paint-cases-b': 'ProfileTab',
+  'paint-cases-c': 'ProfileTab',
+  'paint-cases-d': 'ProfileTab',
+  'paint-cases-g': 'ProfileTab',
+  'paint-cases-h': 'ProfileTab',
+  'rea-lab': 'ProfileTab',
+  'rea-layout': 'ProfileTab',
+  'layout-anim': 'ProfileTab',
   trackcost: 'ProfileTab',
   longlist: 'ProfileTab',
   'longlist-center': 'ProfileTab',
@@ -91,6 +184,11 @@ export const SCREEN_TAB: Record<string, TabName> = {
 
 export const SCREEN_IDS = Object.keys(SCREEN_TAB);
 
+// Tab apps keep their bottom tabs; every other profile-tab screen is a stand-alone demo pushed
+// on the root stack, with a native back button to Explore.
+const TAB_FLOW = new Set(['profile', 'settings', 'calendar', 'onboarding', 'map', 'stress-mount']);
+export const isDemo = (id: string) => SCREEN_TAB[id] === 'ProfileTab' && !TAB_FLOW.has(id);
+
 /** The first screen of each tab's stack. */
 export const TAB_ROOT: Record<TabName, string> = {
   FeedTab: 'home',
@@ -111,15 +209,28 @@ export const navigationRef = createNavigationContainerRef<any>();
 
 /** The navigation state with `id` as the initial route of its stack, inside its real parents. */
 export function initialStateFor(id: string) {
+  if (id === 'explore') {
+    return {routes: [{name: 'Root', state: {routes: [{name: 'Explore'}]}}]};
+  }
+  if (isDemo(id)) {
+    return {routes: [{name: 'Root', state: {routes: [{name: id, params: DEFAULT_PARAMS[id]}]}}]};
+  }
   const tab = SCREEN_TAB[id] ?? 'FeedTab';
   const screenId = SCREEN_TAB[id] ? id : 'home';
   return {
     routes: [
       {
-        name: 'Tabs',
+        name: 'Root',
         state: {
-          index: 0,
-          routes: [{name: tab, state: {index: 0, routes: [{name: screenId, params: DEFAULT_PARAMS[screenId]}]}}],
+          routes: [
+            {
+              name: 'Tabs',
+              state: {
+                index: 0,
+                routes: [{name: tab, state: {index: 0, routes: [{name: screenId, params: DEFAULT_PARAMS[screenId]}]}}],
+              },
+            },
+          ],
         },
       },
     ],
@@ -134,12 +245,16 @@ export function goToScreen(id: string, params?: object) {
   }
   arm(id);
   mark('nav_start', id);
+  if (isDemo(id)) {
+    navigationRef.navigate('Root', {screen: id, params: params ?? DEFAULT_PARAMS[id]});
+    return true;
+  }
   // `initial: false`: a tab opened for the first time keeps its own root screen under `id`, so
   // the stack can always go back to it (otherwise `id` becomes the stack's only screen).
   const isRoot = TAB_ROOT[tab] === id;
-  navigationRef.navigate('Tabs', {
-    screen: tab,
-    params: {screen: id, params: params ?? DEFAULT_PARAMS[id], ...(isRoot ? {} : {initial: false})},
+  navigationRef.navigate('Root', {
+    screen: 'Tabs',
+    params: {screen: tab, params: {screen: id, params: params ?? DEFAULT_PARAMS[id], ...(isRoot ? {} : {initial: false})}},
   });
   return true;
 }

@@ -2,7 +2,7 @@
 # End-to-end snapshot lifecycle check on a device: capture, replay with hydration, no duplicate views,
 # and the mismatch policy (two mismatches disable the route; a disabled route is a normal launch).
 #
-#   bench/snapshot-check.sh android     # Sony via adb (DEVICE=<serial>, default QV7120NC26)
+#   bench/snapshot-check.sh android     # Infinix via adb (DEVICE=<serial>, default 095986941J001178)
 #   bench/snapshot-check.sh ios         # the booted simulator (SIM=<udid>)
 #   SCREEN=ll-feed LIST_ARM=loom-images bench/snapshot-check.sh ...   # a LoomList screen and its row arm
 #
@@ -31,7 +31,7 @@ same() { # name, a, b
 }
 
 if [ "$PLATFORM" = "android" ]; then
-  DEVICE=${DEVICE:-QV7120NC26}
+  DEVICE=${DEVICE:-095986941J001178}
   PKG=${LOOM_PKG:-com.loombenchapp.js}
   ADB=(adb -s "$DEVICE")
   "${ADB[@]}" shell setprop debug.loom.snapshot 1

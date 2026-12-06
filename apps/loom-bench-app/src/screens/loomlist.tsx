@@ -1,10 +1,11 @@
-import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
+import React, {useCallback, useEffect, useMemo, useRef, useState, ViewTransition} from 'react';
 import {FlatList, Pressable, RefreshControl, StyleSheet, Text, TextInput, View} from 'react-native';
 import {FlashList} from '@shopify/flash-list';
 import {LegendList} from '@legendapp/list/react-native';
 import {useRoute} from '@react-navigation/native';
 import {useScreenReady} from '../components/common';
 import {mark} from '../bench/probe';
+import {themeColors, tint} from '../theme';
 import {makeCarousels, makeMessages, makePosts, makeSections, type Post, type Section} from '../data/lists';
 
 // LoomList behaviour screens for 4a: every scenario from .local/loom-list-plan.md section 15, driven by hand (adb) or by
@@ -20,26 +21,35 @@ const LoomList: any = require('react-native-loom').LoomList;
 /** Both platforms have a LoomList host now (iOS: RCTLoomListComponentView, plan 17 item 8). */
 const LoomListHost = LoomList;
 
-const COLORS = {bg: '#101318', card: '#1b2029', text: '#eef2f7', sub: '#8b98a9', accent: '#4f9cf9'};
-const hue = (h: number) => `hsl(${String(h)}, 55%, 32%)`;
+const hue = tint;
+const accentOf = (h: number) => `hsl(${String(h)}, 65%, 52%)`;
+let cached: {key: unknown; sheet: ReturnType<typeof makeStyles>} | undefined;
+/** The stylesheet for the current theme (screens remount when it changes). */
+const S = () => {
+  const c = themeColors();
+  if (cached?.key !== c) {
+    cached = {key: c, sheet: makeStyles(c)};
+  }
+  return cached.sheet;
+};
 
 type PressInfo = {count: number; longCount: number; last: string};
 
 function Toolbar({children}: {children: React.ReactNode}) {
-  return <View style={styles.toolbar}>{children}</View>;
+  return <View style={S().toolbar}>{children}</View>;
 }
 
 function Button({id, label, onPress}: {id: string; label: string; onPress: () => void}) {
   return (
-    <Pressable testID={id} onPress={onPress} style={styles.button}>
-      <Text style={styles.buttonText}>{label}</Text>
+    <Pressable testID={id} onPress={onPress} style={S().button}>
+      <Text style={S().buttonText}>{label}</Text>
     </Pressable>
   );
 }
 
 function Status({id, children}: {id: string; children: React.ReactNode}) {
   return (
-    <Text testID={id} style={styles.status} numberOfLines={2}>
+    <Text testID={id} style={S().status} numberOfLines={2}>
       {children}
     </Text>
   );
@@ -54,11 +64,11 @@ function FeedRow({item, onPress, onLongPress}: {item: Post; onPress: (id: string
       testID={'row-' + item.id}
       onPress={() => onPress(item.id)}
       onLongPress={() => onLongPress(item.id)}
-      style={[styles.row, {height: item.height, backgroundColor: hue(item.hue)}]}>
-      <Text style={styles.rowTitle} numberOfLines={1}>
+      style={[S().row, {height: item.height, backgroundColor: themeColors().card}]}>
+      <Text style={S().rowTitle} numberOfLines={1}>
         {item.title}
       </Text>
-      <Text style={styles.rowBody} numberOfLines={2}>
+      <Text style={S().rowBody} numberOfLines={2}>
         {item.body}
       </Text>
     </Pressable>
@@ -72,9 +82,9 @@ function HookFeedRow({item, onPress}: {item: Post; onPress: (id: string) => void
     <Pressable
       testID={'hook-row-' + item.id}
       onPress={() => onPress(item.id)}
-      style={[styles.row, {height: item.height, backgroundColor: hue((item.hue + 40) % 360)}]}>
-      <Text style={styles.rowTitle}>{item.title}</Text>
-      <Text style={styles.rowBody}>{`hook row · state ${seen}`}</Text>
+      style={[S().row, {height: item.height, backgroundColor: themeColors().card}]}>
+      <Text style={S().rowTitle}>{item.title}</Text>
+      <Text style={S().rowBody}>{`hook row · state ${seen}`}</Text>
     </Pressable>
   );
 }
@@ -85,9 +95,9 @@ function MessageRow({item, onPress, onLongPress}: {item: any; onPress: (id: stri
       testID={'msg-' + item.id}
       onPress={() => onPress(item.id)}
       onLongPress={() => onLongPress(item.id)}
-      style={[styles.message, {borderLeftColor: hue(item.hue)}]}>
-      <Text style={styles.messageAuthor}>{item.author}</Text>
-      <Text style={styles.messageBody}>{item.body}</Text>
+      style={S().message}>
+      <Text style={[S().messageAuthor, {color: accentOf(item.hue)}]}>{item.author}</Text>
+      <Text style={S().messageBody}>{item.body}</Text>
     </Pressable>
   );
 }
@@ -97,24 +107,24 @@ function GridCell({item, onPress}: {item: Post; onPress: (id: string) => void}) 
     <Pressable
       testID={'cell-' + item.id}
       onPress={() => onPress(item.id)}
-      style={[styles.gridCell, {height: item.height, backgroundColor: hue(item.hue)}]}>
-      <Text style={styles.gridText}>{item.title}</Text>
+      style={[S().gridCell, {height: item.height, backgroundColor: hue(item.hue)}]}>
+      <Text style={S().gridText}>{item.title}</Text>
     </Pressable>
   );
 }
 
 function SectionHeader({section}: {section: Section}) {
   return (
-    <View testID={'section-' + section.key} style={styles.sectionHeader}>
-      <Text style={styles.sectionTitle}>{section.title}</Text>
+    <View testID={'section-' + section.key} style={S().sectionHeader}>
+      <Text style={S().sectionTitle}>{section.title}</Text>
     </View>
   );
 }
 
 function CarouselCard({item}: {item: any}) {
   return (
-    <View style={[styles.card, {backgroundColor: hue(item.hue)}]}>
-      <Text style={styles.cardText}>{item.title}</Text>
+    <View style={[S().card, {backgroundColor: hue(item.hue)}]}>
+      <Text style={S().cardText}>{item.title}</Text>
     </View>
   );
 }
@@ -130,7 +140,7 @@ function usePress(): [PressInfo, (id: string) => void, (id: string) => void] {
   ];
 }
 
-function ChatScreen({testHooks}: {testHooks?: boolean}) {
+function ChatScreen({testHooks, animate}: {testHooks?: boolean; animate?: boolean}) {
   const route = useRoute();
   useScreenReady(route.name, true);
   const [messages, setMessages] = useState(() => makeMessages(300));
@@ -154,21 +164,55 @@ function ChatScreen({testHooks}: {testHooks?: boolean}) {
     mark('loomlist_prepend', String(older.length));
   };
 
+  // loomlist-chat-anim: rows change in view, so the `<ViewTransition>` rows have something to move.
+  const insertNearEnd = () => {
+    const added = makeMessages(1, nextId.current, 7 + nextId.current);
+    nextId.current += 1;
+    const at = (listRef.current?.getAnchor?.()?.index ?? 290) + 2;
+    setMessages(previous => [...previous.slice(0, at), ...added, ...previous.slice(at)]);
+  };
+  const removeNearEnd = () => {
+    const at = (listRef.current?.getAnchor?.()?.index ?? 290) + 1;
+    setMessages(previous => [...previous.slice(0, at), ...previous.slice(at + 1)]);
+  };
+  useEffect(() => {
+    if (!animate) {
+      return;
+    }
+    const timers = [setTimeout(insertNearEnd, 1500), setTimeout(insertNearEnd, 3000), setTimeout(removeNearEnd, 4500)];
+    return () => timers.forEach(clearTimeout);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [animate]);
+
   return (
-    <View style={styles.root}>
+    <View style={S().root}>
       <Toolbar>
         <Button id="ll-prepend" label="Prepend 20" onPress={prepend} />
         <Button id="ll-start" label="Start" onPress={() => listRef.current?.scrollToStart({animated: false})} />
         <Button id="ll-middle" label="Middle" onPress={() => listRef.current?.scrollToIndex({index: 150, animated: false, align: 'center'})} />
         <Button id="ll-end" label="End" onPress={() => listRef.current?.scrollToEnd({animated: false})} />
+        {animate ? (
+          <>
+            <Button id="ll-insert" label="Insert" onPress={insertNearEnd} />
+            <Button id="ll-remove" label="Remove" onPress={removeNearEnd} />
+          </>
+        ) : null}
       </Toolbar>
       <Status id="ll-status">{`chat · rows ${messages.length} · prepends ${prepends} · press ${press.count}/${press.longCount} · ${press.last} · anchor ${JSON.stringify(listRef.current?.getAnchor?.() ?? null)}`}</Status>
       <LoomListHost
         ref={listRef}
-        style={styles.list}
+        style={S().list}
         data={messages}
         keyExtractor={(item: any) => item.id}
-        renderItem={({item}: any) => <MessageRow item={item} onPress={onPress} onLongPress={onLongPress} />}
+        renderItem={({item}: any) =>
+          animate ? (
+            <ViewTransition>
+              <MessageRow item={item} onPress={onPress} onLongPress={onLongPress} />
+            </ViewTransition>
+          ) : (
+            <MessageRow item={item} onPress={onPress} onLongPress={onLongPress} />
+          )
+        }
         alignItemsAtEnd
         maintainScrollAtEnd
         estimatedItemSize={72}
@@ -196,6 +240,10 @@ function useFirstWindow(id: string) {
   );
 }
 
+export function LoomListChatAnim() {
+  return <ChatScreen animate />;
+}
+
 export function LoomListChat() {
   return <ChatScreen />;
 }
@@ -220,7 +268,7 @@ function FeedScreen({initialIndex, mode, testHooks}: {initialIndex?: number; mod
     return () => clearTimeout(timer);
   }, []);
   return (
-    <View style={styles.root}>
+    <View style={S().root}>
       <Toolbar>
         <Button id="ll-top" label="Top" onPress={() => listRef.current?.scrollToStart({animated: false})} />
         <Button id="ll-mid" label="Middle" onPress={() => listRef.current?.scrollToIndex({index: 500, animated: false, align: 'center'})} />
@@ -231,7 +279,7 @@ function FeedScreen({initialIndex, mode, testHooks}: {initialIndex?: number; mod
       <Status id="ll-status">{`feed${initialIndex != null ? ' @' + String(initialIndex) : ''} · offset ${Math.round(offset)} · press ${press.count}/${press.longCount} · ${press.last}`}</Status>
       <LoomListHost
         ref={listRef}
-        style={styles.list}
+        style={S().list}
         data={posts}
         keyExtractor={(item: any) => item.id}
         renderItem={({item}: any) =>
@@ -276,10 +324,10 @@ export function LoomListGrid() {
   const posts = useMemo(() => makePosts(300), []);
   const [press, onPress] = usePress();
   return (
-    <View style={styles.root}>
+    <View style={S().root}>
       <Status id="ll-status">{`grid 3 · rows ${posts.length} · press ${press.count} · ${press.last}`}</Status>
       <LoomListHost
-        style={styles.list}
+        style={S().list}
         data={posts}
         numColumns={3}
         columnGap={6}
@@ -300,10 +348,10 @@ export function LoomListMasonry() {
   const posts = useMemo(() => makePosts(300), []);
   const [press, onPress] = usePress();
   return (
-    <View style={styles.root}>
+    <View style={S().root}>
       <Status id="ll-status">{`masonry 2 · rows ${posts.length} · press ${press.count} · ${press.last}`}</Status>
       <LoomListHost
-        style={styles.list}
+        style={S().list}
         data={posts}
         numColumns={2}
         masonry
@@ -324,10 +372,10 @@ export function LoomListSections() {
   const sections = useMemo(() => makeSections(6, 40), []);
   const [press, onPress] = usePress();
   return (
-    <View style={styles.root}>
+    <View style={S().root}>
       <Status id="ll-status">{`sections ${sections.length} · sticky · press ${press.count} · ${press.last}`}</Status>
       <LoomListHost
-        style={styles.list}
+        style={S().list}
         sections={sections}
         stickySectionHeaders
         keyExtractor={(item: any) => item.id}
@@ -359,11 +407,11 @@ export function LoomListReorder() {
     listRef.current?.settleReorder(true);
   };
   return (
-    <View style={styles.root}>
+    <View style={S().root}>
       <Status id="ll-status">{`reorder · rows ${rows.length} · drops ${reorders} · last ${last}`}</Status>
       <LoomListHost
         ref={listRef}
-        style={styles.list}
+        style={S().list}
         data={rows}
         keyExtractor={(item: any) => item.id}
         renderItem={({item}: any) => <FeedRow item={item} onPress={() => {}} onLongPress={() => {}} />}
@@ -384,21 +432,21 @@ export function LoomListCarousels() {
   const [outerOffset, setOuterOffset] = useState(0);
   const [innerOffset, setInnerOffset] = useState(0);
   return (
-    <View style={styles.root}>
+    <View style={S().root}>
       <Status id="ll-status">
         {`carousels ${carousels.length} × ${carousels[0].cards.length} · outer ${String(Math.round(outerOffset))} · inner ${String(Math.round(innerOffset))}`}
       </Status>
       <LoomListHost
-        style={styles.list}
+        style={S().list}
         data={carousels}
         keyExtractor={(item: any) => item.id}
         onScroll={(event: any) => setOuterOffset(event.nativeEvent.contentOffset.y)}
         scrollEventThrottle={16}
         renderItem={({item, index}: any) => (
-          <View style={styles.carouselRow}>
-            <Text style={styles.carouselTitle}>{item.title}</Text>
+          <View style={S().carouselRow}>
+            <Text style={S().carouselTitle}>{item.title}</Text>
             <LoomListHost
-              style={styles.carousel}
+              style={S().carousel}
               data={item.cards}
               horizontal
               keyExtractor={(card: any) => card.id}
@@ -424,14 +472,14 @@ export function LoomListEmpty() {
   const route = useRoute();
   useScreenReady(route.name, true);
   return (
-    <View style={styles.root}>
+    <View style={S().root}>
       <Status id="ll-status">empty list</Status>
       <LoomListHost
-        style={styles.list}
+        style={S().list}
         data={[]}
         keyExtractor={(item: any) => item.id}
         renderItem={() => null}
-        ListEmptyComponent={<Text style={styles.empty}>Nothing here</Text>}
+        ListEmptyComponent={<Text style={S().empty}>Nothing here</Text>}
       />
     </View>
   );
@@ -442,10 +490,10 @@ export function LoomListOne() {
   useScreenReady(route.name, true);
   const data = useMemo(() => makePosts(1), []);
   return (
-    <View style={styles.root}>
+    <View style={S().root}>
       <Status id="ll-status">one row</Status>
       <LoomListHost
-        style={styles.list}
+        style={S().list}
         data={data}
         keyExtractor={(item: any) => item.id}
         renderItem={({item}: any) => <FeedRow item={item} onPress={() => {}} onLongPress={() => {}} />}
@@ -463,7 +511,7 @@ export function LoomList100K() {
   const listRef = useRef<any>(null);
   const [offset, setOffset] = useState(0);
   return (
-    <View style={styles.root}>
+    <View style={S().root}>
       <Toolbar>
         <Button id="ll-mid" label="Middle" onPress={() => listRef.current?.scrollToIndex({index: 50000, animated: false, align: 'center'})} />
         <Button id="ll-endjump" label="End" onPress={() => listRef.current?.scrollToEnd({animated: false})} />
@@ -472,7 +520,7 @@ export function LoomList100K() {
       <Status id="ll-status">{`100k · offset ${Math.round(offset)} · press ${press.count}`}</Status>
       <LoomListHost
         ref={listRef}
-        style={styles.list}
+        style={S().list}
         data={data}
         keyExtractor={(item: any) => item.id}
         renderItem={({item}: any) => <FeedRow item={item} onPress={onPress} onLongPress={() => {}} />}
@@ -491,9 +539,9 @@ function ArmRow({item, onPress}: {item: Post; onPress: (id: string) => void}) {
     <Pressable
       testID={'arm-row-' + item.id}
       onPress={() => onPress(item.id)}
-      style={[styles.row, {height: item.height, backgroundColor: hue(item.hue)}]}>
-      <Text style={styles.rowTitle}>{item.title}</Text>
-      <Text style={styles.rowBody} numberOfLines={2}>
+      style={[S().row, {height: item.height, backgroundColor: themeColors().card}]}>
+      <Text style={S().rowTitle}>{item.title}</Text>
+      <Text style={S().rowBody} numberOfLines={2}>
         {item.body}
       </Text>
     </Pressable>
@@ -509,11 +557,11 @@ function ArmScreen({arm}: {arm: 'loom' | 'legend' | 'flash' | 'flat'}) {
   const renderItem = ({item}: {item: Post}) => <ArmRow item={item} onPress={onPress} />;
   const viewability = ({viewableItems}: any) => firstWindow(viewableItems.length);
   return (
-    <View style={styles.root}>
+    <View style={S().root}>
       <Status id="ll-status">{`${arm} · rows ${posts.length} · press ${press.count} · ${press.last}`}</Status>
       {arm === 'loom' ? (
         <LoomListHost
-          style={styles.list}
+          style={S().list}
           data={posts}
           keyExtractor={(item: any) => item.id}
           renderItem={({item}: any) => <ArmRow item={item} onPress={onPress} />}
@@ -522,7 +570,7 @@ function ArmScreen({arm}: {arm: 'loom' | 'legend' | 'flash' | 'flat'}) {
         />
       ) : arm === 'legend' ? (
         <LegendList
-          style={styles.list}
+          style={S().list}
           data={posts}
           keyExtractor={item => item.id}
           renderItem={renderItem}
@@ -531,7 +579,7 @@ function ArmScreen({arm}: {arm: 'loom' | 'legend' | 'flash' | 'flat'}) {
         />
       ) : arm === 'flash' ? (
         <FlashList
-          style={styles.list}
+          style={S().list}
           data={posts}
           keyExtractor={item => item.id}
           renderItem={renderItem}
@@ -539,7 +587,7 @@ function ArmScreen({arm}: {arm: 'loom' | 'legend' | 'flash' | 'flat'}) {
         />
       ) : (
         <FlatList
-          style={styles.list}
+          style={S().list}
           data={posts}
           keyExtractor={item => item.id}
           renderItem={renderItem}
@@ -555,9 +603,9 @@ function ArmScreen({arm}: {arm: 'loom' | 'legend' | 'flash' | 'flat'}) {
 
 function ArmMessage({item, onPress}: {item: any; onPress: (id: string) => void}) {
   return (
-    <Pressable testID={'arm-msg-' + item.id} onPress={() => onPress(item.id)} style={styles.message}>
-      <Text style={styles.messageAuthor}>{item.author}</Text>
-      <Text style={styles.messageBody}>{item.body}</Text>
+    <Pressable testID={'arm-msg-' + item.id} onPress={() => onPress(item.id)} style={S().message}>
+      <Text style={S().messageAuthor}>{item.author}</Text>
+      <Text style={S().messageBody}>{item.body}</Text>
     </Pressable>
   );
 }
@@ -578,11 +626,11 @@ function ChatArmScreen({arm}: {arm: 'loom' | 'legend' | 'flash' | 'flat'}) {
   const renderItem = ({item}: any) => <ArmMessage item={item} onPress={onPress} />;
   const viewability = ({viewableItems}: any) => firstWindow(viewableItems.length);
   return (
-    <View style={styles.root}>
+    <View style={S().root}>
       <Status id="ll-status">{`chat ${arm} · rows ${messages.length} · press ${press.count}`}</Status>
       {arm === 'loom' ? (
         <LoomListHost
-          style={styles.list}
+          style={S().list}
           data={messages}
           keyExtractor={(item: any) => item.id}
           renderItem={({item}: any) => <ArmMessage item={item} onPress={onPress} />}
@@ -592,7 +640,7 @@ function ChatArmScreen({arm}: {arm: 'loom' | 'legend' | 'flash' | 'flat'}) {
         />
       ) : arm === 'legend' ? (
         <LegendList
-          style={styles.list}
+          style={S().list}
           data={messages}
           keyExtractor={item => item.id}
           renderItem={renderItem}
@@ -602,7 +650,7 @@ function ChatArmScreen({arm}: {arm: 'loom' | 'legend' | 'flash' | 'flat'}) {
         />
       ) : arm === 'flash' ? (
         <FlashList
-          style={styles.list}
+          style={S().list}
           data={messages}
           keyExtractor={item => item.id}
           renderItem={renderItem}
@@ -612,7 +660,7 @@ function ChatArmScreen({arm}: {arm: 'loom' | 'legend' | 'flash' | 'flat'}) {
       ) : (
         <FlatList
           ref={listRef}
-          style={styles.list}
+          style={S().list}
           data={messages}
           keyExtractor={item => item.id}
           renderItem={renderItem}
@@ -646,11 +694,11 @@ function GridArmScreen({arm, masonry}: {arm: 'loom' | 'flash'; masonry?: boolean
   const [press, onPress] = usePress();
   const firstWindow = useFirstWindow(route.name);
   return (
-    <View style={styles.root}>
+    <View style={S().root}>
       <Status id="ll-status">{`${masonry ? 'masonry' : 'grid'} ${arm} · rows ${posts.length} · press ${press.count}`}</Status>
       {arm === 'loom' ? (
         <LoomListHost
-          style={styles.list}
+          style={S().list}
           data={posts}
           numColumns={masonry ? 2 : 3}
           masonry={masonry === true}
@@ -661,7 +709,7 @@ function GridArmScreen({arm, masonry}: {arm: 'loom' | 'flash'; masonry?: boolean
         />
       ) : (
         <FlashList
-          style={styles.list}
+          style={S().list}
           data={posts}
           numColumns={masonry ? 2 : 3}
           masonry={masonry === true}
@@ -722,24 +770,24 @@ function SnapScreen({mode}: {mode: 'items' | 'interval' | 'offsets' | 'inset'}) 
     return () => clearTimeout(timer);
   }, [mode]);
   return (
-    <View style={styles.root}>
+    <View style={S().root}>
       <Status id="ll-status">
         {`${mode} · offset ${String(Math.round(offset))} · max ${String(Math.round(maxOffset))}`}
       </Status>
       <LoomListHost
         ref={listRef}
-        style={styles.list}
+        style={S().list}
         data={data}
         horizontal={horizontal}
         keyExtractor={(item: any) => item.id}
         renderItem={({item}: any) =>
           horizontal ? (
-            <View style={styles.snapCard}>
-              <Text style={styles.snapText}>{item.title}</Text>
+            <View style={S().snapCard}>
+              <Text style={S().snapText}>{item.title}</Text>
             </View>
           ) : (
-            <View style={styles.snapRow}>
-              <Text style={styles.snapText}>{item.title}</Text>
+            <View style={S().snapRow}>
+              <Text style={S().snapText}>{item.title}</Text>
             </View>
           )
         }
@@ -787,10 +835,10 @@ export function LoomListRefresh() {
   const [refreshing, setRefreshing] = useState(false);
   const [count, setCount] = useState(0);
   return (
-    <View style={styles.root}>
+    <View style={S().root}>
       <Status id="ll-status">{`refresh · count ${String(count)}`}</Status>
       <LoomListHost
-        style={styles.list}
+        style={S().list}
         data={rows}
         keyExtractor={(item: any) => item.id}
         renderItem={({item}: any) => <FeedRow item={item} onPress={() => {}} onLongPress={() => {}} />}
@@ -823,18 +871,18 @@ function KeyboardScreen({persist}: {persist: boolean}) {
   const [text, setText] = useState('');
   const [press, onPress] = usePress();
   return (
-    <View style={styles.root}>
+    <View style={S().root}>
       <Status id="ll-status">{`keyboard ${persist ? 'always' : 'never'} · press ${press.count}`}</Status>
       <TextInput
         testID="ll-input"
-        style={styles.input}
+        style={S().input}
         value={text}
         onChangeText={setText}
         placeholder="type here"
         placeholderTextColor="#8b98a9"
       />
       <LoomListHost
-        style={styles.list}
+        style={S().list}
         data={rows}
         keyExtractor={(item: any) => item.id}
         renderItem={({item}: any) => <FeedRow item={item} onPress={onPress} onLongPress={() => {}} />}
@@ -888,14 +936,14 @@ export function LoomListSelfTest() {
     return () => timers.forEach(clearTimeout);
   }, []);
   return (
-    <View style={styles.root}>
+    <View style={S().root}>
       <Status id="ll-status">
         {`self step ${state.step} · offset ${Math.round(state.offset)} · max ${Math.round(state.max)} · scroll ${state.events} · viewable ${state.viewable} · anchor ${state.anchor}`}
       </Status>
       <LoomListHost
         ref={listRef}
         testID="ll-selftest"
-        style={styles.list}
+        style={S().list}
         data={posts}
         keyExtractor={(item: any) => item.id}
         renderItem={({item}: any) => <FeedRow item={item} onPress={() => {}} onLongPress={() => {}} />}
@@ -923,33 +971,33 @@ export function LoomListSelfTest() {
   );
 }
 
-const styles = StyleSheet.create({
-  root: {flex: 1, backgroundColor: COLORS.bg},
-  toolbar: {flexDirection: 'row', flexWrap: 'wrap', gap: 6, paddingHorizontal: 8, paddingTop: 6},
-  button: {backgroundColor: COLORS.accent, borderRadius: 6, paddingHorizontal: 10, paddingVertical: 6},
-  buttonText: {color: '#06111f', fontWeight: '700', fontSize: 12},
-  status: {color: COLORS.sub, fontSize: 12, paddingHorizontal: 8, paddingVertical: 6},
+const makeStyles = (c: ReturnType<typeof themeColors>) => StyleSheet.create({
+  root: {flex: 1, backgroundColor: c.bg},
+  toolbar: {flexDirection: 'row', flexWrap: 'wrap', gap: 8, paddingHorizontal: 12, paddingTop: 10},
+  button: {backgroundColor: c.brandSoft, borderColor: c.primary, borderWidth: 1, borderRadius: 999, paddingHorizontal: 12, paddingVertical: 6},
+  buttonText: {color: c.primary, fontWeight: '600', fontSize: 12.5},
+  status: {color: c.sub, fontSize: 12, paddingHorizontal: 14, paddingVertical: 8},
   list: {flex: 1},
-  row: {borderRadius: 8, padding: 10, justifyContent: 'center'},
-  rowTitle: {color: COLORS.text, fontWeight: '700', fontSize: 15},
-  rowBody: {color: '#d7dee8', fontSize: 12, marginTop: 2},
-  message: {backgroundColor: COLORS.card, borderLeftWidth: 3, borderRadius: 8, padding: 10},
-  messageAuthor: {color: COLORS.accent, fontSize: 12, fontWeight: '700'},
-  messageBody: {color: COLORS.text, fontSize: 14, marginTop: 2},
-  gridCell: {borderRadius: 6, padding: 6, justifyContent: 'flex-end'},
-  gridText: {color: COLORS.text, fontSize: 11, fontWeight: '600'},
-  sectionHeader: {backgroundColor: COLORS.bg, paddingVertical: 8, paddingHorizontal: 4},
-  sectionTitle: {color: COLORS.accent, fontSize: 16, fontWeight: '800'},
+  row: {borderRadius: 14, borderWidth: StyleSheet.hairlineWidth, borderColor: c.border, marginHorizontal: 12, marginVertical: 4, paddingHorizontal: 16, paddingVertical: 12, justifyContent: 'center'},
+  rowTitle: {color: c.text, fontWeight: '600', fontSize: 16, letterSpacing: -0.2},
+  rowBody: {color: c.sub, fontSize: 13.5, lineHeight: 19, marginTop: 3},
+  message: {backgroundColor: c.card, borderColor: c.border, borderWidth: StyleSheet.hairlineWidth, borderRadius: 12, marginHorizontal: 12, marginVertical: 3, paddingHorizontal: 14, paddingVertical: 10},
+  messageAuthor: {color: c.primary, fontSize: 12.5, fontWeight: '600'},
+  messageBody: {color: c.text, fontSize: 15, lineHeight: 21, marginTop: 2},
+  gridCell: {borderRadius: 12, borderWidth: 1, borderColor: c.border, padding: 10, justifyContent: 'flex-end'},
+  gridText: {color: c.text, fontSize: 12.5, fontWeight: '600'},
+  sectionHeader: {backgroundColor: c.bg, paddingVertical: 10, paddingHorizontal: 16},
+  sectionTitle: {color: c.text, fontSize: 18, fontWeight: '700', letterSpacing: -0.3},
   carouselRow: {height: 170},
-  carouselTitle: {color: COLORS.text, fontWeight: '700', paddingHorizontal: 8, paddingVertical: 4},
+  carouselTitle: {color: c.text, fontWeight: '600', fontSize: 16, paddingHorizontal: 16, paddingVertical: 6},
   carousel: {height: 130},
-  card: {width: 110, height: 110, borderRadius: 8, padding: 8, justifyContent: 'flex-end'},
-  cardText: {color: COLORS.text, fontWeight: '700'},
-  snapRow: {height: 100, backgroundColor: COLORS.card, justifyContent: 'center', paddingHorizontal: 12},
-  input: {backgroundColor: COLORS.card, color: COLORS.text, marginHorizontal: 8, marginVertical: 6, paddingHorizontal: 10, paddingVertical: 8, borderRadius: 6},
-  snapCard: {width: 120, height: 100, backgroundColor: COLORS.card, justifyContent: 'flex-end', padding: 8},
-  snapText: {color: COLORS.text, fontWeight: '700'},
-  empty: {color: COLORS.sub, textAlign: 'center', marginTop: 40},
+  card: {width: 110, height: 110, borderRadius: 14, borderWidth: StyleSheet.hairlineWidth, borderColor: c.border, padding: 10, justifyContent: 'flex-end'},
+  cardText: {color: c.text, fontWeight: '700'},
+  snapRow: {height: 100, backgroundColor: c.card, borderColor: c.border, borderWidth: StyleSheet.hairlineWidth, borderRadius: 14, marginHorizontal: 12, marginVertical: 4, justifyContent: 'center', paddingHorizontal: 16},
+  input: {backgroundColor: c.card, color: c.text, borderColor: c.border, borderWidth: 1, marginHorizontal: 12, marginVertical: 8, paddingHorizontal: 14, paddingVertical: 10, borderRadius: 12},
+  snapCard: {width: 120, height: 100, backgroundColor: c.card, borderColor: c.border, borderWidth: StyleSheet.hairlineWidth, borderRadius: 14, justifyContent: 'flex-end', padding: 10},
+  snapText: {color: c.text, fontWeight: '700'},
+  empty: {color: c.sub, textAlign: 'center', marginTop: 40},
   notice: {flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24},
-  noticeText: {color: COLORS.sub, fontSize: 15, textAlign: 'center'},
+  noticeText: {color: c.sub, fontSize: 15, textAlign: 'center'},
 });
