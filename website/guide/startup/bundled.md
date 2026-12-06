@@ -65,14 +65,12 @@ account it was captured on. For screens with user data, bundle only
 The device's own runtime snapshot always comes first. A bundled file is used only when there is no
 runtime snapshot for the launch, and it matches loosely, because it was captured on another device.
 
-|                                                                        | Must match                                                      |
-| ---------------------------------------------------------------------- | --------------------------------------------------------------- |
-| Launch key, color scheme, [variant](/guide/startup/privacy#variants) | Exactly |
-| OS version | The same major version (iOS major, Android API level). An entry without `osVersion` matches any                                                         |
-| Locale                                                                 | The language (`en` of `en-US`); the region is ignored           |
-| Font scale                                                             | Within 0.15                                                     |
-| Width                                                                  | Anything                                                        |
-| Height                                                                 | The captured height times two (with the default prune margin) covers the launch window's height |
+- **Launch key, color scheme, [variant](/guide/startup/privacy#variants):** Exactly
+- **OS version:** The same major version (iOS major, Android API level). An entry without `osVersion` matches any
+- **Locale:** The language (`en` of `en-US`); the region is ignored
+- **Font scale:** Within 0.15
+- **Width:** Anything
+- **Height:** The captured height times two (with the default prune margin) covers the launch window's height
 
 When several bundled files match, the one closest in size wins. A bundled file has no age limit and
 never needs the app version to match, since it ships with the build.

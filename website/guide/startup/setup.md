@@ -13,11 +13,9 @@ Snapshots need the [Loom JS renderer](/guide/rendering/setup) (`jsRenderer: "loo
 the screen for `capture`, and it is what lets React adopt the replayed views. Under ReactFabric,
 `capture` does nothing. Then set `snapshot`:
 
-| Platform | How                                                                                                                                            |
-| -------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| Expo     | `["react-native-loom", {"snapshot": true}]` in the config plugins                                                                              |
-| Android  | `<meta-data android:name="loom.snapshot" android:value="true"/>` in the manifest, or `adb shell setprop debug.loom.snapshot 1` while debugging |
-| iOS      | `snapshot` in the `Loom` dictionary of `Info.plist`, or the `-LoomSnapshot YES` launch argument while debugging                                |
+- **Expo:** `["react-native-loom", {"snapshot": true}]` in the config plugins
+- **Android:** `<meta-data android:name="loom.snapshot" android:value="true"/>` in the manifest, or `adb shell setprop debug.loom.snapshot 1` while debugging
+- **iOS:** `snapshot` in the `Loom` dictionary of `Info.plist`, or the `-LoomSnapshot YES` launch argument while debugging
 
 The setting is read at startup. `snapshotTrace` is switched on the same way
 (`debug.loom.snapshot_trace`, `LoomSnapshotTrace`); see [Debugging](/guide/startup/debugging).
@@ -42,10 +40,15 @@ for example in an effect that runs when the first screen has its data.
 Render it (or call `capture`) unconditionally. On a launch that was replayed, it does nothing. On any other launch it saves the screen, which refreshes a snapshot that
 expired, was dropped, or belongs to another environment.
 
-| Prop or option    | Effect                                                                                                               |
-| ----------------- | -------------------------------------------------------------------------------------------------------------------- |
-| `maxAgeMs`        | How long the snapshot stays valid. Default 24 hours (`0` also means 24 hours). An older one is a miss and is deleted |
-| `sensitive: true` | Do not save this screen                                                                                              |
+### `maxAgeMs`
+
+How long the snapshot stays valid. Default 24 hours (`0` also means 24 hours). An older one is a miss and is deleted.
+
+### `sensitive`
+
+Set to `true` to not save this screen.
+
+## When recording stops
 
 Recording starts with the first render and stops on its own after 20,000 nodes or 20 seconds, so an
 app that never calls `capture` does not keep recording.
@@ -54,10 +57,8 @@ app that never calls `capture` does not keep recording.
 
 A snapshot is looked up by the launch key, which says which screen this launch opens.
 
-| Platform | Launch key, first match wins                                                                                                                                                                                                     |
-| -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Android  | `LoomSnapshotEvents.setLaunchKey(key)` called before the first surface starts, then the launching Intent's data URI, then `default`                                                                                              |
-| iOS      | `+[RCTSurfacePresenter loomSetSnapshotLaunchKey:]` before the first surface starts, then the `LoomSnapshotLaunchKey` user default (launch argument `-LoomSnapshotLaunchKey <key>`), then the launching deep link, then `default` |
+- **Android:** `LoomSnapshotEvents.setLaunchKey(key)` called before the first surface starts, then the launching Intent's data URI, then `default`
+- **iOS:** `+[RCTSurfacePresenter loomSetSnapshotLaunchKey:]` before the first surface starts, then the `LoomSnapshotLaunchKey` user default (launch argument `-LoomSnapshotLaunchKey <key>`), then the launching deep link, then `default`
 
 An app with one launch screen needs none of this: every launch uses `default`. An app that opens
 different screens from deep links gets one snapshot per link automatically.
