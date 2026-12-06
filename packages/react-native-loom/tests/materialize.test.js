@@ -16,6 +16,9 @@ test('source refreshes and --force preserve Android build artifacts', () => {
   const options = {projectRoot, out, log: () => {}};
   try {
     materialize(options);
+    const types = JSON.parse(fs.readFileSync(path.join(temporary, 'tsconfig.json'), 'utf8'));
+    assert.deepEqual(types.compilerOptions.paths, {'react-native': ['./react-native/types_generated/index.d.ts']});
+    assert.deepEqual(types.compilerOptions.types, ['react-native-loom/props']);
     const caches = [
       '.gradle/cache-marker',
       'build/cache-marker',

@@ -85,44 +85,35 @@ module.exports = {preset: '@react-native/jest-preset', ...loomJestConfig(__dirna
 ## Prop types
 
 The props and style keys Loom adds to React Native components are opt-in types, so React Native's own
-types stay unchanged until you ask for them. Add them in `tsconfig.json`:
+types stay unchanged until you ask for them. `loom setup` asks for them by making `tsconfig.json` extend
+the config `loom materialize` writes next to Loom's tree:
 
 ```json
 {
-  "compilerOptions": {
-    "types": ["react-native-loom/props"]
-  }
+  "extends": ["@react-native/typescript-config", "./node_modules/.loom/tsconfig.json"]
 }
 ```
 
-or with `/// <reference types="react-native-loom/props" />` in one file.
+On Expo, or when `setup` could not edit the file, add `"./node_modules/.loom/tsconfig.json"` to `extends`
+yourself (an array of paths needs TypeScript 5 or newer; on older versions use it as the only `extends`).
+The file exists after the first `loom materialize`, which `setup` runs, and again after any build; if
+TypeScript says it cannot read it, run `npx loom materialize`.
+
+The generated config does two things. It adds `react-native-loom/props` to `types`, and it resolves
+`react-native`'s types from Loom's tree. Without it, React Native's types stay as they are.
 
 ### `Native values, signals and Animated values in styles`
 
 React Native's style types accept only plain numbers and strings, so `opacity: scroll.y.interpolate(...)`
-or `backgroundColor: signal` is a type error on a plain `View`. To accept them, resolve `react-native`'s
-types from the tree `loom materialize` writes, in `tsconfig.json`:
-
-```json
-{
-  "compilerOptions": {
-    "paths": {
-      "react-native": ["./node_modules/.loom/react-native/types_generated/index.d.ts"]
-    },
-    "types": ["react-native-loom/props"]
-  }
-}
-```
-
-Loom's tree replaces React Native's own `_StyleSheetTypesOverrides.d.ts`, the file React Native keeps for
-this. With it, the keys a value can drive accept a native value, a Loom signal or an `Animated` value:
-`opacity`, the border radii, `shadowOpacity`, `shadowRadius`, `elevation`, `flex`, `flexGrow`,
-`flexShrink`, `gap`, the layout lengths (`width`, `height`, their min and max, `top`, `left`, `right`,
-`bottom`, `margin*`, `padding*`, `flexBasis`), `backgroundColor`, `borderColor`, `transform`
-(`perspective`, `rotate`, `rotateX`, `rotateY`, `scale`, `translateX` and the others), and a Text's
-`color`, `fontSize`, `letterSpacing` and `lineHeight`. `display` also accepts a signal. Everything else,
-and a wrong value such as `opacity: 'x'`, is still an error. Without the `paths` entry, React Native's
-types stay as they are.
+or `backgroundColor: signal` is a type error on a plain `View`. Loom's tree replaces React Native's own
+`_StyleSheetTypesOverrides.d.ts`, the file React Native keeps for this. With it, the keys a value can
+drive accept a native value, a Loom signal or an `Animated` value: `opacity`, the border radii,
+`shadowOpacity`, `shadowRadius`, `elevation`, `flex`, `flexGrow`, `flexShrink`, `gap`, the layout lengths
+(`width`, `height`, their min and max, `top`, `left`, `right`, `bottom`, `margin*`, `padding*`,
+`flexBasis`), `backgroundColor`, `borderColor`, `transform` (`perspective`, `rotate`, `rotateX`,
+`rotateY`, `scale`, `translateX` and the others), and a Text's `color`, `fontSize`, `letterSpacing` and
+`lineHeight`. `display` also accepts a signal, and `position` accepts `'sticky'`. Everything else, and a
+wrong value such as `opacity: 'x'`, is still an error.
 
 ### `What they add`
 

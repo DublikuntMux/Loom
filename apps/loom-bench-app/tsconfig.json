@@ -1,14 +1,5 @@
 {
-  "extends": "@react-native/typescript-config",
-  "compilerOptions": {
-    "paths": {
-      "react-native": ["./node_modules/.loom/react-native/types_generated/index.d.ts"]
-    },
-    "types": [
-      "jest",
-      "react-native-loom/props"
-    ]
-  },
+  "extends": ["@react-native/typescript-config", "./node_modules/.loom/tsconfig.json"],
   "include": [
     "**/*.ts",
     "**/*.tsx"

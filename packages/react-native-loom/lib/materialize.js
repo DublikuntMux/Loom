@@ -258,6 +258,7 @@ function materialize({projectRoot, force = false, out, log = console.log}) {
     }
     writeSwitches(upstream, dest, switches);
     placeContent(stampFile, JSON.stringify({...stamp, gradleSwitches: switches}, null, 2) + '\n');
+    writeTypesConfig(dest);
     log(
       upToDate
         ? `loom: ${path.relative(projectRoot, dest)} is up to date`
@@ -265,6 +266,21 @@ function materialize({projectRoot, force = false, out, log = console.log}) {
     );
     return dest;
   });
+}
+
+/**
+ * `tsconfig.json` beside the tree, for an app to extend: it resolves `react-native`'s types from the tree, whose
+ * style types accept native values, signals and Animated values, and adds Loom's props. The path is relative to
+ * this file, so it is right wherever the app keeps `node_modules`.
+ */
+function writeTypesConfig(dest) {
+  const config = {
+    compilerOptions: {
+      paths: {'react-native': [`./${path.basename(dest)}/types_generated/index.d.ts`]},
+      types: ['react-native-loom/props'],
+    },
+  };
+  placeContent(path.join(path.dirname(dest), 'tsconfig.json'), JSON.stringify(config, null, 2) + '\n');
 }
 
 function syncTree({manifest, upstream, dest}) {

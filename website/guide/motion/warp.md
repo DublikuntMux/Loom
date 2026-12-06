@@ -22,8 +22,8 @@ Every number takes a native value, so an effect follows the clock, a touch or a 
 JavaScript per frame, as in [paint](/guide/motion/paint). Lengths are in points.
 
 ::: tip TypeScript
-The `warp` prop is part of Loom's opt-in types: add `"types": ["react-native-loom/props"]` to
-`tsconfig.json`.
+The `warp` prop is part of Loom's opt-in types: `loom setup` makes `tsconfig.json` extend
+`./node_modules/.loom/tsconfig.json` ([Prop types](/reference/build-tools#prop-types)).
 :::
 
 ## `warp.ripple`

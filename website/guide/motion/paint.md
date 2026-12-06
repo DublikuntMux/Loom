@@ -40,7 +40,7 @@ function Card() {
 }
 ```
 
-Add `react-native-loom/props` to your TypeScript types to get the `paint` prop on `View`.
+Extend Loom's types in `tsconfig.json` to get the `paint` prop on `View` ([Prop types](/reference/build-tools#prop-types)).
 
 ## How it works
 
