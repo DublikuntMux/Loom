@@ -2,66 +2,105 @@
 aside: false
 ---
 
-# Warp
+# Warping views
 
-`warp` distorts a view and everything inside it, per pixel, on the GPU: text, images, buttons and
-paint are bent as one picture. The children stay real, live, touchable views; only their pixels move.
+`warp` bends a view like jelly: ripples, waves, a pinch, a swirl, or a page curl. Everything inside
+the view bends with it (text, images, buttons, drawings), but it all stays real and touchable. Only the
+pixels move.
 
 ```tsx
-import {warp, useTouchSource} from 'react-native-loom';
+import {Image, Text, View} from 'react-native';
+import {useTouchSource, warp} from 'react-native-loom';
 
-const touch = useTouchSource();
-
-<View warp={warp.pinch({center: [touch.x, touch.y], radius: 80, strength: 0.8})}>
-  <Image source={cover} />
-  <Text>Pull to refresh</Text>
-</View>
+export function Cover({cover}: {cover: number}) {
+  const touch = useTouchSource();
+  return (
+    <View warp={warp.pinch({center: [touch.x, touch.y], radius: 80, strength: 0.8})}>
+      <Image source={cover} style={{width: 300, height: 200}} />
+      <Text>Pull to refresh</Text>
+    </View>
+  );
+}
 ```
 
-Every number takes a native value, so an effect follows the clock, a touch or a scroll with no
-JavaScript per frame, as in [paint](/guide/motion/paint). Lengths are in points.
+Touch the card and it bulges under your finger. You pick an effect (`warp.pinch` here), give it numbers,
+and put it in the `warp` prop.
+
+Every number in an effect can be a [moving number](/guide/motion/paint-interaction), like `touch.x` above
+or `clock`, so an effect can follow your finger, the clock or a scroll with no JavaScript per frame.
+Lengths are in points.
 
 ::: tip TypeScript
-The `warp` prop is part of Loom's opt-in types: `loom setup` makes `tsconfig.json` extend
+`warp` is part of Loom's opt-in types: `loom setup` makes `tsconfig.json` extend
 `./node_modules/.loom/tsconfig.json` ([Prop types](/reference/build-tools#prop-types)).
 :::
 
-## `warp.ripple`
+## The effects
 
-Rings that travel out from `center` (the middle of the view by default). `amplitude` and
-`wavelength` are in points, `phase` is in radians and moves the rings (it follows `clock` by
-default), and `radius` fades the rings out with distance (0 means no fade).
+### `warp.ripple`
 
-## `warp.wave`
-
-A sine wave across the view that displaces sideways to the direction it travels. `amplitude`,
-`wavelength`, `phase` and `angle` (degrees, 0 travels to the right).
-
-## `warp.pinch`
-
-Magnifies (`strength` above 0, up to 1) or squeezes (below 0) the view around `center`, inside
-`radius`.
-
-## `warp.swirl`
-
-Twists the view around `center`: `angle` degrees at the center, fading to none at `radius`.
-
-## `warp.shift`
-
-Splits the red and blue channels apart by `dx` and `dy` points, as a glitch or a lens does.
-
-## `warp.pixelate`
-
-Coarse square pixels, `size` points wide.
-
-## `warp.curl`
-
-Peels the view back over a cylinder, like a sticker, a protective film or a page. The film rolls
-round the fold and the turned-over part shows its back, lit from the upper left. A shadow falls on
-the film and on what lies beneath. Where the view has left, what is beneath it shows, so put the
-curled view on top of the content it covers.
+Rings that travel outward, like a drop in water.
 
 ```tsx
+<View warp={warp.ripple({amplitude: 6, wavelength: 40})}>{children}</View>
+```
+
+- `center`: where the rings start, `[x, y]`. The middle of the view by default.
+- `amplitude`: how strong the rings push, in points.
+- `wavelength`: the distance between rings, in points.
+- `phase`: moves the rings, in radians. It follows `clock` by default, so they travel on their own.
+- `radius`: rings fade out with distance. 0 means no fade.
+
+### `warp.wave`
+
+A wave that rolls across the view, like a flag.
+
+```tsx
+<View warp={warp.wave({amplitude: 8, wavelength: 80, angle: 0})}>{children}</View>
+```
+
+- `amplitude`, `wavelength`, `phase`: as for ripple.
+- `angle`: the direction the wave travels, in degrees. 0 travels to the right.
+
+### `warp.pinch`
+
+Magnifies or squeezes the view around a point, like a lens.
+
+- `center`: `[x, y]`.
+- `radius`: how far the effect reaches.
+- `strength`: above 0 (up to 1) magnifies, below 0 squeezes.
+
+### `warp.swirl`
+
+Twists the view around a point, like stirring.
+
+- `center`: `[x, y]`.
+- `radius`: where the twist fades out.
+- `angle`: how many degrees it twists at the center.
+
+### `warp.shift`
+
+Splits the red and blue colors apart, like a glitch or a cheap lens.
+
+- `dx`, `dy`: how far apart, in points.
+
+### `warp.pixelate`
+
+Turns the view into big square pixels.
+
+- `size`: how wide each square is, in points.
+
+### `warp.curl`
+
+Peels the view back like a sticker, a protective film or a page. The film rolls around the fold, you see
+the back of it, and a shadow falls on the film and on what lies underneath. Wherever the view has peeled
+away, what is under it shows, so put the curled view on top of the content it covers.
+
+This one is a button covered by a film. Drag left and the film peels off the right edge. Let go and it
+snaps open or shut.
+
+```tsx
+import {Button, View} from 'react-native';
 import {linear, paint, roundRect, usePanSource, warp} from 'react-native-loom';
 
 const W = 240;
@@ -72,8 +111,7 @@ const film = paint(() => [
   roundRect({w: W, h: H, radius: H / 2, fill: linear([0, 0], [W, H], ['rgba(255,255,255,0.6)', 'rgba(255,255,255,0.05)'])}),
 ]);
 
-function SaveButton() {
-  // Dragging left peels the film from the right edge; letting go snaps it open or shut.
+export function SaveButton() {
   const pan = usePanSource({release: {snapX: [-W, 0]}});
   return (
     <View style={{width: W, height: H}}>
@@ -89,83 +127,70 @@ function SaveButton() {
 }
 ```
 
-Everything runs on the UI thread: the drag moves the fold with no JavaScript per frame.
+The drag moves the fold natively, with no JavaScript per frame.
 
-### `fold`
+#### `fold`
 
-How far from the held edge the fold is, in points, measured along the direction of the peel. The
-view is flat when `fold` is its full length in that direction (its width for the default angle). At 0
-the whole view is rolled up and lies turned over beside the held edge, so it is still visible there: to
-make a peeled view disappear, also fade it with `opacity`. The default is 0, so set it.
+How far from the held edge the fold is, in points. When it equals the view's width the view is flat, and
+as it shrinks the view peels back. At 0 the whole view is rolled up and lies turned over beside the held
+edge, so it is still visible there. To make a fully peeled view disappear, also fade its `opacity`. The
+default is 0, so always set it.
 
-### `radius`
+#### `radius`
 
-The radius of the roll, in points. 18 by default. A larger radius makes a wider, softer roll.
+How tight the roll is, in points. 18 by default. A bigger radius gives a wider, softer roll.
 
-### `angle`
+#### `angle`
 
-Degrees, 0 by default: the direction from the held edge to the free edge. 0 holds the left edge and
-peels from the right, 90 holds the top and peels from the bottom, 180 holds the right edge and 270
-holds the bottom. Other angles peel from a corner.
+Which way it peels, in degrees. 0 holds the left edge and peels from the right (the default). 90 holds the
+top and peels from the bottom, 180 holds the right edge, and 270 holds the bottom. Angles in between peel
+from a corner.
 
-### `light` and `shadow`
+#### `light` and `shadow`
 
-How strong the lighting and the shadow are, from 0 to 1. Both are 1 by default.
+How strong the shine on the film and the shadow it casts are, from 0 to 1. Both are 1 by default.
 
-### Where it works
+#### Where `curl` works
 
-`warp.curl` works on `View`, `Text`, `ScrollView` and `TextInput`, and bends the view's children and
-its paint with it. On Android it works on every version, unlike the other effects. On iOS it is a
-shader like the others.
+`warp.curl` works on `View`, `Text`, `ScrollView` and `TextInput`, and bends the view's children and its
+drawing with it. Unlike the other effects it also works on every Android version.
 
-On Android the view is drawn once into a bitmap and bent as a mesh. The bitmap is at most about
-1.6 million pixels (about 6 MB), drawn at a lower resolution for a bigger view, and is drawn again
-only when the view's content changes: moving the fold costs a few hundred vertices. A curl that holds still is kept
-as a texture (Android 10 and later), so a list of curled views scrolls like a list of flat ones. While the fold
-moves, each curl costs several draws, so animate a few at a time. A paint that moves inside a curled view draws the bitmap again every frame. The bitmap is released when the
-curl is removed or the view goes away.
+The turned-over part can reach past the view's box, up to the view's length past the held edge. A parent
+with `overflow: 'hidden'` cuts it.
 
-The turned-over part can reach past the view's box, up to the length of the view past the held
-edge. An ancestor with `overflow: 'hidden'` clips it.
+Touches land where the view is laid out, not on the bent pixels, so a press on the turned-over flap
+reaches whatever lies under it in the layout.
 
-### Touch and bleed
+## Combine with paint
 
-Touches land where the view is laid out, not on the bent pixels: a press on the turned-over flap
-reaches whatever is under it in the layout. A paint's bleed is not drawn in a curl, which bends the
-view's own box.
+A view with both `paint` and `warp` bends its drawing along with its children: the drawing stays between
+the background and the children, and the whole picture is warped.
 
-## Frames per second
+## 3D
 
-Every effect takes `fps`, for example `warp.wave({fps: 30})`: the most frames a second it redraws
-while it animates. A warp that is off screen, hidden, or scrolled out of its list draws nothing.
+`warp.curl` is the 3D one here. For tilting and flipping cards, see [3D effects](/guide/motion/paint-3d).
 
-## Paint and warp together
+## Save work: `fps`
 
-A view with both `paint` and `warp` bends its paint with its children: the paint stays between the
-background and the children, and the whole picture is warped.
+Every effect takes `fps`, for example `warp.wave({fps: 30})`: the most frames a second it redraws while it
+animates. A warp that is off screen, hidden, or scrolled out of its list draws nothing.
 
-## Where it runs
+## Where it works
 
-- **Android:** Android 13 (API 33) and later, through a runtime shader on the view, except `warp.curl`, which works on every version. It reads the view
-  live, so anything that changes inside the view shows in the warp at once. Older versions draw the
-  view without the effect.
-- **iOS:** the view is drawn to a texture and a shader reads it. The texture is redrawn only when
-  the view's content changes (a child, its layout, its text, its paint, an animation inside it), so a
-  warp that animates over still content costs one shader pass per frame and an idle warp costs
-  nothing. The texture is drawn at up to 2 pixels per point. Views with their own `paint` inside a
-  warped view are drawn into the warp too, laid over the other children, at the place the view
-  is laid out (a transform on such a view is not applied).
+- **Android:** Android 13 and later, except `warp.curl`, which works on every version. Older versions draw
+  the view without the effect.
+- **iOS:** the view is drawn to a picture and a shader bends it.
 
 ## Cost
 
-Nothing is paid by a view without `warp`. A warped view costs a shader pass over its own area, so
-the cost follows the pixels warped: a card is cheap and a full screen is not. On iOS a change inside the view also redraws it to a texture on the CPU, and only when something changed. Keep warped views small and few. For effects beyond these seven, or for a whole screen, use a graphics
-library such as Skia or WebGPU.
+A view without `warp` pays nothing. A warped view costs work in proportion to its size: a card is cheap
+and a full screen is not. Keep warped views small and few. On iOS a change inside the view also redraws
+it once, and only when something changed. On Android a curl that holds still is kept as a picture, so a
+list of curled views scrolls like a list of flat ones; while the fold moves, animate a few at a time.
 
 ## What it does not do
 
 - Touches land where the view is laid out, not where the warp moves its pixels.
-- The warp does not draw outside the view's own box: a paint's bleed is clipped, and displaced
-  content that leaves the box is cut off. `warp.curl` is the exception: its turned-over part may
-  reach past the box.
-- Effects are the built-in seven. A custom shader is not part of Loom.
+- The warp stays inside the view's own box (a drawing's bleed is cut, and displaced content that leaves the
+  box is cut off). `warp.curl` is the exception: its turned-over part may reach past the box.
+- The seven effects are built in. Custom shaders are not part of Loom.

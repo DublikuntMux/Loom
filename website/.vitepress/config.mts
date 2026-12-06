@@ -99,9 +99,11 @@ export default defineConfig({
           items: [
             {text: 'Drawing with paint', link: '/guide/motion/paint'},
             {text: 'Shapes and text', link: '/guide/motion/paint-shapes'},
+            {text: 'Colors, gradients and shadows', link: '/guide/motion/paint-style'},
+            {text: 'Making paint move', link: '/guide/motion/paint-interaction'},
+            {text: '3D effects', link: '/guide/motion/paint-3d'},
             {text: 'SVG', link: '/guide/motion/paint-svg'},
-            {text: 'Fills, strokes and gradients', link: '/guide/motion/paint-style'},
-            {text: 'Touch, time and motion', link: '/guide/motion/paint-interaction'},
+            {text: 'Paint: good to know', link: '/guide/motion/paint-more'},
             {text: 'Warping views', link: '/guide/motion/warp'},
           ],
         },
