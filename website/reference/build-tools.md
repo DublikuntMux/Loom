@@ -39,6 +39,13 @@ Host JSX trees become one hoisted descriptor and one block element per render. S
 
 <p class="api-meta"><code>boolean</code> · default <code>true</code></p>
 
+### `paint`
+
+A `paint(...)` call inside a component that reads nothing from the component is built once, on first use,
+instead of on every render. See [Drawing with paint](/guide/motion/paint-more#built-once-by-the-compiler).
+
+<p class="api-meta"><code>boolean</code> · default <code>true</code></p>
+
 ### `signals`
 
 Development names and source locations for signals. No change in behavior.
