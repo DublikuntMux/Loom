@@ -91,6 +91,9 @@ class LoomPaint {
   // The renderer (worker thread).
   /** The view's `paint` prop, or null to remove it. Throws `std::invalid_argument` for a malformed program. */
   void setProgram(Tag tag, const folly::dynamic& program);
+  /** Compiles (or finds) `program`; the handle goes to `setProgram(Tag, handle)` for every view that paints the same. */
+  std::shared_ptr<const void> compileProgram(const folly::dynamic& program);
+  void setProgram(Tag tag, const std::shared_ptr<const void>& compiled);
   void removeProgram(Tag tag);
   /** The view's laid-out size in points. */
   void setSize(Tag tag, double width, double height);

@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <optional>
 #include <stdexcept>
 #include <string>
 
@@ -28,6 +29,9 @@ struct Reader {
   Commit& commit;
   uint64_t& nextIdentity;
   CompatContext* compatContext;
+  /** The last `paint` value read in this commit: views that share one program object convert it once. */
+  std::optional<jsi::Object> lastPaint;
+  LoomValue lastPaintValue;
 
   [[noreturn]] void fail(const char* message) const {
     throw std::runtime_error(std::string("loomCommit: ") + message);
@@ -149,8 +153,19 @@ struct Reader {
       entry.number = value;
       resolve(entry);
       if (entry.kind == Kind::Side) {
-        entry.value = LoomValue::fromJsi(
-            runtime, sideValue(value), entry.propKey == LoomKey::Transform);
+        jsi::Value js = sideValue(value);
+        static const auto paintKey = LoomPropKeys::idOf("paint");
+        if (entry.propKey == paintKey && js.isObject()) {
+          if (lastPaint && jsi::Object::strictEquals(runtime, js.getObject(runtime), *lastPaint)) {
+            entry.value = lastPaintValue;
+          } else {
+            entry.value = LoomValue::fromJsi(runtime, js, false);
+            lastPaint = js.getObject(runtime);
+            lastPaintValue = entry.value;
+          }
+        } else {
+          entry.value = LoomValue::fromJsi(runtime, js, entry.propKey == LoomKey::Transform);
+        }
       }
       into.push_back(std::move(entry));
     }
