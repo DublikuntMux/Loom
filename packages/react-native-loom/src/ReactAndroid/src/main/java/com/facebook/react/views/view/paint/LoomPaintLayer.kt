@@ -22,6 +22,9 @@ internal class LoomPaintLayer {
   @JvmField var frame = FloatArray(512)
   @JvmField var wantsTouch = false
 
+  /** Whether some of the last frame's shapes change from frame to frame (they are not all in the recorded runs). */
+  @JvmField var moves = true
+
   private val renderer = LoomPaintRenderer.shared
   private var total = 0
   private var above = 0
@@ -48,6 +51,7 @@ internal class LoomPaintLayer {
     belowRunEnd = maxOf(belowRunStart, clampTo(frame[8], LoomPaintRenderer.HEADER, above))
     aboveRunStart = clampTo(frame[9], above, total)
     aboveRunEnd = maxOf(aboveRunStart, clampTo(frame[10], above, total))
+    moves = (belowRunEnd - belowRunStart) + (aboveRunEnd - aboveRunStart) < total - LoomPaintRenderer.HEADER
     if (!unclipped) {
       allowBleed(view)
     }

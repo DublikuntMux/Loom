@@ -11,7 +11,6 @@ import android.graphics.RenderEffect
 import android.graphics.RuntimeShader
 import android.view.View
 import androidx.annotation.RequiresApi
-import com.facebook.react.fabric.LoomPaintHost
 
 /**
  * The `warp` prop of a view: a shader over what the view and its children drew, fed each frame with the numbers C++
@@ -20,12 +19,8 @@ import com.facebook.react.fabric.LoomPaintHost
 @RequiresApi(33)
 internal class LoomWarpEffect {
   private val shader = RuntimeShader(AGSL)
-  private val values = FloatArray(LoomPaintHost.WARP_FLOATS)
 
-  fun update(view: View) {
-    if (view.width == 0 || view.height == 0 || !LoomPaintHost.warp(view, values)) {
-      return
-    }
+  fun update(view: View, values: FloatArray) {
     shader.setFloatUniform("kind", values[0])
     shader.setFloatUniform("a", values[1], values[2], values[3], values[4])
     shader.setFloatUniform("b", values[5], values[6], values[7], values[8])

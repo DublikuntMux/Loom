@@ -927,6 +927,17 @@ const warp = {
     const o = optionsOf(options, 'warp.pixelate');
     return warpOf(6, [opt(o.size, 'warp.pixelate() size', 8)], o);
   },
+  /** Peels the view back from its far edge over a cylinder, like a sticker or a page: the back shows, lit and shadowed. */
+  curl(options) {
+    const o = optionsOf(options, 'warp.curl');
+    return warpOf(7, [
+      opt(o.fold, 'warp.curl() fold', 0),
+      opt(o.radius, 'warp.curl() radius', 18),
+      opt(o.angle, 'warp.curl() angle', 0),
+      opt(o.light, 'warp.curl() light', 1),
+      opt(o.shadow, 'warp.curl() shadow', 1),
+    ], o);
+  },
 };
 
 // ---- Touch ------------------------------------------------------------------------------------------------------
