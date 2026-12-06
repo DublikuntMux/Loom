@@ -263,4 +263,14 @@ describe('Loom paint', () => {
       expect(() => Paint.warp.pinch({center: 3})).toThrow(/center is \[x, y\]/);
     });
   });
+
+  describe('fps', () => {
+    it('is kept on a paint and a warp, and must be from 1 to 240', () => {
+      expect(Paint.paint(() => [], {fps: 30}).fps).toBe(30);
+      expect(Paint.paint(() => []).fps).toBeUndefined();
+      expect(Paint.warp.wave({fps: 24}).fps).toBe(24);
+      expect(() => Paint.paint(() => [], {fps: 0})).toThrow(/fps is a number from 1 to 240/);
+      expect(() => Paint.warp.ripple({fps: 500})).toThrow(/fps is a number from 1 to 240/);
+    });
+  });
 });

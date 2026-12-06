@@ -34,6 +34,8 @@ internal object LoomPaintHost {
 
   @JvmStatic private external fun nativeHasWarp(tag: Int): Boolean
 
+  @JvmStatic private external fun nativeFrameDue(tag: Int, now: Double): Boolean
+
   @JvmStatic private external fun nativeWarp(tag: Int, now: Double, width: Double, height: Double, out: FloatArray): Boolean
 
   @JvmStatic private external fun nativeFrame(tag: Int, now: Double, width: Double, height: Double, out: FloatArray): Int
@@ -174,6 +176,11 @@ internal object LoomPaintHost {
     activeTouches.removeAll { it.get() === view }
   }
 
+  private val visibleRect = android.graphics.Rect()
+
+  /** Whether any part of the view shows: attached, visible, and inside what its scrolling parents clip to. */
+  private fun onScreen(view: View): Boolean = view.isShown && view.getGlobalVisibleRect(visibleRect)
+
   // The frame loop.
   private var looping = false
   private var animating = IntArray(16)
@@ -201,10 +208,15 @@ internal object LoomPaintHost {
             looping = false
             return
           }
+          val at = now()
           for (i in 0 until minOf(n, animating.size)) {
-            val view = LoomPlatform.viewFor(animating[i])
+            val view = LoomPlatform.viewFor(animating[i]) ?: continue
+            // A view that is off screen, or that asked for fewer frames per second, is left alone this frame.
+            if (!onScreen(view) || !nativeFrameDue(animating[i], at)) {
+              continue
+            }
             (view as? ReactViewGroup)?.loomWarpFrame()
-            view?.invalidate()
+            view.invalidate()
           }
           Choreographer.getInstance().postFrameCallback(this)
         }

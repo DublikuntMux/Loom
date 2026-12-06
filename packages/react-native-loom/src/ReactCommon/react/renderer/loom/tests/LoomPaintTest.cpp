@@ -468,4 +468,15 @@ TEST(LoomPaint, AWarpAloneHasNoShapesAndEvaluatesItsNumbers) {
   EXPECT_EQ(out[LoomPaint::kWarpArgs + 2], 50);
 }
 
+TEST(LoomPaint, AProgramWithFpsIsDueOnlyOnceEveryInterval) {
+  Cleanup cleanup;
+  LoomPaint::shared().setProgram(kTag, json(R"({"v":1,"below":[],"above":[],"fps":30})"));
+  EXPECT_TRUE(LoomPaint::shared().frameDue(kTag, 1.000));
+  EXPECT_FALSE(LoomPaint::shared().frameDue(kTag, 1.0167)); // one 60 Hz frame later
+  EXPECT_TRUE(LoomPaint::shared().frameDue(kTag, 1.0334));
+  LoomPaint::shared().setProgram(kTag, json(R"({"v":1,"below":[],"above":[]})"));
+  EXPECT_TRUE(LoomPaint::shared().frameDue(kTag, 1.0334));
+  EXPECT_TRUE(LoomPaint::shared().frameDue(kTag, 1.0335));
+}
+
 } // namespace facebook::react

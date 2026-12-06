@@ -88,6 +88,10 @@ JNIEXPORT void JNICALL Java_com_facebook_react_fabric_LoomPaintHost_nativeInstal
   });
 }
 
+JNIEXPORT jboolean JNICALL Java_com_facebook_react_fabric_LoomPaintHost_nativeFrameDue(JNIEnv*, jclass, jint tag, jdouble now) {
+  return LoomPaint::shared().frameDue(static_cast<Tag>(tag), now) ? JNI_TRUE : JNI_FALSE;
+}
+
 JNIEXPORT jboolean JNICALL Java_com_facebook_react_fabric_LoomPaintHost_nativeHasWarp(JNIEnv*, jclass, jint tag) {
   return LoomPaint::shared().hasWarp(static_cast<Tag>(tag)) ? JNI_TRUE : JNI_FALSE;
 }

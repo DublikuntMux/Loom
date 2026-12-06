@@ -102,6 +102,11 @@ class LoomPaint {
   /** Evaluates `tag`'s warp now into `out` (`kWarpFloats` floats); false when it has none. */
   bool warpFor(Tag tag, double nowSeconds, double width, double height, float* out);
   bool frameFor(Tag tag, double nowSeconds, std::vector<float>& out, double width = -1, double height = -1);
+  /**
+   * Whether a frame is due now for `tag`: always, unless its program asks for fewer frames per second (`fps`), in which
+   * case false until the interval has passed. The platform's frame loop asks once per display frame, and draws if true.
+   */
+  bool frameDue(Tag tag, double nowSeconds);
   /** True while the program reads the clock, a touch list or a follower: the platform draws every display frame. */
   bool animating(Tag tag) const;
   /** True when the program reads touch values: the platform observes the view's touches and reports them. */
@@ -138,6 +143,7 @@ class LoomPaint {
     bool animating{false};
     double clock0{-1};
     double lastNow{0};
+    double lastDraw{-1};
     /** The handler ids the finger went down on. */
     std::vector<int> pressed;
   };
