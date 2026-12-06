@@ -76,7 +76,7 @@ internal class LoomPaintLayer {
     val bottom = LoomPaintRenderer.bleed(frame, LoomPaintRenderer.BLEED_B) * density
     val token = canvas.save()
     canvas.clipRect(-left, -top, view.width + right, view.height + bottom)
-    if (runEnd > runStart && (runStart > from || runEnd < to) && canvas.isHardwareAccelerated && Build.VERSION.SDK_INT >= 29) {
+    if (runEnd > runStart && canvas.isHardwareAccelerated && Build.VERSION.SDK_INT >= 29) {
       val w = Math.ceil((view.width + left + right).toDouble()).toInt()
       val h = Math.ceil((view.height + top + bottom).toDouble()).toInt()
       if (w > 0 && h > 0) {
@@ -85,6 +85,8 @@ internal class LoomPaintLayer {
           val node = SharedRuns.get(program, runStart, runEnd, w, h, density, left, top) {
             RenderNode("loom-paint-static").also { node ->
               node.setPosition(0, 0, w, h)
+              // Rasterized once into a texture and composited, not re-issued as draw commands every frame.
+              node.setUseCompositingLayer(w.toLong() * h <= MAX_LAYER_PIXELS, null)
               val rec = node.beginRecording(w, h)
               rec.translate(left, top)
               renderer.draw(rec, frame, total, runStart, runEnd, density)
@@ -159,6 +161,11 @@ internal class LoomPaintLayer {
   }
 }
 
+private const val MAX_LAYER_PIXELS = 2_000_000L
+
+/** Layer texture memory kept across views, in pixels (4 bytes each); the least recently used runs give theirs back. */
+private const val LAYER_BUDGET_PIXELS = 8_000_000L
+
 /** Recorded static runs shared by every view that draws the same program at the same size. */
 private object SharedRuns {
   private data class Key(
@@ -166,12 +173,29 @@ private object SharedRuns {
       val density: Float, val left: Float, val top: Float,
   )
 
-  private val nodes = object : LinkedHashMap<Key, RenderNode>(64, 0.75f, true) {
-    override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Key, RenderNode>?) = size > 128
-  }
+  private class Entry(val node: RenderNode, val pixels: Long)
+
+  private val nodes = LinkedHashMap<Key, Entry>(64, 0.75f, true)
+  private var pixels = 0L
 
   fun get(program: Float, from: Int, end: Int, w: Int, h: Int, density: Float, left: Float, top: Float, make: () -> RenderNode): RenderNode {
     val key = Key(program, from, end, w, h, density, left, top)
-    return nodes.getOrPut(key, make)
+    nodes[key]?.let { return it.node }
+    val node = make()
+    val cost = if (w.toLong() * h <= MAX_LAYER_PIXELS) w.toLong() * h else 0L
+    nodes[key] = Entry(node, cost)
+    pixels += cost
+    val it = nodes.entries.iterator()
+    while ((pixels > LAYER_BUDGET_PIXELS || nodes.size > 128) && it.hasNext()) {
+      val eldest = it.next()
+      if (eldest.value.node === node) {
+        break
+      }
+      it.remove()
+      pixels -= eldest.value.pixels
+      // A view still drawing it falls back to replaying its commands.
+      eldest.value.node.setUseCompositingLayer(false, null)
+    }
+    return node
   }
 }

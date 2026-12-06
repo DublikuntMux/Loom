@@ -232,7 +232,9 @@ it allocates again when it returns.
 The longest run of shapes in a paint that read no native value (no clock, touch, size or list) is
 drawn once and reused while the others animate, in its place in the drawing order. A paint with a
 large static scene and a few moving shapes costs about the moving shapes. On Android this needs
-Android 10 or later; older versions draw everything each frame.
+Android 10 or later; older versions draw everything each frame. On Android the run is also kept as
+a texture, up to a memory limit, so a screen of painted views costs a texture draw each, not their
+shapes. A texture is drawn at the size it was made, so a painted view scaled up by a transform looks softer.
 
 ## Views that share a paint
 
