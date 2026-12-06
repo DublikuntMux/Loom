@@ -234,7 +234,7 @@ drawn once and reused while the others animate, in its place in the drawing orde
 large static scene and a few moving shapes costs about the moving shapes. On Android this needs
 Android 10 or later; older versions draw everything each frame. On Android the run is also kept as
 a texture, up to a memory limit, so a screen of painted views costs a texture draw each, not their
-shapes. A texture is drawn at the size it was made, so a painted view scaled up by a transform looks softer.
+shapes. The texture is made at the view's on-screen scale, so a painted view that is pinched, zoomed or scaled by a transform stays sharp; it is made again only when the scale grows past what it was made for.
 
 ## Views that share a paint
 
