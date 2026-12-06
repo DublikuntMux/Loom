@@ -36,6 +36,35 @@ event dispatcher, the runtime scheduler, and the view managers and generated com
 ship. That is why libraries work unchanged. Those that reach into Fabric's C++ contracts (shadow nodes,
 state, commit hooks) are served by a compatibility layer that emulates those contracts.
 
+## Why Fabric keeps an immutable tree, and what Loom does instead
+
+Fabric's shadow tree is immutable. React Native's documentation gives the reason as thread safety:
+React commits, layout and native state updates can run on different threads, and an immutable tree
+lets them do so without sharing a mutable structure.
+
+- **An update builds a new tree.** Fabric clones the changed node and every ancestor up to the root,
+  shares the nodes that did not change, lays out the new tree and swaps it in.
+- **A commit that loses a race is retried.** If another commit lands first, for example a native
+  state update from the UI thread, the new tree is discarded and the update is tried again.
+- **Mounting is a diff.** Fabric compares the previous tree with the new one to find what to mount.
+- **The cost is paid on every update.** Clones along the path to the root, a diff, extra memory and
+  retries. On a fast phone it is rarely visible. On a budget phone it adds up.
+
+Loom is thread safe too, by a different route. It keeps one mutable tree and computes one commit at a
+time. A commit updates the nodes that changed, lays out what needs it and hands the UI thread one batch
+of view operations. Other threads read the tree between commits, so none of them sees a half-updated
+tree, and the UI thread never waits for the worker. There are no ancestor clones, no diff and no
+retries.
+
+The trade-off is small. A thread that needs the tree can wait for the one commit being computed,
+because there is no earlier version to read instead. For an app this mostly does not matter.
+
+What does change is anything built on having both trees. Reanimated's layout animations work on
+Fabric by rewriting its mount transactions, so Loom gives them an adapter
+([Reanimated](/guide/motion/reanimated)). Libraries that reach into Fabric's shadow nodes, state or
+commit hooks go through the compatibility layer described above, and are the ones to test in your own
+app. [Differences from Fabric](/guide/rendering/differences) lists every deliberate difference.
+
 ## How a frame is woven
 
 Both renderers start from the same thing: React calling the renderer's host functions
