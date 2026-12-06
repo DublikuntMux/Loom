@@ -372,7 +372,7 @@ jobs:
         # sources but no javadoc; an empty javadoc jar is what Central accepts for that.
         run: |
           cd "$REPO/io/github/ammarahm-ed"
-          mkdir -p /tmp/empty-javadoc && echo "See https://github.com/ammarahm-ed/Loom" > /tmp/empty-javadoc/README
+          mkdir -p /tmp/empty-javadoc && echo "See https://github.com/streetwriters/Loom" > /tmp/empty-javadoc/README
           for a in react-android react-android-profiling; do
             d="$a/$VERSION"
             [ -f "$d/$a-$VERSION-javadoc.jar" ] || (cd /tmp/empty-javadoc && zip -q "$OLDPWD/$d/$a-$VERSION-javadoc.jar" README)

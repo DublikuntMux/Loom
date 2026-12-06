@@ -28,7 +28,7 @@ export default defineConfig({
       {text: 'Architecture', link: '/architecture/overview'},
       {text: 'Benchmarks', link: '/benchmarks'},
     ],
-    socialLinks: [{icon: 'github', link: 'https://github.com/ammarahm-ed/Loom'}],
+    socialLinks: [{icon: 'github', link: 'https://github.com/streetwriters/Loom'}],
     sidebar: {
       '/guide/': [
         {
