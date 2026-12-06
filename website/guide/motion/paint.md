@@ -234,6 +234,18 @@ drawn once and reused while the others animate, in its place in the drawing orde
 large static scene and a few moving shapes costs about the moving shapes. On Android this needs
 Android 10 or later; older versions draw everything each frame.
 
+## Views that share a paint
+
+Views that draw the same paint at the same size share the work. On iOS a paint with no moving
+shapes is drawn once into one image that every such view shows; the images are held in memory up to
+a limit and released when the system warns about memory. On Android the constant shapes of a paint
+are recorded once and every such view replays them.
+
+## Which components can paint
+
+`paint` works on `View` on both platforms. On iOS it also works on `Text`, `ScrollView` and
+`TextInput`. On Android it is `View` only: wrap a `Text` or `TextInput` in a painted `View`.
+
 ## Pressing shapes
 
 Any shape or group takes `onPress`, `onPressIn` and `onPressOut`. Each gets `{x, y}`, the point in the view in points.
