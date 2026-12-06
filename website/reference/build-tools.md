@@ -41,8 +41,9 @@ Host JSX trees become one hoisted descriptor and one block element per render. S
 
 ### `paint`
 
-A `paint(...)` call inside a component that reads nothing from the component is built once, on first use,
-instead of on every render. See [Drawing with paint](/guide/motion/paint-more#built-once-by-the-compiler).
+Drawings and `warp` effects are built when the app is built wherever they use only fixed values; in a
+drawing that also reads props or hooks, the parts that use only fixed values are built ahead of time and the
+rest runs as before. See [Drawing with paint](/guide/motion/paint-more#built-when-your-app-is-built).
 
 <p class="api-meta"><code>boolean</code> · default <code>true</code></p>
 
