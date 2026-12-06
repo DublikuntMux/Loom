@@ -21,7 +21,7 @@ internal class LoomPaintLayer {
   @JvmField var frame = FloatArray(512)
   @JvmField var wantsTouch = false
 
-  private val renderer = LoomPaintRenderer()
+  private val renderer = LoomPaintRenderer.shared
   private var total = 0
   private var above = 0
   private var unclipped = false
