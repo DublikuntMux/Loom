@@ -94,8 +94,9 @@ Everything runs on the UI thread: the drag moves the fold with no JavaScript per
 ### `fold`
 
 How far from the held edge the fold is, in points, measured along the direction of the peel. The
-view is flat when `fold` is its full length in that direction (its width for the default angle) and
-gone when it is 0. The default is 0, so set it.
+view is flat when `fold` is its full length in that direction (its width for the default angle). At 0
+the whole view is rolled up and lies turned over beside the held edge, so it is still visible there: to
+make a peeled view disappear, also fade it with `opacity`. The default is 0, so set it.
 
 ### `radius`
 
