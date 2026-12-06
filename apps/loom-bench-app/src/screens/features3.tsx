@@ -332,9 +332,9 @@ export function FeatInvertedScreen() {
       style={s.flex}
       inverted
       data={items}
-      keyExtractor={(item: {id: string}) => item.id}
+      keyExtractor={item => item.id}
       ListHeaderComponent={<Text style={{padding: 8, fontWeight: '700'}}>header (bottom)</Text>}
-      renderItem={({item}: {item: {id: string; text: string}}) => (
+      renderItem={({item}) => (
         <View style={s.chatRow}>
           <Text style={tc()}>{item.text}</Text>
         </View>

@@ -358,7 +358,7 @@ const Cell1k = memo(function Cell1k({i, kind, tick, last}: {i: number; kind: Kin
 
 /** Measures itself in a layout effect, like a library that reads its bounding rect while mounting. */
 function Measured({i, count}: {i: number; count: number}) {
-  const ref = useRef<View>(null);
+  const ref = useRef<React.ElementRef<typeof View>>(null);
   useLayoutEffect(() => {
     ref.current?.measure(() => {
       if (i === count - 1) synthDone().__synthDone = performance.now();

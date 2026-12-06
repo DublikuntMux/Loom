@@ -17,7 +17,7 @@ const passive = {last: 0};
 const N = 300;
 const ROUNDS = 5;
 const REPEATS = 6;
-const wait = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+const wait = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
 
 function median(values: number[]) {
   const sorted = [...values].sort((a, b) => a - b);
