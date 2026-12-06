@@ -2,7 +2,7 @@
 /*
  * Compares the number of native views stock and Loom mount, per screen, by class.
  *
- *   node bench/view-counts.js --device QV7120NC26 \
+ *   node bench/view-counts.js --device 095986941J001178 \
  *     --stock com.loombenchapp.stock --loom com.loombenchapp.js \
  *     --screens inline,home,chats,notes,shop
  *

@@ -5,6 +5,7 @@ import React, {useState} from 'react';
 import {Pressable, StyleSheet, Text, TextInput, View} from 'react-native';
 import {useLoomSignal} from 'react-native-loom';
 import {Screen, useScreenReady} from '../components/common';
+import {tc, themeColors, themedSheet} from '../theme';
 
 export function formatAmount(text: string): string {
   const digits = text.replace(/\D/g, '').replace(/^0+(?=\d)/, '');
@@ -28,6 +29,7 @@ export function InputFormatScreen({multiline = false}: {multiline?: boolean}) {
         keyboardType="number-pad"
         multiline={multiline}
         placeholder="0 €"
+        placeholderTextColor={themeColors().sub}
         style={styles.field}
       />
       {/* Tap test: the pressed state is a React state change (not Pressable's own style), so it
@@ -37,13 +39,13 @@ export function InputFormatScreen({multiline = false}: {multiline?: boolean}) {
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themedSheet(c => StyleSheet.create({
   root: {padding: 24},
-  label: {fontSize: 14, opacity: 0.6, marginBottom: 8},
-  field: {fontSize: 32, fontWeight: '600', paddingVertical: 8, color: '#111'},
-  tap: {marginTop: 32, height: 120, borderRadius: 12, backgroundColor: '#cbd5e1'},
-  tapPressed: {backgroundColor: '#2563eb', opacity: 0.5},
-});
+  label: {fontSize: 14, color: c.sub, marginBottom: 8},
+  field: {fontSize: 32, fontWeight: '600', paddingVertical: 8, color: c.text},
+  tap: {marginTop: 32, height: 120, borderRadius: 12, backgroundColor: c.card},
+  tapPressed: {backgroundColor: c.primary, opacity: 0.5},
+}));
 
 function TapTarget() {
   const [pressed, setPressed] = useState(false);
@@ -70,6 +72,7 @@ export function InputFormatSignalScreen({multiline = false}: {multiline?: boolea
         keyboardType="number-pad"
         multiline={multiline}
         placeholder="0 €"
+        placeholderTextColor={themeColors().sub}
         style={styles.field}
       />
       <Pressable accessibilityLabel="tap-target" style={({pressed}) => [styles.tap, pressed && styles.tapPressed]} />
@@ -103,6 +106,32 @@ function InputUpperScreen({multiline}: {multiline: boolean}) {
   );
 }
 export const InputUpperSingleScreen = () => <InputUpperScreen multiline={false} />;
+
+// input-upper-native: the same result with the native filter (`textCase`, `allowedCharacters`): no keystroke is
+// rewritten by JS, so nothing is undone on screen.
+function InputUpperNativeScreen({multiline}: {multiline: boolean}) {
+  const text = useLoomSignal('');
+  useScreenReady(multiline ? 'input-upper-native-multiline' : 'input-upper-native', true);
+  return (
+    <Screen style={styles.root}>
+      <TextInput
+        testID="input-format-field"
+        autoFocus
+        value={text.value}
+        onChangeText={t => (text.value = t)}
+        textCase="upper"
+        allowedCharacters="alphanumeric"
+        autoCorrect={false}
+        spellCheck={false}
+        autoCapitalize="none"
+        multiline={multiline}
+        style={styles.field}
+      />
+    </Screen>
+  );
+}
+export const InputUpperNativeSingleScreen = () => <InputUpperNativeScreen multiline={false} />;
+export const InputUpperNativeMultilineScreen = () => <InputUpperNativeScreen multiline />;
 export const InputUpperMultilineScreen = () => <InputUpperScreen multiline />;
 
 // input-upper-state: the same upper-casing with React state, so stock React Native runs it too (IME composition

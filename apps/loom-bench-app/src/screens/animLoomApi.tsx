@@ -5,6 +5,7 @@ import React, {useEffect, useRef, useState} from 'react';
 import {findNodeHandle, StyleSheet, Text, View} from 'react-native';
 import {animate, animateText, measure, stopAnimating} from 'react-native-loom-example-library';
 import {Screen, useScreenReady} from '../components/common';
+import {tc, themeColors, themedSheet} from '../theme';
 
 const COUNT = 60;
 
@@ -28,17 +29,17 @@ export function AnimLoomApiScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themedSheet(c => StyleSheet.create({
   grid: {flexDirection: 'row', flexWrap: 'wrap', padding: 8},
   slot: {width: '16.6%', height: 48, padding: 4},
-  cell: {width: 24, height: 24, borderRadius: 6, backgroundColor: '#3b82f6'},
+  cell: {width: 24, height: 24, borderRadius: 6, backgroundColor: c.primary},
   textRoot: {padding: 16},
-  status: {color: '#8b98a9', fontSize: 12, marginBottom: 16},
+  status: {color: c.sub, fontSize: 12, marginBottom: 16},
   // The counter is shrink-wrapped and a marker follows it: a stale width shows as a gap or an overlap.
   row: {flexDirection: 'row', alignItems: 'center'},
-  counter: {color: '#3b82f6', fontSize: 32, fontWeight: '700'},
+  counter: {color: c.primary, fontSize: 32, fontWeight: '700'},
   marker: {width: 16, height: 16, borderRadius: 8, marginLeft: 8, backgroundColor: '#22c55e'},
-});
+}));
 
 // anim-text: a counter written into a Text from C++ through React Native's animation backend
 // (`AnimatedPropsBuilder::setText`, the example library's animateText()). The text grows from 1 to 4 digits,

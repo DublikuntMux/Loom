@@ -6,6 +6,7 @@ import React, {useEffect} from 'react';
 import {FlatList, StyleSheet, Text, View} from 'react-native';
 import {computed, createStore, effect, signal, useLoomSignal} from 'react-native-loom';
 import {Screen, useScreenReady} from '../components/common';
+import {tc, themeColors, themedSheet} from '../theme';
 import {log} from '../bench/probe';
 
 const renders = {score: 0, panel: 0, profile: 0, list: 0};
@@ -171,8 +172,8 @@ export function ReactiveScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themedSheet(c => StyleSheet.create({
   box: {padding: 16, gap: 8},
-  big: {fontSize: 22, color: '#888'},
-  row: {fontSize: 18, color: '#888', paddingVertical: 2},
-});
+  big: {fontSize: 22, color: c.sub},
+  row: {fontSize: 18, color: c.sub, paddingVertical: 2},
+}));

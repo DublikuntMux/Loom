@@ -7,7 +7,7 @@ A change is one unit of work: a feature, a fix, a refactor. It can span several 
 - One-line Conventional Commits subject. Add a brief body only when the subject is not enough.
 - No attribution lines (`Co-Authored-By` or similar).
 - Commit on `main` as each change is verified; push only when asked.
-- Never commit `apps/loom-bench-app`, or temporary, test or bench files.
+- Commit the source of `apps/loom-bench-app`; never commit temporary files, scratch experiments, build output or bench results.
 
 ## Every change
 

@@ -465,7 +465,7 @@ function renderPostImageFast({item}: {item: BenchPost}) {
   return <PostImageFast item={item} />;
 }
 
-// `loom`, `legend`, or a bisect form `loom:<count>:<kind>` (kind text|media|quote|all) for debugging a hang.
+// `loom`, `legend`, or a form `loom:<count>:<kind>` (kind text|media|quote|all).
 function armOptions() {
   const [name, count, kind, estimate] = String(launchConfig.listArm ?? '').split(':');
   return {
@@ -499,7 +499,6 @@ export function LLBenchFeed() {
   }, [options.count, options.kind]);
   const which = arm();
   renderCount.current++;
-  if (renderCount.current <= 5) console.log('LLBENCH render', renderCount.current, data.length);
   React.useEffect(() => {
     const t = setTimeout(() => console.log('LLPROFILE', JSON.stringify((globalThis as any).__llProfile ?? null), 'renders', renderCount.current), 4000);
     return () => clearTimeout(t);

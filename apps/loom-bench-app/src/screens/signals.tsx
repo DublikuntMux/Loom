@@ -3,7 +3,7 @@ import {Pressable, ScrollView, StyleSheet, Text, View} from 'react-native';
 import {LoomDevOverlay, loomComponent, useLoomComputed, useLoomSignal} from 'react-native-loom';
 import {Screen, Sub, Title, useScreenReady} from '../components/common';
 import {getLog, launchConfig, windowStart, windowStop} from '../bench/probe';
-import {useTheme} from '../theme';
+import {themedSheet, useTheme} from '../theme';
 
 // A module-level counter: if the row body runs again, this number grows.
 let rowBodyRuns = 0;
@@ -274,20 +274,20 @@ export function SignalsScreen() {
   );
 }
 
-const styles = StyleSheet.create({
-  perfNode: {width: 6, height: 6, margin: 1, backgroundColor: '#3366ff'},
+const styles = themedSheet(c => StyleSheet.create({
+  perfNode: {width: 6, height: 6, margin: 1, backgroundColor: c.primary},
   content: {padding: 12, gap: 12},
-  card: {borderRadius: 8, padding: 10, backgroundColor: '#f2f2f7', gap: 6},
+  card: {borderRadius: 12, padding: 12, backgroundColor: c.card, borderWidth: StyleSheet.hairlineWidth, borderColor: c.border, gap: 6},
   line: {flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 8},
   bigRow: {minHeight: 18},
-  label: {fontSize: 12, color: '#666666'},
+  label: {fontSize: 12, color: c.sub},
   value: {fontSize: 15, fontWeight: '600'},
-  mono: {fontSize: 10, color: '#333333'},
-  button: {alignSelf: 'flex-start', paddingHorizontal: 10, paddingVertical: 5, borderRadius: 6, backgroundColor: '#d8d8de'},
-  buttonText: {fontSize: 13, color: '#111111'},
+  mono: {fontSize: 10, color: c.sub},
+  button: {alignSelf: 'flex-start', paddingHorizontal: 10, paddingVertical: 5, borderRadius: 999, backgroundColor: c.brandSoft},
+  buttonText: {fontSize: 13, color: c.primary, fontWeight: '600'},
   swatch: {width: 36, height: 24, borderRadius: 4},
   nodes: {flexDirection: 'row', flexWrap: 'wrap'},
-  row: {borderRadius: 6, padding: 8, gap: 2, backgroundColor: '#ffffff'},
-  rowTitle: {fontSize: 15, color: '#111111'},
-  rowSub: {fontSize: 12, color: '#555555'},
-});
+  row: {borderRadius: 10, padding: 10, gap: 2, backgroundColor: c.bg, borderWidth: StyleSheet.hairlineWidth, borderColor: c.border},
+  rowTitle: {fontSize: 15, color: c.text},
+  rowSub: {fontSize: 12, color: c.sub},
+}));

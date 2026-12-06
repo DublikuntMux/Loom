@@ -241,9 +241,19 @@ object BenchProbe {
     }
   }
 
+  /** Pre-draws a screen gets to show its `bench-ready` marker: a screen without one must not cost a tree walk per frame. */
+  private const val READY_SEARCH_FRAMES = 240
+  private var readySearchFrames = 0
+
   private fun onPreDraw(root: View) {
     if (!listFilled) markListMount(root)
     if (armed.isEmpty()) {
+      readySearchFrames = 0
+      return
+    }
+    if (++readySearchFrames > READY_SEARCH_FRAMES) {
+      armed.clear()
+      readySearchFrames = 0
       return
     }
     for (id in armed.toList()) {
@@ -419,7 +429,12 @@ object BenchProbe {
 
     override fun doFrame(frameTimeNanos: Long) {
       if (!running) return
-      sample()
+      try {
+        sample()
+      } catch (_: RuntimeException) {
+        // The view tree changed under the walk (a child removed mid-iteration): no sample for this frame.
+        cached = null
+      }
       Choreographer.getInstance().postFrameCallback(this)
     }
 
