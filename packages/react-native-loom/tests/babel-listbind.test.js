@@ -104,7 +104,7 @@ test('a hook keeps the value the cell rendered; the getter says which props each
   // The getter checks each hook's arguments for the item against the cell's (`hv`); the selector, given directly, is
   // compared by identity, so an item makes the type a values-mode type.
   assert.match(out, /const theme = _loomList\.hv\(_h, 0, \[Theme\]\);/);
-  assert.match(out, /useStore\(_loomList\.ka\(_lpH, 1, 0, s => s\.on\[item\.id\]\)\)/);
+  assert.match(out, /useStore\(_loomList\.ka\(_lpH, 1, 0, s => s\.on\[item\.id\], \{\s*\$c: \[item\]\s*\}\)\)/);
   assert.match(out, /\[\["useContext", \[\]\], \["useStore", \[\]\]\]/);
 });
 
