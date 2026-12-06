@@ -967,6 +967,38 @@ float4 comp(float2 pix, texture2d<float> tex, texture2d<float> back, texture2d<f
   float4 under = b + g * (1.0 - b.a);
   return a + (c + under * (1.0 - c.a)) * (1.0 - a.a);
 }
+// `warp.curl`: where the film at screen point `q` comes from. `t` runs from the held edge along `dir`; the film is flat up
+// to the fold `F`, rolls round a cylinder of radius `r`, and the rest lies back over itself, turned over.
+struct CurlHit { float2 p; float theta; bool on; bool back; };
+CurlHit curlMap(float2 q, float2 dir, float2 mid, float len, float F, float r) {
+  const float PI = 3.14159265;
+  CurlHit h;
+  h.p = q; h.theta = 0.0; h.on = false; h.back = false;
+  float t = dot(q - mid, dir) + len * 0.5;
+  if (t < F) {
+    float tau = F + PI * r + (F - t);
+    h.on = true;
+    if (tau <= len) { h.back = true; h.theta = PI; h.p = q + dir * (tau - t); }
+  } else if (t < F + r) {
+    float th1 = asin(clamp((t - F) / r, 0.0, 1.0));
+    float th2 = PI - th1;
+    if (F + r * th2 <= len) { h.on = true; h.back = true; h.theta = th2; h.p = q + dir * (F + r * th2 - t); }
+    else if (F + r * th1 <= len) { h.on = true; h.theta = th1; h.p = q + dir * (F + r * th1 - t); }
+  }
+  return h;
+}
+float4 curlLit(float4 col, float theta, bool back, float light) {
+  float nx = -sin(theta);
+  float nz = cos(theta);
+  float lam = nx * -0.55 + nz * 0.835;
+  float d = max(0.0, back ? -lam : lam);
+  float white = (back ? 0.1 : 0.03) + light * (0.16 * d * d + 0.95 * pow(d, 42.0));
+  float black = theta > 0.0 ? (1.0 - d) * 0.16 * light : 0.0;
+  float a = white - black;
+  float3 ov = a >= 0.0 ? float3(1.0) : float3(12.0, 18.0, 40.0) / 255.0;
+  float oa = min(1.0, abs(a));
+  return float4(col.rgb * (1.0 - oa) + ov * oa * col.a, col.a);
+}
 fragment float4 warpFragment(WarpV in [[stage_in]], texture2d<float> tex [[texture(0)]], texture2d<float> below [[texture(1)]], texture2d<float> above [[texture(2)]], texture2d<float> back [[texture(3)]], texture2d<float> kids [[texture(4)]], constant WarpU &u [[buffer(0)]]) {
   float2 fc = in.uv * u.size * u.scale;
   float2 q = fc / u.scale;
@@ -1012,6 +1044,35 @@ fragment float4 warpFragment(WarpV in [[stage_in]], texture2d<float> tex [[textu
   } else if (k == 6) {
     float sz = max(a.x, 1.0);
     src = (floor(q / sz) + 0.5) * sz;
+  } else if (k == 7) {
+    float ang = a.z * 0.017453292;
+    float2 dir = float2(cos(ang), sin(ang));
+    float2 mid = u.size * 0.5;
+    float len = abs(u.size.x * dir.x) + abs(u.size.y * dir.y);
+    float F = clamp(a.x, 0.0, len);
+    float r = max(a.y, 1.0);
+    CurlHit h = curlMap(q, dir, mid, len, F, r);
+    float4 col = float4(0.0);
+    if (h.on) {
+      col = curlLit(comp(h.p * u.pad.x, tex, back, below, above, kids, u), h.theta, h.back, a.w);
+    }
+    bool raised = h.on && h.theta > 0.0;
+    float t = dot(q - mid, dir) + len * 0.5;
+    float flap = max(0.0, len - F - 3.14159265 * r);
+    if (b.x > 0.0 && !raised && t < F + r + 16.0 && t > F - flap - 16.0) {
+      float shade = 0.0;
+      for (int i = 0; i < 9; i++) {
+        float spread = float(i + 1) * 1.3;
+        CurlHit sh = curlMap(q - float2(0.7, 1.4) * spread, dir, mid, len, F, r);
+        if (sh.on && sh.theta > 0.001) {
+          shade += comp(sh.p * u.pad.x, tex, back, below, above, kids, u).a * (12.0 / 255.0) * (1.0 - float(i) / 9.0);
+        }
+      }
+      shade = min(shade * b.x, 1.0);
+      float4 dark = float4(float3(16.0, 26.0, 70.0) / 255.0 * shade, shade);
+      col = col + dark * (1.0 - col.a);
+    }
+    return col;
   }
   return comp(src * u.pad.x, tex, back, below, above, kids, u);
 }

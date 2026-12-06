@@ -623,7 +623,10 @@ public open class ReactViewGroup public constructor(context: Context?) :
    * again. Outside a batch this is the stock behaviour.
    */
   override fun onDescendantInvalidated(child: View, target: View) {
-    loomPaintState.contentChanged()
+    @Suppress("SENSELESS_COMPARISON")
+    if (loomPaintState != null) {
+      loomPaintState.contentChanged()
+    }
     val batch = LoomInvalidationBatch.current
     if (batch != 0) {
       if (loomInvalidatedBatch == batch && loomNotifiedParent === parent) {
@@ -953,7 +956,11 @@ public open class ReactViewGroup public constructor(context: Context?) :
   }
 
   override fun invalidate() {
-    loomPaintState.contentChanged()
+    // Called by the base constructor, before the property exists.
+    @Suppress("SENSELESS_COMPARISON")
+    if (loomPaintState != null) {
+      loomPaintState.contentChanged()
+    }
     super.invalidate()
   }
 
