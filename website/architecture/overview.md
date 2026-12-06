@@ -108,5 +108,4 @@ How JavaScript is scheduled depends on the mode ([Choosing a mode](/guide/start/
 ## How Loom changes React Native's source
 
 Loom ships React Native's own source with a list of overridden files, not a fork that drifts.
-[Overrides model](/architecture/overrides) explains how, and
-[Maintaining Loom](/architecture/maintaining) how an upgrade is done.
+[Overrides model](/architecture/overrides) explains how, and how an upgrade is done.
