@@ -229,6 +229,7 @@ static void RCTLoomSurfacesTrim(void)
   float _warpOpacity;
   id<MTLTexture> _warpSource;
   CGSize _warpPixels;
+  simd_float4 _warpMargin;
   id<MTLTexture> _warpBelow;
   id<MTLTexture> _warpAbove;
   CGSize _warpPaintPixels;
@@ -945,7 +946,7 @@ static UIWindow *RCTLoomPaintKeyWindow(void)
 static NSString *const kWarpShader = @R"MSL(
 #include <metal_stdlib>
 using namespace metal;
-struct WarpU { float4 a; float4 b; float kind; float scale; float2 size; float2 bleed; float2 pad; };
+struct WarpU { float4 a; float4 b; float kind; float scale; float2 size; float2 bleed; float2 pad; float4 margin; };
 struct WarpV { float4 pos [[position]]; float2 uv; };
 vertex WarpV warpVertex(uint vid [[vertex_id]]) {
   float2 p = float2((vid << 1) & 2, vid & 2);
@@ -1000,8 +1001,9 @@ float4 curlLit(float4 col, float theta, bool back, float light) {
   return float4(col.rgb * (1.0 - oa) + ov * oa * col.a, col.a);
 }
 fragment float4 warpFragment(WarpV in [[stage_in]], texture2d<float> tex [[texture(0)]], texture2d<float> below [[texture(1)]], texture2d<float> above [[texture(2)]], texture2d<float> back [[texture(3)]], texture2d<float> kids [[texture(4)]], constant WarpU &u [[buffer(0)]]) {
-  float2 fc = in.uv * u.size * u.scale;
-  float2 q = fc / u.scale;
+  // `margin` (left, top, right, bottom) is how far the output reaches past the view's box: a curl's folded-back part.
+  float2 q = in.uv * (u.size + u.margin.xy + u.margin.zw) - u.margin.xy;
+  float2 fc = q * u.scale;
   float2 src = q;
   float4 a = u.a;
   float4 b = u.b;
@@ -1084,6 +1086,7 @@ struct RCTLoomWarpU {
   simd_float2 size;
   simd_float2 bleed;
   simd_float2 pad;
+  simd_float4 margin;
 };
 
 static id<MTLRenderPipelineState> RCTLoomWarpPipeline(id<MTLDevice> device)
@@ -1479,8 +1482,19 @@ static CFRunLoopObserverRef RCTLoomWarpObserver;
     _warpLink = nil;
   }
   const CGSize pixels = CGSizeMake(MIN(ceil(size.width * texScale), kMaxDrawableSide), MIN(ceil(size.height * texScale), kMaxDrawableSide));
-  const CGSize screenPixels = CGSizeMake(MIN(ceil(size.width * scale), kMaxDrawableSide), MIN(ceil(size.height * scale), kMaxDrawableSide));
-  const BOOL resized = _warpLayer == nil || !CGSizeEqualToSize(_warpPixels, pixels);
+  // A curl's folded-back part lies past the held edge: the output grows that way by the length it can reach.
+  simd_float4 margin = simd_make_float4(0, 0, 0, 0);
+  if ((int)(u[0] + 0.5f) == 7) {
+    const float ang = u[3] * (float)M_PI / 180.0f;
+    const float dx = cosf(ang);
+    const float dy = sinf(ang);
+    const float length = fabsf((float)size.width * dx) + fabsf((float)size.height * dy);
+    const float reach = MIN(MAX(0.0f, length - (float)M_PI * MAX(u[2], 1.0f)), 600.0f);
+    margin = simd_make_float4(MAX(0.0f, dx) * reach, MAX(0.0f, dy) * reach, MAX(0.0f, -dx) * reach, MAX(0.0f, -dy) * reach);
+  }
+  const CGSize outSize = CGSizeMake(size.width + margin.x + margin.z, size.height + margin.y + margin.w);
+  const CGSize screenPixels = CGSizeMake(MIN(ceil(outSize.width * scale), kMaxDrawableSide), MIN(ceil(outSize.height * scale), kMaxDrawableSide));
+  const BOOL resized = _warpLayer == nil || !CGSizeEqualToSize(_warpPixels, pixels) || !simd_equal(_warpMargin, margin);
   const BOOL paintChanged = painted ? (_frame != _warpPaintDrawn || _warpBelow == nil) : _warpPaintWas;
   const BOOL recapture = resized || _warpForce || fingerprint != _warpFingerprint || painted != _warpPaintWas;
   const BOOL uniformsChanged = std::memcmp(u, _warpDrawnUniforms, sizeof(u)) != 0;
@@ -1490,6 +1504,7 @@ static CFRunLoopObserverRef RCTLoomWarpObserver;
   _warpForce = NO;
   if (resized) {
     _warpPixels = pixels;
+    _warpMargin = margin;
     MTLTextureDescriptor *td = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm
                                                                                   width:(NSUInteger)pixels.width
                                                                                  height:(NSUInteger)pixels.height
@@ -1539,9 +1554,12 @@ static CFRunLoopObserverRef RCTLoomWarpObserver;
     if (_warpLayer.superlayer != host) {
       [host addSublayer:_warpLayer];
     }
-    _warpLayer.bounds = view.layer.bounds;
+    const CGRect box = view.layer.bounds;
+    _warpLayer.bounds = CGRectMake(box.origin.x, box.origin.y, outSize.width, outSize.height);
     _warpLayer.position = view.layer.position;
-    _warpLayer.anchorPoint = view.layer.anchorPoint;
+    _warpLayer.anchorPoint = CGPointMake(
+        (view.layer.anchorPoint.x * box.size.width + margin.x) / outSize.width,
+        (view.layer.anchorPoint.y * box.size.height + margin.y) / outSize.height);
     _warpLayer.transform = view.layer.transform;
     _warpLayer.zPosition = view.layer.zPosition + 0.5;
     [CATransaction commit];
@@ -1606,6 +1624,7 @@ static CFRunLoopObserverRef RCTLoomWarpObserver;
   uniforms.size = simd_make_float2((float)size.width, (float)size.height);
   uniforms.bleed = bleed;
   uniforms.pad = simd_make_float2((float)texScale, 0);
+  uniforms.margin = margin;
   [enc setRenderPipelineState:pipeline];
   [enc setFragmentTexture:_warpSource atIndex:0];
   [enc setFragmentTexture:below atIndex:1];
