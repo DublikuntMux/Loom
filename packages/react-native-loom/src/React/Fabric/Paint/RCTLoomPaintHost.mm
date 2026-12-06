@@ -229,6 +229,9 @@ static void RCTLoomSurfacesTrim(void)
   id<MTLTexture> _warpBack;
   BOOL _warpHidden;
   float _warpOpacity;
+  uint64_t _warpEpoch;
+  CFTimeInterval _warpCheckedAt;
+  BOOL _warpWatch;
   id<MTLTexture> _warpSource;
   CGSize _warpPixels;
   simd_float4 _warpMargin;
@@ -1138,6 +1141,9 @@ static inline void RCTLoomWarpMixFloat(uint64_t &h, CGFloat v)
 // What decides how the layer tree looks, cheaply: geometry, opacity, contents and children. The paint layers (Metal) are
 // not drawn into the warp. `needsContent` is set when a layer waits to be drawn or laid out, which changes its pixels
 // without changing anything here. `animating` is set when a layer runs an animation, whose frames never reach the model.
+// Set while hashing when the tree holds a scroll view, whose scrolling moves its layer's bounds with no mount.
+static BOOL RCTLoomWarpSawScroll;
+
 static void RCTLoomWarpHash(CALayer *layer, uint64_t &h, BOOL &animating, BOOL &needsContent, BOOL root)
 {
   if ([layer isKindOfClass:[CAMetalLayer class]]) {
@@ -1150,6 +1156,9 @@ static void RCTLoomWarpHash(CALayer *layer, uint64_t &h, BOOL &animating, BOOL &
   }
   if (layer.needsDisplay || layer.needsLayout) {
     needsContent = YES;
+  }
+  if ([layer.delegate isKindOfClass:[UIScrollView class]]) {
+    RCTLoomWarpSawScroll = YES;
   }
   RCTLoomWarpMix(h, (uint64_t)(uintptr_t)(__bridge void *)layer);
   const CGRect b = source.bounds;
@@ -1222,11 +1231,21 @@ static void RCTLoomWarpHash(CALayer *layer, uint64_t &h, BOOL &animating, BOOL &
 - (uint64_t)warpFingerprintAnimating:(BOOL *)animating needsContent:(BOOL *)needsContent
 {
   uint64_t h = 1469598103934665603ULL;
+  RCTLoomWarpSawScroll = NO;
   RCTLoomWarpHash(_view.layer, h, *animating, *needsContent, YES);
   return h;
 }
 
 static NSHashTable<RCTLoomPaintHost *> *RCTLoomWarpHosts;
+static uint64_t RCTLoomLayerEpoch;
+// A warped view whose layers nothing reported changing is still checked this often: an image that finished loading
+// sets its contents without a mount.
+static const CFTimeInterval kWarpIdleCheck = 0.1;
+
+void RCTLoomLayersChanged(void)
+{
+  RCTLoomLayerEpoch++;
+}
 static CFRunLoopObserverRef RCTLoomWarpObserver;
 
 // Before each trip of the main run loop to sleep, and before Core Animation lays out and draws (so a layer that waits for
@@ -1279,10 +1298,16 @@ static CFRunLoopObserverRef RCTLoomWarpObserver;
     return;
   }
   [self warpAdoptOpacity];
+  const CFTimeInterval now = CACurrentMediaTime();
+  if (!_warpWatch && _warpEpoch == RCTLoomLayerEpoch && now - _warpCheckedAt < kWarpIdleCheck) {
+    return;
+  }
+  _warpEpoch = RCTLoomLayerEpoch;
+  _warpCheckedAt = now;
   BOOL animating = NO;
   BOOL needsContent = NO;
   const uint64_t fingerprint = [self warpFingerprintAnimating:&animating needsContent:&needsContent];
-  const CFTimeInterval now = CACurrentMediaTime();
+  _warpWatch = animating || needsContent || RCTLoomWarpSawScroll;
   // A layer that keeps waiting to be drawn would redraw on every trip; at most once a frame.
   if ((needsContent && now - _warpLastForce > 0.015) || fingerprint != _warpFingerprint) {
     _warpLastForce = now;
