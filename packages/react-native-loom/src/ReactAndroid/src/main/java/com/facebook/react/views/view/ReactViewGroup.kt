@@ -66,6 +66,7 @@ import com.facebook.react.uimanager.style.LogicalEdge
 import com.facebook.react.uimanager.style.Overflow
 import com.facebook.react.views.view.CanvasUtil.enableZ
 import com.facebook.react.views.view.paint.LoomPaintState
+import com.facebook.react.fabric.LoomPaintHost
 import com.facebook.react.views.view.paint.LoomPaintView
 import java.util.ArrayList
 import kotlin.concurrent.Volatile
@@ -581,6 +582,22 @@ public open class ReactViewGroup public constructor(context: Context?) :
         }
       }
       inSubviewClippingLoop = false
+    }
+  }
+
+  override fun setScaleX(scaleX: Float) {
+    val changed = getScaleX() != scaleX
+    super.setScaleX(scaleX)
+    if (changed) {
+      LoomPaintHost.scaleChanged(this)
+    }
+  }
+
+  override fun setScaleY(scaleY: Float) {
+    val changed = getScaleY() != scaleY
+    super.setScaleY(scaleY)
+    if (changed) {
+      LoomPaintHost.scaleChanged(this)
     }
   }
 
