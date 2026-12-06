@@ -27,8 +27,12 @@ namespace facebook::react {
  */
 class LoomPaint {
  public:
-  /** The frame's header: `[version, bleedT, bleedR, bleedB, bleedL, aboveStart, total]`. */
-  static constexpr int kHeader = 7;
+  /**
+   * The frame's header: `[version, bleedT, bleedR, bleedB, bleedL, aboveStart, total, staticBelowEnd, staticAboveEnd,
+   * programId]`. The ops in `[kHeader, staticBelowEnd)` and `[aboveStart, staticAboveEnd)` hold no native value, so they
+   * are the same in every frame of the program `programId`: a platform can draw them once and keep the result.
+   */
+  static constexpr int kHeader = 10;
 
   enum Op : int {
     kRRect = 1,
