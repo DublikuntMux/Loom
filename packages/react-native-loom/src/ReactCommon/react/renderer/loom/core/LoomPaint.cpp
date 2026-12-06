@@ -165,9 +165,9 @@ struct LoomPaint::Program {
   bool hasPaint{true};
   /** Frames per second the program asks for while it animates; 0 is the display's rate. */
   double fps{0};
-  /** How many leading items of `below` and of `above` are constant, and the id the platform keys its caches by. */
-  size_t staticBelow{0};
-  size_t staticAbove{0};
+  /** The longest run of constant items in `below` and in `above` as `[start, end)`, and the id platforms key caches by. */
+  size_t belowRunStart{0}, belowRunEnd{0};
+  size_t aboveRunStart{0}, aboveRunEnd{0};
   uint32_t id{0};
   int warpKind{0};
   Num warpArgs[LoomPaint::kWarpArgs];
@@ -275,12 +275,41 @@ bool isStatic(const ItemX& item) {
   return true;
 }
 
-size_t staticPrefix(const std::vector<ItemX>& items) {
-  size_t count = 0;
-  while (count < items.size() && isStatic(items[count])) {
-    ++count;
+size_t weight(const ItemX& item) {
+  size_t total = 1;
+  for (const auto& child : item.items) {
+    total += weight(child);
   }
-  return count;
+  return total;
+}
+
+/** The longest run of constant items, by shape count; empty when it is too short to be worth keeping drawn. */
+void staticRun(const std::vector<ItemX>& items, size_t& start, size_t& end) {
+  constexpr size_t kMinWeight = 2;
+  size_t bestStart = 0, bestEnd = 0, bestWeight = 0;
+  size_t i = 0;
+  while (i < items.size()) {
+    if (!isStatic(items[i])) {
+      ++i;
+      continue;
+    }
+    size_t j = i, w = 0;
+    while (j < items.size() && isStatic(items[j])) {
+      w += weight(items[j]);
+      ++j;
+    }
+    if (w > bestWeight) {
+      bestStart = i;
+      bestEnd = j;
+      bestWeight = w;
+    }
+    i = j;
+  }
+  if (bestWeight < kMinWeight) {
+    bestStart = bestEnd = 0;
+  }
+  start = bestStart;
+  end = bestEnd;
 }
 
 struct Compiler {
@@ -700,8 +729,8 @@ std::shared_ptr<Program> compile(const folly::dynamic& source) {
   program->below = compiler.items(source.getDefault("below", folly::dynamic::array()));
   program->above = compiler.items(source.getDefault("above", folly::dynamic::array()));
   program->hasPaint = !program->below.empty() || !program->above.empty();
-  program->staticBelow = staticPrefix(program->below);
-  program->staticAbove = staticPrefix(program->above);
+  staticRun(program->below, program->belowRunStart, program->belowRunEnd);
+  staticRun(program->above, program->aboveRunStart, program->aboveRunEnd);
   static std::atomic<uint32_t> nextProgramId{0};
   program->id = ++nextProgramId;
   program->fps = std::clamp(source.getDefault("fps", 0).asDouble(), 0.0, 240.0);
@@ -1637,18 +1666,22 @@ void emitFrame(
       emitItem(c, items[i]);
     }
   };
-  emitRange(program.below, 0, program.staticBelow);
+  emitRange(program.below, 0, program.belowRunStart);
   out[7] = static_cast<float>(out.size());
-  emitRange(program.below, program.staticBelow, program.below.size());
-  out[5] = static_cast<float>(out.size());
-  emitRange(program.above, 0, program.staticAbove);
+  emitRange(program.below, program.belowRunStart, program.belowRunEnd);
   out[8] = static_cast<float>(out.size());
-  emitRange(program.above, program.staticAbove, program.above.size());
-  out[9] = static_cast<float>(program.id);
+  emitRange(program.below, program.belowRunEnd, program.below.size());
+  out[5] = static_cast<float>(out.size());
+  emitRange(program.above, 0, program.aboveRunStart);
+  out[9] = static_cast<float>(out.size());
+  emitRange(program.above, program.aboveRunStart, program.aboveRunEnd);
+  out[10] = static_cast<float>(out.size());
+  emitRange(program.above, program.aboveRunEnd, program.above.size());
+  out[11] = static_cast<float>(program.id);
   if (out.size() > kMaxFloats) {
     out.resize(LoomPaint::kHeader);
     out[5] = static_cast<float>(LoomPaint::kHeader);
-    out[7] = out[8] = static_cast<float>(LoomPaint::kHeader);
+    out[7] = out[8] = out[9] = out[10] = static_cast<float>(LoomPaint::kHeader);
   }
   out[6] = static_cast<float>(out.size());
   live = c.listsLive;

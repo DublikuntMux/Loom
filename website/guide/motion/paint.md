@@ -228,10 +228,10 @@ comes back.
 
 ## Constant shapes are drawn once
 
-Shapes at the start of a paint that read no native value (no clock, touch, size or list) are drawn
-once and reused while the others animate, so a paint with a large static scene and one moving shape
-costs about the moving shape. Put the constant shapes first. This needs Android 10 or later on
-Android; older versions draw everything each frame.
+The longest run of shapes in a paint that read no native value (no clock, touch, size or list) is
+drawn once and reused while the others animate, in its place in the drawing order. A paint with a
+large static scene and a few moving shapes costs about the moving shapes. On Android this needs
+Android 10 or later; older versions draw everything each frame.
 
 ## Pressing shapes
 

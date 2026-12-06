@@ -17,9 +17,9 @@ struct RCTLoomPaintHeader {
   float bleedTop, bleedRight, bleedBottom, bleedLeft;
   size_t aboveStart;
   size_t total;
-  /** End of the leading ops of each section that never change while `programId` stays the same. */
-  size_t staticBelowEnd;
-  size_t staticAboveEnd;
+  /** The run of ops in each section that never changes while `programId` stays the same; empty at its section's start. */
+  size_t belowRunStart, belowRunEnd;
+  size_t aboveRunStart, aboveRunEnd;
   float programId;
 };
 
@@ -46,8 +46,8 @@ bool RCTLoomPaintReadHeader(const float *frame, size_t count, RCTLoomPaintHeader
       commandBuffer:(id<MTLCommandBuffer>)commandBuffer;
 
 /**
- * As above, drawing only `part` of the section: 0 all of it, 1 its constant leading ops, 2 the rest (which goes on
- * top of the constant ops, drawn or copied in before with `clear:NO`).
+ * As above, drawing only `part` of the section: 0 all of it, 1 its constant run, 2 the ops before the run, 3 the ops
+ * after it. Parts 2 and 3 go on top of what the texture holds (`clear:NO`).
  */
 - (BOOL)encodeFrame:(const float *)frame
               count:(size_t)count
@@ -57,6 +57,9 @@ bool RCTLoomPaintReadHeader(const float *frame, size_t count, RCTLoomPaintHeader
               clear:(BOOL)clear
             texture:(id<MTLTexture>)texture
       commandBuffer:(id<MTLCommandBuffer>)commandBuffer;
+
+/** Draws `source` (the same size, premultiplied) over `texture`. */
+- (BOOL)compositeTexture:(id<MTLTexture>)source onto:(id<MTLTexture>)texture commandBuffer:(id<MTLCommandBuffer>)commandBuffer;
 
 /** Compiles the shaders on a background queue so the first draw does not wait for them. */
 - (void)prewarm;

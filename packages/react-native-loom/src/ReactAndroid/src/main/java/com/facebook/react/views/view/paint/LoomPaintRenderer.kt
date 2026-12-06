@@ -706,7 +706,7 @@ internal class LoomPaintRenderer {
   }
 
   internal companion object {
-    const val HEADER = 10
+    const val HEADER = 12
     const val BLEED_T = 1
     const val BLEED_R = 2
     const val BLEED_B = 3
