@@ -155,6 +155,7 @@ module.exports = {
   line: nothing,
   arc: nothing,
   path: nothing,
+  text: nothing,
   svg: Object.assign(() => null, {info: () => ({width: 0, height: 0, ids: []})}),
   linear: nothing,
   radial: nothing,

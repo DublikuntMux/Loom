@@ -170,6 +170,7 @@ module.exports = {
   line: api.line,
   arc: api.arc,
   path: api.path,
+  text: api.text,
   svg: api.svg,
   linear: api.linear,
   radial: api.radial,

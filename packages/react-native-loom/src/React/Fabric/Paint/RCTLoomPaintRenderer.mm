@@ -7,6 +7,8 @@
 
 #import "RCTLoomPaintRenderer.h"
 
+#import <CoreText/CoreText.h>
+#import <UIKit/UIKit.h>
 #import <simd/simd.h>
 #include <algorithm>
 #include <cmath>
@@ -17,7 +19,7 @@
 
 namespace {
 
-enum Op { kRRect = 1, kCircle = 2, kOval = 3, kLine = 4, kArc = 5, kPath = 6, kPush = 10, kPop = 11, kClip = 12 };
+enum Op { kRRect = 1, kCircle = 2, kOval = 3, kLine = 4, kArc = 5, kPath = 6, kText = 7, kPush = 10, kPop = 11, kClip = 12 };
 constexpr int kHeader = 7;
 constexpr int kMaxStops = 16;
 constexpr int kMaxClips = 4;
@@ -334,6 +336,9 @@ struct Cmd {
   float v[8] = {};
   size_t pathStart = 0;
   int pathCount = 0;
+  // Text: the outline of the string at its origin (owned by the text cache) and where it sits.
+  const float *pathPtr = nullptr;
+  float ox = 0, oy = 0;
   float opacity = 1;
   int blend = 0;
   PaintD fill, stroke;
@@ -458,8 +463,94 @@ bool readStyle(Reader &r, Cmd &c)
   return r.ok;
 }
 
+uint64_t hashFloats(const float *f, size_t n, uint64_t h);
+
+struct TextOutline {
+  std::vector<float> data;
+  int count = 0;
+  float width = 0;
+};
+using TextCache = std::unordered_map<uint64_t, std::shared_ptr<TextOutline>>;
+
+UIFontWeight uiWeight(float w)
+{
+  static const float at[9] = {100, 200, 300, 400, 500, 600, 700, 800, 900};
+  static const float to[9] = {-0.8f, -0.6f, -0.4f, 0.0f, 0.23f, 0.3f, 0.4f, 0.56f, 0.62f};
+  if (w <= at[0]) return to[0];
+  for (int i = 1; i < 9; i++) {
+    if (w <= at[i]) return to[i - 1] + (to[i] - to[i - 1]) * (w - at[i - 1]) / (at[i] - at[i - 1]);
+  }
+  return to[8];
+}
+
+static void appendCodePoint(NSMutableString *s, uint32_t u)
+{
+  if (u == 0 || u > 0x10FFFF || (u >= 0xD800 && u <= 0xDFFF)) return;
+  const uint32_t le = CFSwapInt32HostToLittle(u);
+  NSString *piece = [[NSString alloc] initWithBytes:&le length:4 encoding:NSUTF32LittleEndianStringEncoding];
+  if (piece != nil) [s appendString:piece];
+}
+
+// The glyph outlines of `text` in `family` at `weight` and `size`, in points with the baseline at y = 0 and y down.
+std::shared_ptr<TextOutline> makeOutline(const float *family, int familyLength, const float *text, int textLength, float size, float weight)
+{
+  NSMutableString *name = [NSMutableString string];
+  for (int i = 0; i < familyLength; i++) appendCodePoint(name, (uint32_t)family[i]);
+  NSMutableString *string = [NSMutableString string];
+  for (int i = 0; i < textLength; i++) appendCodePoint(string, (uint32_t)text[i]);
+  UIFont *font = nil;
+  const UIFontWeight w = uiWeight(weight);
+  if (name.length > 0) {
+    UIFontDescriptor *d = [UIFontDescriptor fontDescriptorWithFontAttributes:@{
+      UIFontDescriptorFamilyAttribute : name,
+      UIFontDescriptorTraitsAttribute : @{UIFontWeightTrait : @(w)}
+    }];
+    font = [UIFont fontWithDescriptor:d size:size];
+  }
+  if (font == nil) font = [UIFont systemFontOfSize:size weight:w];
+  auto out = std::make_shared<TextOutline>();
+  NSAttributedString *as = [[NSAttributedString alloc] initWithString:string attributes:@{NSFontAttributeName : font}];
+  CTLineRef line = CTLineCreateWithAttributedString((__bridge CFAttributedStringRef)as);
+  out->width = (float)CTLineGetTypographicBounds(line, NULL, NULL, NULL);
+  CFArrayRef runs = CTLineGetGlyphRuns(line);
+  for (CFIndex r = 0; r < CFArrayGetCount(runs); r++) {
+    CTRunRef run = (CTRunRef)CFArrayGetValueAtIndex(runs, r);
+    const CFIndex n = CTRunGetGlyphCount(run);
+    if (n <= 0) continue;
+    CFDictionaryRef attrs = CTRunGetAttributes(run);
+    CTFontRef runFont = (CTFontRef)CFDictionaryGetValue(attrs, kCTFontAttributeName);
+    std::vector<CGGlyph> glyphs((size_t)n);
+    std::vector<CGPoint> positions((size_t)n);
+    CTRunGetGlyphs(run, CFRangeMake(0, 0), glyphs.data());
+    CTRunGetPositions(run, CFRangeMake(0, 0), positions.data());
+    for (CFIndex g = 0; g < n; g++) {
+      CGPathRef gp = CTFontCreatePathForGlyph(runFont, glyphs[(size_t)g], NULL);
+      if (gp == NULL) continue;
+      struct Ctx { TextOutline *out; CGPoint at; } ctx{out.get(), positions[(size_t)g]};
+      CGPathApply(gp, &ctx, [](void *info, const CGPathElement *e) {
+        auto *c = (Ctx *)info;
+        auto put = [&](CGPoint p) {
+          c->out->data.push_back((float)(c->at.x + p.x));
+          c->out->data.push_back((float)(-(c->at.y + p.y)));
+        };
+        switch (e->type) {
+          case kCGPathElementMoveToPoint: c->out->data.push_back(0); put(e->points[0]); break;
+          case kCGPathElementAddLineToPoint: c->out->data.push_back(1); put(e->points[0]); break;
+          case kCGPathElementAddQuadCurveToPoint: c->out->data.push_back(2); put(e->points[0]); put(e->points[1]); break;
+          case kCGPathElementAddCurveToPoint: c->out->data.push_back(3); put(e->points[0]); put(e->points[1]); put(e->points[2]); break;
+          case kCGPathElementCloseSubpath: c->out->data.push_back(4); break;
+        }
+        c->out->count++;
+      });
+      CGPathRelease(gp);
+    }
+  }
+  CFRelease(line);
+  return out;
+}
+
 // Decodes [from, to) of the frame; false when any op is truncated or unknown.
-bool decode(const float *f, size_t from, size_t to, std::vector<Cmd> &out)
+bool decode(const float *f, size_t from, size_t to, std::vector<Cmd> &out, TextCache &texts)
 {
   out.clear();
   Reader r{f, from, to};
@@ -496,6 +587,41 @@ bool decode(const float *f, size_t from, size_t to, std::vector<Cmd> &out)
         }
         break;
       }
+      case kText: {
+        if (!r.has(6)) {
+          r.ok = false;
+          break;
+        }
+        const float x = r.next(), y = r.next(), size = r.next(), weight = r.next();
+        const int align = toInt(r.next(), 0, 2);
+        const int familyLength = toInt(r.next(), 0, 64);
+        if (!r.has((size_t)familyLength + 1)) {
+          r.ok = false;
+          break;
+        }
+        const float *family = f + r.i;
+        r.i += familyLength;
+        const int textLength = toInt(r.next(), 0, 512);
+        if (!r.has((size_t)textLength)) {
+          r.ok = false;
+          break;
+        }
+        const float *text = f + r.i;
+        r.i += textLength;
+        uint64_t key = hashFloats(family, (size_t)familyLength, 1469598103934665603ULL);
+        key = hashFloats(text, (size_t)textLength, key);
+        const float sw[2] = {size, weight};
+        key = hashFloats(sw, 2, key);
+        auto &slot = texts[key];
+        if (!slot) slot = makeOutline(family, familyLength, text, textLength, std::max(size, 0.1f), weight);
+        c.op = kPath;
+        c.v[0] = 0;
+        c.pathPtr = slot->data.data();
+        c.pathCount = slot->count;
+        c.ox = x - (align == 1 ? slot->width / 2 : align == 2 ? slot->width : 0);
+        c.oy = y;
+        break;
+      }
       case kPush:
         for (int i = 0; i < 7; i++) c.v[i] = r.next();
         break;
@@ -507,7 +633,7 @@ bool decode(const float *f, size_t from, size_t to, std::vector<Cmd> &out)
       default:
         return false;
     }
-    if (c.op >= kRRect && c.op <= kPath && r.ok) {
+    if (((c.op >= kRRect && c.op <= kPath) || c.pathPtr != nullptr) && r.ok) {
       readStyle(r, c);
     }
     if (!r.ok) {
@@ -529,7 +655,8 @@ struct Sub {
 void flattenPath(const float *f, const Cmd &c, float tol, std::vector<Sub> &subs)
 {
   subs.clear();
-  size_t i = c.pathStart;
+  if (c.pathPtr != nullptr) f = c.pathPtr;
+  size_t i = c.pathPtr != nullptr ? 0 : c.pathStart;
   Pt cur{0, 0};
   auto sane = [](float v) { return std::isfinite(v) ? v : 0.0f; };
   for (int s = 0; s < c.pathCount; s++) {
@@ -860,6 +987,7 @@ bool RCTLoomPaintReadHeader(const float *f, size_t n, RCTLoomPaintHeader *h)
   size_t _maskBytes;
   uint64_t _tick;
   std::vector<Cmd> _cmds;
+  TextCache _texts;
   std::vector<Sub> _subs;
   std::vector<Poly> _polys;
   std::vector<float> _accum;
@@ -960,6 +1088,7 @@ bool RCTLoomPaintReadHeader(const float *f, size_t n, RCTLoomPaintHeader *h)
 {
   std::lock_guard<std::mutex> guard(_lock);
   _masks.clear();
+  _texts.clear();
   _maskBytes = 0;
   [_uniformPool removeAllObjects];
 }
@@ -971,18 +1100,20 @@ bool RCTLoomPaintReadHeader(const float *f, size_t n, RCTLoomPaintHeader *h)
 - (const Mask *)maskFor:(const Cmd &)c frame:(const float *)f layer:(int)layer density:(float)density
 {
   size_t segFloats = 0;
+  const size_t start = c.pathPtr != nullptr ? 0 : c.pathStart;
+  if (c.pathPtr != nullptr) f = c.pathPtr;
   {
-    size_t i = c.pathStart;
+    size_t i = start;
     static const int operands[5] = {2, 2, 4, 6, 0};
     for (int s = 0; s < c.pathCount; s++) {
       i += 1 + operands[toInt(f[i], 0, 4)];
     }
-    segFloats = i - c.pathStart;
+    segFloats = i - start;
   }
   const float bin = std::round(std::log2(std::max(density, 1e-3f)) * 4);
   const bool castFill = c.fill.kind != 0 || c.width <= 0 || c.stroke.kind == 0;
   float style[8] = {(float)layer, c.v[0], bin, c.width, (float)c.cap, (float)c.join, c.blur * (layer == 2), (float)castFill};
-  uint64_t key = hashFloats(f + c.pathStart, segFloats, 1469598103934665603ULL);
+  uint64_t key = hashFloats(f + start, segFloats, 1469598103934665603ULL);
   key = hashFloats(style, 8, key);
   auto it = _masks.find(key);
   _tick++;
@@ -1128,7 +1259,10 @@ static PaintU makePaint(const PaintD &p)
   }
   const size_t from = section == 0 ? (size_t)kHeader : head.aboveStart;
   const size_t to = section == 0 ? head.aboveStart : head.total;
-  if (!decode(f, from, to, _cmds)) {
+  if (_texts.size() > 64) {
+    _texts.clear();
+  }
+  if (!decode(f, from, to, _cmds, _texts)) {
     return NO;
   }
   if ([self pipelineForBlend:0 pass:0] == nil) {
@@ -1239,6 +1373,11 @@ static PaintU makePaint(const PaintD &p)
     const float sigma = c.blur * 0.5f;
     const float hs = hasStroke ? c.width * 0.5f : 0;
 
+    Xf shapeXf = cur;
+    if (c.pathPtr != nullptr) {
+      shapeXf.tx += cur.a * c.ox + cur.c * c.oy;
+      shapeXf.ty += cur.b * c.ox + cur.d * c.oy;
+    }
     ShapeU S;
     std::memset(&S, 0, sizeof(S));
     S.mat = simd_make_float4(cur.a, cur.b, cur.c, cur.d);
@@ -1330,13 +1469,13 @@ static PaintU makePaint(const PaintD &p)
     if (bx0 > bx1 || by0 > by1) {
       continue;
     }
-    const float px[4] = {cur.a * bx0 + cur.c * by0 + cur.tx, cur.a * bx1 + cur.c * by0 + cur.tx, cur.a * bx0 + cur.c * by1 + cur.tx, cur.a * bx1 + cur.c * by1 + cur.tx};
-    const float py[4] = {cur.b * bx0 + cur.d * by0 + cur.ty, cur.b * bx1 + cur.d * by0 + cur.ty, cur.b * bx0 + cur.d * by1 + cur.ty, cur.b * bx1 + cur.d * by1 + cur.ty};
+    const float px[4] = {shapeXf.a * bx0 + shapeXf.c * by0 + shapeXf.tx, shapeXf.a * bx1 + shapeXf.c * by0 + shapeXf.tx, shapeXf.a * bx0 + shapeXf.c * by1 + shapeXf.tx, shapeXf.a * bx1 + shapeXf.c * by1 + shapeXf.tx};
+    const float py[4] = {shapeXf.b * bx0 + shapeXf.d * by0 + shapeXf.ty, shapeXf.b * bx1 + shapeXf.d * by0 + shapeXf.ty, shapeXf.b * bx0 + shapeXf.d * by1 + shapeXf.ty, shapeXf.b * bx1 + shapeXf.d * by1 + shapeXf.ty};
     if (*std::max_element(px, px + 4) < 0 || *std::min_element(px, px + 4) > vw || *std::max_element(py, py + 4) < 0 || *std::min_element(py, py + 4) > vh) {
       continue;
     }
 
-    S.trn = simd_make_float4(cur.tx, cur.ty, k, (float)type);
+    S.trn = simd_make_float4(shapeXf.tx, shapeXf.ty, k, (float)type);
     S.misc = simd_make_float4(std::min(1.0f, std::max(0.0f, c.opacity * alpha)), (float)c.blend, hasStroke ? c.width : 0, cap);
     S.shd = simd_make_float4(c.dx, c.dy, sigma, hasShadow ? 1.0f : 0.0f);
     S.shc = simd_make_float4(c.sc[0], c.sc[1], c.sc[2], c.sc[3]);

@@ -121,7 +121,7 @@ struct SegX {
 };
 
 struct ItemX {
-  enum class Kind : uint8_t { RRect, Circle, Oval, Line, Arc, Path, Group, Each } kind{Kind::RRect};
+  enum class Kind : uint8_t { RRect, Circle, Oval, Line, Arc, Path, Text, Group, Each } kind{Kind::RRect};
   Num n[6];
   bool radii4{false};
   Num r[4];
@@ -130,6 +130,10 @@ struct ItemX {
   /** Nonzero when the shape or group has press handlers: the id JavaScript gave them. */
   int hit{0};
   std::vector<SegX> path;
+  // Text: code points of the string and of the font family, the alignment (0 left, 1 center, 2 right).
+  std::vector<float> text;
+  std::vector<float> family;
+  int align{0};
   // Path effects: the stroke is cut to [trimStart, trimEnd] of its length and dashed.
   bool hasTrim{false};
   Num trimStart, trimEnd;
@@ -464,6 +468,32 @@ struct Compiler {
         }
       }
       item.dashOffset = num(value.getDefault("dashOffset", 0));
+    } else if (type == "text") {
+      item.kind = ItemX::Kind::Text;
+      n(0, "x");
+      n(1, "y");
+      n(2, "size", 14);
+      n(3, "weight", 400);
+      const auto codePoints = [](const folly::dynamic* source, std::vector<float>& out, size_t limit) {
+        if (source == nullptr || !source->isString()) {
+          return;
+        }
+        const auto& s = source->getString();
+        for (size_t i = 0; i < s.size() && out.size() < limit;) {
+          const auto byte = static_cast<unsigned char>(s[i]);
+          const size_t length = byte < 0x80 ? 1 : byte < 0xE0 ? 2 : byte < 0xF0 ? 3 : 4;
+          uint32_t cp = length == 1 ? byte : byte & (0xFF >> (length + 1));
+          for (size_t k = 1; k < length && i + k < s.size(); ++k) {
+            cp = (cp << 6) | (static_cast<unsigned char>(s[i + k]) & 0x3F);
+          }
+          out.push_back(static_cast<float>(cp));
+          i += length;
+        }
+      };
+      codePoints(value.get_ptr("text"), item.text, 512);
+      codePoints(value.get_ptr("family"), item.family, 64);
+      const auto* align = value.get_ptr("align");
+      item.align = align != nullptr && align->isString() ? (align->getString() == "center" ? 1 : align->getString() == "right" ? 2 : 0) : 0;
     } else {
       throw std::invalid_argument("unknown shape '" + type + "'");
     }
@@ -934,6 +964,27 @@ void emitItem(Context& c, const ItemX& item) {
       push(c, evalNum(c, item.n[3]));
       push(c, evalNum(c, item.n[4]));
       c.out.push_back(item.useCenter ? 1.0f : 0.0f);
+      emitStyle(c, item.style, false);
+      return;
+    }
+    case ItemX::Kind::Text: {
+      if (item.text.empty() || !styleVisible(c, item.style, false)) {
+        return;
+      }
+      const double size = evalNum(c, item.n[2]);
+      if (size <= 0) {
+        return;
+      }
+      c.out.push_back(static_cast<float>(LoomPaint::kText));
+      push(c, evalNum(c, item.n[0]));
+      push(c, evalNum(c, item.n[1]));
+      push(c, size);
+      push(c, std::clamp(evalNum(c, item.n[3]), 1.0, 1000.0));
+      c.out.push_back(static_cast<float>(item.align));
+      c.out.push_back(static_cast<float>(item.family.size()));
+      c.out.insert(c.out.end(), item.family.begin(), item.family.end());
+      c.out.push_back(static_cast<float>(item.text.size()));
+      c.out.insert(c.out.end(), item.text.begin(), item.text.end());
       emitStyle(c, item.style, false);
       return;
     }

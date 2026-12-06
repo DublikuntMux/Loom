@@ -73,6 +73,12 @@ Decoded decode(const std::vector<float>& f) {
         }
         break;
       }
+      case LoomPaint::kText: {
+        i += 5;
+        i += 1 + static_cast<size_t>(f[i]);
+        i += 1 + static_cast<size_t>(f[i]);
+        break;
+      }
       case LoomPaint::kPush: i += 7; continue;
       case LoomPaint::kPop: continue;
       case LoomPaint::kClipRRect: i += 8; continue;
@@ -368,6 +374,27 @@ TEST(LoomPaint, DashSplitsTheStrokeAndFillStaysWhole) {
   const auto ops = decode(g).ops;
   ASSERT_EQ(ops.size(), 2u);
   EXPECT_EQ(ops[0], static_cast<int>(LoomPaint::kPath));
+}
+
+TEST(LoomPaint, TextIsEncodedAsCodePointsBeforeItsStyle) {
+  Cleanup cleanup;
+  const auto f = frameOf(
+      R"({"v":1,"below":[{"t":"text","x":4,"y":20,"size":16,"weight":700,"align":"center","family":"serif","text":"Aé€😀","fill":-1}],"above":[]})");
+  size_t i = LoomPaint::kHeader;
+  EXPECT_EQ(f[i++], static_cast<float>(LoomPaint::kText));
+  EXPECT_EQ(f[i], 4);
+  EXPECT_EQ(f[i + 2], 16);
+  EXPECT_EQ(f[i + 3], 700);
+  EXPECT_EQ(f[i + 4], 1); // center
+  i += 5;
+  ASSERT_EQ(f[i++], 5); // serif
+  i += 5;
+  ASSERT_EQ(f[i++], 4);
+  EXPECT_EQ(f[i], 'A');
+  EXPECT_EQ(f[i + 1], 0xE9);
+  EXPECT_EQ(f[i + 2], 0x20AC);
+  EXPECT_EQ(f[i + 3], 0x1F600);
+  EXPECT_EQ(decode(f).ops.size(), 1u);
 }
 
 TEST(LoomPaint, NoiseIsSmoothBoundedAndRepeatable) {

@@ -601,6 +601,46 @@ function path(options) {
   return out;
 }
 
+const ALIGNS = {left: true, center: true, right: true};
+const MAX_TEXT = 512;
+
+/**
+ * `text({x, y, text, size, weight, align, family, fill, stroke})`: one line of text with its baseline at `y`, drawn
+ * from the font's outlines, so it takes gradients, strokes, shadows and native values like any shape. `align` is the
+ * side of `x` the text sits on. It does not wrap or truncate; use a `Text` view for that.
+ */
+function text(options) {
+  checkOptions(options, 'text');
+  if (typeof options.text !== 'string') {
+    fail('text() takes the string to draw as text', options.text);
+  }
+  if (options.text.length > MAX_TEXT) {
+    fail(`text() draws up to ${MAX_TEXT} characters`, options.text.length);
+  }
+  if (options.align !== undefined && ALIGNS[options.align] !== true) {
+    fail('text() align is left, center or right', options.align);
+  }
+  if (options.family !== undefined && typeof options.family !== 'string') {
+    fail('text() family is a font family name', options.family);
+  }
+  const style = styleOf(options, 'text', true);
+  if (style.fill === undefined && style.stroke === undefined) {
+    style.fill = -16777216;
+  }
+  return {
+    [IS_ITEM]: true,
+    t: 'text',
+    x: optionalNum(options.x, 'text() x', 0),
+    y: optionalNum(options.y, 'text() y', 0),
+    size: optionalNum(options.size, 'text() size', 14),
+    weight: optionalNum(options.weight, 'text() weight', 400),
+    align: options.align,
+    family: options.family,
+    text: options.text,
+    ...style,
+  };
+}
+
 function flatten(value, out, what) {
   if (value === undefined || value === null || value === false) {
     return out;
@@ -612,7 +652,7 @@ function flatten(value, out, what) {
     return out;
   }
   if (typeof value !== 'object' || value[IS_ITEM] !== true) {
-    fail(`${what} holds shapes (rect, roundRect, circle, oval, line, arc, path, group, each), bleed() and above()`, value);
+    fail(`${what} holds shapes (rect, roundRect, circle, oval, line, arc, path, text, group, each), bleed() and above()`, value);
   }
   out.push(value);
   return out;
@@ -909,6 +949,7 @@ module.exports = {
   line,
   arc,
   path,
+  text,
   linear,
   radial,
   sweep,
