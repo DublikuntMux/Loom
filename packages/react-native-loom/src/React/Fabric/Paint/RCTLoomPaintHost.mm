@@ -15,6 +15,7 @@
 #include <atomic>
 #include <cstring>
 #include <memory>
+#import <CoreVideo/CoreVideo.h>
 #import <QuartzCore/CAMetalLayer.h>
 #import <QuartzCore/QuartzCore.h>
 #import <simd/simd.h>
@@ -118,12 +119,99 @@ static const CGFloat kWarpMaxTextureScale = 2;
 
 @end
 
+// A painted view that does not animate draws the same pixels as any other view with the same frame, size and scale. Those
+// pixels are drawn once into an IOSurface and every such view's layer shows it, so identical rows cost a lookup each.
+@interface RCTLoomSurface : NSObject {
+ @public
+  std::vector<float> floats;
+  size_t width, height;
+  float scale;
+  CVPixelBufferRef buffer;
+  BOOL ready;
+  NSMutableArray<CALayer *> *waiting;
+  uint64_t lastUse;
+  size_t bytes;
+}
+@end
+@implementation RCTLoomSurface
+- (void)dealloc
+{
+  if (buffer != NULL) {
+    CVPixelBufferRelease(buffer);
+  }
+}
+@end
+
+static NSMutableDictionary<NSNumber *, NSMutableArray<RCTLoomSurface *> *> *RCTLoomSurfaces;
+static size_t RCTLoomSurfaceBytes;
+static uint64_t RCTLoomSurfaceUse;
+static const size_t kSurfaceBudget = 48u << 20;
+static const size_t kSurfaceMaxFloats = 8192;
+
+static id<MTLCommandBuffer> RCTLoomSurfaceBatch;
+static NSMutableArray<RCTLoomSurface *> *RCTLoomSurfaceBatchPending;
+static BOOL RCTLoomSurfaceFlushScheduled;
+
+// New surfaces drawn during one run-loop turn go to the GPU in one command buffer; the layers waiting for them get their
+// contents when it completes, without the main thread waiting for it.
+static void RCTLoomSurfacesFlush(void)
+{
+  RCTLoomSurfaceFlushScheduled = NO;
+  id<MTLCommandBuffer> cb = RCTLoomSurfaceBatch;
+  NSArray<RCTLoomSurface *> *pending = RCTLoomSurfaceBatchPending;
+  RCTLoomSurfaceBatch = nil;
+  RCTLoomSurfaceBatchPending = nil;
+  if (cb == nil) {
+    return;
+  }
+  [cb addCompletedHandler:^(id<MTLCommandBuffer>) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+      for (RCTLoomSurface *surface in pending) {
+        surface->ready = YES;
+        IOSurfaceRef io = CVPixelBufferGetIOSurface(surface->buffer);
+        for (CALayer *layer in surface->waiting) {
+          layer.contents = (__bridge id)io;
+        }
+        [surface->waiting removeAllObjects];
+      }
+    });
+  }];
+  [cb commit];
+}
+
+static void RCTLoomSurfacesClear(void)
+{
+  [RCTLoomSurfaces removeAllObjects];
+  RCTLoomSurfaceBytes = 0;
+}
+
+static void RCTLoomSurfacesTrim(void)
+{
+  while (RCTLoomSurfaceBytes > kSurfaceBudget) {
+    RCTLoomSurface *oldest = nil;
+    NSNumber *oldestKey = nil;
+    for (NSNumber *key in RCTLoomSurfaces) {
+      for (RCTLoomSurface *s in RCTLoomSurfaces[key]) {
+        if (oldest == nil || s->lastUse < oldest->lastUse) {
+          oldest = s;
+          oldestKey = key;
+        }
+      }
+    }
+    if (oldest == nil) {
+      break;
+    }
+    [RCTLoomSurfaces[oldestKey] removeObject:oldest];
+    RCTLoomSurfaceBytes -= oldest->bytes;
+  }
+}
+
 @implementation RCTLoomPaintHost {
   BOOL _hasBleed;
   __weak UIView *_view;
   Tag _tag;
-  CAMetalLayer *_below;
-  CAMetalLayer *_above;
+  CALayer *_below;
+  CALayer *_above;
   RCTLoomPaintTouchObserver *_touchObserver;
   std::vector<float> _frame;
   std::vector<float> _drawn;
@@ -164,6 +252,7 @@ static const CGFloat kWarpMaxTextureScale = 2;
   CGFloat _staticScale[2];
 }
 
+static void RCTLoomSurfacesClear(void);
 static NSMapTable<NSNumber *, RCTLoomPaintHost *> *RCTLoomPaintHosts;
 static NSMutableSet<RCTLoomPaintHost *> *RCTLoomPaintPending;
 static CADisplayLink *RCTLoomPaintLink;
@@ -235,6 +324,7 @@ static UIWindow *RCTLoomPaintKeyWindow(void)
                                                      queue:nil
                                                 usingBlock:^(NSNotification *) {
                                                   [[RCTLoomPaintRenderer shared] trimCaches];
+                                                  RCTLoomSurfacesClear();
                                                 }];
 }
 
@@ -538,7 +628,7 @@ static UIWindow *RCTLoomPaintKeyWindow(void)
 
 - (void)renderSection:(int)section
                wanted:(BOOL)wanted
-                layer:(CAMetalLayer *__strong *)slot
+                layer:(CALayer *__strong *)slot
                     z:(CGFloat)z
                  rect:(CGRect)rect
                pixels:(CGSize)pixels
@@ -547,12 +637,21 @@ static UIWindow *RCTLoomPaintKeyWindow(void)
              renderer:(RCTLoomPaintRenderer *)renderer
 {
   UIView *view = _view;
-  CAMetalLayer *layer = *slot;
+  CALayer *existing = *slot;
   if (!wanted) {
-    [layer removeFromSuperlayer];
+    [existing removeFromSuperlayer];
     *slot = nil;
     return;
   }
+  if (!LoomPaint::shared().animating(_tag)) {
+    [self renderStaticSection:section layer:slot z:z rect:rect pixels:pixels scale:scale sync:sync renderer:renderer];
+    return;
+  }
+  if (existing != nil && ![existing isKindOfClass:[CAMetalLayer class]]) {
+    [existing removeFromSuperlayer];
+    *slot = nil;
+  }
+  CAMetalLayer *layer = (CAMetalLayer *)*slot;
   if (layer == nil) {
     layer = [self makeLayerZ:z];
     *slot = layer;
@@ -656,7 +755,7 @@ static UIWindow *RCTLoomPaintKeyWindow(void)
     _staticPixels[section] = pixels;
     _staticScale[section] = scale;
   }
-  CAMetalLayer *layer = section == 0 ? _below : _above;
+  CAMetalLayer *layer = (CAMetalLayer *)(section == 0 ? _below : _above);
   layer.framebufferOnly = NO;
   const size_t runStart = section == 0 ? head.belowRunStart : head.aboveRunStart;
   const size_t from = section == 0 ? (size_t)LoomPaint::kHeader : head.aboveStart;
@@ -677,6 +776,170 @@ static UIWindow *RCTLoomPaintKeyWindow(void)
     return YES;
   }
   return [renderer encodeFrame:_frame.data() count:_frame.size() section:section part:3 scale:(float)scale clear:NO texture:target commandBuffer:cb];
+}
+
+
+#pragma mark - Static paint
+
+- (void)renderStaticSection:(int)section
+                      layer:(CALayer *__strong *)slot
+                          z:(CGFloat)z
+                       rect:(CGRect)rect
+                     pixels:(CGSize)pixels
+                      scale:(CGFloat)scale
+                       sync:(BOOL)sync
+                   renderer:(RCTLoomPaintRenderer *)renderer
+{
+  UIView *view = _view;
+  RCTLoomPaintHeader head;
+  if (!RCTLoomPaintReadHeader(_frame.data(), _frame.size(), &head)) {
+    return;
+  }
+  const size_t from = section == 0 ? (size_t)LoomPaint::kHeader : head.aboveStart;
+  const size_t to = section == 0 ? head.aboveStart : head.total;
+  CALayer *layer = *slot;
+  if (layer != nil && [layer isKindOfClass:[CAMetalLayer class]]) {
+    [layer removeFromSuperlayer];
+    layer = nil;
+  }
+  if (layer == nil) {
+    layer = [CALayer layer];
+    layer.opaque = NO;
+    layer.zPosition = z;
+    layer.actions = @{@"contents": [NSNull null], @"onOrderIn": [NSNull null], @"bounds": [NSNull null], @"position": [NSNull null]};
+    *slot = layer;
+  }
+  if (layer.superlayer != view.layer) {
+    [view.layer addSublayer:layer];
+  }
+  CABasicAnimation *follow = (CABasicAnimation *)[view.layer animationForKey:@"bounds.size"];
+  [CATransaction begin];
+  if ([follow isKindOfClass:[CABasicAnimation class]]) {
+    [CATransaction setDisableActions:NO];
+    [CATransaction setAnimationDuration:follow.duration];
+    [CATransaction setAnimationTimingFunction:follow.timingFunction];
+  } else {
+    [CATransaction setDisableActions:YES];
+  }
+  layer.frame = rect;
+  [CATransaction commit];
+  layer.contentsScale = scale;
+
+  const size_t width = (size_t)pixels.width, height = (size_t)pixels.height;
+  const size_t floatCount = (to - from) + 4;
+  if (floatCount > kSurfaceMaxFloats || width < 1 || height < 1) {
+    // Too large to key: drawn into a surface of its own.
+    RCTLoomSurface *own = [self renderSurfaceFor:nil section:section width:width height:height scale:scale renderer:renderer];
+    if (own != nil) {
+      [own->waiting addObject:layer];
+    }
+    return;
+  }
+  std::vector<float> key;
+  key.reserve(floatCount);
+  for (int i = 1; i <= 4; i++) {
+    key.push_back(_frame[i]);
+  }
+  key.insert(key.end(), _frame.begin() + from, _frame.begin() + to);
+  uint64_t hash = 1469598103934665603ULL;
+  for (float v : key) {
+    uint32_t bits;
+    std::memcpy(&bits, &v, sizeof(bits));
+    hash = (hash ^ bits) * 1099511628211ULL;
+  }
+  hash = (hash ^ (width * 73856093u + height * 19349663u)) * 1099511628211ULL;
+  hash = (hash ^ (uint64_t)(scale * 16)) * 1099511628211ULL;
+  if (RCTLoomSurfaces == nil) {
+    RCTLoomSurfaces = [NSMutableDictionary new];
+  }
+  NSNumber *bucketKey = @(hash);
+  NSMutableArray<RCTLoomSurface *> *bucket = RCTLoomSurfaces[bucketKey];
+  RCTLoomSurface *found = nil;
+  for (RCTLoomSurface *s in bucket) {
+    if (s->width == width && s->height == height && s->scale == (float)scale && s->floats == key) {
+      found = s;
+      break;
+    }
+  }
+  if (found != nil) {
+    found->lastUse = ++RCTLoomSurfaceUse;
+    if (found->ready) {
+      layer.contents = (__bridge id)CVPixelBufferGetIOSurface(found->buffer);
+    } else {
+      [found->waiting addObject:layer];
+    }
+    return;
+  }
+  RCTLoomSurface *made = [self renderSurfaceFor:&key section:section width:width height:height scale:scale renderer:renderer];
+  if (made == nil) {
+    return;
+  }
+  made->floats = key;
+  made->lastUse = ++RCTLoomSurfaceUse;
+  if (bucket == nil) {
+    bucket = [NSMutableArray new];
+    RCTLoomSurfaces[bucketKey] = bucket;
+  }
+  [bucket addObject:made];
+  RCTLoomSurfaceBytes += made->bytes;
+  RCTLoomSurfacesTrim();
+  if (made->ready) {
+    layer.contents = (__bridge id)CVPixelBufferGetIOSurface(made->buffer);
+  } else {
+    [made->waiting addObject:layer];
+  }
+}
+
+// Draws the current frame's section into a new IOSurface. Blocks until the GPU is done when it can (`ready` is then set);
+// otherwise the layers in `waiting` get the surface when it is.
+- (RCTLoomSurface *)renderSurfaceFor:(const std::vector<float> *)key
+                             section:(int)section
+                               width:(size_t)width
+                              height:(size_t)height
+                               scale:(CGFloat)scale
+                            renderer:(RCTLoomPaintRenderer *)renderer
+{
+  NSDictionary *attributes = @{
+    (id)kCVPixelBufferIOSurfacePropertiesKey: @{},
+    (id)kCVPixelBufferMetalCompatibilityKey: @YES,
+  };
+  CVPixelBufferRef buffer = NULL;
+  if (CVPixelBufferCreate(kCFAllocatorDefault, width, height, kCVPixelFormatType_32BGRA, (__bridge CFDictionaryRef)attributes, &buffer) != kCVReturnSuccess ||
+      buffer == NULL) {
+    return nil;
+  }
+  IOSurfaceRef surface = CVPixelBufferGetIOSurface(buffer);
+  MTLTextureDescriptor *td = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm
+                                                                                width:width
+                                                                               height:height
+                                                                            mipmapped:NO];
+  td.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
+  td.storageMode = MTLStorageModeShared;
+  id<MTLTexture> texture = [renderer.device newTextureWithDescriptor:td iosurface:surface plane:0];
+  if (RCTLoomSurfaceBatch == nil) {
+    RCTLoomSurfaceBatch = [renderer.queue commandBuffer];
+    RCTLoomSurfaceBatchPending = [NSMutableArray new];
+  }
+  id<MTLCommandBuffer> cb = RCTLoomSurfaceBatch;
+  if (texture == nil || ![renderer encodeFrame:_frame.data() count:_frame.size() section:section scale:(float)scale clear:YES texture:texture commandBuffer:cb]) {
+    CVPixelBufferRelease(buffer);
+    return nil;
+  }
+  RCTLoomSurface *made = [RCTLoomSurface new];
+  made->width = width;
+  made->height = height;
+  made->scale = (float)scale;
+  made->buffer = buffer;
+  made->waiting = [NSMutableArray new];
+  made->bytes = CVPixelBufferGetBytesPerRow(buffer) * height;
+  [RCTLoomSurfaceBatchPending addObject:made];
+  if (!RCTLoomSurfaceFlushScheduled) {
+    RCTLoomSurfaceFlushScheduled = YES;
+    dispatch_async(dispatch_get_main_queue(), ^{
+      RCTLoomSurfacesFlush();
+    });
+  }
+  return made;
 }
 
 #pragma mark - Warp
@@ -1057,7 +1320,8 @@ static CFRunLoopObserverRef RCTLoomWarpObserver;
   std::vector<CGPoint> origins;
   for (RCTLoomPaintHost *host in RCTLoomPaintHosts.objectEnumerator.allObjects) {
     UIView *kid = host->_view;
-    if (host == self || kid == nil || !LoomPaint::shared().has(host->_tag) || LoomPaint::shared().hasWarp(host->_tag) || ![kid isDescendantOfView:view]) {
+    if (host == self || kid == nil || !LoomPaint::shared().has(host->_tag) || LoomPaint::shared().hasWarp(host->_tag) || !LoomPaint::shared().animating(host->_tag) ||
+        ![kid isDescendantOfView:view]) {
       continue;
     }
     tags.push_back(host->_tag);
