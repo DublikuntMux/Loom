@@ -3,14 +3,14 @@
   "version": "0.88.0",
   "description": "A faster renderer for React Native: replaces Fabric with its own renderer, maintained out of tree as overrides on top of the published react-native package.",
   "author": "Ammar Ahmed",
-  "homepage": "https://github.com/ammarahm-ed/Loom#readme",
+  "homepage": "https://github.com/streetwriters/Loom#readme",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/ammarahm-ed/Loom.git",
+    "url": "git+https://github.com/streetwriters/Loom.git",
     "directory": "packages/react-native-loom"
   },
   "bugs": {
-    "url": "https://github.com/ammarahm-ed/Loom/issues"
+    "url": "https://github.com/streetwriters/Loom/issues"
   },
   "keywords": [
     "react-native",

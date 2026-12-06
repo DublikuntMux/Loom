@@ -113,7 +113,7 @@ module Loom
           s.name         = "LoomRuntimeConfig"
           s.version      = "1.0.0"
           s.summary      = "Where JavaScript runs (loom.js=#{js_thread})."
-          s.homepage     = "https://github.com/ammarahm-ed/Loom"
+          s.homepage     = "https://github.com/streetwriters/Loom"
           s.license      = "MIT"
           s.author       = "Loom"
           s.platforms    = { :ios => "15.1" }
