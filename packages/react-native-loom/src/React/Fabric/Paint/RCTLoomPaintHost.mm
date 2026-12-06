@@ -392,7 +392,6 @@ static UIWindow *RCTLoomPaintKeyWindow(void)
     if (![host isOnScreen]) {
       [host trimIfOffScreenAt:now];
     } else if (LoomPaint::shared().frameDue(tag, now)) {
-      if (host->_offScreenSince != 0 && host->_below == nil) { NSLog(@"LoomTrimDbg redraw tag=%d", (int)tag); }
       host->_offScreenSince = 0;
       [host renderNow];
     }
@@ -410,7 +409,6 @@ static UIWindow *RCTLoomPaintKeyWindow(void)
   if (now - _offScreenSince < 1.0 || (_below == nil && _above == nil && _staticTex[0] == nil && _staticTex[1] == nil)) {
     return;
   }
-  NSLog(@"LoomTrimDbg trimmed tag=%d", (int)_tag);
   [_below removeFromSuperlayer];
   [_above removeFromSuperlayer];
   _below = nil;
