@@ -160,6 +160,11 @@ struct LoomPaint::Program {
   Num bleed[4];
   std::vector<ItemX> below;
   std::vector<ItemX> above;
+  /** A `warp` effect: its kind and numbers, evaluated for the platform's shader each frame. */
+  bool hasWarp{false};
+  bool hasPaint{true};
+  int warpKind{0};
+  Num warpArgs[LoomPaint::kWarpArgs];
   bool clock{false};
   bool touch{false};
   bool hits{false};
@@ -597,6 +602,16 @@ std::shared_ptr<Program> compile(const folly::dynamic& source) {
   compiler.eachCompiled = false;
   program->below = compiler.items(source.getDefault("below", folly::dynamic::array()));
   program->above = compiler.items(source.getDefault("above", folly::dynamic::array()));
+  program->hasPaint = !program->below.empty() || !program->above.empty();
+  if (const auto* warp = source.get_ptr("warp"); warp != nullptr && warp->isObject()) {
+    program->hasWarp = true;
+    program->warpKind = static_cast<int>(std::clamp<int64_t>(warp->getDefault("kind", 0).asInt(), 0, 31));
+    if (const auto* args = warp->get_ptr("args"); args != nullptr && args->isArray()) {
+      for (size_t i = 0; i < args->size() && i < static_cast<size_t>(LoomPaint::kWarpArgs); ++i) {
+        program->warpArgs[i] = compiler.num((*args)[i]);
+      }
+    }
+  }
   for (const auto& node : program->nodes) {
     program->followers =
         program->followers || node.op == LoomPaintAccess::Expr::Op::Timing || node.op == LoomPaintAccess::Expr::Op::Spring;
@@ -1659,7 +1674,74 @@ void LoomPaint::dropTag(Tag tag) {
 
 bool LoomPaint::has(Tag tag) const {
   std::lock_guard lock(mutex_);
-  return states_.count(tag) != 0;
+  const auto found = states_.find(tag);
+  return found != states_.end() && found->second.program->hasPaint;
+}
+
+bool LoomPaint::hasWarp(Tag tag) const {
+  std::lock_guard lock(mutex_);
+  const auto found = states_.find(tag);
+  return found != states_.end() && found->second.program->hasWarp;
+}
+
+bool LoomPaint::warpFor(Tag tag, double nowSeconds, double width, double height, float* out) {
+  bool startDriver = false;
+  {
+    std::lock_guard lock(mutex_);
+    const auto found = states_.find(tag);
+    if (found == states_.end() || !found->second.program->hasWarp) {
+      return false;
+    }
+    auto& state = found->second;
+    const auto& program = *state.program;
+    auto& sources = LoomSources::shared();
+    std::lock_guard sourcesLock(LoomPaintAccess::mutex(sources));
+    if (state.clock0 < 0) {
+      state.clock0 = nowSeconds;
+      state.lastNow = nowSeconds;
+    }
+    const double dt = std::clamp(nowSeconds - state.lastNow, 0.0, 0.1);
+    state.lastNow = nowSeconds;
+    bool moving = false;
+    if (program.followers) {
+      moving = LoomPaintAccess::stepFollowers(program.nodes, dt);
+    }
+    static thread_local std::vector<float> scratch;
+    Context c{program, sources, {}, scratch, state.touch.get(), nowSeconds, false};
+    c.ext[kExtWidth] = width >= 0 ? width : state.width;
+    c.ext[kExtHeight] = height >= 0 ? height : state.height;
+    c.ext[kExtClock] = nowSeconds - state.clock0;
+    if (state.touch) {
+      c.ext[kExtTouchX] = state.touch->x;
+      c.ext[kExtTouchY] = state.touch->y;
+      c.ext[kExtTouchDown] = state.touch->down ? 1 : 0;
+      c.ext[kExtTouchVx] = state.touch->vx;
+      c.ext[kExtTouchVy] = state.touch->vy;
+    }
+    const double* previous = LoomPaintAccess::ext();
+    LoomPaintAccess::ext() = c.ext;
+    out[0] = static_cast<float>(program.warpKind);
+    for (int i = 0; i < kWarpArgs; ++i) {
+      out[1 + i] = static_cast<float>(evalNum(c, program.warpArgs[i]));
+    }
+    LoomPaintAccess::ext() = previous;
+    out[1 + kWarpArgs] = static_cast<float>(c.ext[kExtWidth]);
+    out[2 + kWarpArgs] = static_cast<float>(c.ext[kExtHeight]);
+    if (program.followers) {
+      for (const auto& node : program.nodes) {
+        moving = moving || node.follow.moving;
+      }
+    }
+    const bool animating = program.clock || moving || (state.touch && state.touch->down && program.touch);
+    startDriver = animating && !state.animating;
+    state.animating = animating;
+  }
+  if (startDriver) {
+    if (auto driver = copyHook(driverHook())) {
+      driver();
+    }
+  }
+  return true;
 }
 
 // ---- Platform -------------------------------------------------------------------------------------------------

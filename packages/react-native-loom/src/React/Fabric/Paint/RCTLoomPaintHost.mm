@@ -13,9 +13,11 @@
 #import <ImageIO/ImageIO.h>
 #import <objc/message.h>
 #include <atomic>
+#include <cstring>
 #include <memory>
 #import <QuartzCore/CAMetalLayer.h>
 #import <QuartzCore/QuartzCore.h>
+#import <simd/simd.h>
 
 #import <react/renderer/loom/core/LoomPaint.h>
 #import <react/renderer/loom/core/LoomSources.h>
@@ -129,6 +131,18 @@ static const CGFloat kMaxDrawableSide = 8192;
   BOOL _retryScheduled;
   std::shared_ptr<std::atomic<int>> _inflight;
   dispatch_block_t _bleedChanged;
+  // The `warp` prop: the view's layer tree rendered to a texture, then drawn through a displacement shader.
+  CAMetalLayer *_warpLayer;
+  NSMutableData *_warpBytes;
+  NSMutableData *_warpBackBytes;
+  id<MTLTexture> _warpBack;
+  BOOL _warpHidden;
+  float _warpOpacity;
+  id<MTLTexture> _warpSource;
+  CGSize _warpPixels;
+  id<MTLTexture> _warpBelow;
+  id<MTLTexture> _warpAbove;
+  CGSize _warpPaintPixels;
 }
 
 static NSMapTable<NSNumber *, RCTLoomPaintHost *> *RCTLoomPaintHosts;
@@ -278,7 +292,7 @@ static UIWindow *RCTLoomPaintKeyWindow(void)
                            tag:(NSInteger)tag
                   bleedChanged:(dispatch_block_t)bleedChanged
 {
-  if (!LoomPaint::shared().has((Tag)tag)) {
+  if (!LoomPaint::shared().has((Tag)tag) && !LoomPaint::shared().hasWarp((Tag)tag)) {
     [existing detach];
     return nil;
   }
@@ -319,6 +333,7 @@ static UIWindow *RCTLoomPaintKeyWindow(void)
   [_above removeFromSuperlayer];
   _below = nil;
   _above = nil;
+  [self warpRemove];
   if (_touchObserver != nil) {
     [_touchObserver.view removeGestureRecognizer:_touchObserver];
     _touchObserver = nil;
@@ -388,6 +403,20 @@ static UIWindow *RCTLoomPaintKeyWindow(void)
   [self updateTouch];
   if (view.window == nil) {
     return;
+  }
+  if (LoomPaint::shared().hasWarp(_tag)) {
+    // A warped view's paint is drawn into the warp, with the children, not in layers of its own.
+    const bool painted = LoomPaint::shared().frameFor(_tag, CACurrentMediaTime(), _frame, view.bounds.size.width, view.bounds.size.height);
+    [_below removeFromSuperlayer];
+    [_above removeFromSuperlayer];
+    _below = nil;
+    _above = nil;
+    _drawn.clear();
+    [self warpNowPainted:painted];
+    return;
+  }
+  if (_warpLayer != nil) {
+    [self warpRemove];
   }
   if (!LoomPaint::shared().frameFor(_tag, CACurrentMediaTime(), _frame, view.bounds.size.width, view.bounds.size.height)) {
     [_below removeFromSuperlayer];
@@ -502,6 +531,329 @@ static UIWindow *RCTLoomPaintKeyWindow(void)
     [cb presentDrawable:drawable];
     [cb commit];
   }
+}
+
+#pragma mark - Warp
+
+static NSString *const kWarpShader = @R"MSL(
+#include <metal_stdlib>
+using namespace metal;
+struct WarpU { float4 a; float4 b; float kind; float scale; float2 size; float2 bleed; float2 pad; };
+struct WarpV { float4 pos [[position]]; float2 uv; };
+vertex WarpV warpVertex(uint vid [[vertex_id]]) {
+  float2 p = float2((vid << 1) & 2, vid & 2);
+  WarpV o;
+  o.pos = float4(p * 2.0 - 1.0, 0.0, 1.0);
+  o.uv = float2(p.x, 1.0 - p.y);
+  return o;
+}
+constexpr sampler s(filter::linear, address::clamp_to_zero, coord::pixel);
+// The paint behind the children, the children, and the paint in front of them, as one image at a pixel.
+float4 comp(float2 pix, texture2d<float> tex, texture2d<float> back, texture2d<float> below, texture2d<float> above, constant WarpU &u) {
+  float4 c = tex.sample(s, pix);
+  float4 g = back.sample(s, pix);
+  float4 b = below.sample(s, pix + u.bleed * u.scale);
+  float4 a = above.sample(s, pix + u.bleed * u.scale);
+  float4 under = b + g * (1.0 - b.a);
+  return a + (c + under * (1.0 - c.a)) * (1.0 - a.a);
+}
+fragment float4 warpFragment(WarpV in [[stage_in]], texture2d<float> tex [[texture(0)]], texture2d<float> below [[texture(1)]], texture2d<float> above [[texture(2)]], texture2d<float> back [[texture(3)]], constant WarpU &u [[buffer(0)]]) {
+  float2 fc = in.uv * u.size * u.scale;
+  float2 q = fc / u.scale;
+  float2 src = q;
+  float4 a = u.a;
+  float4 b = u.b;
+  int k = int(u.kind + 0.5);
+  if (k == 1) {
+    float2 d = q - a.xy;
+    float r = length(d);
+    float fall = b.y > 0.0 ? clamp(1.0 - r / b.y, 0.0, 1.0) : 1.0;
+    float2 dir = r > 0.001 ? d / r : float2(0.0);
+    src = q + dir * sin(r * 6.2831853 / max(a.w, 1.0) - b.x) * a.z * fall;
+  } else if (k == 2) {
+    float ang = a.w * 0.017453292;
+    float2 dir = float2(cos(ang), sin(ang));
+    float2 perp = float2(-dir.y, dir.x);
+    src = q + perp * sin(dot(q, dir) * 6.2831853 / max(a.y, 1.0) - a.z) * a.x;
+  } else if (k == 3) {
+    float2 d = q - a.xy;
+    float r = length(d);
+    if (r < a.z) {
+      float t = r / a.z;
+      src = a.xy + d * (1.0 - a.w * (1.0 - t) * (1.0 - t));
+    }
+  } else if (k == 4) {
+    float2 d = q - a.xy;
+    float r = length(d);
+    if (r < a.z) {
+      float f = 1.0 - r / a.z;
+      float t = a.w * 0.017453292 * f * f;
+      float c = cos(t);
+      float sn = sin(t);
+      src = a.xy + float2(c * d.x - sn * d.y, sn * d.x + c * d.y);
+    }
+  } else if (k == 5) {
+    float2 o = a.xy * u.scale;
+    float4 r = comp(fc + o, tex, back, below, above, u);
+    float4 g = comp(fc, tex, back, below, above, u);
+    float4 bl = comp(fc - o, tex, back, below, above, u);
+    return float4(r.r, g.g, bl.b, max(r.a, max(g.a, bl.a)));
+  } else if (k == 6) {
+    float sz = max(a.x, 1.0);
+    src = (floor(q / sz) + 0.5) * sz;
+  }
+  return comp(src * u.scale, tex, back, below, above, u);
+}
+)MSL";
+
+struct RCTLoomWarpU {
+  simd_float4 a, b;
+  float kind, scale;
+  simd_float2 size;
+  simd_float2 bleed;
+  simd_float2 pad;
+};
+
+static id<MTLRenderPipelineState> RCTLoomWarpPipeline(id<MTLDevice> device)
+{
+  static id<MTLRenderPipelineState> pipeline;
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    NSError *error = nil;
+    id<MTLLibrary> library = [device newLibraryWithSource:kWarpShader options:nil error:&error];
+    if (library == nil) {
+      return;
+    }
+    MTLRenderPipelineDescriptor *d = [MTLRenderPipelineDescriptor new];
+    d.vertexFunction = [library newFunctionWithName:@"warpVertex"];
+    d.fragmentFunction = [library newFunctionWithName:@"warpFragment"];
+    d.colorAttachments[0].pixelFormat = MTLPixelFormatBGRA8Unorm;
+    pipeline = [device newRenderPipelineStateWithDescriptor:d error:&error];
+  });
+  return pipeline;
+}
+
+// A transparent 1x1 texture, bound where there is no paint to draw.
+- (id<MTLTexture>)warpDummyTexture:(RCTLoomPaintRenderer *)renderer
+{
+  static id<MTLTexture> dummy;
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm width:1 height:1 mipmapped:NO];
+    d.storageMode = MTLStorageModeShared;
+    dummy = [renderer.device newTextureWithDescriptor:d];
+    const uint32_t clear = 0;
+    [dummy replaceRegion:MTLRegionMake2D(0, 0, 1, 1) mipmapLevel:0 withBytes:&clear bytesPerRow:4];
+  });
+  return dummy;
+}
+
+- (void)warpRemove
+{
+  [_warpLayer removeFromSuperlayer];
+  _warpLayer = nil;
+  _warpSource = nil;
+  _warpPixels = CGSizeZero;
+  _warpBytes = nil;
+  _warpBackBytes = nil;
+  _warpBack = nil;
+  _warpBelow = nil;
+  _warpAbove = nil;
+  _warpPaintPixels = CGSizeZero;
+  UIView *view = _view;
+  if (_warpHidden) {
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    view.layer.opacity = _warpOpacity;
+    [CATransaction commit];
+    _warpHidden = NO;
+  }
+}
+
+- (BOOL)warpCapture:(NSMutableData *)bytes into:(id<MTLTexture>)texture pixels:(CGSize)pixels size:(CGSize)size part:(int)part
+{
+  CALayer *root = _view.layer;
+  NSMutableArray<CALayer *> *hidden = nil;
+  CGColorRef background = NULL;
+  if (part != 0) {
+    hidden = [NSMutableArray array];
+    for (CALayer *sub in root.sublayers) {
+      const BOOL isBack = sub.zPosition < kBelowZPosition;
+      if (!sub.hidden && ((part == 1 && !isBack) || (part == 2 && isBack))) {
+        sub.hidden = YES;
+        [hidden addObject:sub];
+      }
+    }
+    if (part == 2) {
+      background = CGColorRetain(root.backgroundColor);
+      root.backgroundColor = nil;
+    }
+  }
+  std::memset(bytes.mutableBytes, 0, bytes.length);
+  CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+  CGContextRef context = CGBitmapContextCreate(
+      bytes.mutableBytes,
+      (size_t)pixels.width,
+      (size_t)pixels.height,
+      8,
+      (size_t)pixels.width * 4,
+      space,
+      kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little);
+  CGColorSpaceRelease(space);
+  if (context != NULL) {
+    CGContextTranslateCTM(context, 0, pixels.height);
+    CGContextScaleCTM(context, pixels.width / size.width, -pixels.height / size.height);
+    [root renderInContext:context];
+    CGContextRelease(context);
+    [texture replaceRegion:MTLRegionMake2D(0, 0, (NSUInteger)pixels.width, (NSUInteger)pixels.height)
+               mipmapLevel:0
+                 withBytes:bytes.bytes
+               bytesPerRow:(NSUInteger)pixels.width * 4];
+  }
+  for (CALayer *sub in hidden) {
+    sub.hidden = NO;
+  }
+  if (part == 2) {
+    root.backgroundColor = background;
+    CGColorRelease(background);
+  }
+  return context != NULL;
+}
+
+- (void)warpNowPainted:(BOOL)painted
+{
+  UIView *view = _view;
+  RCTLoomPaintRenderer *renderer = [RCTLoomPaintRenderer shared];
+  const CGSize size = view.bounds.size;
+  const CGFloat scale = view.traitCollection.displayScale;
+  CALayer *host = view.layer.superlayer;
+  if (renderer == nil || host == nil || size.width < 1 || size.height < 1) {
+    return;
+  }
+  float u[LoomPaint::kWarpFloats];
+  if (!LoomPaint::shared().warpFor(_tag, CACurrentMediaTime(), size.width, size.height, u)) {
+    [self warpRemove];
+    return;
+  }
+  id<MTLRenderPipelineState> pipeline = RCTLoomWarpPipeline(renderer.device);
+  if (pipeline == nil) {
+    return;
+  }
+  const CGSize pixels = CGSizeMake(MIN(ceil(size.width * scale), kMaxDrawableSide), MIN(ceil(size.height * scale), kMaxDrawableSide));
+  if (_warpLayer == nil || !CGSizeEqualToSize(_warpPixels, pixels)) {
+    _warpPixels = pixels;
+    MTLTextureDescriptor *td = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm
+                                                                                  width:(NSUInteger)pixels.width
+                                                                                 height:(NSUInteger)pixels.height
+                                                                              mipmapped:NO];
+    td.usage = MTLTextureUsageShaderRead;
+    td.storageMode = MTLStorageModeShared;
+    _warpSource = [renderer.device newTextureWithDescriptor:td];
+    _warpBytes = [NSMutableData dataWithLength:(NSUInteger)(pixels.width * pixels.height * 4)];
+    if (_warpLayer == nil) {
+      _warpLayer = [self makeLayerZ:0];
+    }
+    _warpLayer.drawableSize = pixels;
+    _warpLayer.contentsScale = scale;
+  }
+  // The view's layer tree, drawn without the overlay (a sibling). Its opacity is restored only while it is drawn and set
+  // back before the transaction commits, so the screen never shows it. With paint, the background and border (below the
+  // paint) and the children (above it) are drawn apart, so the paint can go between them.
+  [CATransaction begin];
+  [CATransaction setDisableActions:YES];
+  if (_warpHidden) {
+    view.layer.opacity = _warpOpacity;
+  }
+  if (![self warpCapture:_warpBytes into:_warpSource pixels:pixels size:size part:painted ? 2 : 0]) {
+    [CATransaction commit];
+    return;
+  }
+  if (painted) {
+    if (_warpBack == nil || _warpBack.width != _warpSource.width || _warpBack.height != _warpSource.height) {
+      MTLTextureDescriptor *bd = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm
+                                                                                    width:_warpSource.width
+                                                                                   height:_warpSource.height
+                                                                                mipmapped:NO];
+      bd.storageMode = MTLStorageModeShared;
+      _warpBack = [renderer.device newTextureWithDescriptor:bd];
+      _warpBackBytes = [NSMutableData dataWithLength:_warpBytes.length];
+    }
+    [self warpCapture:_warpBackBytes into:_warpBack pixels:pixels size:size part:1];
+  }
+  if (!_warpHidden) {
+    _warpOpacity = view.layer.opacity;
+    _warpHidden = YES;
+  }
+  // Not 0: UIKit's hit test skips views below an alpha of 0.01, and the view must keep its touches.
+  view.layer.opacity = 0.011f;
+
+  if (_warpLayer.superlayer != host) {
+    [host addSublayer:_warpLayer];
+  }
+  _warpLayer.bounds = view.layer.bounds;
+  _warpLayer.position = view.layer.position;
+  _warpLayer.anchorPoint = view.layer.anchorPoint;
+  _warpLayer.transform = view.layer.transform;
+  _warpLayer.zPosition = view.layer.zPosition + 0.5;
+  [CATransaction commit];
+  id<CAMetalDrawable> drawable = [_warpLayer nextDrawable];
+  if (drawable == nil) {
+    return;
+  }
+  MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
+  pass.colorAttachments[0].texture = drawable.texture;
+  pass.colorAttachments[0].loadAction = MTLLoadActionClear;
+  pass.colorAttachments[0].clearColor = MTLClearColorMake(0, 0, 0, 0);
+  pass.colorAttachments[0].storeAction = MTLStoreActionStore;
+  id<MTLCommandBuffer> cb = [renderer.queue commandBuffer];
+  id<MTLTexture> below = [self warpDummyTexture:renderer];
+  id<MTLTexture> above = below;
+  simd_float2 bleed = simd_make_float2(0, 0);
+  RCTLoomPaintHeader head;
+  if (painted && RCTLoomPaintReadHeader(_frame.data(), _frame.size(), &head)) {
+    bleed = simd_make_float2((float)head.bleedLeft, (float)head.bleedTop);
+    const CGSize paintPixels = CGSizeMake(
+        MIN(ceil((size.width + head.bleedLeft + head.bleedRight) * scale), kMaxDrawableSide),
+        MIN(ceil((size.height + head.bleedTop + head.bleedBottom) * scale), kMaxDrawableSide));
+    if (_warpBelow == nil || !CGSizeEqualToSize(_warpPaintPixels, paintPixels)) {
+      _warpPaintPixels = paintPixels;
+      MTLTextureDescriptor *pd = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm
+                                                                                    width:(NSUInteger)paintPixels.width
+                                                                                   height:(NSUInteger)paintPixels.height
+                                                                                mipmapped:NO];
+      pd.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
+      pd.storageMode = MTLStorageModePrivate;
+      _warpBelow = [renderer.device newTextureWithDescriptor:pd];
+      _warpAbove = [renderer.device newTextureWithDescriptor:pd];
+    }
+    if (head.aboveStart > (size_t)LoomPaint::kHeader &&
+        [renderer encodeFrame:_frame.data() count:_frame.size() section:0 scale:(float)scale clear:YES texture:_warpBelow commandBuffer:cb]) {
+      below = _warpBelow;
+    }
+    if (head.total > head.aboveStart &&
+        [renderer encodeFrame:_frame.data() count:_frame.size() section:1 scale:(float)scale clear:YES texture:_warpAbove commandBuffer:cb]) {
+      above = _warpAbove;
+    }
+  }
+  id<MTLRenderCommandEncoder> enc = [cb renderCommandEncoderWithDescriptor:pass];
+  RCTLoomWarpU uniforms;
+  uniforms.kind = u[0];
+  uniforms.a = simd_make_float4(u[1], u[2], u[3], u[4]);
+  uniforms.b = simd_make_float4(u[5], u[6], u[7], u[8]);
+  uniforms.scale = (float)scale;
+  uniforms.size = simd_make_float2((float)size.width, (float)size.height);
+  uniforms.bleed = bleed;
+  uniforms.pad = simd_make_float2(0, 0);
+  [enc setRenderPipelineState:pipeline];
+  [enc setFragmentTexture:_warpSource atIndex:0];
+  [enc setFragmentTexture:below atIndex:1];
+  [enc setFragmentTexture:above atIndex:2];
+  [enc setFragmentTexture:(painted && _warpBack != nil ? _warpBack : below) atIndex:3];
+  [enc setFragmentBytes:&uniforms length:sizeof(uniforms) atIndex:0];
+  [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+  [enc endEncoding];
+  [cb presentDrawable:drawable];
+  [cb commit];
 }
 
 #pragma mark - Export

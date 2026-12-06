@@ -91,6 +91,7 @@ export default defineConfig({
             {text: 'Scroll, gesture, pointer and keyboard values', link: '/guide/motion/native-values'},
             {text: 'Interaction states', link: '/guide/motion/interaction-states'},
             {text: 'Drawing with paint', link: '/guide/motion/paint'},
+            {text: 'Warping views', link: '/guide/motion/warp'},
             {text: 'Animated', link: '/guide/motion/animated'},
             {text: 'Reanimated', link: '/guide/motion/reanimated'},
           ],

@@ -1310,21 +1310,36 @@ void LoomRenderer::applyYogaProps(Node& node) {
 
 void LoomRenderer::syncPaint(Node& node) {
   static const auto paintKey = LoomPropKeys::idOf("paint");
+  static const auto warpKey = LoomPropKeys::idOf("warp");
   const auto* value = node.props.get(paintKey);
-  const bool has = value != nullptr && !value->isNull();
-  if (!has) {
+  const auto* warp = node.props.get(warpKey);
+  const bool hasPaint = value != nullptr && !value->isNull();
+  const bool hasWarp = warp != nullptr && !warp->isNull();
+  if (!hasPaint && !hasWarp) {
     if (!paintNodes_.empty() && paintNodes_.erase(node.tag) != 0) {
+      warpNodes_.erase(node.tag);
       LoomPaint::shared().removeProgram(node.tag);
     }
     return;
   }
   const auto known = paintNodes_.find(node.tag);
-  if (known != paintNodes_.end() && known->second == *value) {
+  const auto knownWarp = warpNodes_.find(node.tag);
+  const bool sameWarp = hasWarp ? knownWarp != warpNodes_.end() && knownWarp->second == *warp : knownWarp == warpNodes_.end();
+  if (known != paintNodes_.end() && (hasPaint ? known->second == *value : known->second.isNull()) && sameWarp) {
     return;
   }
   try {
-    LoomPaint::shared().setProgram(node.tag, value->toDynamic());
-    paintNodes_[node.tag] = *value;
+    folly::dynamic program = hasPaint ? value->toDynamic() : folly::dynamic::object("v", 1)("below", folly::dynamic::array())("above", folly::dynamic::array());
+    if (hasWarp) {
+      program["warp"] = warp->toDynamic();
+    }
+    LoomPaint::shared().setProgram(node.tag, program);
+    paintNodes_[node.tag] = hasPaint ? *value : LoomValue();
+    if (hasWarp) {
+      warpNodes_[node.tag] = *warp;
+    } else {
+      warpNodes_.erase(node.tag);
+    }
   } catch (const std::exception& error) {
     LOG(ERROR) << "Loom paint: " << error.what();
   }

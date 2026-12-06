@@ -32,6 +32,10 @@ internal object LoomPaintHost {
 
   @JvmStatic private external fun nativeHas(tag: Int): Boolean
 
+  @JvmStatic private external fun nativeHasWarp(tag: Int): Boolean
+
+  @JvmStatic private external fun nativeWarp(tag: Int, now: Double, width: Double, height: Double, out: FloatArray): Boolean
+
   @JvmStatic private external fun nativeFrame(tag: Int, now: Double, width: Double, height: Double, out: FloatArray): Int
 
   @JvmStatic private external fun nativeFrameRest(out: FloatArray)
@@ -76,6 +80,17 @@ internal object LoomPaintHost {
   @JvmStatic fun has(tag: Int): Boolean = installed && nativeHas(tag)
 
   @JvmStatic fun wantsTouch(tag: Int): Boolean = nativeWantsTouch(tag)
+
+  @JvmStatic fun hasWarp(tag: Int): Boolean = installed && nativeHasWarp(tag)
+
+  /** Fills `out` with the view's warp (`[kind, args..., width, height]`, sized in points); false when it has none. */
+  @JvmStatic
+  fun warp(view: View, out: FloatArray): Boolean {
+    val density = view.resources.displayMetrics.density.toDouble()
+    return nativeWarp(view.id, now(), view.width / density, view.height / density, out)
+  }
+
+  const val WARP_FLOATS = 11
 
   /**
    * Fills `layer.frame` with the view's frame at the size the view is drawn at (which can trail the laid-out size
@@ -187,7 +202,9 @@ internal object LoomPaintHost {
             return
           }
           for (i in 0 until minOf(n, animating.size)) {
-            LoomPlatform.viewFor(animating[i])?.invalidate()
+            val view = LoomPlatform.viewFor(animating[i])
+            (view as? ReactViewGroup)?.loomWarpFrame()
+            view?.invalidate()
           }
           Choreographer.getInstance().postFrameCallback(this)
         }

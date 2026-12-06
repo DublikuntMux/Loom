@@ -59,6 +59,9 @@ class LoomPaint {
   using ClockDriver = std::function<void()>;
   /** Starts (true) or stops (false) the platform's motion sensors, which write `LoomPaint::kMotionSignal` channels. */
   using MotionHandler = std::function<void(bool on)>;
+  /** The numbers a warp effect takes, and the floats `warpFor` writes: `[kind, args..., width, height]`. */
+  static constexpr int kWarpArgs = 8;
+  static constexpr int kWarpFloats = kWarpArgs + 3;
   /** The signal id of motion channel `n`: gravity x y z (g), rotation rate x y z (rad/s), shake. */
   static constexpr uint32_t kMotionSignal = 0x0F000000u;
   /** Renders `frame` offscreen into an image file and completes with its uri (or an error message). */
@@ -87,13 +90,17 @@ class LoomPaint {
   /** The view's laid-out size in points. */
   void setSize(Tag tag, double width, double height);
   void dropTag(Tag tag);
+  /** True when the view has shapes to draw (a `warp` alone does not count). */
   bool has(Tag tag) const;
+  bool hasWarp(Tag tag) const;
 
   // The platform (UI thread).
   /**
    * Evaluates `tag`'s program now into `out`; false when `tag` has none. `width` and `height` are the view's size
    * as drawn (points), which can trail the laid-out size while a mount is pending; negative means the laid-out size.
    */
+  /** Evaluates `tag`'s warp now into `out` (`kWarpFloats` floats); false when it has none. */
+  bool warpFor(Tag tag, double nowSeconds, double width, double height, float* out);
   bool frameFor(Tag tag, double nowSeconds, std::vector<float>& out, double width = -1, double height = -1);
   /** True while the program reads the clock, a touch list or a follower: the platform draws every display frame. */
   bool animating(Tag tag) const;

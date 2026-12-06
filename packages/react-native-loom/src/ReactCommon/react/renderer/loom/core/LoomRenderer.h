@@ -1649,6 +1649,8 @@ class LoomRenderer final {
   void publishStickyGeometry();
   /** Nodes with a `paint` prop, and the program last handed to `LoomPaint`. */
   std::unordered_map<Tag, LoomValue> paintNodes_;
+  /** Nodes with a `warp` prop (they are in `paintNodes_` too). */
+  std::unordered_map<Tag, LoomValue> warpNodes_;
   /** Native frames of the views the current commit laid out again, kept while `LayoutAnimation.configureNext` waits. */
   std::unordered_map<Tag, std::array<float, 4>> previousFrames_;
   /** Gives `LoomPaint` the node's `paint` prop when it changed, and drops it when the prop is gone. */

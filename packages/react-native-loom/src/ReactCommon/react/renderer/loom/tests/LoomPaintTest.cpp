@@ -452,4 +452,20 @@ TEST(LoomPaint, PressesGoToTheTopmostShapeWithHandlersAndItsGroups) {
   LoomPaint::setHitHandler(nullptr);
 }
 
+TEST(LoomPaint, AWarpAloneHasNoShapesAndEvaluatesItsNumbers) {
+  Cleanup cleanup;
+  LoomPaint::shared().setProgram(
+      kTag, json(R"({"v":1,"below":[],"above":[],"warp":{"kind":3,"args":[10,["size",1],70,0.5,0,0,0,0]}})"));
+  EXPECT_FALSE(LoomPaint::shared().has(kTag));
+  ASSERT_TRUE(LoomPaint::shared().hasWarp(kTag));
+  float out[LoomPaint::kWarpFloats];
+  ASSERT_TRUE(LoomPaint::shared().warpFor(kTag, 1, 100, 50, out));
+  EXPECT_EQ(out[0], 3);
+  EXPECT_EQ(out[1], 10);
+  EXPECT_EQ(out[2], 50); // the view's height
+  EXPECT_EQ(out[3], 70);
+  EXPECT_EQ(out[LoomPaint::kWarpArgs + 1], 100);
+  EXPECT_EQ(out[LoomPaint::kWarpArgs + 2], 50);
+}
+
 } // namespace facebook::react
