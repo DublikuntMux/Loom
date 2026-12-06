@@ -26,15 +26,9 @@ Nothing in your code changes. Components, libraries and Reanimated work unchange
 
 ## Faster
 
-On a low-end Android phone (Infinix X6516, 1.9 GB RAM), Release builds, JavaScript on its own thread, against stock React Native:
+Loom does less work in every commit: it updates the nodes React changed in place and emits one batch of view operations, with no clone-and-diff step. JavaScript can run on the main thread, so a tap's result is drawn in the frame a native app would draw it in, or on its own thread, so heavy JavaScript never blocks a frame.
 
-- A 300-cell re-render takes 66.9 ms instead of 209.5 ms (3.1x faster), with 45% less CPU.
-- The first content appears 30% sooner (509 ms instead of 724 ms).
-- Scrolling while JavaScript is busy janks 0.3% of frames instead of 8.2%.
-
-On an iPhone XS Max, updating the text of 300 cells takes 16.8 ms instead of 34.1 ms, and a 1000-cell update lands in 62 ms instead of 80 ms.
-
-JavaScript can also run on the main thread, which draws a tap's result in the frame a native app would, with smaller gains on a low-end phone. See the [benchmarks](website/benchmarks.md) for every scenario, device and thread mode.
+Fresh [benchmarks](website/benchmarks.md) against stock React Native are coming soon.
 
 ## Install
 
