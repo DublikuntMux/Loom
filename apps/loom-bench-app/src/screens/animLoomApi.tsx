@@ -10,7 +10,7 @@ import {tc, themeColors, themedSheet} from '../theme';
 const COUNT = 60;
 
 export function AnimLoomApiScreen() {
-  const refs = useRef<Array<View | null>>([]);
+  const refs = useRef<Array<React.ElementRef<typeof View> | null>>([]);
   useScreenReady('anim-loom-api', true);
   useEffect(() => {
     const tags = refs.current.map(view => (view ? findNodeHandle(view) : null)).filter((tag): tag is number => tag != null);

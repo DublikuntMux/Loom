@@ -1,7 +1,10 @@
 // Micro bench (bench app only): the cost of the primitives the signal core is built from, on Hermes.
 import React, {useEffect, useState} from 'react';
 import {Text} from 'react-native';
-import {__loom, batch, computed, effect, signal} from 'react-native-loom';
+import * as Loom from 'react-native-loom';
+import {batch, computed, effect, signal} from 'react-native-loom';
+
+const __loom = (Loom as any).__loom;
 
 const derive = (typeof __loom === "undefined" ? ({} as any) : (__loom as any)).derive;
 import {Screen, useScreenReady} from '../components/common';
@@ -153,7 +156,7 @@ function cases(report: (name: string, ms: number) => void) {
   add('write 50k: one effect reads it', () => bench(() => { const w = signal(0); let t = 0; const stop = effect(() => { t += w.value; }); for (let i = 1; i <= W; i++) { w.value = i; } stop(); keep.push(t); }));
   add('write 50k: effect reads a computed of it', () => bench(() => { const w = signal(0); const c = computed(() => w.value * 2); let t = 0; const stop = effect(() => { t += c.value; }); for (let i = 1; i <= W; i++) { w.value = i; } stop(); keep.push(t); }));
   add('write 50k: equal write (no change)', () => bench(() => { const w = signal(1); const stop = effect(() => { w.value; }); for (let i = 1; i <= W; i++) { w.value = 1; } stop(); }));
-  add('batch 5k x 10 writes, one effect reads all', () => bench(() => { const ws = []; for (let k = 0; k < 10; k++) { ws.push(signal(0)); } let t = 0; const stop = effect(() => { for (let k = 0; k < 10; k++) { t += ws[k].value; } }); for (let i = 1; i <= 5000; i++) { batch(() => { for (let k = 0; k < 10; k++) { ws[k].value = i; } }); } stop(); keep.push(t); }));
+  add('batch 5k x 10 writes, one effect reads all', () => bench(() => { const ws: any[] = []; for (let k = 0; k < 10; k++) { ws.push(signal(0)); } let t = 0; const stop = effect(() => { for (let k = 0; k < 10; k++) { t += ws[k].value; } }); for (let i = 1; i <= 5000; i++) { batch(() => { for (let k = 0; k < 10; k++) { ws[k].value = i; } }); } stop(); keep.push(t); }));
   add('derive parts 12k: computed() alone (no probe)', () => bench(() => { const a = []; for (let i = 0; i < N; i++) { a.push(computed(() => base.value * 2 + i)); } keep.push(a.length); }));
   add('derive parts 12k: derive that reads no signal (probe only)', () => bench(() => { const a = []; for (let i = 0; i < N; i++) { a.push(derive(() => i * 2)); } keep.push(a.length); }));
   add('derive parts 12k: derive that reads one signal (full)', () => bench(() => { const a = []; for (let i = 0; i < N; i++) { a.push(derive(() => base.value * 2 + i)); } keep.push(a.length); }));

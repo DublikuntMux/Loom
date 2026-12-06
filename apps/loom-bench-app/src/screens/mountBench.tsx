@@ -130,7 +130,7 @@ Sig.prototype.subscribe = function (l: any) { return l; };
 
 function runShapes() {
   const M = N * 6;
-  const out = [];
+  const out: any[] = [];
   const mk = (name: string, f: (i: number) => any) =>
     out.push(bench(name, () => { const a = []; for (let i = 0; i < M; i++) a.push(f(i)); }));
   mk('shape: plain {value}', i => ({value: i}));

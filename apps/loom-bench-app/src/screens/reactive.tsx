@@ -46,7 +46,7 @@ function Todos() {
   );
 }
 
-const wait = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+const wait = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
 
 function time(label: string, fn: () => void): number {
   const start = Date.now();
