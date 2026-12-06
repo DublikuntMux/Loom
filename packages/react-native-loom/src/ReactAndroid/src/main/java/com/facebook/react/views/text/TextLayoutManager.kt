@@ -1514,7 +1514,15 @@ internal object TextLayoutManager {
               (reactTags.isEmpty() || (reactTags.size == 1 && ReactNativeFeatureFlags.enablePreparedTextLayout())) &&
               isSingleStyleText(text, fragments, attributedString, paragraphAttributes, baseTextAttributes)
       ) {
-        it.plainSource = PlainTextSource(paint, attributedString, paragraphAttributes)
+        val spans = text.getSpans(0, text.length, Any::class.java)
+        it.plainSource =
+            PlainTextSource(
+                paint,
+                attributedString,
+                paragraphAttributes,
+                spans,
+                IntArray(spans.size) { i -> text.getSpanFlags(spans[i]) },
+            )
       }
       if (profile != null) {
         it.profileEnabled = true
@@ -1588,9 +1596,8 @@ internal object TextLayoutManager {
     val content = TextTransform.apply(string, template.baseTextAttributes.textTransform)
     if (content.isEmpty()) return null
     val text = SpannableString(content)
-    val templateText = template.sourceText as Spannable
-    for (span in templateText.getSpans(0, templateText.length, Any::class.java)) {
-      text.setSpan(span, 0, text.length, templateText.getSpanFlags(span))
+    for (i in source.spans.indices) {
+      text.setSpan(source.spans[i], 0, text.length, source.spanFlags[i])
     }
     val result =
         createLayout(
