@@ -201,6 +201,36 @@ An ancestor with `overflow: 'hidden'` still clips the paint. Touches stay on the
 
 The items are drawn in front of the children.
 
+## Pressing shapes
+
+Any shape or group takes `onPress`, `onPressIn` and `onPressOut`. Each gets `{x, y}`, the point in the view in points.
+
+```tsx
+paint(() => [
+  circle({x: 70, y: 70, radius: 40, fill: '#f5a623', onPress: () => open()}),
+  group({translate: [150, 200], onPress: () => select('card')}, [
+    roundRect({x: -80, y: -30, w: 160, h: 60, radius: 12, fill: '#4a90e2'}),
+    circle({radius: 18, fill: '#fff', onPress: () => select('dot')}),
+  ]),
+]);
+```
+
+The topmost shape under the finger that has a handler, or sits in a group that has one, is pressed.
+Its own handler runs first, then its groups', innermost first. A shape with no handler and no
+handling group lets the press through to the shapes under it. Shapes in front of the children
+(`above`) are tested before shapes behind them.
+
+`onPressIn` runs when the finger goes down on the shape. `onPress` runs when it lifts on the shape it
+went down on. `onPressOut` runs when it lifts anywhere, or the touch is cancelled.
+
+A filled shape is pressed anywhere inside it, including its stroke. A line, or a shape with no fill,
+is pressed within its stroke width, and at least 6 points. Groups apply their `translate`, `scale`
+and `rotate`, and `clip` limits where a press lands. Paint hits are found natively from the program as
+drawn now, so shapes that move by a native value are pressed where they are on screen.
+
+The press is observed like the touch values: the view's children and its own touch handlers work
+as without it. A view that uses it observes touches only while a handler exists.
+
 ## Touch and time
 
 ### `useTouchSource()`
@@ -271,5 +301,5 @@ that moment. `format` is `'png'` (default) or `'jpeg'`.
 
 - It does not draw text. Put `Text` views on top.
 - It does not warp or distort the view's own children, as a shader would.
-- Shapes cannot be touched. Use the touch values and draw in response.
+- A press ignores a path's `trim` and `dash`: the whole path is pressed.
 - On a build without the Loom renderer the prop is ignored and the helpers return nothing.
