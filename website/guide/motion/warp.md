@@ -119,8 +119,9 @@ shader like the others.
 
 On Android the view is drawn once into a bitmap and bent as a mesh. The bitmap is at most about
 1.6 million pixels (about 6 MB), drawn at a lower resolution for a bigger view, and is drawn again
-only when the view's content changes: moving the fold costs a few hundred vertices. A paint that
-moves inside a curled view draws the bitmap again every frame. The bitmap is released when the
+only when the view's content changes: moving the fold costs a few hundred vertices. A curl that holds still is kept
+as a texture (Android 10 and later), so a list of curled views scrolls like a list of flat ones. While the fold
+moves, each curl costs several draws, so animate a few at a time. A paint that moves inside a curled view draws the bitmap again every frame. The bitmap is released when the
 curl is removed or the view goes away.
 
 The turned-over part can reach past the view's box, up to the length of the view past the held
