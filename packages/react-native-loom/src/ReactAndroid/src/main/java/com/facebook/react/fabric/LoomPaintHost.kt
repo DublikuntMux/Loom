@@ -154,26 +154,29 @@ internal object LoomPaintHost {
     }
     if (overflow) {
       // More changes than fit: every painted view redraws.
-      for (ref in painted) {
-        ref.get()?.invalidate()
+      for (view in painted.keys.toList()) {
+        view.invalidate()
       }
     }
   }
 
   /** The views with a program, to redraw them when the queue overflows. */
-  private val painted = ArrayList<WeakReference<ReactViewGroup>>()
+  private val painted = java.util.WeakHashMap<ReactViewGroup, Boolean>()
 
   @JvmStatic
   fun track(view: ReactViewGroup) {
-    painted.removeAll { it.get() == null }
-    painted.add(WeakReference(view))
+    painted[view] = true
   }
 
   @JvmStatic
   fun untrack(view: ReactViewGroup) {
-    painted.removeAll { val v = it.get(); v == null || v === view }
-    touchViews.removeAll { val v = it.get(); v == null || v === view }
-    activeTouches.removeAll { it.get() === view }
+    painted.remove(view)
+    if (touchViews.isNotEmpty()) {
+      touchViews.removeAll { val v = it.get(); v == null || v === view }
+    }
+    if (activeTouches.isNotEmpty()) {
+      activeTouches.removeAll { it.get() === view }
+    }
   }
 
   private val visibleRect = android.graphics.Rect()
