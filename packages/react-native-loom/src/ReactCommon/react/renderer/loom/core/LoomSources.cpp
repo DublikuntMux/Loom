@@ -109,7 +109,7 @@ double bezier(const std::array<double, 4>& c, double t) {
   return at(c[1], c[3], u);
 }
 
-constexpr const char* kTransformOps[] = {"translateX", "translateY", "scale", "scaleX", "scaleY", "rotate", "rotateZ"};
+constexpr const char* kTransformOps[] = {"translateX", "translateY", "scale", "scaleX", "scaleY", "rotate", "rotateZ", "rotateX", "rotateY", "perspective"};
 
 } // namespace
 
@@ -789,7 +789,7 @@ LoomProps LoomSources::paintOf(Tag tag) const {
     }
     for (const auto& [name, index] : binding.transform) {
       const double value = evaluate(binding.nodes, index);
-      if (name == "rotate" || name == "rotateZ") {
+      if (name == "rotate" || name == "rotateZ" || name == "rotateX" || name == "rotateY") {
         transform.push_back(folly::dynamic::object(name, std::to_string(value) + "deg"));
       } else {
         transform.push_back(folly::dynamic::object(name, value));
