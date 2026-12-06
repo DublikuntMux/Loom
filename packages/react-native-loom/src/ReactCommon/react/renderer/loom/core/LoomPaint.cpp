@@ -127,6 +127,8 @@ struct ItemX {
   Num r[4];
   bool useCenter{false};
   int rule{0};
+  /** Nonzero when the shape or group has press handlers: the id JavaScript gave them. */
+  int hit{0};
   std::vector<SegX> path;
   // Path effects: the stroke is cut to [trimStart, trimEnd] of its length and dashed.
   bool hasTrim{false};
@@ -156,6 +158,7 @@ struct LoomPaint::Program {
   std::vector<ItemX> above;
   bool clock{false};
   bool touch{false};
+  bool hits{false};
   bool lists{false};
   bool followers{false};
 };
@@ -476,6 +479,10 @@ struct Compiler {
     }
     ItemX out;
     const auto& t = type->getString();
+    if (const auto* hit = value.get_ptr("hit"); hit != nullptr && hit->isNumber() && hit->asInt() > 0 && t != "each") {
+      out.hit = static_cast<int>(hit->asInt());
+      program.hits = true;
+    }
     if (t == "group") {
       out.kind = ItemX::Kind::Group;
       out.alpha = num(value.getDefault("alpha", 1), 1);
@@ -1162,6 +1169,259 @@ void emitEffectPath(Context& c, const ItemX& item) {
   emitStyle(c, strokeOnly.style, false);
 }
 
+
+// ---- Hit testing ------------------------------------------------------------------------------------------------
+
+/** Distance from (px, py) to the segment a-b. */
+double segmentDistance(double px, double py, Pt a, Pt b) {
+  const double dx = b.x - a.x;
+  const double dy = b.y - a.y;
+  const double length2 = dx * dx + dy * dy;
+  double t = length2 > 0 ? ((px - a.x) * dx + (py - a.y) * dy) / length2 : 0;
+  t = std::clamp(t, 0.0, 1.0);
+  return std::hypot(px - (a.x + dx * t), py - (a.y + dy * t));
+}
+
+/** Whether (px, py) is inside the rounded rect grown by `grow` on every side. */
+bool insideRRect(double px, double py, double x, double y, double w, double h, const double radii[4], double grow) {
+  x -= grow;
+  y -= grow;
+  w += grow * 2;
+  h += grow * 2;
+  if (px < x || py < y || px > x + w || py > y + h) {
+    return false;
+  }
+  // radii: top-left, top-right, bottom-right, bottom-left
+  const double r[4] = {radii[0] + grow, radii[1] + grow, radii[2] + grow, radii[3] + grow};
+  double cx = 0;
+  double cy = 0;
+  double rad = 0;
+  if (px < x + r[0] && py < y + r[0]) {
+    cx = x + r[0], cy = y + r[0], rad = r[0];
+  } else if (px > x + w - r[1] && py < y + r[1]) {
+    cx = x + w - r[1], cy = y + r[1], rad = r[1];
+  } else if (px > x + w - r[2] && py > y + h - r[2]) {
+    cx = x + w - r[2], cy = y + h - r[2], rad = r[2];
+  } else if (px < x + r[3] && py > y + h - r[3]) {
+    cx = x + r[3], cy = y + h - r[3], rad = r[3];
+  } else {
+    return true;
+  }
+  return std::hypot(px - cx, py - cy) <= rad;
+}
+
+/** The point is inside the polygons (nonzero winding, or even-odd). */
+bool insidePolygons(const std::vector<Polyline>& lines, double px, double py, bool evenOdd) {
+  int winding = 0;
+  int crossings = 0;
+  for (const auto& line : lines) {
+    const size_t n = line.points.size();
+    if (n < 2) {
+      continue;
+    }
+    for (size_t i = 0; i < n; ++i) {
+      const Pt a = line.points[i];
+      const Pt b = line.points[(i + 1) % n];
+      if ((a.y <= py) != (b.y <= py)) {
+        const double at = a.x + (py - a.y) / (b.y - a.y) * (b.x - a.x);
+        if (at > px) {
+          ++crossings;
+          winding += b.y > a.y ? 1 : -1;
+        }
+      }
+    }
+  }
+  return evenOdd ? (crossings & 1) != 0 : winding != 0;
+}
+
+/** Whether the shape (in its own space) covers the point: its fill, or its stroke with a finger-sized margin. */
+bool hitShape(Context& c, const ItemX& item, double px, double py) {
+  const bool filled = item.style.fill.kind != PaintX::Kind::None;
+  const bool stroked = item.style.stroke.kind != PaintX::Kind::None;
+  const double half = stroked ? std::max(0.0, evalNum(c, item.style.strokeWidth)) / 2 : 0;
+  // A thin or unfilled shape stays touchable.
+  const double margin = filled ? half : std::max(half, 6.0);
+  switch (item.kind) {
+    case ItemX::Kind::RRect: {
+      const double x = evalNum(c, item.n[0]);
+      const double y = evalNum(c, item.n[1]);
+      const double w = evalNum(c, item.n[2]);
+      const double h = evalNum(c, item.n[3]);
+      double radii[4];
+      for (int i = 0; i < 4; ++i) {
+        radii[i] = std::clamp(item.radii4 ? evalNum(c, item.r[i]) : evalNum(c, item.r[0]), 0.0, std::min(w, h) / 2);
+      }
+      if (filled) {
+        return insideRRect(px, py, x, y, w, h, radii, half);
+      }
+      return insideRRect(px, py, x, y, w, h, radii, margin) && !insideRRect(px, py, x, y, w, h, radii, -margin);
+    }
+    case ItemX::Kind::Circle: {
+      const double d = std::hypot(px - evalNum(c, item.n[0]), py - evalNum(c, item.n[1]));
+      const double r = evalNum(c, item.n[2]);
+      return filled ? d <= r + half : std::abs(d - r) <= margin;
+    }
+    case ItemX::Kind::Oval: {
+      const double w = evalNum(c, item.n[2]);
+      const double h = evalNum(c, item.n[3]);
+      const double rx = w / 2;
+      const double ry = h / 2;
+      if (rx <= 0 || ry <= 0) {
+        return false;
+      }
+      const double d = std::hypot((px - (evalNum(c, item.n[0]) + rx)) / rx, (py - (evalNum(c, item.n[1]) + ry)) / ry);
+      return filled ? d * std::min(rx, ry) <= std::min(rx, ry) + half : std::abs(d - 1) * std::min(rx, ry) <= margin;
+    }
+    case ItemX::Kind::Line:
+      return segmentDistance(
+                 px,
+                 py,
+                 {evalNum(c, item.n[0]), evalNum(c, item.n[1])},
+                 {evalNum(c, item.n[2]), evalNum(c, item.n[3])}) <= std::max(half, 6.0);
+    case ItemX::Kind::Arc: {
+      const double dx = px - evalNum(c, item.n[0]);
+      const double dy = py - evalNum(c, item.n[1]);
+      const double r = evalNum(c, item.n[2]);
+      double start = evalNum(c, item.n[3]);
+      double sweep = evalNum(c, item.n[4]);
+      if (sweep < 0) {
+        start += sweep;
+        sweep = -sweep;
+      }
+      const double d = std::hypot(dx, dy);
+      if (sweep < 360) {
+        double rel = std::fmod(std::atan2(dy, dx) * 180.0 / M_PI - start, 360.0);
+        if (rel < 0) {
+          rel += 360.0;
+        }
+        if (rel > sweep) {
+          return false;
+        }
+      }
+      return (filled || item.useCenter) ? d <= r + half : std::abs(d - r) <= margin;
+    }
+    case ItemX::Kind::Path: {
+      const auto lines = flattenPath(c, item.path);
+      if (filled && insidePolygons(lines, px, py, item.rule == 1)) {
+        return true;
+      }
+      for (const auto& line : lines) {
+        for (size_t i = 1; i < line.points.size(); ++i) {
+          if (segmentDistance(px, py, line.points[i - 1], line.points[i]) <= margin) {
+            return true;
+          }
+        }
+      }
+      return false;
+    }
+    default:
+      return false;
+  }
+}
+
+/** The topmost shape under the point that has handlers (its own or a group's): its ids go to `chain`, innermost first. */
+bool hitItems(Context& c, const std::vector<ItemX>& items, double px, double py, bool armed, std::vector<int>& chain) {
+  for (auto it = items.rbegin(); it != items.rend(); ++it) {
+    const auto& item = *it;
+    if (item.kind == ItemX::Kind::Each) {
+      continue;
+    }
+    if (item.kind == ItemX::Kind::Group) {
+      if (std::clamp(evalNum(c, item.alpha), 0.0, 1.0) <= 0) {
+        continue;
+      }
+      double tx = item.hasTranslate ? evalNum(c, item.tx) : 0;
+      double ty = item.hasTranslate ? evalNum(c, item.ty) : 0;
+      const double sx = item.hasScale ? evalNum(c, item.sx) : 1;
+      const double sy = item.hasScale ? evalNum(c, item.sy) : 1;
+      const double angle = item.hasRotate ? evalNum(c, item.rotate) * M_PI / 180.0 : 0;
+      const double ox = item.hasOrigin ? evalNum(c, item.ox) : 0;
+      const double oy = item.hasOrigin ? evalNum(c, item.oy) : 0;
+      const double cs = std::cos(angle);
+      const double sn = std::sin(angle);
+      const double a = cs * sx;
+      const double b = sn * sx;
+      const double cc = -sn * sy;
+      const double d = cs * sy;
+      tx += ox - (a * ox + cc * oy);
+      ty += oy - (b * ox + d * oy);
+      const double det = a * d - b * cc;
+      if (std::abs(det) < 1e-9) {
+        continue;
+      }
+      const double qx = px - tx;
+      const double qy = py - ty;
+      const double lx = (d * qx - cc * qy) / det;
+      const double ly = (-b * qx + a * qy) / det;
+      if (item.clip != nullptr) {
+        const auto& clip = *item.clip;
+        bool inside = true;
+        if (clip.kind == ItemX::Kind::Circle) {
+          inside = std::hypot(lx - evalNum(c, clip.n[0]), ly - evalNum(c, clip.n[1])) <= evalNum(c, clip.n[2]);
+        } else if (clip.kind == ItemX::Kind::RRect) {
+          const double w = evalNum(c, clip.n[2]);
+          const double h = evalNum(c, clip.n[3]);
+          double radii[4];
+          for (int i = 0; i < 4; ++i) {
+            radii[i] = std::clamp(clip.radii4 ? evalNum(c, clip.r[i]) : evalNum(c, clip.r[0]), 0.0, std::min(w, h) / 2);
+          }
+          inside = insideRRect(lx, ly, evalNum(c, clip.n[0]), evalNum(c, clip.n[1]), w, h, radii, 0);
+        }
+        if (!inside) {
+          continue;
+        }
+      }
+      if (hitItems(c, item.items, lx, ly, armed || item.hit != 0, chain)) {
+        if (item.hit != 0) {
+          chain.push_back(item.hit);
+        }
+        return true;
+      }
+      continue;
+    }
+    if ((item.hit == 0 && !armed) || !styleVisible(c, item.style, item.kind == ItemX::Kind::Line)) {
+      continue;
+    }
+    if (hitShape(c, item, px, py)) {
+      if (item.hit != 0) {
+        chain.push_back(item.hit);
+      }
+      return true;
+    }
+  }
+  return false;
+}
+
+/** The handler ids under (x, y), innermost first, topmost shape first: shapes in front of the children, then behind. */
+bool hitProgram(
+    const Program& program,
+    const LoomSources& sources,
+    double width,
+    double height,
+    double now,
+    double clock,
+    const LoomPaint::Touch* touch,
+    double x,
+    double y,
+    std::vector<int>& chain) {
+  static thread_local std::vector<float> scratch;
+  scratch.clear();
+  Context c{program, sources, {}, scratch, touch, now, false};
+  c.ext[kExtWidth] = width;
+  c.ext[kExtHeight] = height;
+  c.ext[kExtClock] = clock;
+  if (touch != nullptr) {
+    c.ext[kExtTouchX] = touch->x;
+    c.ext[kExtTouchY] = touch->y;
+    c.ext[kExtTouchDown] = touch->down ? 1 : 0;
+  }
+  const double* previous = LoomPaintAccess::ext();
+  LoomPaintAccess::ext() = c.ext;
+  const bool hit = hitItems(c, program.above, x, y, false, chain) || hitItems(c, program.below, x, y, false, chain);
+  LoomPaintAccess::ext() = previous;
+  return hit;
+}
+
 /** Evaluates `program` into `out`. `moving` is set when a follower still moves or a touch list holds live entries. */
 void emitFrame(
     const Program& program,
@@ -1231,6 +1491,11 @@ LoomPaint::ClockDriver& driverHook() {
   static LoomPaint::ClockDriver hook;
   return hook;
 }
+LoomPaint::HitHandler& hitHook() {
+  static LoomPaint::HitHandler hook;
+  return hook;
+}
+
 LoomPaint::MotionHandler& motionHook() {
   static LoomPaint::MotionHandler hook;
   return hook;
@@ -1254,6 +1519,11 @@ void LoomPaint::setInvalidator(Invalidator invalidator) {
 void LoomPaint::setClockDriver(ClockDriver driver) {
   std::lock_guard lock(hooksMutex());
   driverHook() = std::move(driver);
+}
+
+void LoomPaint::setHitHandler(HitHandler handler) {
+  std::lock_guard lock(hooksMutex());
+  hitHook() = std::move(handler);
 }
 
 void LoomPaint::setMotionHandler(MotionHandler handler) {
@@ -1301,7 +1571,7 @@ void LoomPaint::setProgram(Tag tag, const folly::dynamic& source) {
     state.program = std::move(program);
     state.animating = false;
     state.clock0 = -1;
-    if (state.program->touch && !state.touch) {
+    if ((state.program->touch || state.program->hits) && !state.touch) {
       state.touch = std::make_shared<Touch>();
     }
   }
@@ -1415,11 +1685,12 @@ void LoomPaint::animatingTags(std::vector<Tag>& out) const {
 bool LoomPaint::wantsTouch(Tag tag) const {
   std::lock_guard lock(mutex_);
   const auto found = states_.find(tag);
-  return found != states_.end() && found->second.program->touch;
+  return found != states_.end() && (found->second.program->touch || found->second.program->hits);
 }
 
 void LoomPaint::touched(Tag tag, TouchPhase phase, double x, double y, double nowSeconds) {
   bool startDriver = false;
+  std::vector<std::pair<int, std::vector<int>>> events;
   {
     std::lock_guard lock(mutex_);
     const auto found = states_.find(tag);
@@ -1457,6 +1728,35 @@ void LoomPaint::touched(Tag tag, TouchPhase phase, double x, double y, double no
     }
     startDriver = !state.animating;
     state.animating = true;
+    if (state.program->hits) {
+      std::vector<int> under;
+      if (phase == kDown || phase == kUp) {
+        auto& sources = LoomSources::shared();
+        std::lock_guard sourcesLock(LoomPaintAccess::mutex(sources));
+        hitProgram(*state.program, sources, state.width, state.height, nowSeconds, state.clock0 < 0 ? 0 : nowSeconds - state.clock0, &touch, x, y, under);
+      }
+      if (phase == kDown) {
+        state.pressed = under;
+        if (!under.empty()) {
+          events.push_back({kPressIn, under});
+        }
+      } else if (phase == kUp || phase == kCancel) {
+        if (!state.pressed.empty()) {
+          if (phase == kUp && !under.empty() && under.front() == state.pressed.front()) {
+            events.push_back({kPress, state.pressed});
+          }
+          events.push_back({kPressOut, state.pressed});
+          state.pressed.clear();
+        }
+      }
+    }
+  }
+  if (!events.empty()) {
+    if (auto handler = copyHook(hitHook())) {
+      for (auto& event : events) {
+        handler(tag, event.first, std::move(event.second), x, y);
+      }
+    }
   }
   invalidate(tag);
   if (startDriver) {

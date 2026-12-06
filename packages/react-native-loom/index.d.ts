@@ -938,7 +938,21 @@ export interface LoomGradient {
 export type LoomPaintStop = LoomPaintColor | readonly [LoomPaintNumber, LoomPaintColor];
 export type LoomPaintFill = LoomPaintColor | LoomGradient;
 export type LoomPaintPoint = readonly [LoomPaintNumber, LoomPaintNumber];
-export interface LoomShapeStyle {
+/** The view-local point of a press, in points. */
+export interface LoomPaintPress {
+  x: number;
+  y: number;
+}
+/** Handlers for a shape or group. The topmost shape under the finger with handlers is pressed; its groups' handlers run after its own. */
+export interface LoomPaintHandlers {
+  /** A finger went down on the shape. */
+  onPressIn?: (press: LoomPaintPress) => void;
+  /** The finger lifted (or the touch was cancelled) after going down on the shape. */
+  onPressOut?: (press: LoomPaintPress) => void;
+  /** The finger lifted on the shape it went down on. */
+  onPress?: (press: LoomPaintPress) => void;
+}
+export interface LoomShapeStyle extends LoomPaintHandlers {
   fill?: LoomPaintFill;
   stroke?: {color: LoomPaintFill; width?: LoomPaintNumber; cap?: 'butt' | 'round' | 'square'; join?: 'miter' | 'round' | 'bevel'};
   /** `blur` is a CSS blur radius in points, drawn under the shape. */
@@ -983,7 +997,7 @@ export function oval(options: {x?: LoomPaintNumber; y?: LoomPaintNumber; w: Loom
 export function circle(options: {x?: LoomPaintNumber; y?: LoomPaintNumber; radius: LoomPaintNumber} & LoomShapeStyle): LoomPaintItem;
 /** Stroked only: `stroke` is required to see it. */
 export function line(
-  options: {x0: LoomPaintNumber; y0: LoomPaintNumber; x1: LoomPaintNumber; y1: LoomPaintNumber} & Pick<LoomShapeStyle, 'stroke' | 'shadow' | 'opacity' | 'blend'>,
+  options: {x0: LoomPaintNumber; y0: LoomPaintNumber; x1: LoomPaintNumber; y1: LoomPaintNumber} & Pick<LoomShapeStyle, 'stroke' | 'shadow' | 'opacity' | 'blend' | 'onPressIn' | 'onPressOut' | 'onPress'>,
 ): LoomPaintItem;
 /** Degrees, clockwise from 3 o'clock; `center` makes a pie slice. */
 export function arc(
@@ -1055,7 +1069,7 @@ export function group(
     rotate?: LoomPaintNumber;
     origin?: LoomPaintPoint;
     clip?: LoomPaintItem;
-  },
+  } & LoomPaintHandlers,
   items: LoomPaintList,
 ): LoomPaintItem;
 export interface LoomPaintEntry {
