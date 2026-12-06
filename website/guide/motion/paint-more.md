@@ -23,6 +23,32 @@ paint(() => [circle({x: clock.loop(8000).lerp(0, 300), y: 40, radius: 20, fill: 
 A view that is off screen, hidden, or scrolled out of its list draws nothing, and starts again when it
 comes back. After a second off screen it also gives its drawing memory back.
 
+## Built once by the compiler
+
+Building a drawing costs JavaScript time: your function runs, and every shape and option is checked.
+With Loom's Babel plugin you do not need to hoist a `paint` out of your component yourself. A `paint(...)`
+that reads nothing from the component is built once, the first time it is needed, and reused on every
+render:
+
+```tsx
+import {View} from 'react-native';
+import {paint, roundRect} from 'react-native-loom';
+
+export function Card() {
+  // Built once, not on every render.
+  const card = paint(({w, h}) => [roundRect({w, h, radius: 20, fill: '#4f7cff'})]);
+  return <View style={{width: 300, height: 180}} paint={card} />;
+}
+```
+
+What a drawing may read and still be built once: `w` and `h`, anything declared inside it, imports, and
+`const` values and functions at the top of the file. A drawing that reads a prop, a hook result (such as a
+touch source) or any other value from the component is built where you wrote it, as before, so wrap it in
+`useMemo` if it is large. A drawing that uses `Math.random()`, `Date` or `this` is also left alone.
+
+A `paint` at the top level of a file is built when the file loads. Inside a component it is built only when
+the screen first shows, so prefer writing it in the component.
+
 ## Still shapes are free
 
 Shapes that never move are drawn once and reused while the others animate. A scene with a big still

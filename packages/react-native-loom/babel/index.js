@@ -12,11 +12,13 @@
  * - `fold`: host JSX trees (`View` from react-native) become one hoisted descriptor and one `LoomBlock` element
  *   per render (babel/fold.js). It is a no-op under any other renderer: the same code builds the plain elements.
  * - `signals`: development names and source for signals (babel/signals.js). No semantic change.
+ * - `paint`: a `paint(...)` call in a component that reads nothing from the component is built once, on first
+ *   use, not on every render (babel/paint.js).
  * - `listBind`: how each component's props reach its views, so LoomList binds recycled cells natively
  *   (babel/listBind.js). Outside a LoomList the added props are `undefined`.
  */
 module.exports = function loomBabel(api, options) {
-  const settings = {reactive: true, fold: true, signals: true, listBind: true, ...(options || {})};
+  const settings = {reactive: true, fold: true, signals: true, listBind: true, paint: true, ...(options || {})};
   const features = [];
   if (settings.reactive !== false) {
     features.push(require('./reactive')(api, settings));
@@ -30,6 +32,9 @@ module.exports = function loomBabel(api, options) {
   }
   if (settings.signals !== false) {
     features.push(require('./signals')(api, settings));
+  }
+  if (settings.paint !== false) {
+    features.push(require('./paint')(api, settings));
   }
   return {
     name: 'react-native-loom',

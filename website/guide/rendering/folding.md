@@ -21,7 +21,7 @@ Folding needs two things.
    };
    ```
 
-   The plugin has the features `reactive`, `listBind`, `fold` and `signals`, all on by default
+   The plugin has the features `reactive`, `listBind`, `fold`, `signals` and `paint`, all on by default
    ([The compiler](/guide/state/compiler)).
 
 2. The `jsFold` startup setting, with the Loom JS renderer. In the Expo plugin it is `jsFold`, on by
