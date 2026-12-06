@@ -43,21 +43,23 @@ React commits, layout and native state updates can run on different threads, and
 lets them do so without sharing a mutable structure.
 
 - **An update builds a new tree.** Fabric clones the changed node and every ancestor up to the root,
-  shares the nodes that did not change, lays out the new tree and swaps it in.
-- **A commit that loses a race is retried.** If another commit lands first, for example a native
-  state update from the UI thread, the new tree is discarded and the update is tried again.
+  shares the nodes that did not change, and lays out the new tree.
+- **Threads work on their own copies, and one commit wins.** Several threads can build and lay out
+  their own copy at the same time. A commit is published only if no other commit was published since it
+  started. One that lost is built again from the newer tree, so its work is repeated.
 - **Mounting is a diff.** Fabric compares the previous tree with the new one to find what to mount.
-- **The cost is paid on every update.** Clones along the path to the root, a diff, extra memory and
-  retries. On a fast phone it is rarely visible. On a budget phone it adds up.
+- **The cost is paid on every update.** Clones along the path to the root, the layout of the copy, a
+  diff and extra memory. The repeated work comes on top, only when two commits collide.
 
 Loom is thread safe too, by a different route. It keeps one mutable tree and computes one commit at a
 time. A commit updates the nodes that changed, lays out what needs it and hands the UI thread one batch
 of view operations. Other threads read the tree between commits, so none of them sees a half-updated
-tree, and the UI thread never waits for the worker. There are no ancestor clones, no diff and no
-retries.
+tree, and the UI thread never waits for the worker. There are no ancestor clones, no diff, and no
+commit is ever built twice.
 
-The trade-off is small. A thread that needs the tree can wait for the one commit being computed,
-because there is no earlier version to read instead. For an app this mostly does not matter.
+The trade-off is small. Loom does not compute two commits at once, and a thread that needs the tree
+can wait for the one commit being computed, because there is no earlier version to read instead. For an
+app this mostly does not matter.
 
 What does change is anything built on having both trees. Reanimated's layout animations work on
 Fabric by rewriting its mount transactions, so Loom gives them an adapter
