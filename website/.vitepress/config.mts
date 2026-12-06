@@ -1,7 +1,7 @@
 import {defineConfig} from 'vitepress';
 import {sourceLinks} from './sourceLinks.mts';
 
-// Served from https://ammarahm-ed.github.io/<repository>/ on GitHub Pages (docs.yml sets the base from the repository name); `/` for local dev and preview.
+// Served from https://streetwriters.github.io/<repository>/ on GitHub Pages (docs.yml sets the base from the repository name); `/` for local dev and preview.
 const base = process.env.LOOM_DOCS_BASE ?? '/';
 
 export default defineConfig({
