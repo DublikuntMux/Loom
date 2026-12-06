@@ -210,8 +210,22 @@ an optional `clip` that is a `rect`, `roundRect` or `circle`.
 
 `rotateX` and `rotateY` (degrees) tilt the group in 3D about its `origin`: 0 is flat, 90 is
 edge-on and 180 is turned over, so a card flips by animating `rotateY` from 0 to 180. The tilt is
-seen straight on, without perspective: shapes squash and shear, but a rectangle stays a
-parallelogram.
+seen straight on, without perspective: shapes squash and shear, and a rectangle stays a
+parallelogram. For a tilt with perspective, put the paint on a view and tilt the view:
+
+```tsx
+const pan = usePanSource({release: 'spring'});
+
+<View
+  onTouchStart={pan}
+  paint={card}
+  style={{transform: [{perspective: 600}, {rotateY: pan.x.interpolate([-200, 200], [-60, 60])}]}}
+/>
+```
+
+The view's transform takes native values for `rotateX`, `rotateY` and `perspective`, so the tilt
+follows a gesture or a scroll with no JavaScript (see [native values](/guide/motion/native-values)).
+`clock` belongs to paint and cannot drive a style.
 
 ### `bleed(n)`
 
@@ -250,7 +264,8 @@ are recorded once and every such view replays them.
 
 ## Which components can paint
 
-`paint` works on `View`, `Text`, `ScrollView` and `TextInput`, on both platforms. On a `Text` and a
+`paint` works on `View`, `Text`, `ScrollView` and `TextInput`, on both platforms, and so does
+[`warp.curl`](/guide/motion/warp#warp-curl). On a `Text` and a
 `TextInput` the paint is behind and in front of the text. On a `ScrollView` it stays fixed to the
 view's box while the content scrolls.
 
@@ -353,6 +368,7 @@ that moment. `format` is `'png'` (default) or `'jpeg'`.
 ## What it does not do
 
 - Text is one line, from outlines. It does not wrap, and it is not pressable: put a shape behind it. Use `Text` views for paragraphs.
-- It does not warp or distort the view's own children: that is [warp](/guide/motion/warp).
+- It does not warp or distort the view's own children: that is [warp](/guide/motion/warp), which also peels a view back like a sticker with `warp.curl`.
+- It has no scenes: no camera, depth buffer or models. `rotateX` and `rotateY` tilt a group; for more, use a graphics library such as Skia or WebGPU.
 - A press ignores a path's `trim` and `dash`: the whole path is pressed.
 - On a build without the Loom renderer the prop is ignored and the helpers return nothing.
