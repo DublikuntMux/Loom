@@ -133,14 +133,34 @@ A value combines with numbers and other values: `interpolate(inputs, outputs, {e
 scroll.y.interpolate([0, 150], [200, 60], {easing: 'easeOut'})
 ```
 
+## 3D transforms
+
+`rotateX`, `rotateY` and `perspective` take native values like the other transform operations, so a
+card can tilt in 3D under a finger. Put `perspective` first:
+
+```tsx
+const pan = usePanSource({release: 'spring'});
+
+<View
+  onTouchStart={pan}
+  style={{
+    transform: [
+      {perspective: 600},
+      {rotateY: pan.x.interpolate([-200, 200], [-60, 60])},
+      {rotateX: pan.y.interpolate([-200, 200], [40, -40])},
+    ],
+  }}
+/>
+```
+
 ## What a value drives
 
 It drives:
 
 - **Paint**, written in the same UI frame: `opacity`, border radii, `shadowOpacity`, `shadowRadius`,
   `elevation`, or a transform operation: `translateX`, `translateY`, `scale`, `scaleX`, `scaleY`,
-  `rotate` (degrees). A transform that holds one runs natively as a whole, so its other operations
-  must be from that list too.
+  `rotate`, `rotateX` and `rotateY` (degrees), or `perspective`. A transform that holds one runs
+  natively as a whole, so its other operations must be from that list too.
 - **Layout lengths**: `width`, `height` and their min/max, `top`/`left`/`right`/`bottom`, `margin*`,
   `padding*`, `gap`, `flex`, `flexGrow`, `flexShrink`, `flexBasis`. Each change lays the view out again
   natively, so siblings and parents follow it, still with no JavaScript:
