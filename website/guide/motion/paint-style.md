@@ -2,90 +2,124 @@
 aside: false
 ---
 
-# Fills, strokes and gradients
+# Colors, gradients and shadows
 
-How a shape is filled, outlined and lit, and how shapes are grouped and layered.
+How shapes are filled, outlined, lit and grouped. Every shape from [Shapes and text](/guide/motion/paint-shapes)
+takes these options.
 
-## Style options
+```tsx
+import {View} from 'react-native';
+import {paint, roundRect} from 'react-native-loom';
 
-Shapes take the same options.
+const badge = paint(({w, h}) => [
+  roundRect({
+    w,
+    h,
+    radius: 16,
+    fill: '#fff',
+    stroke: {color: '#4f7cff', width: 3},
+    shadow: {color: '#00000030', blur: 12, dy: 6},
+  }),
+]);
 
-### `fill`
+export const Badge = () => <View style={{width: 200, height: 100}} paint={badge} />;
+```
 
-A color, or a gradient from `linear`, `radial` or `sweep`.
+## `fill`
 
-### `stroke`
+What goes inside the shape: a color like `'#ff0'` or `'rgba(0,0,0,0.5)'`, or a gradient (below).
 
-`{color, width, cap, join}`. `color` can be a gradient. `cap` is `'butt'`, `'round'` or
-`'square'`, and `join` is `'miter'`, `'round'` or `'bevel'`.
+## `stroke`
 
-### `shadow`
+The outline: `{color, width, cap, join}`.
 
-`{color, blur, dx, dy}`. `blur` is a CSS blur radius in points. The shadow is cast by the shape and
-drawn under it, which makes a glow.
+- `color`: a color or a gradient.
+- `width`: in points.
+- `cap`: how the ends of a line look: `'butt'` (flat), `'round'` or `'square'`.
+- `join`: how corners look: `'miter'` (sharp), `'round'` or `'bevel'`.
 
-### `opacity` and `blend`
+## `shadow`
 
-`opacity` is 0 to 1. `blend` is `'normal'`, `'plus'`, `'screen'` or `'multiply'`, and applies to the
-whole shape against what is below it.
+`{color, blur, dx, dy}`: a soft shadow that the shape casts, drawn underneath it. `blur` is how soft it
+is, `dx` and `dy` move it. With no `dx` and `dy` and a bright color it becomes a glow. A glow needs
+[`bleed`](#bleed-n) so it is not cut off.
 
-## Gradients and colors
+## `opacity` and `blend`
+
+`opacity` goes from 0 (invisible) to 1. `blend` changes how the shape mixes with what is under it:
+`'normal'`, `'plus'` (adds light, good for glows), `'screen'` or `'multiply'`.
+
+## Gradients
+
+A gradient is a smooth blend between colors. Use it anywhere a color goes, in `fill` or in a stroke's
+`color`.
 
 ### `linear(from, to, stops)`
 
-`from` and `to` are `[x, y]`.
+A blend along a line. `from` and `to` are `[x, y]` points.
+
+```tsx
+linear([0, 0], [200, 0], ['#ff5e62', '#ffd200'])   // left to right
+```
 
 ### `radial(center, radius, stops)`
 
-A circle of color fading outward from `center`.
+A circle of color that fades outward from `center`.
+
+```tsx
+radial([100, 100], 80, ['#fff', '#4f7cff'])
+```
 
 ### `sweep(center, stops, start)`
 
-A color wheel around `center`, starting at `start` degrees.
+Colors that go around `center` like a color wheel, starting at `start` degrees.
 
-### Stops
+### Color stops
 
-A list of colors is spread evenly. Use `[position, color]` for exact positions, with `position` from
-0 to 1. A single stop is a plain color.
+`stops` is the list of colors. A plain list spreads the colors evenly. To place them exactly, use
+`[position, color]` pairs with `position` from 0 to 1: `[[0, '#fff'], [0.7, '#4f7cff'], [1, '#000']]`.
 
 ### `color(value).alpha(n)`
 
-A color with an alpha from 0 to 1, where `n` can be a native value. `color(value).mix(other, t)`
-blends two colors.
+The same color with transparency `n` from 0 to 1. `color(value).mix(other, t)` blends two colors, and
+`t` can be a moving number so the color changes over time.
 
-## Groups, bleed and above
+## Groups
 
 ### `group(options, items)`
 
-Draws `items` together under `alpha`, `translate`, `scale`, `rotate` (degrees) and `origin`, with
-an optional `clip` that is a `rect`, `roundRect` or `circle`.
+Draws several shapes together and lets you move, scale, rotate or clip them as one.
 
-`rotateX` and `rotateY` (degrees) tilt the group in 3D about its `origin`: 0 is flat, 90 is
-edge-on and 180 is turned over, so a card flips by animating `rotateY` from 0 to 180. The tilt is
-seen straight on, without perspective: shapes squash and shear, and a rectangle stays a
-parallelogram. For a tilt with perspective, put the paint on a view and tilt the view:
+- `translate: [x, y]`: move the group.
+- `scale`: make it bigger or smaller. `rotate`: turn it, in degrees. `origin: [x, y]`: the point it turns
+  and scales around.
+- `alpha`: fade the whole group.
+- `clip`: cut the group to a `rect`, `roundRect` or `circle`.
+- `rotateX` and `rotateY`: tilt it in 3D. See [3D effects](/guide/motion/paint-3d).
 
 ```tsx
-const pan = usePanSource({release: 'spring'});
+import {circle, group, paint, roundRect} from 'react-native-loom';
 
-<View
-  onTouchStart={pan}
-  paint={card}
-  style={{transform: [{perspective: 600}, {rotateY: pan.x.interpolate([-200, 200], [-60, 60])}]}}
-/>
+paint(() => [
+  group({translate: [100, 100], rotate: 20}, [
+    roundRect({x: -60, y: -30, w: 120, h: 60, radius: 12, fill: '#4f7cff'}),
+    circle({radius: 10, fill: '#fff'}),
+  ]),
+]);
 ```
 
-The view's transform takes native values for `rotateX`, `rotateY` and `perspective`, so the tilt
-follows a gesture or a scroll with no JavaScript (see [native values](/guide/motion/native-values)).
-`clock` belongs to paint and cannot drive a style.
+## Drawing past the edge, and in front
 
 ### `bleed(n)`
 
-How far, in points, the paint may draw outside the view's box. `bleed(top, right, bottom, left)`
-sets each side. A glow needs it. The limit is 512.
+Normally a drawing is cut at the edge of its view. `bleed(n)` lets it go `n` points past the edge. You
+need it for glows and shadows. `bleed(top, right, bottom, left)` sets each side, and the largest allowed
+value is 512.
 
-An ancestor with `overflow: 'hidden'` still clips the paint. Touches stay on the view's own box.
+Good to know: a parent with `overflow: 'hidden'` still cuts the drawing, and touches still only land on
+the view's own box.
 
 ### `above(items)`
 
-The items are drawn in front of the children.
+Draws the items in front of the view's children. Use it for things that should sit on top of the content,
+like a tap ripple or a highlight.
