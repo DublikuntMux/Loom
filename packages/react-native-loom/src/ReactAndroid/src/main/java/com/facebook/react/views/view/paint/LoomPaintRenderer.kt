@@ -706,6 +706,9 @@ internal class LoomPaintRenderer {
   }
 
   internal companion object {
+    /** The renderer of every view's draw: it keeps nothing between draws except caches, and draws run one at a time on the UI thread. */
+    @JvmField val shared = LoomPaintRenderer()
+
     const val HEADER = 12
     const val BLEED_T = 1
     const val BLEED_R = 2

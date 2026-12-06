@@ -511,4 +511,19 @@ TEST(LoomPaint, TheLongestConstantRunOfEachSectionIsMarkedAndStaysTheSameAcrossF
   EXPECT_NE(a[11], c[11]); // another program, another id
 }
 
+TEST(LoomPaint, ViewsWithTheSameProgramShareOneCompiledProgram) {
+  Cleanup cleanup;
+  const auto program = json(R"({"v":1,"below":[{"t":"rect","x":0,"y":0,"w":5,"h":5,"fill":-1}],"above":[]})");
+  const auto other = json(R"({"v":1,"below":[{"t":"rect","x":0,"y":0,"w":6,"h":5,"fill":-1}],"above":[]})");
+  LoomPaint::shared().setProgram(kTag, program);
+  LoomPaint::shared().setProgram(kTag + 1, program);
+  std::vector<float> a, b;
+  ASSERT_TRUE(LoomPaint::shared().frameFor(kTag, 0, a));
+  ASSERT_TRUE(LoomPaint::shared().frameFor(kTag + 1, 0, b));
+  EXPECT_EQ(a[11], b[11]);
+  LoomPaint::shared().setProgram(kTag + 1, other);
+  ASSERT_TRUE(LoomPaint::shared().frameFor(kTag + 1, 0, b));
+  EXPECT_NE(a[11], b[11]);
+}
+
 } // namespace facebook::react
