@@ -81,24 +81,29 @@ internal class LoomPaintLayer {
       val h = Math.ceil((view.height + top + bottom).toDouble()).toInt()
       if (w > 0 && h > 0) {
         val program = frame[11]
-        if (!cache.matches(program, runStart, runEnd, w, h, density, left, top)) {
-          val node = SharedRuns.get(program, runStart, runEnd, w, h, density, left, top) {
+        val scale = textureScale(view, cache)
+        if (!cache.matches(program, runStart, runEnd, w, h, density, left, top, scale)) {
+          val node = SharedRuns.get(program, runStart, runEnd, w, h, density, left, top, scale) {
+            val tw = Math.ceil(w * scale.toDouble()).toInt()
+            val th = Math.ceil(h * scale.toDouble()).toInt()
             RenderNode("loom-paint-static").also { node ->
-              node.setPosition(0, 0, w, h)
+              node.setPosition(0, 0, tw, th)
               // Rasterized once into a texture and composited, not re-issued as draw commands every frame.
-              node.setUseCompositingLayer(w.toLong() * h <= MAX_LAYER_PIXELS, null)
-              val rec = node.beginRecording(w, h)
+              node.setUseCompositingLayer(tw.toLong() * th <= MAX_LAYER_PIXELS, null)
+              val rec = node.beginRecording(tw, th)
+              rec.scale(scale, scale)
               rec.translate(left, top)
               renderer.draw(rec, frame, total, runStart, runEnd, density)
               node.endRecording()
             }
           }
           cache.node = node
-          cache.remember(program, runStart, runEnd, w, h, density, left, top)
+          cache.remember(program, runStart, runEnd, w, h, density, left, top, scale)
         }
         renderer.draw(canvas, frame, total, from, runStart, density)
         canvas.save()
         canvas.translate(-left, -top)
+        canvas.scale(1f / scale, 1f / scale)
         canvas.drawRenderNode(cache.node!!)
         canvas.restore()
         renderer.draw(canvas, frame, total, runEnd, to, density)
@@ -108,6 +113,23 @@ internal class LoomPaintLayer {
     }
     renderer.draw(canvas, frame, total, from, to, density)
     canvas.restoreToCount(token)
+  }
+
+  /**
+   * The resolution of the static texture: the view's on-screen scale (its own and its ancestors' scale transforms),
+   * so a pinched or zoomed view stays sharp. A texture is kept while the scale stays between 1x and 2x of it, so a
+   * gesture rebuilds it a few times, not every frame.
+   */
+  private fun textureScale(view: View, cache: StaticSection): Float {
+    var s = 1f
+    var v: View? = view
+    while (v != null) {
+      s *= Math.max(Math.abs(v.scaleX), Math.abs(v.scaleY))
+      v = v.parent as? View
+    }
+    val need = s.coerceIn(1f, MAX_TEXTURE_SCALE)
+    val have = cache.scale
+    return if (have >= need && have <= need * 2f) have else Math.ceil(need * 2.0).toFloat() / 2f
   }
 
   /** What a recorded static run was drawn for; it is drawn again when any of it differs. */
@@ -121,12 +143,15 @@ internal class LoomPaintLayer {
     private var density = 0f
     private var left = 0f
     private var top = 0f
+    var scale = 1f
+      private set
 
-    fun matches(program: Float, from: Int, end: Int, w: Int, h: Int, density: Float, left: Float, top: Float) =
-        node != null && this.program == program && this.from == from && this.end == end && this.w == w && this.h == h &&
+    fun matches(program: Float, from: Int, end: Int, w: Int, h: Int, density: Float, left: Float, top: Float, scale: Float) =
+        node != null && this.scale == scale && this.program == program && this.from == from && this.end == end && this.w == w && this.h == h &&
             this.density == density && this.left == left && this.top == top
 
-    fun remember(program: Float, from: Int, end: Int, w: Int, h: Int, density: Float, left: Float, top: Float) {
+    fun remember(program: Float, from: Int, end: Int, w: Int, h: Int, density: Float, left: Float, top: Float, scale: Float) {
+      this.scale = scale
       this.program = program
       this.from = from
       this.end = end
@@ -163,6 +188,8 @@ internal class LoomPaintLayer {
 
 private const val MAX_LAYER_PIXELS = 2_000_000L
 
+private const val MAX_TEXTURE_SCALE = 4f
+
 /** Layer texture memory kept across views, in pixels (4 bytes each); the least recently used runs give theirs back. */
 private const val LAYER_BUDGET_PIXELS = 8_000_000L
 
@@ -170,7 +197,7 @@ private const val LAYER_BUDGET_PIXELS = 8_000_000L
 private object SharedRuns {
   private data class Key(
       val program: Float, val from: Int, val end: Int, val w: Int, val h: Int,
-      val density: Float, val left: Float, val top: Float,
+      val density: Float, val left: Float, val top: Float, val scale: Float,
   )
 
   private class Entry(val node: RenderNode, val pixels: Long)
@@ -178,11 +205,12 @@ private object SharedRuns {
   private val nodes = LinkedHashMap<Key, Entry>(64, 0.75f, true)
   private var pixels = 0L
 
-  fun get(program: Float, from: Int, end: Int, w: Int, h: Int, density: Float, left: Float, top: Float, make: () -> RenderNode): RenderNode {
-    val key = Key(program, from, end, w, h, density, left, top)
+  fun get(program: Float, from: Int, end: Int, w: Int, h: Int, density: Float, left: Float, top: Float, scale: Float, make: () -> RenderNode): RenderNode {
+    val key = Key(program, from, end, w, h, density, left, top, scale)
     nodes[key]?.let { return it.node }
     val node = make()
-    val cost = if (w.toLong() * h <= MAX_LAYER_PIXELS) w.toLong() * h else 0L
+    val pixelsOf = Math.ceil(w * scale.toDouble()).toLong() * Math.ceil(h * scale.toDouble()).toLong()
+    val cost = if (pixelsOf <= MAX_LAYER_PIXELS) pixelsOf else 0L
     nodes[key] = Entry(node, cost)
     pixels += cost
     val it = nodes.entries.iterator()
