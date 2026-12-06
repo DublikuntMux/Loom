@@ -147,7 +147,7 @@ internal class LoomPaintLayer {
       private set
 
     fun matches(program: Float, from: Int, end: Int, w: Int, h: Int, density: Float, left: Float, top: Float, scale: Float) =
-        node != null && this.scale == scale && this.program == program && this.from == from && this.end == end && this.w == w && this.h == h &&
+        node?.hasDisplayList() == true && this.scale == scale && this.program == program && this.from == from && this.end == end && this.w == w && this.h == h &&
             this.density == density && this.left == left && this.top == top
 
     fun remember(program: Float, from: Int, end: Int, w: Int, h: Int, density: Float, left: Float, top: Float, scale: Float) {
@@ -207,7 +207,14 @@ private object SharedRuns {
 
   fun get(program: Float, from: Int, end: Int, w: Int, h: Int, density: Float, left: Float, top: Float, scale: Float, make: () -> RenderNode): RenderNode {
     val key = Key(program, from, end, w, h, density, left, top, scale)
-    nodes[key]?.let { return it.node }
+    nodes[key]?.let {
+      // A node nothing drew for a while can have been emptied; record it again.
+      if (it.node.hasDisplayList()) {
+        return it.node
+      }
+      nodes.remove(key)
+      pixels -= it.pixels
+    }
     val node = make()
     val pixelsOf = Math.ceil(w * scale.toDouble()).toLong() * Math.ceil(h * scale.toDouble()).toLong()
     val cost = if (pixelsOf <= MAX_LAYER_PIXELS) pixelsOf else 0L
