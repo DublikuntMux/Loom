@@ -619,6 +619,7 @@ public open class ReactViewGroup public constructor(context: Context?) :
    * again. Outside a batch this is the stock behaviour.
    */
   override fun onDescendantInvalidated(child: View, target: View) {
+    loomPaintState.contentChanged()
     val batch = LoomInvalidationBatch.current
     if (batch != 0) {
       if (loomInvalidatedBatch == batch && loomNotifiedParent === parent) {
@@ -949,6 +950,19 @@ public open class ReactViewGroup public constructor(context: Context?) :
   }
 
   override fun draw(canvas: Canvas) {
+    if (loomPaintState.curling) {
+      loomPaintState.drawCurl(canvas, ::drawFlat)
+    } else {
+      drawFlat(canvas)
+    }
+  }
+
+  override fun invalidate() {
+    loomPaintState.contentChanged()
+    super.invalidate()
+  }
+
+  private fun drawFlat(canvas: Canvas) {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && needsIsolatedLayer(this)) {
       // Check if the view is a stacking context and has children, if it does, do the rendering
       // offscreen and then composite back. This follows the idea of group isolation on blending

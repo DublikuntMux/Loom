@@ -1249,6 +1249,12 @@
     },
     {
       "type": "platform",
+      "file": "ReactAndroid/src/main/java/com/facebook/react/views/view/paint/LoomCurl.kt",
+      "area": "views",
+      "layer": "android"
+    },
+    {
+      "type": "platform",
       "file": "ReactAndroid/src/main/java/com/facebook/react/views/view/paint/LoomPaintExport.kt",
       "area": "views",
       "layer": "android"

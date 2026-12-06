@@ -235,8 +235,11 @@ internal object LoomPaintHost {
             if (!onScreen(view) || !nativeFrameDue(animating[i], at)) {
               continue
             }
-            (view as? LoomPaintView)?.loomWarpFrame()
-            view.invalidate()
+            val painted = view as? LoomPaintView
+            painted?.loomWarpFrame()
+            if (painted == null || !painted.loomPaintState.curlOnly) {
+              view.invalidate()
+            }
           }
           Choreographer.getInstance().postFrameCallback(this)
         }
