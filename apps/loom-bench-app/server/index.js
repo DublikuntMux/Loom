@@ -162,6 +162,11 @@ async function route(req, url, body) {
     const size = Number(m[2]);
     return { status: 200, type: 'image/png', headers: IMMUTABLE, body: image(m[1], size, Number(q.get('r') || 1)) };
   }
+  if (p === '/showcase/feed') return json(require('./showcase').feed(q.get('cursor'), Number(q.get('limit') || 20)));
+  if ((m = p.match(/^\/showcase\/(photos|avatars)\/([^/]+)$/))) {
+    const f = require('./showcase').file(m[1], m[2]);
+    return f ? { status: 200, type: 'image/jpeg', headers: IMMUTABLE, file: f } : notFound();
+  }
   if (p === '/video/sample.mp4') return { status: 200, type: 'video/mp4', headers: IMMUTABLE, file: path.join(__dirname, 'assets/sample.mp4') };
   return notFound();
 }

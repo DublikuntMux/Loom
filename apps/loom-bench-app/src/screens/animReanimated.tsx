@@ -13,6 +13,7 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 import {Screen, useScreenReady} from '../components/common';
+import {tc, themeColors, themedSheet} from '../theme';
 
 const COUNT = 60;
 
@@ -44,8 +45,8 @@ export function AnimReanimatedScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themedSheet(c => StyleSheet.create({
   grid: {flexDirection: 'row', flexWrap: 'wrap', padding: 8},
   slot: {width: '16.6%', height: 48, padding: 4},
-  cell: {width: 24, height: 24, borderRadius: 6, backgroundColor: '#3b82f6'},
-});
+  cell: {width: 24, height: 24, borderRadius: 6, backgroundColor: c.primary},
+}));

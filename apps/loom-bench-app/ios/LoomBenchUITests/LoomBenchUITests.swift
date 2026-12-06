@@ -560,6 +560,89 @@ final class LoomBenchUITests: XCTestCase {
     return out
   }
 
+  /// Native sources under real multi-finger input on the source-layout screen. Screenshots go to SHOT_DIR.
+  func testSourceGestures() throws {
+    let env = ProcessInfo.processInfo.environment
+    let shots = env["SHOT_DIR"] ?? NSTemporaryDirectory()
+    let app = XCUIApplication(bundleIdentifier: env["BENCH_BUNDLE"] ?? "org.reactjs.native.example.LoomBenchApp")
+    app.launchArguments = ["-BenchScreen", "source-layout"]
+    app.launch()
+    let gbox = app.descendants(matching: .any)["gbox"]
+    let drag = app.descendants(matching: .any)["drag"]
+    XCTAssertTrue(gbox.waitForExistence(timeout: 20), "gbox missing")
+    XCTAssertTrue(drag.waitForExistence(timeout: 5), "drag missing")
+    func labels() -> String {
+      app.staticTexts.allElementsBoundByIndex.map { $0.label }.filter { $0.contains("vx") || $0.hasPrefix("s ") || $0.contains("Hold") }.joined(separator: " | ")
+    }
+    func shot(_ name: String) {
+      sleep(1)
+      try? XCUIScreen.main.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: "\(shots)/\(name).png"))
+      print("STEP \(name): \(labels())")
+    }
+    print("FRAMES gbox \(gbox.frame) hittable \(gbox.isHittable) type \(gbox.elementType.rawValue) drag \(drag.frame) window \(app.windows.firstMatch.frame)")
+    shot("g0-start")
+
+    gbox.pinch(withScale: 1.5, velocity: 1)
+    shot("g1-pinch")
+    gbox.pinch(withScale: 1.3, velocity: 1)
+    shot("g2-pinch-again")
+    gbox.rotate(.pi / 6, withVelocity: 1)
+    shot("g3-rotate")
+
+    let c = drag.frame
+    let mid = CGPoint(x: c.midX, y: c.midY)
+    // One finger drags 100 pt right; at 0.5 s a second lands on the circle (moved ~50 by then) and moves with it.
+    // The centroid jumps when it lands; the pan must not: total 100.
+    synthesize([
+      [(mid, 0), (CGPoint(x: mid.x + 50, y: mid.y), 0.5), (CGPoint(x: mid.x + 100, y: mid.y), 1.0), (nil, 1.1)],
+      [(CGPoint(x: mid.x + 50, y: mid.y + 18), 0.55), (CGPoint(x: mid.x + 100, y: mid.y + 18), 1.0), (nil, 1.1)],
+    ])
+    shot("p1-finger-lands")
+    // Two fingers on the circle drag 100 pt down together, onto the gesture box above the list.
+    let m2 = CGPoint(x: drag.frame.midX, y: drag.frame.midY)
+    synthesize([
+      [(CGPoint(x: m2.x - 12, y: m2.y), 0), (CGPoint(x: m2.x - 12, y: m2.y - 100), 1.0), (nil, 1.1)],
+      [(CGPoint(x: m2.x + 12, y: m2.y), 0), (CGPoint(x: m2.x + 12, y: m2.y - 100), 1.0), (nil, 1.1)],
+    ])
+    shot("p2-two-finger-pan")
+  }
+
+  /// Multi-finger input through XCTest's event synthesis: each path is [(point or nil to lift, offset s)].
+  private func synthesize(_ paths: [[(CGPoint?, Double)]]) {
+    typealias InitTouch = @convention(c) (AnyObject, Selector, CGPoint, Double) -> AnyObject
+    typealias Move = @convention(c) (AnyObject, Selector, CGPoint, Double) -> Void
+    typealias Lift = @convention(c) (AnyObject, Selector, Double) -> Void
+    typealias InitRecord = @convention(c) (AnyObject, Selector, NSString, Int) -> AnyObject
+    typealias Add = @convention(c) (AnyObject, Selector, AnyObject) -> Void
+    typealias Synth = @convention(c) (AnyObject, Selector, AutoreleasingUnsafeMutablePointer<NSError?>?) -> Bool
+    func imp<T>(_ cls: AnyClass, _ sel: String, _: T.Type) -> T {
+      unsafeBitCast(class_getMethodImplementation(cls, NSSelectorFromString(sel))!, to: T.self)
+    }
+    func alloc(_ cls: AnyClass) -> AnyObject {
+      (cls as! NSObject.Type).perform(NSSelectorFromString("alloc")).takeUnretainedValue()
+    }
+    let pathCls: AnyClass = NSClassFromString("XCPointerEventPath")!
+    let recCls: AnyClass = NSClassFromString("XCSynthesizedEventRecord")!
+    let record = imp(recCls, "initWithName:interfaceOrientation:", InitRecord.self)(
+      alloc(recCls), NSSelectorFromString("initWithName:interfaceOrientation:"), "multi" as NSString, 1)
+    for steps in paths {
+      let (p0, t0) = steps[0]
+      let path = imp(pathCls, "initForTouchAtPoint:offset:", InitTouch.self)(
+        alloc(pathCls), NSSelectorFromString("initForTouchAtPoint:offset:"), p0!, t0)
+      for (point, t) in steps.dropFirst() {
+        if let point {
+          imp(pathCls, "moveToPoint:atOffset:", Move.self)(path, NSSelectorFromString("moveToPoint:atOffset:"), point, t)
+        } else {
+          imp(pathCls, "liftUpAtOffset:", Lift.self)(path, NSSelectorFromString("liftUpAtOffset:"), t)
+        }
+      }
+      imp(recCls, "addPointerEventPath:", Add.self)(record, NSSelectorFromString("addPointerEventPath:"), path)
+    }
+    var error: NSError?
+    let ok = imp(recCls, "synthesizeWithError:", Synth.self)(record, NSSelectorFromString("synthesizeWithError:"), &error)
+    XCTAssertTrue(ok, "synthesize failed: \(String(describing: error))")
+  }
+
   private func post(_ path: String, _ body: [String: Any]) {
     guard let url = URL(string: server + path) else { return }
     var req = URLRequest(url: url)
