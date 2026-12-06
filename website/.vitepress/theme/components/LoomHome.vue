@@ -82,6 +82,22 @@ const tabs = [
     href: '/guide/motion/native-values',
   },
   {
+    id: 'Paint',
+    file: 'PeelCard.tsx',
+    code: `const pan = usePanSource({release: {snapX: [-W, 0]}});
+
+<View
+  onTouchStart={pan}
+  paint={paint(() => [
+    roundRect({x: 0, y: 0, w: W, h: H, radius: 16,
+      fill: linear([0, 0], [W, H], ['#ff9f43', '#ee5a24'])}),
+  ])}
+  warp={warp.curl({fold: pan.x.add(W).clamp(0, W)})}
+/>`,
+    note: 'Shapes, gradients and glow drawn natively, then bent by a curl, ripple or swirl. The drag runs on the UI thread.',
+    href: '/guide/motion/paint',
+  },
+  {
     id: 'Startup',
     file: 'ProfileScreen.tsx',
     code: `function ProfileScreen() {
@@ -174,7 +190,7 @@ const libs = [
       <p class="lh-lede">
         A drop-in replacement for Fabric. Your app and its libraries run as they are, with less work
         in every commit. When you want more, opt into natively recycled lists, signals that update views
-        without re-rendering, and style transitions.
+        without re-rendering, style transitions, and a native canvas with page curls and ripples.
       </p>
       <div class="lh-actions">
         <a class="lh-btn" :href="withBase('/guide/start/getting-started')">Get started</a>
@@ -259,7 +275,7 @@ const libs = [
       <a class="lh-pillar" :href="withBase('/guide/motion/style-transitions')">
         <span class="lh-num">02</span>
         <h3>Motion built in</h3>
-        <p>Style transitions, view transitions, Animated on any view, and styles driven by scroll, drag, pinch, hover and the keyboard.</p>
+        <p>Style transitions, view transitions, Animated on any view, styles driven by scroll, drag, pinch, hover and the keyboard, and a native canvas with paint and warp.</p>
       </a>
       <a class="lh-pillar" :href="withBase('/guide/layout/units-and-env')">
         <span class="lh-num">03</span>
