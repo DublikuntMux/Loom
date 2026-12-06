@@ -81,12 +81,16 @@ internal class LoomPaintLayer {
       if (w > 0 && h > 0) {
         val program = frame[11]
         if (!cache.matches(program, runStart, runEnd, w, h, density, left, top)) {
-          val node = cache.node ?: RenderNode("loom-paint-static").also { cache.node = it }
-          node.setPosition(0, 0, w, h)
-          val rec = node.beginRecording(w, h)
-          rec.translate(left, top)
-          renderer.draw(rec, frame, total, runStart, runEnd, density)
-          node.endRecording()
+          val node = SharedRuns.get(program, runStart, runEnd, w, h, density, left, top) {
+            RenderNode("loom-paint-static").also { node ->
+              node.setPosition(0, 0, w, h)
+              val rec = node.beginRecording(w, h)
+              rec.translate(left, top)
+              renderer.draw(rec, frame, total, runStart, runEnd, density)
+              node.endRecording()
+            }
+          }
+          cache.node = node
           cache.remember(program, runStart, runEnd, w, h, density, left, top)
         }
         renderer.draw(canvas, frame, total, from, runStart, density)
@@ -151,5 +155,22 @@ internal class LoomPaintLayer {
       parent = parent.parent
     }
     view.postInvalidate()
+  }
+}
+
+/** Recorded static runs shared by every view that draws the same program at the same size. */
+private object SharedRuns {
+  private data class Key(
+      val program: Float, val from: Int, val end: Int, val w: Int, val h: Int,
+      val density: Float, val left: Float, val top: Float,
+  )
+
+  private val nodes = object : LinkedHashMap<Key, RenderNode>(64, 0.75f, true) {
+    override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Key, RenderNode>?) = size > 128
+  }
+
+  fun get(program: Float, from: Int, end: Int, w: Int, h: Int, density: Float, left: Float, top: Float, make: () -> RenderNode): RenderNode {
+    val key = Key(program, from, end, w, h, density, left, top)
+    return nodes.getOrPut(key, make)
   }
 }
