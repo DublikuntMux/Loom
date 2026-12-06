@@ -29,9 +29,9 @@ declare module 'react-native' {
     paint?: LoomPaint;
     /** An effect that distorts the input, from `warp.curl()` and the others. */
     warp?: LoomWarp;
-    /** Typed and pasted text is changed to this case natively, before it shows (iOS; Android is coming). */
+    /** Typed and pasted text is changed to this case natively, before it shows. */
     textCase?: 'upper' | 'lower';
-    /** Typed and pasted characters outside this set are dropped natively, before they show (iOS; Android is coming). */
+    /** Typed and pasted characters outside this set are dropped natively, before they show. */
     allowedCharacters?: 'digits' | 'letters' | 'alphanumeric';
   }
   interface ViewStyle extends LoomStateStyles {

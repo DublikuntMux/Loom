@@ -307,6 +307,10 @@ Returns the touch on the view that holds the paint: `x`, `y`, `down` (1 while a 
 `vx` and `vy` (points per second), and two lists. Paint only observes touches: the view's children
 and handlers behave as without it.
 
+### `createTouchSource()`
+
+`useTouchSource` outside a component.
+
 ### `touch.taps` and `touch.trail`
 
 `each(list, build)` draws the body once per entry. `taps` has one entry per touch-down, the last 8.

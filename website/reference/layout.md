@@ -5,7 +5,7 @@ outline: [2, 3]
 # Layout and text
 
 Styles and functions for sizing. Style keys and props need the
-[`react-native-loom/props` types](/reference/build-tools#props-types) to type-check.
+[`react-native-loom/props` types](/reference/build-tools#prop-types) to type-check.
 
 ## Styles by available space
 
@@ -61,10 +61,10 @@ const {height} = measureText(message, styles.body, {width: 280});
 
 Typed and pasted text changes to this case natively, before it shows.
 
-<p class="api-meta"><code>&#x27;upper&#x27; | &#x27;lower&#x27;</code> · TextInput · iOS</p>
+<p class="api-meta"><code>&#x27;upper&#x27; | &#x27;lower&#x27;</code> · TextInput</p>
 
 ### `allowedCharacters`
 
 Typed and pasted characters outside this set are dropped natively, before they show. See [Filtering what's typed](/guide/state/patterns#filtering-what-s-typed).
 
-<p class="api-meta"><code>&#x27;digits&#x27; | &#x27;letters&#x27; | &#x27;alphanumeric&#x27;</code> · TextInput · iOS</p>
+<p class="api-meta"><code>&#x27;digits&#x27; | &#x27;letters&#x27; | &#x27;alphanumeric&#x27;</code> · TextInput</p>

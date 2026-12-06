@@ -61,6 +61,16 @@ takes FlatList's props. [Why LoomList](/guide/lists/), [Coming from FlatList](/g
   <View style={{opacity: scroll.y.interpolate([0, 200], [1, 0])}} />
   ```
 
+- **Paint.** Draw shapes, paths, gradients, text and images in a view from a small program, animated
+  natively and shared between views. [Drawing with paint](/guide/motion/paint)
+
+  ```tsx
+  <View paint={paint(({w, h}) => [roundRect({w, h, radius: 12, fill: '#0a84ff'})])} />
+  ```
+
+- **Warp.** Bend a view and its children on the GPU: ripple, wave, pinch and `warp.curl`, which peels a
+  view back like a sticker. [Warping views](/guide/motion/warp)
+
 - **Interaction states.** `':pressed'`, `':focused'`, `':disabled'` and other state styles apply natively
   with zero renders. [Interaction states](/guide/motion/interaction-states)
 - **Animated and Reanimated** run unchanged, Reanimated's layout animations included. An `Animated`
