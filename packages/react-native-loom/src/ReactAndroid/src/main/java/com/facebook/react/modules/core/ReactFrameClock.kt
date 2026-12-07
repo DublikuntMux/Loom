@@ -21,6 +21,7 @@ internal object ReactFrameClock {
 
   /** Runs [runnable] on the UI thread after [delayMs]; used to re-post work behind a frame. */
   @JvmStatic
+  @DoNotStrip
   fun postDelayed(runnable: Runnable, delayMs: Long) {
     handler.postDelayed(runnable, delayMs)
   }

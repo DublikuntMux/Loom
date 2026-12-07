@@ -16,6 +16,7 @@ import android.view.Choreographer
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import com.facebook.proguard.annotations.DoNotStripAny
 import com.facebook.react.views.view.paint.LoomPaintLayer
 import com.facebook.react.views.view.paint.LoomPaintExport
 import com.facebook.react.views.view.paint.LoomPaintView
@@ -27,6 +28,7 @@ import java.util.concurrent.Executors
  * frame loop runs while some paint animates, root touches are reported to the views that read touch values, and
  * images are exported off the UI thread. Nothing here runs until a program is first set.
  */
+@DoNotStripAny
 internal object LoomPaintHost {
   @JvmStatic private external fun nativeInstall()
 
