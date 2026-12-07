@@ -22,6 +22,12 @@ internal class PreparedLayout(
     val reactTags: IntArray,
     val textBreakStrategy: Int,
     val justificationMode: Int,
+    val baseTextAttributes: TextAttributeProps,
+    // The full, un-ellipsized logical text. Required (no default) because when the layout is
+    // ellipsized `layout.text` is an Android `Ellipsizer` whose `toString()` is only the on-screen
+    // (truncated) text; every caller must consciously supply the complete string so accessibility
+    // and view-hierarchy consumers never fall back to the truncated text.
+    val sourceText: CharSequence,
 ) {
   @DoNotStrip var profileSpannableBuildNanos: Long = 0
   @DoNotStrip var profilePaintSetupNanos: Long = 0
@@ -43,5 +49,4 @@ internal class PlainTextSource(
     val paragraphAttributes: com.facebook.react.common.mapbuffer.ReadableMapBuffer,
     val spans: Array<Any>,
     val spanFlags: IntArray,
-    val textTransform: com.facebook.react.views.text.TextTransform,
 )

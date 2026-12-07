@@ -1226,6 +1226,8 @@ internal object TextLayoutManager {
         reactTags,
         result.textBreakStrategy,
         result.justificationMode,
+        baseTextAttributes,
+        sourceText = text,
     ).also {
       if (
           allowSimplePlainTextFastPath &&
@@ -1240,7 +1242,6 @@ internal object TextLayoutManager {
                 paragraphAttributes,
                 spans,
                 IntArray(spans.size) { i -> text.getSpanFlags(spans[i]) },
-                baseTextAttributes.textTransform,
             )
       }
       if (profile != null) {
@@ -1312,7 +1313,7 @@ internal object TextLayoutManager {
       heightYogaMeasureMode: YogaMeasureMode,
   ): PreparedLayout? {
     val source = template.plainSource ?: return null
-    val content = TextTransform.apply(string, source.textTransform)
+    val content = TextTransform.apply(string, template.baseTextAttributes.textTransform)
     if (content.isEmpty()) return null
     val text = SpannableString(content)
     for (i in source.spans.indices) {
@@ -1344,6 +1345,8 @@ internal object TextLayoutManager {
         if (template.reactTags.isEmpty()) EMPTY_REACT_TAGS else intArrayOf(reactTag),
         result.textBreakStrategy,
         result.justificationMode,
+        template.baseTextAttributes,
+        sourceText = text,
     ).also { it.plainSource = source }
   }
 
