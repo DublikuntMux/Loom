@@ -1,5 +1,6 @@
 #include "LoomExample.h"
 
+#include <jsi/JSIDynamic.h>
 #include <jsi/jsi.h>
 // AnimationMutation(s): their own header from React Native 0.89, AnimationBackend.h before it.
 #if __has_include(<react/renderer/animationbackend/AnimationMutation.h>)
@@ -11,10 +12,13 @@
 #include <react/renderer/uimanager/UIManagerAnimationBackend.h>
 #include <react/renderer/uimanager/UIManagerBinding.h>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <map>
 #include <memory>
 #include <optional>
+#include <string>
+#include <thread>
 #include <vector>
 
 // Detect Loom: stock React Native has no LoomConfig.h, so the include is guarded; a Loom build defines
@@ -26,6 +30,10 @@
 #if defined(LOOM_RENDERER) && LOOM_RENDERER
 #include <react/loom/Loom.h>
 static_assert(LOOM_API_VERSION >= 3, "LoomExample needs Loom API 3");
+// Native values (loom::Source, loom::Expression) are API 4.
+#if LOOM_API_VERSION >= 4
+#define LOOM_EXAMPLE_NATIVE_VALUES 1
+#endif
 #else
 #include <react/renderer/core/LayoutableShadowNode.h>
 #include <react/renderer/core/PropsParserContext.h>
@@ -345,6 +353,13 @@ class LoomExampleModule : public TurboModule {
     methodMap_["frames"] = MethodMetadata{0, &LoomExampleModule::frames};
     methodMap_["animate"] = MethodMetadata{1, &LoomExampleModule::animate};
     methodMap_["stopAnimating"] = MethodMetadata{0, &LoomExampleModule::stopAnimating};
+    methodMap_["publishSine"] = MethodMetadata{2, &LoomExampleModule::publishSine};
+    methodMap_["stopPublishing"] = MethodMetadata{0, &LoomExampleModule::stopPublishing};
+    methodMap_["readExpression"] = MethodMetadata{1, &LoomExampleModule::readExpression};
+  }
+
+  ~LoomExampleModule() override {
+    stopPublisher();
   }
 
  private:
@@ -406,7 +421,55 @@ class LoomExampleModule : public TurboModule {
     return jsi::Value::undefined();
   }
 
+  // publishSine(): a thread of this module publishes a Loom source (`loom::Source`) from C++, with no JavaScript:
+  // 0.5 + 0.5 * sin over `periodMs`, about every 8 ms. Any prop bound to the source in JavaScript follows it natively.
+  static jsi::Value publishSine(jsi::Runtime& rt, TurboModule& self, const jsi::Value* args, size_t) {
+#ifdef LOOM_EXAMPLE_NATIVE_VALUES
+    auto& module = static_cast<LoomExampleModule&>(self);
+    module.stopPublisher();
+    const auto source = loom::Source::create(args[0].asString(rt).utf8(rt), 1);
+    const double periodMs = args[1].asNumber();
+    module.publishing_ = true;
+    module.publisher_ = std::thread([source, periodMs, &running = module.publishing_] {
+      const auto start = std::chrono::steady_clock::now();
+      while (running) {
+        const double elapsed = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+        source.set(0, 0.5 + 0.5 * std::sin(elapsed / periodMs * 2 * M_PI));
+        std::this_thread::sleep_for(std::chrono::milliseconds(8));
+      }
+    });
+    return jsi::Value(true);
+#else
+    return jsi::Value(false);
+#endif
+  }
+
+  static jsi::Value stopPublishing(jsi::Runtime&, TurboModule& self, const jsi::Value*, size_t) {
+    static_cast<LoomExampleModule&>(self).stopPublisher();
+    return jsi::Value::undefined();
+  }
+
+  // readExpression(spec): C++ compiles a native value's expression (`toSpec(value)`) and reads it now, the way a
+  // library reads a value on its own frame loop. Null when the expression is malformed or Loom is not the renderer.
+  static jsi::Value readExpression(jsi::Runtime& rt, TurboModule&, const jsi::Value* args, size_t) {
+#ifdef LOOM_EXAMPLE_NATIVE_VALUES
+    if (const auto expression = loom::Expression::compile(jsi::dynamicFromValue(rt, args[0]))) {
+      return jsi::Value(expression->value());
+    }
+#endif
+    return jsi::Value::null();
+  }
+
+  void stopPublisher() {
+    publishing_ = false;
+    if (publisher_.joinable()) {
+      publisher_.join();
+    }
+  }
+
   std::unique_ptr<Backend> backend_;
+  std::atomic<bool> publishing_{false};
+  std::thread publisher_;
 };
 
 } // namespace
