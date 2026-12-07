@@ -164,6 +164,20 @@ function sameEntries(a: Array<any>, b: Array<any>): boolean {
   return true;
 }
 
+function sameBindings(a: Array<any>, b: Array<any>): boolean {
+  if (a.length !== b.length) {
+    return false;
+  }
+  for (let i = 0; i < a.length; i++) {
+    const x = a[i];
+    const y = b[i];
+    if (x[0] !== y[0] || x[1] !== y[1] || x[2] !== y[2] || x[3] !== y[3]) {
+      return false;
+    }
+  }
+  return true;
+}
+
 /** One cell of the pool: a React component instance, rendered with one item at a time. */
 class CellRecord {
   list: LoomListController;
@@ -178,6 +192,7 @@ class CellRecord {
   /** site -> {sig, key}: its `scope: 'cell'` signals (LoomListBind.js `cellSignal`). */
   cellSignals: Map<string, any> = new Map();
   force: ?() => void = null;
+  sent: any = null;
   rootLp: any = null;
   lastElement: any = null;
 
@@ -414,6 +429,9 @@ class LoomListController {
     this.tag = instance.nativeTag;
     this.container = instance.container;
     this.disposedFlag = false;
+    for (let i = 0; i < this.cells.length; i++) {
+      this.cells[i].sent = null;
+    }
     lists.add(this);
     ListHost.setListFlusher(flushAll);
     const state = instance.currentProps.loomListState;
@@ -1375,7 +1393,14 @@ class LoomListController {
     for (let i = 0; i < cells.length; i++) {
       const [cell, bindings] = cells[i];
       // A type that failed in this flush (a root choice) goes as values mode now: native must not bind it.
-      writeListCell(this.tag, cell.slot, cell.rootTag, cell.type, cell.values ? 1 : 0, {k: cell.renderedKey, b: cell.values ? [] : bindings});
+      const values = cell.values ? 1 : 0;
+      const sent = values === 1 ? [] : bindings;
+      const last = cell.sent;
+      if (last !== null && last.rootTag === cell.rootTag && last.type === cell.type && last.values === values && last.key === cell.renderedKey && sameBindings(last.bindings, sent)) {
+        continue;
+      }
+      cell.sent = {rootTag: cell.rootTag, type: cell.type, values, key: cell.renderedKey, bindings: sent};
+      writeListCell(this.tag, cell.slot, cell.rootTag, cell.type, values, {k: cell.renderedKey, b: sent});
     }
   }
 
