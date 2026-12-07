@@ -12,6 +12,9 @@ Read this page to see why that happens and how to keep your first render stable.
 A launch with no usable snapshot is a normal launch, with no delay. That happens when:
 
 - there is no file for the launch key;
+- the file has been captured only once: a snapshot is replayed after a second normal launch of the
+  same environment captured the same tree, so a first render that changes between launches never
+  replays;
 - the environment changed (app version or build, OS version, color scheme, variant, locale, font
   scale or window size). An OS update is a miss, not a mismatch: the next launch captures again;
 - the file is older than `maxAgeMs`;
@@ -29,7 +32,9 @@ the correct screen.
 
 A prop that differs is not a mismatch. The view is adopted and the new props are written to it.
 
-Two mismatches in a row for one environment delete that snapshot and turn it off until the app
+A snapshot that mismatched is never replayed again: its file is deleted at once, and the next
+launches capture a new one, which must match a second capture before it replays. Two mismatches in
+a row for one environment delete that snapshot and turn it off until the app
 version or build changes. A successful hydration resets the count. Other environments and routes
 keep their snapshots.
 

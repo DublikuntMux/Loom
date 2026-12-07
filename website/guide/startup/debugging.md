@@ -58,4 +58,5 @@ second line is a warm start, which never replays.
 | Every launch is normal               | The load outcome: was there a file for this launch key and environment?                                                     |
 | Replays, then the screen flashes     | Mismatches in the trace: what differed in the first render                                                                  |
 | A route stopped replaying            | Two mismatches in a row disable it until the app version or build changes: [Misses and mismatches](/guide/startup/misses) |
+| A route does not replay yet          | The load outcome is `unconfirmed`: it needs one more normal launch that captures the same tree                              |
 | First launch after install is normal | Ship a [bundled snapshot](/guide/startup/bundled)                                                                         |

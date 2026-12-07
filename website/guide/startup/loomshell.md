@@ -94,7 +94,8 @@ Most screens mix both: wrap the data part in `LoomShell` and leave the rest plai
 3. **Hydration.** React adopts the shell's own `View`. `LoomShell` mounts nothing inside it yet,
    because React would treat unclaimed replayed children as a mismatch. A layout effect then
    re-renders it, and the real children mount. The commit that mounts them also removes the
-   placeholders.
+   placeholders, which dissolve over 120 ms instead of vanishing: the platform keeps a picture of the
+   placeholders and fades it out over the new content. Reduced motion turns the fade off.
 4. If `ready` is `false` at that point, nothing is mounted and the placeholders stay until it becomes
    `true`. The swap happens in the commit where it does.
 
@@ -127,5 +128,5 @@ sizes.
 
 ## Limits
 
-- Placeholders are static. There is no shimmer.
+- Placeholders are static while they show. There is no shimmer. They fade out when the content arrives.
 - The color is one value per region. There is no per-element color.
