@@ -20,13 +20,14 @@
 
 #include <folly/dynamic.h>
 #include <react/renderer/core/ReactPrimitives.h>
+#include <react/renderer/loom/props/LoomProps.h>
 
 #include "LoomSources.h"
 
 namespace facebook::react {
 
 /**
- * Typed native values: sources whose channels hold any `folly::dynamic` (a string, a boolean, an array, an object), and
+ * Typed native values: sources whose channels hold a `LoomValue` (a string, a boolean, an array, an object), and
  * typed expressions over them. It is a separate path from `LoomSources`' numbers: a numeric source, expression or
  * binding never touches it, so the number fast path costs what it did.
  *
@@ -50,12 +51,12 @@ class LoomValues {
   static std::vector<std::pair<uint32_t, uint8_t>> inputsOf(const std::shared_ptr<Compiled>& compiled);
 
   /** Stores a typed channel's value from any thread and updates what reads it. A value equal to the stored one is not an update. */
-  void publish(uint32_t sourceId, uint8_t channel, folly::dynamic value);
+  void publish(uint32_t sourceId, uint8_t channel, LoomValue value);
   /** A channel's value now (null before anything published it). */
-  folly::dynamic read(uint32_t sourceId, uint8_t channel);
-  folly::dynamic valueOf(const std::shared_ptr<Compiled>& compiled);
+  LoomValue read(uint32_t sourceId, uint8_t channel);
+  LoomValue valueOf(const std::shared_ptr<Compiled>& compiled);
 
-  using Callback = std::function<void(const folly::dynamic&)>;
+  using Callback = std::function<void(const LoomValue&)>;
   /** `callback(value)` whenever the expression's value changes; with `onUIThread` in the UI thread's next frame. */
   uint32_t observe(const std::shared_ptr<Compiled>& compiled, Callback callback, bool onUIThread);
   void unobserve(uint32_t id);
@@ -78,7 +79,7 @@ class LoomValues {
     std::shared_ptr<Compiled> compiled;
     Callback callback;
     bool onUIThread{false};
-    folly::dynamic last;
+    LoomValue last;
     std::vector<uint32_t> numericObservers;
   };
   struct Binding {
@@ -90,10 +91,10 @@ class LoomValues {
   uint32_t addListener(const std::shared_ptr<Compiled>& compiled, Callback callback, bool onUIThread, bool deliverNow);
   void removeListener(uint32_t id);
   void reevaluate(uint32_t id);
-  folly::dynamic evaluate(const Compiled& compiled, uint32_t node);
+  LoomValue evaluate(const Compiled& compiled, uint32_t node);
 
   mutable std::mutex mutex_;
-  std::unordered_map<uint64_t, folly::dynamic> values_;
+  std::unordered_map<uint64_t, LoomValue> values_;
   std::unordered_map<uint32_t, Listener> listeners_;
   std::unordered_map<uint64_t, std::unordered_set<uint32_t>> dependents_;
   std::unordered_map<uint64_t, Binding> bindings_;
