@@ -43,4 +43,5 @@ internal class PlainTextSource(
     val paragraphAttributes: com.facebook.react.common.mapbuffer.ReadableMapBuffer,
     val spans: Array<Any>,
     val spanFlags: IntArray,
+    val textTransform: com.facebook.react.views.text.TextTransform,
 )
