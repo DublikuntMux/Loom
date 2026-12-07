@@ -19,7 +19,7 @@ yarn install --frozen-lockfile
 
 # 2. The app's own tree.
 cd apps/loom-bench-app
-npm install            # legacy-peer-deps is set in .npmrc (React Native 0.89.0-rc.0 peer ranges)
+npm install            # legacy-peer-deps is set in .npmrc (React Native 0.89.0-rc.4 peer ranges)
 
 # 3. Reset Watchman's crawl after the install/move: a stale crawl makes Metro report files that
 #    exist (e.g. react/cjs/react.production.js) as missing and the bundle task fails.

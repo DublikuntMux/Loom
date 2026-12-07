@@ -217,6 +217,12 @@ class LoomBinding final : public UIManagerBinding {
    */
   static void recordAnimationProps(Tag tag, LoomProps props, bool viewApplied);
   /**
+   * One view's animated text from the shared animation backend (`AnimatedProps::text`): written to its
+   * first raw text child by a job for its surface, which lays the paragraph out again and mounts it,
+   * as Fabric's backend commits it.
+   */
+  static void recordAnimatedText(Tag tag, std::string text);
+  /**
    * A native interaction state of a mounted view changed (`:pressed`, `:hovered`, `:focused`, `:placeholderShown`,
    * `:stuck`): the binding that has `tag` mounted swaps the declared styles in a renderer job, without React.
    * Any thread. A view no binding has mounted is ignored.
@@ -642,6 +648,8 @@ class LoomBinding final : public UIManagerBinding {
       std::unique_ptr<LoomWorker::Job>,
       /** Set when the job ran on the UI thread instead of being queued. */
       bool* ranSynchronously = nullptr);
+  /** `recordAnimatedText` for the binding that has `tag` mounted; false when it has not. */
+  bool recordAnimatedTextHere(Tag tag, std::string& text);
   bool recordInteractionHere(Tag tag, LoomStateKind kind, bool on);
   void submitWorkerOperation(
       std::shared_ptr<SurfaceToken>,

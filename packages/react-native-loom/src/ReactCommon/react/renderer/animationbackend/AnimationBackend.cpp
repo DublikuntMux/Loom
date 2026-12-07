@@ -25,6 +25,8 @@ void loomRecordAnimationProps(Tag tag, LoomProps props, bool viewApplied);
 void loomApplyPaintFrame(std::vector<std::pair<Tag, LoomProps>> frame);
 /** Loom's renderer: folds the animation frame collected so far. */
 void loomFlushAnimationFrames();
+/** Loom's renderer: writes one view's animated text to its first raw text child (a job: it is measured). */
+void loomRecordAnimatedText(Tag tag, std::string text);
 
 static LoomProps loomPropsOf(AnimatedProps& animatedProps) {
   return loomPropsFromAnimatedProps(animatedProps);
@@ -145,6 +147,9 @@ void AnimationBackend::applySurfaceUpdates(
     std::vector<std::pair<Tag, LoomProps>> paintFrame;
     for (auto& [surfaceId, updates] : surfaceUpdates) {
       for (auto& [tag, animatedProps] : updates.propsMap) {
+        if (animatedProps.text) {
+          loomRecordAnimatedText(tag, std::move(*animatedProps.text));
+        }
         auto props = loomPropsOf(animatedProps);
         if (props.empty()) {
           continue;
@@ -186,6 +191,9 @@ void AnimationBackend::applyMutations(AnimationMutations mutations) {
     std::vector<std::pair<Tag, LoomProps>> paintFrame;
     paintFrame.reserve(mutations.batch.size());
     for (auto& mutation : mutations.batch) {
+      if (mutation.props.text) {
+        loomRecordAnimatedText(mutation.tag, std::move(*mutation.props.text));
+      }
       auto props = loomPropsOf(mutation.props);
       if (props.empty()) {
         continue;

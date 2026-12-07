@@ -12,6 +12,8 @@
 #include <react/renderer/components/view/BaseViewProps.h>
 
 #include <react/renderer/loom/props/LoomProps.h>
+#include <optional>
+#include <string>
 #include <utility>
 
 namespace facebook::react {
@@ -99,6 +101,8 @@ T get(const AnimatedPropBase &animatedProp)
 struct AnimatedProps {
   std::vector<std::unique_ptr<AnimatedPropBase>> props;
   std::unique_ptr<RawProps> rawProps;
+  // Written to the node's first RawText child. Always applied with a commit.
+  std::optional<std::string> text;
   /**
    * Loom: the frame's props already typed (C++ Animated writes these). The backend reads them as
    * they are; `props` and `rawProps` (Reanimated) are converted once on entry.

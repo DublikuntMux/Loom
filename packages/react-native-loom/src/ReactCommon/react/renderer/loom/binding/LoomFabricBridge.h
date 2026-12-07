@@ -4,6 +4,7 @@
 
 #include <atomic>
 #include <optional>
+#include <string>
 #include <unordered_map>
 
 #include <folly/dynamic.h>
@@ -56,6 +57,9 @@ void installLoomFabricBridge();
 
 /** `LoomBinding::recordAnimationProps`, for the animation backend. */
 void loomRecordAnimationProps(Tag tag, LoomProps props, bool viewApplied);
+
+/** `LoomBinding::recordAnimatedText`, for the animation backend. */
+void loomRecordAnimatedText(Tag tag, std::string text);
 
 /** `LoomBinding::applyPaintFrame`, for the animation backend. */
 void loomApplyPaintFrame(std::vector<std::pair<Tag, LoomProps>> frame);
