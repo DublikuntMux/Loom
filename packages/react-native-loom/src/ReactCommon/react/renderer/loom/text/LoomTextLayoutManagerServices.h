@@ -7,6 +7,8 @@
 
 #pragma once
 
+#include <type_traits>
+
 #include <atomic>
 #include <memory>
 
@@ -290,15 +292,63 @@ class LoomTextLayoutManagerServices : public LoomTextServices {
       REBUILD_FIELD_SWITCH_CASE(paDefaults, value, paragraphAttributes, maximumNumberOfLines, "numberOfLines");
       REBUILD_FIELD_SWITCH_CASE(paDefaults, value, paragraphAttributes, ellipsizeMode, "ellipsizeMode");
       REBUILD_FIELD_SWITCH_CASE(paDefaults, value, paragraphAttributes, textBreakStrategy, "textBreakStrategy");
-      REBUILD_FIELD_SWITCH_CASE(paDefaults, value, paragraphAttributes, textWidthMode, "experimental_textWidthMode");
+      case CONSTEXPR_RAW_PROPS_KEY_HASH("experimental_textWidthMode"):
+        // Newer React Native only.
+        [&](auto& attributes) {
+          if constexpr (requires { attributes.textWidthMode; }) {
+            if (value.hasValue()) {
+              try {
+                fromRawValue(context, value, attributes.textWidthMode);
+              } catch (const std::exception& e) {
+                LOG(ERROR) << "Error while converting prop '" << "experimental_textWidthMode" << "': " << e.what();
+                attributes.textWidthMode = std::remove_cvref_t<decltype(attributes)>{}.textWidthMode;
+              }
+            } else {
+              attributes.textWidthMode = std::remove_cvref_t<decltype(attributes)>{}.textWidthMode;
+            }
+          }
+        }(paragraphAttributes);
+        break;
       REBUILD_FIELD_SWITCH_CASE(paDefaults, value, paragraphAttributes, adjustsFontSizeToFit, "adjustsFontSizeToFit");
       REBUILD_FIELD_SWITCH_CASE(paDefaults, value, paragraphAttributes, minimumFontScale, "minimumFontScale");
       REBUILD_FIELD_SWITCH_CASE(paDefaults, value, paragraphAttributes, minimumFontSize, "minimumFontSize");
       REBUILD_FIELD_SWITCH_CASE(paDefaults, value, paragraphAttributes, includeFontPadding, "includeFontPadding");
       REBUILD_FIELD_SWITCH_CASE(
           paDefaults, value, paragraphAttributes, android_hyphenationFrequency, "android_hyphenationFrequency");
-      REBUILD_FIELD_SWITCH_CASE(paDefaults, value, paragraphAttributes, lineBreak, "lineBreak");
-      REBUILD_FIELD_SWITCH_CASE(paDefaults, value, paragraphAttributes, wordBreak, "wordBreak");
+      case CONSTEXPR_RAW_PROPS_KEY_HASH("lineBreak"):
+        // Newer React Native only.
+        [&](auto& attributes) {
+          if constexpr (requires { attributes.lineBreak; }) {
+            if (value.hasValue()) {
+              try {
+                fromRawValue(context, value, attributes.lineBreak);
+              } catch (const std::exception& e) {
+                LOG(ERROR) << "Error while converting prop '" << "lineBreak" << "': " << e.what();
+                attributes.lineBreak = std::remove_cvref_t<decltype(attributes)>{}.lineBreak;
+              }
+            } else {
+              attributes.lineBreak = std::remove_cvref_t<decltype(attributes)>{}.lineBreak;
+            }
+          }
+        }(paragraphAttributes);
+        break;
+      case CONSTEXPR_RAW_PROPS_KEY_HASH("wordBreak"):
+        // Newer React Native only.
+        [&](auto& attributes) {
+          if constexpr (requires { attributes.wordBreak; }) {
+            if (value.hasValue()) {
+              try {
+                fromRawValue(context, value, attributes.wordBreak);
+              } catch (const std::exception& e) {
+                LOG(ERROR) << "Error while converting prop '" << "wordBreak" << "': " << e.what();
+                attributes.wordBreak = std::remove_cvref_t<decltype(attributes)>{}.wordBreak;
+              }
+            } else {
+              attributes.wordBreak = std::remove_cvref_t<decltype(attributes)>{}.wordBreak;
+            }
+          }
+        }(paragraphAttributes);
+        break;
       REBUILD_FIELD_SWITCH_CASE(paDefaults, value, paragraphAttributes, textAlignVertical, "textAlignVertical");
       default:
         break;
