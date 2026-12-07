@@ -36,6 +36,7 @@ import org.json.JSONObject;
  * replayed launch decodes those bitmaps on a background thread and, on the replay's first frame,
  * shows them over the window and plays the animation.
  */
+@DoNotStrip
 public final class LoomSplash {
   private LoomSplash() {}
 

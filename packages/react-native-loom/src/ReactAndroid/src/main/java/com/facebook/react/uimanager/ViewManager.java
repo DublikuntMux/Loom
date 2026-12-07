@@ -43,6 +43,7 @@ import java.util.Stack;
  * and size for the corresponding native view.
  */
 @ReactPropertyHolder
+@com.facebook.proguard.annotations.DoNotStrip
 public abstract class ViewManager<T extends View, C extends ReactShadowNode<?>>
     extends BaseJavaModule {
 

@@ -204,6 +204,7 @@ if (loomRendererOn) {
     p.plugins.withId("com.android.application") {
       p.extensions.getByName("androidComponents").finalizeDsl { android ->
         android.defaultConfig.resValue("bool", "loom_js_on_main", loomJs == "main" ? "true" : "false")
+        android.sourceSets.getByName("main").res.srcDir(new File(loomBin.parentFile.parentFile, "integration/android/res"))
       }
     }
   }

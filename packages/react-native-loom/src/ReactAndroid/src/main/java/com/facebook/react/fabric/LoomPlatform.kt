@@ -22,6 +22,7 @@ import android.view.ViewGroup
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsAnimationCompat
 import androidx.core.view.WindowInsetsCompat
+import com.facebook.proguard.annotations.DoNotStripAny
 import com.facebook.react.fabric.mounting.MountingManager
 import java.lang.ref.WeakReference
 
@@ -30,6 +31,7 @@ import java.lang.ref.WeakReference
  * 0x0 probe view in the activity's content, so the app's own inset listeners are untouched), light/dark and reduce
  * motion, scroll offsets, pans with release velocity, and the frame loop of release springs. Values are in dp.
  */
+@DoNotStripAny
 internal object LoomPlatform {
   @JvmStatic private external fun nativeInstall()
 

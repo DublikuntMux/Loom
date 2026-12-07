@@ -94,6 +94,9 @@ react {
 }
 ```
 
+Release builds with R8 (`minifyEnabled`) and `shrinkResources` need no extra keep rules: the settings script and
+Loom's classes keep what Loom's native code and startup settings read.
+
 **iOS.** In `ios/Podfile`, load Loom and use its React Native path:
 
 ```ruby
