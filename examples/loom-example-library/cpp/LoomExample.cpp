@@ -356,6 +356,33 @@ class LoomExampleModule : public TurboModule {
     methodMap_["publishSine"] = MethodMetadata{2, &LoomExampleModule::publishSine};
     methodMap_["stopPublishing"] = MethodMetadata{0, &LoomExampleModule::stopPublishing};
     methodMap_["readExpression"] = MethodMetadata{1, &LoomExampleModule::readExpression};
+    methodMap_["kindReport"] = MethodMetadata{0, &LoomExampleModule::kindReport};
+#ifdef LOOM_EXAMPLE_NATIVE_VALUES
+    // A kind of per-view source: a view that produces `loomexample.pulse` in JavaScript starts at 1 and settles at 0.25
+    // by itself. The source tells this library when something reads it and hears each change.
+    auto state = kindState_;
+    loom::KindHooks hooks;
+    hooks.attach = [state](Tag, loom::Source source) {
+      state->attached++;
+      state->demand = source.onDemand([state](bool wanted) { state->wanted += wanted ? 1 : -1; });
+      state->observing = source.observe(0, [state](double value) {
+        state->heard++;
+        state->last = value;
+      });
+      source.set(0, 1.0);
+      loom::Settle motion;
+      motion.to = 0.25;
+      motion.stiffness = 120;
+      motion.damping = 18;
+      source.settle(0, motion);
+    };
+    hooks.detach = [state](Tag) {
+      state->detached++;
+      state->observing.cancel();
+      state->demand.cancel();
+    };
+    kind_ = loom::SourceKind::define("loomexample.pulse", 1, std::move(hooks));
+#endif
   }
 
   ~LoomExampleModule() override {
@@ -460,6 +487,20 @@ class LoomExampleModule : public TurboModule {
     return jsi::Value::null();
   }
 
+  // kindReport(): what the `loomexample.pulse` kind saw: views attached and detached, readers now, changes heard.
+  static jsi::Value kindReport(jsi::Runtime& rt, TurboModule& self, const jsi::Value*, size_t) {
+    auto report = jsi::Object(rt);
+#ifdef LOOM_EXAMPLE_NATIVE_VALUES
+    const auto& state = *static_cast<LoomExampleModule&>(self).kindState_;
+    report.setProperty(rt, "attached", static_cast<double>(state.attached));
+    report.setProperty(rt, "detached", static_cast<double>(state.detached));
+    report.setProperty(rt, "wanted", static_cast<double>(state.wanted));
+    report.setProperty(rt, "heard", static_cast<double>(state.heard));
+    report.setProperty(rt, "last", state.last.load());
+#endif
+    return report;
+  }
+
   void stopPublisher() {
     publishing_ = false;
     if (publisher_.joinable()) {
@@ -470,6 +511,19 @@ class LoomExampleModule : public TurboModule {
   std::unique_ptr<Backend> backend_;
   std::atomic<bool> publishing_{false};
   std::thread publisher_;
+#ifdef LOOM_EXAMPLE_NATIVE_VALUES
+  struct KindState {
+    std::atomic<int> attached{0};
+    std::atomic<int> detached{0};
+    std::atomic<int> wanted{0};
+    std::atomic<int> heard{0};
+    std::atomic<double> last{-1};
+    loom::Subscription observing;
+    loom::Subscription demand;
+  };
+  std::shared_ptr<KindState> kindState_ = std::make_shared<KindState>();
+  loom::Subscription kind_;
+#endif
 };
 
 } // namespace
