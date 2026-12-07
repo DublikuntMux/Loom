@@ -55,14 +55,14 @@
       "file": "Libraries/Components/TextInput/AndroidTextInputNativeComponent.js",
       "area": "text",
       "layer": "core",
-      "baseHash": "d4bee2b883bcd7c16bf52befc629df16080ef9c18624881de037ae2ba7e03696"
+      "baseHash": "03acf4892a822583fc668621877d838036164f5292f2812229dc056bf3231e5c"
     },
     {
       "type": "patch",
       "file": "Libraries/Components/TextInput/RCTTextInputViewConfig.js",
       "area": "text",
       "layer": "core",
-      "baseHash": "60e2c626a30e4ecb476afc5d44277eb95b42be0bcd132a50e711704140fa46a1"
+      "baseHash": "60229a8da29db15777684f37708e95517ea18af57488c541fbcd46864374efae"
     },
     {
       "type": "patch",
@@ -225,7 +225,7 @@
       "type": "patch",
       "file": "Libraries/NativeComponent/BaseViewConfig.android.js",
       "area": "js-renderer",
-      "baseHash": "7f652698d8805d356fb9c946d0796d3ab3e20902d33c8b241a95d5e23fe25b8b",
+      "baseHash": "af222c895a62461986affcfd0957488a132d97bb8aab9aa177b0de367890c94b",
       "layer": "core"
     },
     {
@@ -633,7 +633,7 @@
       "file": "React/Fabric/Mounting/ComponentViews/ScrollView/RCTScrollViewComponentView.mm",
       "area": "styles",
       "layer": "ios",
-      "baseHash": "3612cca094b7513cc61cb2ffdae58f10a13570fc0eb03de1e2bffce18d9f3373"
+      "baseHash": "787df789fab4fab9cb205f591d2ebc5aa12a8db4132c46308f65fff48e04e86b"
     },
     {
       "type": "patch",
@@ -660,14 +660,14 @@
       "file": "ReactCommon/react/nativemodule/core/platform/ios/ReactCommon/RCTTurboModule.mm",
       "area": "mounting",
       "layer": "ios",
-      "baseHash": "88665e99fcf2b553bc0e88ac9ee0d8ac4eb235a1520ee5eb1f34e3de57ea2b77"
+      "baseHash": "48d147739ece5a14234b8b7e33da664a786328afc1ef261d91284553caf987bc"
     },
     {
       "type": "patch",
       "file": "React/Fabric/Mounting/ComponentViews/TextInput/RCTTextInputUtils.mm",
       "area": "mounting",
       "layer": "ios",
-      "baseHash": "f0f6a22d4091e9b8c2d4f91a14200ea2eafbc0895e5c9cbcbd5aa8c319c58d0e"
+      "baseHash": "13c83c390c17610db5a35084a577d1c87a0f89aa6372aa42deb4bfa547612399"
     },
     {
       "type": "patch",
@@ -740,7 +740,7 @@
       "file": "React/Fabric/RCTSurfaceTouchHandler.mm",
       "area": "events",
       "layer": "ios",
-      "baseHash": "7a3f2f2598c72902e4488b0853aa6e4538c5cb23954c56348d54e354e9e5a7dc"
+      "baseHash": "7326c79d3cbd91762a18e0d6e21744bd7520521ded318a8f8411391e336e5dd3"
     },
     {
       "type": "platform",
@@ -1029,7 +1029,7 @@
       "type": "patch",
       "file": "ReactAndroid/src/main/java/com/facebook/react/uimanager/DisplayMetricsHolder.kt",
       "area": "misc",
-      "baseHash": "96ff1b29e54c21bffb0a7500bcd343134db73521693fad89a658aa39ab597bf3",
+      "baseHash": "ceecb8dcf8a3242b87c208827abe272f41a8a0e4305da307cd5ac5c2b2f1e89b",
       "layer": "android"
     },
     {
@@ -1051,7 +1051,7 @@
       "file": "ReactAndroid/src/main/java/com/facebook/react/defaults/DefaultNewArchitectureEntryPoint.kt",
       "area": "startup",
       "layer": "android",
-      "baseHash": "48af2acf133e464106049c7db1dcc97ca7d8315ca7a7549addc1a19370de6962"
+      "baseHash": "cbf4f7effbfe4f5e294d3a62a62f723f8f97ef6739bbbac5caa1788ef5a6d716"
     },
     {
       "type": "patch",
@@ -1065,14 +1065,14 @@
       "file": "ReactAndroid/src/main/java/com/facebook/react/views/textinput/ReactTextInputManager.kt",
       "area": "mounting",
       "layer": "android",
-      "baseHash": "208556caddb28000c042c84d651415906fdc56a1dba2f3525f66d505514009f0"
+      "baseHash": "bddcd9f68cb94a04024668c8e08b3b49d973776ea18f3cfe527c1db72081bf1a"
     },
     {
       "type": "patch",
       "file": "ReactAndroid/src/main/java/com/facebook/react/views/imagehelper/ResourceDrawableIdHelper.kt",
       "area": "startup",
       "layer": "android",
-      "baseHash": "ba8017d7de5731a046b538d5391f8d39b6eb6fc37f7e77319881c7b2dc1e00c6"
+      "baseHash": "6d3ed6b5c5b6ad8eeacb61ca85206a9df62e44a3a9cf5f0985521503f210be25"
     },
     {
       "type": "patch",
@@ -1111,7 +1111,7 @@
       "file": "ReactAndroid/src/main/java/com/facebook/react/views/scroll/ReactHorizontalScrollView.kt",
       "area": "views",
       "layer": "android",
-      "baseHash": "bd5f4056a7bded00ea7bef12e5e9f144584778cb19790989860a503ab939b749"
+      "baseHash": "11527207d5cf037bedb648c9500c2fb9a1ded9f717c5f679dea16512c11e2a55"
     },
     {
       "type": "patch",
@@ -1186,7 +1186,7 @@
       "type": "patch",
       "file": "ReactAndroid/src/main/java/com/facebook/react/views/textinput/ReactEditText.kt",
       "area": "text",
-      "baseHash": "6787aae3fcb2e956e0eb5de990fa881eff2ae6ec321d9a100b2f87dbb1053601",
+      "baseHash": "d847a71662675303c74146bcd1af71afc1c9e2f53e3dc53bee90a94bfd78590d",
       "layer": "android"
     },
     {
@@ -1554,7 +1554,7 @@
       "file": "ReactCommon/react/renderer/components/textinput/BaseTextInputProps.h",
       "area": "text",
       "layer": "core",
-      "baseHash": "db694db4a4b9a44a29813a2293ad706ee36fd5f7ab6cfde1e1c4d6b0bbf18aa7"
+      "baseHash": "24dfed60a202f65f957ce876ad613a42f927367784ff38b0f761c5501a35f6bf"
     },
     {
       "type": "patch",

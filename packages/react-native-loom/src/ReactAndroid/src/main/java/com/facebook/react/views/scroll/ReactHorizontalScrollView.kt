@@ -64,7 +64,6 @@ import com.facebook.react.views.scroll.ReactScrollViewHelper.SNAP_ALIGNMENT_STAR
 import com.facebook.react.views.scroll.ReactScrollViewHelper.findNextFocusableView
 import com.facebook.react.views.view.paint.LoomPaintState
 import com.facebook.react.views.view.paint.LoomPaintView
-import com.facebook.react.views.view.ImportantForInteractionHelper
 import com.facebook.systrace.Systrace
 import kotlin.math.abs
 import kotlin.math.ceil
@@ -181,11 +180,6 @@ constructor(context: Context, private val fpsListener: FpsListener? = null) :
   private var pendingContentOffsetX = UNSET_CONTENT_OFFSET
   private var pendingContentOffsetY = UNSET_CONTENT_OFFSET
   public open var pointerEvents: PointerEvents = PointerEvents.AUTO
-    set(value) {
-      field = value
-      ImportantForInteractionHelper.setImportantForInteraction(this, value, _overflow)
-    }
-
   private var contentView: View? = null
   private var maintainVisibleContentPositionHelper:
       MaintainVisibleScrollPositionHelper<ReactHorizontalScrollView>? =
@@ -430,18 +424,16 @@ constructor(context: Context, private val fpsListener: FpsListener? = null) :
         if (overflow == null) {
           Overflow.SCROLL
         } else {
-          Overflow.fromString(
-              overflow,
-              if (ReactNativeFeatureFlags.enablePropsUpdateReconciliationAndroid()) Overflow.VISIBLE
-              else Overflow.SCROLL,
-          )
+          Overflow.fromString(overflow)
+              ?: if (ReactNativeFeatureFlags.enablePropsUpdateReconciliationAndroid())
+                  Overflow.VISIBLE
+              else Overflow.SCROLL
         }
-    ImportantForInteractionHelper.setImportantForInteraction(this, pointerEvents, _overflow)
     invalidate()
   }
 
   internal open fun setMaintainVisibleContentPosition(
-      config: MaintainVisibleScrollPositionHelper.Config?,
+      config: MaintainVisibleScrollPositionHelper.Config?
   ) {
     if (config != null && maintainVisibleContentPositionHelper == null) {
       val helper = MaintainVisibleScrollPositionHelper(this, true)
