@@ -13,6 +13,7 @@ interface Native {
   publishSine(name: string, periodMs: number): boolean;
   stopPublishing(): void;
   readExpression(spec: unknown): number | null;
+  typedProbe(index: number): string | null;
   kindReport(): {attached: number; detached: number; wanted: number; heard: number; last: number};
 }
 
@@ -74,6 +75,11 @@ export function stopPublishing(): void {
  * Reads a native value from C++: pass `toSpec(value)`. C++ compiles the expression (`loom::Expression`) and returns
  * its value now, or null when it is malformed or the renderer is not Loom.
  */
+/** A native typed source and a `pick` over a number, evaluated in C++: the chosen string. */
+export function typedProbe(index: number): string | null {
+  return native ? native.typedProbe(index) : null;
+}
+
 export function readExpression(spec: unknown): number | null {
   return native ? native.readExpression(spec) : null;
 }

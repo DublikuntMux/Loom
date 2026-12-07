@@ -217,8 +217,8 @@ Scope scopeOf(const std::shared_ptr<Instance>& instance);
 bool live(const Scope& scope);
 /** Releases what `token` registered (an observer, a hook, a binding), unless the instance ended and did already. */
 void disown(const Scope& scope, uint64_t token);
-bool sourceCreate(const Scope& scope, const std::string& name, uint8_t channels, SourceInfo& out);
-bool sourceFind(const Scope& scope, const std::string& name, SourceInfo& out);
+bool sourceCreate(const Scope& scope, const std::string& name, uint8_t channels, bool typed, SourceInfo& out);
+bool sourceFind(const Scope& scope, const std::string& name, bool typed, SourceInfo& out);
 void sourcePublish(const Scope& scope, uint32_t id, uint8_t channel, double value);
 void sourcePublishAll(const Scope& scope, uint32_t id, const double* values, size_t count);
 double sourceRead(const Scope& scope, uint32_t id, uint8_t channel);
@@ -244,6 +244,18 @@ uint64_t expressionObserve(
     std::function<void(double)> callback,
     bool onUIThread);
 uint64_t bindingCreate(const Scope& scope, Tag tag, const folly::dynamic& spec);
+void valuePublish(const Scope& scope, uint32_t id, uint8_t channel, folly::dynamic value);
+folly::dynamic valueRead(const Scope& scope, uint32_t id, uint8_t channel);
+std::shared_ptr<void> valueCompile(const Scope& scope, const folly::dynamic& spec);
+folly::dynamic valueEvaluate(const Scope& scope, const std::shared_ptr<void>& compiled);
+std::vector<std::pair<uint32_t, uint8_t>> valueInputs(const std::shared_ptr<void>& compiled);
+folly::dynamic valueSpec(const std::shared_ptr<void>& compiled);
+uint64_t valueObserve(
+    const Scope& scope,
+    const std::shared_ptr<void>& compiled,
+    std::function<void(const folly::dynamic&)> callback,
+    bool onUIThread);
+uint64_t valueBind(const Scope& scope, Tag tag, std::vector<std::pair<std::string, std::shared_ptr<void>>> entries);
 } // namespace internal
 
 class Runtime;
@@ -399,6 +411,8 @@ class Runtime {
   friend class SourceKind;
   friend class Expression;
   friend class Binding;
+  friend class ValueSource;
+  friend class ValueExpression;
   internal::Scope scope() const {
     return {instance_, epoch_};
   }
@@ -451,7 +465,7 @@ class Source {
   static std::optional<Source> create(const Runtime& runtime, const std::string& name, uint8_t channels) {
     auto scope = runtime.scope();
     internal::SourceInfo info;
-    if (!internal::sourceCreate(scope, name, channels, info)) {
+    if (!internal::sourceCreate(scope, name, channels, false, info)) {
       return std::nullopt;
     }
     return Source(std::move(scope), info);
@@ -460,7 +474,7 @@ class Source {
   static std::optional<Source> find(const Runtime& runtime, const std::string& name) {
     auto scope = runtime.scope();
     internal::SourceInfo info;
-    if (!internal::sourceFind(scope, name, info)) {
+    if (!internal::sourceFind(scope, name, false, info)) {
       return std::nullopt;
     }
     return Source(std::move(scope), info);
@@ -507,6 +521,8 @@ class Source {
   friend class SourceKind;
   friend class Expression;
   friend class Binding;
+  friend class ValueSource;
+  friend class ValueExpression;
   Source(internal::Scope scope, internal::SourceInfo info) : scope_(std::move(scope)), info_(info) {}
   static Subscription subscription(const internal::Scope& scope, uint64_t token) {
     return Subscription([scope, token] { internal::disown(scope, token); });
@@ -615,6 +631,117 @@ inline Subscription Source::observe(uint8_t channel, std::function<void(double)>
   return Expression(scope_, expression).observe(std::move(callback), thread);
 }
 
+class ValueExpression;
+
+/**
+ * A source of values that are not numbers (API 4): `channels` slots under one name, each holding any `folly::dynamic`
+ * (a string, a boolean, an array, an object). It is separate from `Source`, whose channels are numbers evaluated every
+ * frame on the fast path, and nothing about numbers changes for it. Publish from any thread; a value equal to the
+ * current one is not an update. Read it, observe it, or bind a view's prop to it with a `ValueExpression`. A name is
+ * either numeric or typed, never both. Cheap to copy; it ends with the instance like `Source`.
+ */
+class ValueSource {
+ public:
+  static std::optional<ValueSource> create(const Runtime& runtime, const std::string& name, uint8_t channels) {
+    auto scope = runtime.scope();
+    internal::SourceInfo info;
+    if (!internal::sourceCreate(scope, name, channels, true, info)) {
+      return std::nullopt;
+    }
+    return ValueSource(std::move(scope), info);
+  }
+  static std::optional<ValueSource> find(const Runtime& runtime, const std::string& name) {
+    auto scope = runtime.scope();
+    internal::SourceInfo info;
+    if (!internal::sourceFind(scope, name, true, info)) {
+      return std::nullopt;
+    }
+    return ValueSource(std::move(scope), info);
+  }
+
+  uint32_t id() const {
+    return info_.id;
+  }
+  uint8_t channels() const {
+    return info_.channels;
+  }
+  /** Publishes a channel's value, from any thread. */
+  void set(uint8_t channel, folly::dynamic value) const {
+    internal::valuePublish(scope_, info_.id, channel, std::move(value));
+  }
+  /** A channel's value now (null before anything published it). */
+  folly::dynamic get(uint8_t channel) const {
+    return internal::valueRead(scope_, info_.id, channel);
+  }
+  /** As `Source::onDemand`: `hook(true)` when something starts reading this source, `hook(false)` when nothing does. */
+  Subscription onDemand(std::function<void(bool wanted)> hook, Thread thread = Thread::Publisher) const {
+    return Source::subscription(scope_, internal::sourceDemand(scope_, info_.id, std::move(hook), thread == Thread::UI));
+  }
+  /** `callback(value)` on `thread` whenever the channel changes. */
+  inline Subscription observe(uint8_t channel, std::function<void(const folly::dynamic&)> callback, Thread thread = Thread::Publisher) const;
+
+ private:
+  friend class ValueExpression;
+  ValueSource(internal::Scope scope, internal::SourceInfo info) : scope_(std::move(scope)), info_(info) {}
+  internal::Scope scope_;
+  internal::SourceInfo info_;
+};
+
+/**
+ * A typed expression, compiled once (API 4), the typed counterpart of `Expression`: `{v: 1, e: node}` or a bare node,
+ * where a node is one of
+ *
+ *   ["value", sourceId, channel]               a `ValueSource` channel
+ *   ["const", literal]                         any JSON value
+ *   ["pick", numericExpression, [node, ...]]   the node at the numeric expression's value (floored, clamped): a number
+ *                                              (a scroll offset, a `Source` channel) chooses among typed values
+ *
+ * Read it, observe it, or bind a prop of a view to it with `Binding::bindValues`. Nullopt from `compile` for a spec
+ * that is malformed, newer, or has a node this version does not know.
+ */
+class ValueExpression {
+ public:
+  static std::optional<ValueExpression> compile(const Runtime& runtime, const folly::dynamic& spec) {
+    auto scope = runtime.scope();
+    auto compiled = internal::valueCompile(scope, spec);
+    if (compiled == nullptr) {
+      return std::nullopt;
+    }
+    return ValueExpression(std::move(scope), std::move(compiled));
+  }
+  /** The value now, from any thread. */
+  folly::dynamic value() const {
+    return internal::valueEvaluate(scope_, compiled_);
+  }
+  /** The `(source id, channel)` pairs it reads, typed and numeric. */
+  std::vector<std::pair<uint32_t, uint8_t>> inputs() const {
+    return internal::valueInputs(compiled_);
+  }
+  folly::dynamic spec() const {
+    return internal::valueSpec(compiled_);
+  }
+  /** `callback(value)` on `thread` whenever the value changes. */
+  Subscription observe(std::function<void(const folly::dynamic&)> callback, Thread thread = Thread::Publisher) const {
+    return Source::subscription(scope_, internal::valueObserve(scope_, compiled_, std::move(callback), thread == Thread::UI));
+  }
+
+ private:
+  friend class ValueSource;
+  friend class Binding;
+  ValueExpression(internal::Scope scope, std::shared_ptr<void> compiled)
+      : scope_(std::move(scope)), compiled_(std::move(compiled)) {}
+  internal::Scope scope_;
+  std::shared_ptr<void> compiled_;
+};
+
+inline Subscription ValueSource::observe(uint8_t channel, std::function<void(const folly::dynamic&)> callback, Thread thread) const {
+  auto compiled = internal::valueCompile(scope_, folly::dynamic::array("value", info_.id, channel));
+  if (compiled == nullptr) {
+    return Subscription();
+  }
+  return ValueExpression(scope_, std::move(compiled)).observe(std::move(callback), thread);
+}
+
 /**
  * Binds a view's props to expressions (API 4), so Loom writes them natively every time an input changes: paint keys
  * (`opacity`, colors) in the UI frame, layout lengths and any other prop of any view through a props patch,
@@ -640,6 +767,24 @@ class Binding {
     spec["transform"] = std::move(operations);
     auto scope = runtime.scope();
     const auto token = internal::bindingCreate(scope, tag, spec);
+    if (token == 0) {
+      return std::nullopt;
+    }
+    return Binding(std::move(scope), token);
+  }
+  using ValueEntries = std::vector<std::pair<std::string, ValueExpression>>;
+  /**
+   * Binds props of a view to typed expressions: Loom writes each with its value now and again every time it changes, the
+   * way a bound layout length is written. It is independent of the numeric bindings, so do not bind one key both ways;
+   * a view's deletion, destroying the handle, or the end of the instance removes it.
+   */
+  static std::optional<Binding> bindValues(const Runtime& runtime, Tag tag, const ValueEntries& props) {
+    std::vector<std::pair<std::string, std::shared_ptr<void>>> entries;
+    for (const auto& [name, expression] : props) {
+      entries.emplace_back(name, expression.compiled_);
+    }
+    auto scope = runtime.scope();
+    const auto token = internal::valueBind(scope, tag, std::move(entries));
     if (token == 0) {
       return std::nullopt;
     }

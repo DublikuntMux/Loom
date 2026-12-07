@@ -18,6 +18,7 @@
 #include <react/renderer/animationbackend/LoomAnimatedProps.h>
 #include <react/renderer/loom/binding/LoomBinding.h>
 #include <react/renderer/loom/core/LoomSources.h>
+#include <react/renderer/loom/core/LoomValues.h>
 #include <react/renderer/loom/host/LoomHost.h>
 #include <react/renderer/uimanager/UIManagerBinding.h>
 #include <glog/logging.h>
@@ -100,6 +101,7 @@ void Instance::end() {
   }
   // The table lets go first, so hooks hear their last demand change; the library's own registrations follow.
   LoomSources::shared().endInstance();
+  LoomValues::shared().endInstance();
   for (auto& [token, release] : owned) {
     release();
   }
@@ -197,11 +199,11 @@ void disown(const Scope& scope, uint64_t token) {
   }
 }
 
-bool sourceCreate(const Scope& scope, const std::string& name, uint8_t channels, SourceInfo& out) {
+bool sourceCreate(const Scope& scope, const std::string& name, uint8_t channels, bool typed, SourceInfo& out) {
   if (!live(scope)) {
     return false;
   }
-  const auto named = LoomSources::shared().registerNamed(name, channels);
+  const auto named = LoomSources::shared().registerNamed(name, channels, typed);
   if (!named) {
     return false;
   }
@@ -209,12 +211,12 @@ bool sourceCreate(const Scope& scope, const std::string& name, uint8_t channels,
   return true;
 }
 
-bool sourceFind(const Scope& scope, const std::string& name, SourceInfo& out) {
+bool sourceFind(const Scope& scope, const std::string& name, bool typed, SourceInfo& out) {
   if (!live(scope)) {
     return false;
   }
   const auto named = LoomSources::shared().findNamed(name);
-  if (!named) {
+  if (!named || named->typed != typed) {
     return false;
   }
   out = {named->id, named->channels};
@@ -326,6 +328,58 @@ uint64_t expressionObserve(
   const auto id =
       LoomSources::shared().observe(std::static_pointer_cast<LoomSources::Compiled>(compiled), std::move(callback), onUIThread);
   return scope.instance->own(scope.epoch, [id] { LoomSources::shared().unobserve(id); });
+}
+
+void valuePublish(const Scope& scope, uint32_t id, uint8_t channel, folly::dynamic value) {
+  if (live(scope)) {
+    LoomValues::shared().publish(id, channel, std::move(value));
+  }
+}
+
+folly::dynamic valueRead(const Scope& scope, uint32_t id, uint8_t channel) {
+  return live(scope) ? LoomValues::shared().read(id, channel) : folly::dynamic(nullptr);
+}
+
+std::shared_ptr<void> valueCompile(const Scope& scope, const folly::dynamic& spec) {
+  return live(scope) ? std::static_pointer_cast<void>(LoomValues::compile(spec)) : nullptr;
+}
+
+folly::dynamic valueEvaluate(const Scope& scope, const std::shared_ptr<void>& compiled) {
+  return live(scope) ? LoomValues::shared().valueOf(std::static_pointer_cast<LoomValues::Compiled>(compiled))
+                     : folly::dynamic(nullptr);
+}
+
+std::vector<std::pair<uint32_t, uint8_t>> valueInputs(const std::shared_ptr<void>& compiled) {
+  return LoomValues::inputsOf(std::static_pointer_cast<LoomValues::Compiled>(compiled));
+}
+
+folly::dynamic valueSpec(const std::shared_ptr<void>& compiled) {
+  return LoomValues::specOf(std::static_pointer_cast<LoomValues::Compiled>(compiled));
+}
+
+uint64_t valueObserve(
+    const Scope& scope,
+    const std::shared_ptr<void>& compiled,
+    std::function<void(const folly::dynamic&)> callback,
+    bool onUIThread) {
+  if (!live(scope)) {
+    return 0;
+  }
+  const auto id = LoomValues::shared().observe(
+      std::static_pointer_cast<LoomValues::Compiled>(compiled), std::move(callback), onUIThread);
+  return scope.instance->own(scope.epoch, [id] { LoomValues::shared().unobserve(id); });
+}
+
+uint64_t valueBind(const Scope& scope, Tag tag, std::vector<std::pair<std::string, std::shared_ptr<void>>> entries) {
+  if (!live(scope)) {
+    return 0;
+  }
+  std::vector<std::pair<std::string, std::shared_ptr<LoomValues::Compiled>>> typed;
+  for (auto& [name, compiled] : entries) {
+    typed.emplace_back(std::move(name), std::static_pointer_cast<LoomValues::Compiled>(compiled));
+  }
+  const auto token = LoomValues::shared().bind(tag, std::move(typed));
+  return scope.instance->own(scope.epoch, [token] { LoomValues::shared().unbind(token); });
 }
 
 uint64_t bindingCreate(const Scope& scope, Tag tag, const folly::dynamic& spec) {
