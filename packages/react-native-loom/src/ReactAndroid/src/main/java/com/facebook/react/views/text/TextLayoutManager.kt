@@ -1219,6 +1219,8 @@ internal object TextLayoutManager {
         reactTags,
         result.textBreakStrategy,
         result.justificationMode,
+        baseTextAttributes,
+        sourceText = text,
     ).also {
       if (
           allowSimplePlainTextFastPath &&
