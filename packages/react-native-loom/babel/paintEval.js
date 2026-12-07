@@ -144,7 +144,7 @@ function evaluate(rt, imports, size, body) {
   lines.push(body);
   try {
     // eslint-disable-next-line no-new-func
-    const value = new Function('__loom', '__size', lines.join('\n'))(rt.paint, size === undefined ? undefined : rt.paint.size);
+    const value = new Function('__loom', '__size', lines.join('\n'))(rt.svg === null ? rt.paint : {...rt.paint, svg: rt.svg.svg}, size === undefined ? undefined : rt.paint.size);
     return toData(value);
   } catch {
     return undefined;
