@@ -155,6 +155,9 @@ module.exports = {
 </template>
 </PlatformTabs>
 
+If the app uses Reanimated or `react-native-worklets`, also enable Worklets Bundle Mode. It is required:
+[Reanimated](/guide/motion/reanimated#worklets-bundle-mode-is-required).
+
 ## Check it
 
 ```sh
