@@ -24,6 +24,7 @@
 
 #include <folly/json.h>
 #include <gtest/gtest.h>
+#include <thread>
 #include <react/renderer/loom/core/LoomSources.h>
 #include <react/renderer/components/view/ViewComponentDescriptor.h>
 #include <react/renderer/components/view/ConcreteViewShadowNode.h>
@@ -5673,6 +5674,47 @@ TEST(LoomSourcesFollow, SpringSettlesOnTheTargetAndWatchesReportChanges) {
   LoomSources::setLayoutApplier(nullptr);
   sources.dropTag(kTag);
   sources.dropTag(kTag + 1);
+}
+
+TEST(LoomSourcesNamed, AnyThreadPublishesAndAnExpressionReadsIt) {
+  auto& sources = LoomSources::shared();
+  const auto made = sources.registerNamed("test.scene", 2);
+  EXPECT_GE(made.id, LoomSources::kNamedBase);
+  EXPECT_LT(made.id, LoomSources::kSignalBase);
+  // The same name is the same source, and it grows to the larger channel count.
+  const auto again = sources.registerNamed("test.scene", 3);
+  EXPECT_EQ(again.id, made.id);
+  EXPECT_EQ(again.channels, 3);
+  ASSERT_TRUE(sources.findNamed("test.scene").has_value());
+  EXPECT_FALSE(sources.findNamed("test.nothing").has_value());
+  EXPECT_NE(sources.registerNamed("test.other", 1).id, made.id);
+
+  const auto spec = folly::dynamic::array("mul", folly::dynamic::array("source", made.id, 1), 2);
+  const auto compiled = LoomSources::compile(spec);
+  ASSERT_NE(compiled, nullptr);
+  EXPECT_EQ(sources.valueOf(compiled), 0);
+  std::thread([&] { sources.publish(made.id, 1, 4); }).join();
+  EXPECT_EQ(sources.read(made.id, 1), 4);
+  EXPECT_EQ(sources.valueOf(compiled), 8);
+
+  // A bound prop follows a published value from another thread, through the layout lane.
+  constexpr Tag kTag = 9941;
+  double height = -1;
+  LoomSources::setLayoutApplier([&height](LoomSources::Frame frame) {
+    for (const auto& [tag, props] : frame) {
+      if (const auto* value = props.get(LoomKey::Height); value != nullptr) {
+        height = value->asDouble();
+      }
+    }
+  });
+  sources.bind(kTag, folly::dynamic::object("props", folly::dynamic::object("height", spec)));
+  std::thread([&] { sources.publish(made.id, 1, 6); }).join();
+  EXPECT_EQ(height, 12);
+  sources.dropTag(kTag);
+  LoomSources::setLayoutApplier(nullptr);
+
+  // A malformed spec is refused, not thrown.
+  EXPECT_EQ(LoomSources::compile(folly::dynamic::array("nope", 1)), nullptr);
 }
 
 TEST(LoomSourcesInput, PanStaysAndReportsVelocityAndFingers) {

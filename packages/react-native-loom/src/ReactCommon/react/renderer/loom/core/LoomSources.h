@@ -11,6 +11,7 @@
 #include <atomic>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -129,6 +130,29 @@ class LoomSources {
    */
   void signalSet(uint32_t signalId, double value);
   static constexpr uint32_t kSignalBase = 0x80000000u;
+  /** Ids of named sources (`registerNamed`) start here; scroll, pan and the other built-in sources count up from 3. */
+  static constexpr uint32_t kNamedBase = 0x40000000u;
+
+  /** A source a library or an app names (`"vendor.library.thing"`): process-wide, found by name, `channels` numbers. */
+  struct NamedSource {
+    uint32_t id{0};
+    uint8_t channels{0};
+  };
+  /** The source called `name`; the same name is the same id, with at least `channels` channels. Any thread. */
+  NamedSource registerNamed(const std::string& name, uint8_t channels);
+  std::optional<NamedSource> findNamed(const std::string& name);
+  /**
+   * A new value of a source channel from any thread (the platform's own sources use `setValue` on the UI thread). Views
+   * that read it are redrawn without a commit, props that read it follow the way a layout length does.
+   */
+  void publish(uint32_t sourceId, uint8_t channel, double value);
+
+  /** An expression (`bind`'s form) compiled once, to be read from any thread. */
+  struct Compiled;
+  /** Nullptr when `spec` is malformed. */
+  static std::shared_ptr<Compiled> compile(const folly::dynamic& spec);
+  /** The value now. `timing` and `spring` give their target: a reader has no frame to follow them over. */
+  double valueOf(const std::shared_ptr<void>& compiled);
   /** The safe area changed: kept for bindings made later, re-applied to those bound now. */
   void setSafeArea(double top, double right, double bottom, double left);
   /**
@@ -265,6 +289,7 @@ class LoomSources {
   static std::atomic<bool> used_;
   mutable std::mutex mutex_;
   std::unordered_map<uint64_t, double> values_;
+  std::unordered_map<std::string, NamedSource> named_;
   std::unordered_map<Tag, Binding> bindings_;
   std::unordered_map<uint64_t, std::unordered_set<Tag>> dependents_;
   std::unordered_map<Tag, std::vector<std::pair<uint32_t, Kind>>> producers_;

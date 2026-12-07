@@ -361,7 +361,46 @@ callback_ = backend->start([views](AnimationTimestamp now) {
 The complete driver, including the easing, `stopAnimating()` and stopping in the destructor, is
 `examples/loom-example-library/cpp/LoomExample.cpp`.
 
-## 7. Threading rules
+## 7. Native values
+
+Loom's native values (scroll offsets, pans, `source.speed.mul(2)`) are numbers the UI thread evaluates every frame.
+A library can take part in both directions. This needs `LOOM_API_VERSION >= 4`.
+
+**A prop of your view follows a value, with nothing to do.** An app writes
+`<YourView progress={scroll.y.interpolate([0, 300], [0, 1])} />` and Loom evaluates the expression each frame and
+delivers the number to your view as a prop update, the way a React render would. Your view needs no change. Read
+the prop as you always did; do not assume it only changes on renders.
+
+**Publish a value.** Create a source, name it `vendor.library.thing`, and write to it from any thread. An app binds
+props to it in JavaScript with `createSource(name, channels)` (the same name is the same source):
+
+```cpp
+auto level = loom::Source::create("acme.audio.level", 2);  // two channels
+level.set(0, rms);                                         // any thread, cheap when nothing reads it
+level.set({rms, peak});                                    // or several channels at once
+```
+
+**Read a value.** For anything that is not a view prop (a camera, a scene parameter), take the value in JavaScript
+with `toSpec(value)`, pass it to your native module as data, and compile it once:
+
+```cpp
+auto expression = loom::Expression::compile(spec);  // nullopt when the spec is malformed
+// on your own frame loop, any thread:
+camera.yaw = expression->value();
+```
+
+`timing` and `spring` in the expression give their target: you have no Loom frame to follow them over, so smooth
+inside your own loop if you need it. A library written for Fabric alone keeps working: its props only get a number
+now and then. In JavaScript, `isNativeValue(value)` is false without the Loom renderer, so a library can use its own
+animation path there.
+
+Sources are process-wide and found by name; the name is the contract, so choose it once and keep it. Neither
+`Source` nor `Expression` needs a `Runtime`.
+
+The example library publishes a source from a C++ thread (`publishSine`) and reads an expression back
+(`readExpression`); see `examples/loom-example-library/cpp/LoomExample.cpp`.
+
+## 8. Threading rules
 
 - **JS thread:** `Runtime::from(jsi::Runtime&)`.
 - **Any thread:** `latest()` reads, `updateProps`, `updateAnimatedProps`, `updateAnimatedFrame`,
@@ -376,7 +415,7 @@ The complete driver, including the easing, `stopAnimating()` and stopping in the
 - With `loom.js=main` the JS thread is the UI thread. The rules above still hold and callbacks may
   simply run on the same thread. Do not assume they differ.
 
-## 8. When a library does not adopt the API
+## 9. When a library does not adopt the API
 
 A library that still uses Fabric's C++ contracts works: under Loom they are rerouted to Loom's own
 code, or are safe no-ops. This is the same in every flavor (debug, release, profiling).
@@ -395,11 +434,14 @@ code, or are safe no-ops. This is the same in every flavor (debug, release, prof
 Every symbol React Native exports stays exported, so a library built against React Native links
 and loads. The fallback keeps it working; the Loom API is how you get Loom's behavior and speed.
 
-## 9. Testing
+## 10. Testing
 
 - Run the example screen: `apps/loom-test-app` with `--es scenario example` on Android
   (`-scenario example` on iOS). It prints `[example] {...}` with the renderer, a frame
   measured from native, the result of `setOpacity` and the frame count.
+- Run the native values check: the same screen publishes a source from a C++ thread, binds a view to it
+  and logs `[example-sources] {...}` (the published value, the value of an expression read in C++, and the view's
+  width over time, which moves with no JavaScript).
 - Run the driver: the `anim-loom-api` screen of `apps/loom-bench-app` animates 60 views with
   `animate()` and logs `[bench] anim-loom-api started=...`; `started=false` means the renderer
   offered no animation backend.
@@ -408,7 +450,7 @@ and loads. The fallback keeps it working; the Loom API is how you get Loom's beh
 - A Loom build with `loom.renderer=false` defines `LOOM_RENDERER` as `0`; a stock build has no
   header. Test both.
 
-## 10. Versioning
+## 11. Versioning
 
 `LOOM_API_VERSION` versions Loom's own API, never React Native's. Each Loom release supports exactly
 one React Native minor, with the same minor number (packaging enforces it), so the
@@ -423,6 +465,7 @@ API version does not move with React Native.
     `updateNativeProps` takes the `SurfaceId`; `surfaceOf(tag)` was added.
   - **3:** typed props: `loom::Props` on every write lane, `updateAnimatedFrame`, `typedProps` reads,
     `setInitialMeasuredSizeTyped`.
+  - **4:** native values: `loom::Source` and `loom::Expression`.
 - Check the version you compile against with a `static_assert`. `Runtime::from` also checks it at
   run time: a library compiled against an API this Loom no longer provides gets `std::nullopt` (and
   one log line), and takes its Fabric path instead of misbehaving.

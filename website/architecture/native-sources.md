@@ -57,6 +57,19 @@ When a source changes, `LoomSources` re-evaluates only the views whose expressio
 channels, and writes their paint through the platform in the same frame. With nothing bound, every
 producer call is one relaxed atomic load.
 
+## Named sources and expressions
+
+Libraries and apps can make sources of their own. `registerNamed(name, channels)` gives a name an id (the
+same name is the same id, in `0x40000000` and up, apart from the platform's own sources and the signals at
+`0x80000000`). `publish(id, channel, value)` stores a value from any thread and updates what reads it
+the way a signal does: paint in the UI frame, other props through the layout lane. JavaScript's `createSource`
+registers through `loomSourceRegister` and publishes through `loomSourceSet`.
+
+`compile(spec)` parses an expression once, and `valueOf` evaluates it under the table's lock, from any thread.
+Followers (`timing`, `spring`) read as their target there, since a reader has no frame to step them over.
+Both are in the public API as `loom::Source` and `loom::Expression`
+(`react/loom/Loom.h`, API 4); see [Supporting Loom in your library](/guide/compatibility/supporting-loom#_7-native-values).
+
 ## Release springs
 
 A pan source can spring on release. The platform reports the finger's velocity with each pan value;

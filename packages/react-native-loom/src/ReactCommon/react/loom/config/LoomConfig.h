@@ -39,7 +39,10 @@
  *      frame in one call, `Reads::typedProps` returns them,
  *      `setInitialMeasuredSizeTyped` hands them to the provider. `updateAnimatedProps(AnimatedPropBag)`
  *      converts the bag directly (layout props included) instead of through `folly::dynamic`.
+ *   4: native values for libraries: `loom::Source` (a library publishes numbers that JavaScript binds to props, and
+ *      that other native code reads) and `loom::Expression` (a library evaluates a native value's expression itself,
+ *      on any thread, for what is not a view prop).
  */
-#define LOOM_API_VERSION 3
+#define LOOM_API_VERSION 4
 /** The oldest library API version this Loom still serves through `Runtime::from`. */
 #define LOOM_API_MIN_SUPPORTED_VERSION 2

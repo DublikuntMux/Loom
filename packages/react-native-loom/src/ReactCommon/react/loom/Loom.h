@@ -6,7 +6,7 @@
  */
 
 /**
- * Loom's native API for libraries (LOOM_API_VERSION 3).
+ * Loom's native API for libraries (LOOM_API_VERSION 4).
  *
  * With `LOOM_RENDERER` defined, a library talks to Loom directly instead of going through the Fabric
  * compatibility layer (which stays as the fallback for libraries that have not adopted this API).
@@ -16,7 +16,7 @@
  *   #endif
  *   #if defined(LOOM_RENDERER) && LOOM_RENDERER
  *   #include <react/loom/Loom.h>
- *   static_assert(LOOM_API_VERSION >= 3, "needs Loom API 3");
+ *   static_assert(LOOM_API_VERSION >= 3, "needs Loom API 3");   // 4 for Source and Expression
  *   // ... facebook::react::loom::Runtime ...
  *   #else
  *   // ... Fabric ...
@@ -69,6 +69,18 @@
  * Value types are React Native's own (`Tag`, `SurfaceId`, `LayoutMetrics`, `Size`, `folly::dynamic`)
  * and Loom's props (`Props`). No ShadowNode, ShadowTree, ShadowNodeFamily or MountingCoordinator appears
  * in this API.
+ *
+ * Native values (API 4). `Source` and `Expression` are the two halves of Loom's native values, for a library:
+ *
+ *   // Produce: publish numbers; an app binds any prop to them from JavaScript, with no JavaScript per frame.
+ *   auto yaw = loom::Source::create("acme.scene.yaw", 1);
+ *   yaw.set(0, 0.35);                                  // any thread; cheap when nothing reads it
+ *
+ *   // Consume: evaluate a native value's expression (`toSpec(value)` in JavaScript) on your own frame loop.
+ *   auto expression = loom::Expression::compile(spec); // nullopt when the spec is malformed
+ *   double now = expression->value();                  // any thread
+ *
+ * Sources are process-wide and found by name, so name them `vendor.library.thing`. Neither needs a `Runtime`.
  */
 
 #pragma once
@@ -83,6 +95,7 @@
 
 #include <chrono>
 #include <functional>
+#include <initializer_list>
 #include <memory>
 #include <optional>
 #include <string>
@@ -179,6 +192,17 @@ struct Instance;
 /** Exported entry points behind the inline `Runtime::from`, with the caller's compiled API version. */
 std::shared_ptr<Instance> instanceFrom(jsi::Runtime& runtime, int libraryApiVersion);
 std::shared_ptr<Instance> instanceFrom(const ContextContainer& contextContainer, int libraryApiVersion);
+/** Exported entry points behind `Source` and `Expression`. */
+struct SourceInfo {
+  uint32_t id{0};
+  uint8_t channels{0};
+};
+SourceInfo sourceCreate(const std::string& name, uint8_t channels);
+bool sourceFind(const std::string& name, SourceInfo& out);
+void sourcePublish(uint32_t id, uint8_t channel, double value);
+double sourceRead(uint32_t id, uint8_t channel);
+std::shared_ptr<void> expressionCompile(const folly::dynamic& spec);
+double expressionValue(const std::shared_ptr<void>& compiled);
 } // namespace internal
 
 class Runtime;
@@ -339,6 +363,79 @@ class Runtime {
   }
   // The only member: the handle's size and layout never change as the API grows.
   std::shared_ptr<internal::Instance> instance_;
+};
+
+/**
+ * A source of numbers a library publishes (API 4): `channels` numbers under one name. JavaScript gets the same
+ * source with `createSource(name, [...channel names])` and binds any prop to a channel
+ * (`<Thing speed={source.speed.mul(2)} />`); other native code reads it with `get` or an `Expression`. Cheap to copy,
+ * any thread.
+ */
+class Source {
+ public:
+  /** The source called `name`, made if it does not exist (an existing one grows to `channels` if it had fewer). */
+  static Source create(const std::string& name, uint8_t channels) {
+    return Source(internal::sourceCreate(name, channels));
+  }
+  /** The source called `name` when JavaScript or another library made it. */
+  static std::optional<Source> find(const std::string& name) {
+    internal::SourceInfo info;
+    if (!internal::sourceFind(name, info)) {
+      return std::nullopt;
+    }
+    return Source(info);
+  }
+
+  uint32_t id() const {
+    return info_.id;
+  }
+  uint8_t channels() const {
+    return info_.channels;
+  }
+  /** Publishes a channel's value, from any thread. Views and props that read it follow in the next frame. */
+  void set(uint8_t channel, double value) const {
+    internal::sourcePublish(info_.id, channel, value);
+  }
+  /** Publishes the first channels in one call. */
+  void set(std::initializer_list<double> values) const {
+    uint8_t channel = 0;
+    for (const double value : values) {
+      internal::sourcePublish(info_.id, channel++, value);
+    }
+  }
+  /** A channel's current value (0 before anything published it). */
+  double get(uint8_t channel) const {
+    return internal::sourceRead(info_.id, channel);
+  }
+
+ private:
+  explicit Source(internal::SourceInfo info) : info_(info) {}
+  internal::SourceInfo info_;
+};
+
+/**
+ * A native value's expression, compiled once (API 4). JavaScript turns a native value into its spec with
+ * `toSpec(value)` and hands it to the library, which compiles it here and reads `value()` on its own frame loop. A
+ * `timing` or `spring` in the expression gives its target: a reader has no Loom frame to follow it over.
+ */
+class Expression {
+ public:
+  /** Nullopt when `spec` is not a valid expression. */
+  static std::optional<Expression> compile(const folly::dynamic& spec) {
+    auto compiled = internal::expressionCompile(spec);
+    if (compiled == nullptr) {
+      return std::nullopt;
+    }
+    return Expression(std::move(compiled));
+  }
+  /** The value now, from any thread. */
+  double value() const {
+    return internal::expressionValue(compiled_);
+  }
+
+ private:
+  explicit Expression(std::shared_ptr<void> compiled) : compiled_(std::move(compiled)) {}
+  std::shared_ptr<void> compiled_;
 };
 
 } // namespace facebook::react::loom

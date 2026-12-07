@@ -829,6 +829,44 @@ export function createPanSource(options?: LoomPanSourceOptions): LoomPanSource;
 export function createGestureSource(options?: LoomGestureSourceOptions): LoomGestureSource;
 /** `usePointerSource` outside a component. */
 export function createPointerSource(): LoomPointerSource;
+
+/**
+ * A source of numbers made by your code or by a native library: each channel is a native value, so any prop can
+ * follow it with no JavaScript per frame (`<Thing speed={source.speed.mul(2)} />`).
+ */
+export type LoomCustomSource<C extends string = string> = {
+  /** The name the source is found by, on both sides: `vendor.library.thing`. */
+  readonly name: string;
+  readonly id: number;
+  readonly channels: readonly C[];
+  /** Publishes a channel's value (a number from 0 up, or its name), or several at once. */
+  set(channel: C | number, value: number): void;
+  set(values: {[K in C]?: number}): void;
+  /** A channel's current value (0 before anything published it). */
+  read(channel: C | number): number;
+} & {readonly [K in C]: LoomNativeValue};
+
+/**
+ * The source called `name`, made if it does not exist (a native library publishes the same one with
+ * `loom::Source::create(name, channels)`). Pass the channel names, or how many channels there are.
+ */
+export function createSource<const C extends string>(name: string, channels: readonly C[]): LoomCustomSource<C>;
+export function createSource(name: string, channels: number): LoomCustomSource;
+/** `createSource` for this component's lifetime. */
+export function useSource<const C extends string>(name: string, channels: readonly C[]): LoomCustomSource<C>;
+export function useSource(name: string, channels: number): LoomCustomSource;
+/** Whether `value` is a native value (`scroll.y`, `source.speed.mul(2)`). Always false without the Loom renderer. */
+export function isNativeValue(value: unknown): value is LoomNativeValue;
+/**
+ * A native value's expression as plain data, to hand to a native library that reads it on its own frame loop
+ * (`loom::Expression::compile` in C++). Throws when `value` is not a native value.
+ */
+export function toSpec(value: LoomNativeValue): unknown;
+/**
+ * A native value for a library prop typed as `number` (or `string` for a color): the same value, typed as the
+ * library asks. `<LottieView progress={asProp(scroll.y.interpolate([0, 300], [0, 1]))} />`
+ */
+export function asProp<T = number>(value: LoomNativeValue): T;
 /** The keyboard, followed every frame (interactive dismiss too): `height` in points, `progress` 0 hidden to 1 shown. */
 export const keyboard: {readonly height: LoomNativeValue; readonly progress: LoomNativeValue};
 
