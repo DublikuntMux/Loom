@@ -230,9 +230,9 @@ const libs = [
       <div class="lh-viz" aria-label="Illustration: Fabric creates each element with its own native call; Loom sends the whole commit in one.">
         <div class="lh-viz-head">
           <span class="lh-tap"><i :class="{on: t < 6}" />Tap</span>
-          <span>Pixels on screen</span>
+          <span class="lh-viz-end">Pixels on screen</span>
         </div>
-        <div class="lh-axis">
+        <div class="lh-axis" :style="{'--t': t}">
           <div v-for="l in laid" :key="l.name" class="lh-row" :class="{loom: l.loom}">
             <span class="lh-row-name">{{ l.name }}</span>
             <div class="lh-track">
@@ -240,20 +240,20 @@ const libs = [
                 v-for="st in l.steps"
                 :key="st.name"
                 class="lh-seg"
-                :style="{left: st.from + '%', width: st.len + '%'}">
-                <div class="lh-seg-fill" :style="{transform: `scaleX(${st.fill})`}" />
+                :style="{'--from': st.from, '--len': st.len}">
+                <div class="lh-seg-fill" :style="{'--fill': st.fill}" />
                 <span class="lh-seg-name">{{ st.name }}</span>
                 <div v-if="st.calls" class="lh-calls">
                   <b v-for="(on, i) in st.calls" :key="i" :class="{on}" />
                 </div>
               </div>
-              <span class="lh-done" :class="{on: l.done}" :style="{left: l.end + '%'}">
+              <span class="lh-done" :class="{on: l.done}" :style="{'--end': l.end}">
                 <svg viewBox="0 0 16 16" width="12" height="12"><path d="M3 8.5l3 3 7-7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /></svg>
                 {{ l.loom ? 'Drawn, time to spare' : 'Drawn' }}
               </span>
             </div>
           </div>
-          <div class="lh-playhead" :style="{left: `calc(88px + (100% - 88px) * ${t / 100})`}" />
+          <div class="lh-playhead" />
         </div>
         <div class="lh-legend">
           <span><b class="on" /> one native call</span>
