@@ -15,6 +15,7 @@
 #include "../core/LoomMarks.h"
 #include "../core/LoomPaint.h"
 #include "../core/LoomSnapshot.h"
+#include "../core/LoomInput.h"
 #include "../core/LoomSources.h"
 #include "../core/LoomStyleMath.h"
 #include "../core/LoomViewTransitions.h"
@@ -1223,7 +1224,7 @@ jsi::Value LoomBinding::get(
           LoomSources::shared().attach(
               static_cast<Tag>(args[0].asNumber()),
               static_cast<uint32_t>(args[1].asNumber()),
-              static_cast<LoomSources::Kind>(static_cast<int>(args[2].asNumber())));
+              static_cast<uint32_t>(args[2].asNumber()));
           return jsi::Value::undefined();
         });
   }
@@ -1235,7 +1236,7 @@ jsi::Value LoomBinding::get(
           }
           const auto tag = static_cast<Tag>(args[0].asNumber());
           if (count > 1 && args[1].isNumber()) {
-            LoomSources::shared().detach(tag, static_cast<LoomSources::Kind>(static_cast<int>(args[1].asNumber())));
+            LoomSources::shared().detach(tag, static_cast<uint32_t>(args[1].asNumber()));
           } else {
             LoomSources::shared().detach(tag);
           }
@@ -1518,6 +1519,58 @@ jsi::Value LoomBinding::get(
           return values;
         });
   }
+  if (method == "loomSourceKind") {
+    return jsi::Function::createFromHostFunction(
+        runtime, name, 2, [](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) -> jsi::Value {
+          if (count < 2 || !args[0].isString() || !args[1].isNumber()) {
+            throw jsi::JSError(rt, "loomSourceKind: expected (name, channels)");
+          }
+          const auto channels = args[1].asNumber();
+          if (!(channels >= 1 && channels <= 255)) {
+            throw jsi::JSError(rt, "loomSourceKind: channels must be 1 to 255");
+          }
+          return static_cast<double>(LoomSources::shared().registerKind(args[0].asString(rt).utf8(rt), static_cast<uint8_t>(channels)));
+        });
+  }
+  if (method == "loomSourceSettle") {
+    return jsi::Function::createFromHostFunction(
+        runtime, name, 3, [](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) -> jsi::Value {
+          if (count < 3 || !args[0].isNumber() || !args[1].isNumber() || !args[2].isObject()) {
+            throw jsi::JSError(rt, "loomSourceSettle: expected (sourceId, channel, {to, velocity, stiffness, damping, mass, snap})");
+          }
+          const auto spec = jsi::dynamicFromValue(rt, args[2]);
+          LoomSources::Settle settle;
+          const auto number = [&spec](const char* key, double fallback) {
+            const auto* value = spec.get_ptr(key);
+            return value != nullptr && value->isNumber() ? value->asDouble() : fallback;
+          };
+          settle.to = number("to", settle.to);
+          settle.velocity = number("velocity", settle.velocity);
+          settle.stiffness = number("stiffness", settle.stiffness);
+          settle.damping = number("damping", settle.damping);
+          settle.mass = number("mass", settle.mass);
+          if (const auto* snap = spec.get_ptr("snap"); snap != nullptr && snap->isArray()) {
+            for (const auto& item : *snap) {
+              if (item.isNumber()) {
+                settle.snap.push_back(item.asDouble());
+              }
+            }
+          }
+          LoomSources::shared().settle(
+              static_cast<uint32_t>(args[0].asNumber()), static_cast<uint8_t>(args[1].asNumber()), std::move(settle));
+          return jsi::Value::undefined();
+        });
+  }
+  if (method == "loomSourceHalt") {
+    return jsi::Function::createFromHostFunction(
+        runtime, name, 2, [](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) -> jsi::Value {
+          if (count < 2 || !args[0].isNumber() || !args[1].isNumber()) {
+            throw jsi::JSError(rt, "loomSourceHalt: expected (sourceId, channel)");
+          }
+          LoomSources::shared().halt(static_cast<uint32_t>(args[0].asNumber()), static_cast<uint8_t>(args[1].asNumber()));
+          return jsi::Value::undefined();
+        });
+  }
   if (method == "loomSourceRelease") {
     return jsi::Function::createFromHostFunction(
         runtime, name, 2, [](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) -> jsi::Value {
@@ -1525,7 +1578,7 @@ jsi::Value LoomBinding::get(
             throw jsi::JSError(rt, "loomSourceRelease: expected (sourceId, {stiffness, damping, mass, snapX, snapY})");
           }
           const auto spec = jsi::dynamicFromValue(rt, args[1]);
-          LoomSources::Release release;
+          LoomInput::Release release;
           const auto number = [&spec](const char* key, double fallback) {
             const auto* value = spec.get_ptr(key);
             return value != nullptr && value->isNumber() ? value->asDouble() : fallback;
@@ -1549,7 +1602,7 @@ jsi::Value LoomBinding::get(
           if (const auto* stay = spec.get_ptr("stay"); stay != nullptr && stay->isBool()) {
             release.stay = stay->asBool();
           }
-          LoomSources::shared().setRelease(static_cast<uint32_t>(args[0].asNumber()), std::move(release));
+          LoomInput::shared().setRelease(static_cast<uint32_t>(args[0].asNumber()), std::move(release));
           return jsi::Value::undefined();
         });
   }

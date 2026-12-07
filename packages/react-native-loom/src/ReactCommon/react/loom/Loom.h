@@ -16,7 +16,7 @@
  *   #endif
  *   #if defined(LOOM_RENDERER) && LOOM_RENDERER
  *   #include <react/loom/Loom.h>
- *   static_assert(LOOM_API_VERSION >= 3, "needs Loom API 3");   // 4 for Source and Expression
+ *   static_assert(LOOM_API_VERSION >= 3, "needs Loom API 3");   // 4 for Source, SourceKind, Expression and Binding
  *   // ... facebook::react::loom::Runtime ...
  *   #else
  *   // ... Fabric ...
@@ -192,17 +192,43 @@ struct Instance;
 /** Exported entry points behind the inline `Runtime::from`, with the caller's compiled API version. */
 std::shared_ptr<Instance> instanceFrom(jsi::Runtime& runtime, int libraryApiVersion);
 std::shared_ptr<Instance> instanceFrom(const ContextContainer& contextContainer, int libraryApiVersion);
-/** Exported entry points behind `Source` and `Expression`. */
+/** Exported entry points behind `Source`, `SourceKind`, `Expression` and `Binding`. */
 struct SourceInfo {
   uint32_t id{0};
   uint8_t channels{0};
 };
+struct SettleSpec {
+  double to{0};
+  double velocity{0};
+  double stiffness{170};
+  double damping{26};
+  double mass{1};
+  std::vector<double> snap;
+};
 SourceInfo sourceCreate(const std::string& name, uint8_t channels);
 bool sourceFind(const std::string& name, SourceInfo& out);
 void sourcePublish(uint32_t id, uint8_t channel, double value);
+void sourcePublishAll(uint32_t id, const double* values, size_t count);
 double sourceRead(uint32_t id, uint8_t channel);
+void sourceSettle(uint32_t id, uint8_t channel, const SettleSpec& spec);
+void sourceHalt(uint32_t id, uint8_t channel);
+uint64_t sourceDemand(uint32_t id, std::function<void(bool)> hook);
+void sourceDemandCancel(uint64_t token);
+/** Returns a token for `kindCancel`, or 0 when the name is not allowed (`loom.` is Loom's own). */
+uint64_t kindDefine(
+    const std::string& name,
+    uint8_t channels,
+    std::function<void(Tag, SourceInfo)> attach,
+    std::function<void(Tag)> detach);
+void kindCancel(uint64_t token);
 std::shared_ptr<void> expressionCompile(const folly::dynamic& spec);
 double expressionValue(const std::shared_ptr<void>& compiled);
+std::vector<std::pair<uint32_t, uint8_t>> expressionInputs(const std::shared_ptr<void>& compiled);
+folly::dynamic expressionSpec(const std::shared_ptr<void>& compiled);
+uint32_t expressionObserve(const std::shared_ptr<void>& compiled, std::function<void(double)> callback);
+void expressionUnobserve(uint32_t id);
+bool bindingCreate(Tag tag, const folly::dynamic& spec);
+void bindingRelease(Tag tag);
 } // namespace internal
 
 class Runtime;
@@ -365,11 +391,25 @@ class Runtime {
   std::shared_ptr<internal::Instance> instance_;
 };
 
+/** How a channel moves by itself once a producer lets go: a spring, in Loom's frame loop. */
+struct Settle {
+  /** Where it rests, when `snap` is empty. */
+  double to{0};
+  /** Where it is heading now, in units per second. */
+  double velocity{0};
+  double stiffness{170};
+  double damping{26};
+  double mass{1};
+  /** Rest points: it settles on the one nearest where `velocity` is taking it. */
+  std::vector<double> snap;
+};
+
+class Expression;
+
 /**
- * A source of numbers a library publishes (API 4): `channels` numbers under one name. JavaScript gets the same
- * source with `createSource(name, [...channel names])` and binds any prop to a channel
- * (`<Thing speed={source.speed.mul(2)} />`); other native code reads it with `get` or an `Expression`. Cheap to copy,
- * any thread.
+ * A source of numbers (API 4): `channels` numbers under one name, process-wide. JavaScript gets the same source with
+ * `createSource(name, [...channel names])` and binds any prop to a channel (`<Thing speed={source.speed.mul(2)} />`).
+ * Other native code reads it with `get`, `observe` or an `Expression`. Cheap to copy, any thread.
  */
 class Source {
  public:
@@ -392,31 +432,90 @@ class Source {
   uint8_t channels() const {
     return info_.channels;
   }
-  /** Publishes a channel's value, from any thread. Views and props that read it follow in the next frame. */
+  /** Publishes a channel's value, from any thread. Views and props that read it follow in the next frame. Stops a `settle`. */
   void set(uint8_t channel, double value) const {
     internal::sourcePublish(info_.id, channel, value);
   }
-  /** Publishes the first channels in one call. */
+  /** Publishes the first channels in one update. */
   void set(std::initializer_list<double> values) const {
-    uint8_t channel = 0;
-    for (const double value : values) {
-      internal::sourcePublish(info_.id, channel++, value);
-    }
+    internal::sourcePublishAll(info_.id, values.begin(), values.size());
   }
   /** A channel's current value (0 before anything published it). */
   double get(uint8_t channel) const {
     return internal::sourceRead(info_.id, channel);
   }
+  /** Lets Loom's frame loop move a channel from its value now to a rest point, as a spring, until it settles. */
+  void settle(uint8_t channel, const Settle& motion) const {
+    internal::sourceSettle(info_.id, channel, {motion.to, motion.velocity, motion.stiffness, motion.damping, motion.mass, motion.snap});
+  }
+  /** Stops a settling channel where it is. */
+  void halt(uint8_t channel) const {
+    internal::sourceHalt(info_.id, channel);
+  }
+  /**
+   * `hook(true)` when something starts reading this source (a bound prop, an observer, a compiled expression) and
+   * `hook(false)` when nothing does: run a sensor or a decoder only while it is wanted. Called at once when it is
+   * wanted already, on the thread that changed the demand.
+   */
+  Subscription onDemand(std::function<void(bool wanted)> hook) const {
+    const auto token = internal::sourceDemand(info_.id, std::move(hook));
+    return Subscription([token] { internal::sourceDemandCancel(token); });
+  }
+  /** `callback(value)` on the thread that changes a channel, whenever it does. */
+  inline Subscription observe(uint8_t channel, std::function<void(double)> callback) const;
 
  private:
+  friend class SourceKind;
   explicit Source(internal::SourceInfo info) : info_(info) {}
   internal::SourceInfo info_;
 };
 
+/** What a kind of per-view source does when a view starts or stops producing it. */
+struct KindHooks {
+  /** A view `tag` produces `source` (JavaScript thread: hop to the main thread to touch the view). Publish into it. */
+  std::function<void(Tag tag, Source source)> attach;
+  /** The view stopped producing it, or was deleted. */
+  std::function<void(Tag tag)> detach;
+};
+
+/**
+ * A kind of source each view can produce (API 4), like a scroll view's offset or a view's pan: JavaScript defines
+ * the kind with `defineSourceKind(name, {channels, prop})` and passes one of its sources in a view's `prop`; the
+ * library's native side gets `attach(tag, source)` and publishes into it for as long as the view produces it. Loom's
+ * scroll, pan, gesture and pointer sources are kinds defined this way.
+ */
+class SourceKind {
+ public:
+  /**
+   * Defines `name` (`vendor.library.kind`; `loom.` is Loom's own) with `channels` channels. Keep the subscription for
+   * as long as the library wants the hooks.
+   */
+  static Subscription define(const std::string& name, uint8_t channels, KindHooks hooks) {
+    auto attach = hooks.attach;
+    auto detach = hooks.detach;
+    const auto token = internal::kindDefine(
+        name,
+        channels,
+        [attach](Tag tag, internal::SourceInfo info) {
+          if (attach) {
+            attach(tag, Source(info));
+          }
+        },
+        [detach](Tag tag) {
+          if (detach) {
+            detach(tag);
+          }
+        });
+    return Subscription([token] { internal::kindCancel(token); });
+  }
+};
+
 /**
  * A native value's expression, compiled once (API 4). JavaScript turns a native value into its spec with
- * `toSpec(value)` and hands it to the library, which compiles it here and reads `value()` on its own frame loop. A
- * `timing` or `spring` in the expression gives its target: a reader has no Loom frame to follow it over.
+ * `toSpec(value)` and hands it to the library, which compiles it here, then reads `value()` on its own frame loop,
+ * observes it, or binds a view's props to it. A `timing` or `spring` in the expression gives its target when read:
+ * a reader has no Loom frame to follow it over. A spec from a newer version, or with a node this version does not
+ * know, does not compile. Cheap to copy; while one is alive the sources it reads count as wanted.
  */
 class Expression {
  public:
@@ -432,10 +531,83 @@ class Expression {
   double value() const {
     return internal::expressionValue(compiled_);
   }
+  /** The `(source id, channel)` pairs it reads. */
+  std::vector<std::pair<uint32_t, uint8_t>> inputs() const {
+    return internal::expressionInputs(compiled_);
+  }
+  /** The expression as data (without the version wrapper). */
+  folly::dynamic spec() const {
+    return internal::expressionSpec(compiled_);
+  }
+  /** `callback(value)` on the thread that changes an input, whenever the value changes. */
+  Subscription observe(std::function<void(double)> callback) const {
+    const auto id = internal::expressionObserve(compiled_, std::move(callback));
+    return Subscription([id] { internal::expressionUnobserve(id); });
+  }
 
  private:
   explicit Expression(std::shared_ptr<void> compiled) : compiled_(std::move(compiled)) {}
   std::shared_ptr<void> compiled_;
+};
+
+inline Subscription Source::observe(uint8_t channel, std::function<void(double)> callback) const {
+  const auto expression = Expression::compile(folly::dynamic::array("source", info_.id, channel));
+  return expression->observe(std::move(callback));
+}
+
+/**
+ * Binds a view's props to expressions (API 4), so Loom writes them natively every time an input changes: paint keys
+ * (`opacity`, colors) in the UI frame, layout lengths and any other prop of any view through a props patch,
+ * `transform` operations in the same frame. A view has one binding: this replaces JavaScript's, and destroying the
+ * handle removes it. The view's own deletion ends it too.
+ */
+class Binding {
+ public:
+  using Entries = std::vector<std::pair<std::string, Expression>>;
+  /** Nullopt when a transform operation cannot take an expression. */
+  static std::optional<Binding> bind(Tag tag, const Entries& props, const Entries& transform = {}) {
+    folly::dynamic spec = folly::dynamic::object("props", folly::dynamic::object());
+    for (const auto& [name, expression] : props) {
+      spec["props"][name] = expression.spec();
+    }
+    folly::dynamic operations = folly::dynamic::array();
+    for (const auto& [name, expression] : transform) {
+      operations.push_back(folly::dynamic::array(name, expression.spec()));
+    }
+    spec["transform"] = std::move(operations);
+    if (!internal::bindingCreate(tag, spec)) {
+      return std::nullopt;
+    }
+    return Binding(tag);
+  }
+  Binding(Binding&& other) noexcept : tag_(other.tag_), active_(other.active_) {
+    other.active_ = false;
+  }
+  Binding& operator=(Binding&& other) noexcept {
+    if (this != &other) {
+      release();
+      tag_ = other.tag_;
+      active_ = other.active_;
+      other.active_ = false;
+    }
+    return *this;
+  }
+  Binding(const Binding&) = delete;
+  Binding& operator=(const Binding&) = delete;
+  ~Binding() {
+    release();
+  }
+
+ private:
+  explicit Binding(Tag tag) : tag_(tag) {}
+  void release() {
+    if (active_) {
+      active_ = false;
+      internal::bindingRelease(tag_);
+    }
+  }
+  Tag tag_{0};
+  bool active_{true};
 };
 
 } // namespace facebook::react::loom

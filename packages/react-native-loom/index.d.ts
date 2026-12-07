@@ -844,6 +844,10 @@ export type LoomCustomSource<C extends string = string> = {
   set(values: {[K in C]?: number}): void;
   /** A channel's current value (0 before anything published it). */
   read(channel: C | number): number;
+  /** The channel moves by itself to a rest point, as a spring, until it settles. A new `set` stops it. */
+  settle(channel: C | number, motion?: LoomSettle): void;
+  /** Stops a settling channel where it is. */
+  halt(channel: C | number): void;
 } & {readonly [K in C]: LoomNativeValue};
 
 /**
@@ -857,11 +861,46 @@ export function useSource<const C extends string>(name: string, channels: readon
 export function useSource(name: string, channels: number): LoomCustomSource;
 /** Whether `value` is a native value (`scroll.y`, `source.speed.mul(2)`). Always false without the Loom renderer. */
 export function isNativeValue(value: unknown): value is LoomNativeValue;
+/** A native value's expression as plain data, versioned: `{v: 1, e: expression}`. */
+export interface LoomSpec {
+  v: number;
+  e: unknown;
+}
 /**
- * A native value's expression as plain data, to hand to a native library that reads it on its own frame loop
- * (`loom::Expression::compile` in C++). Throws when `value` is not a native value.
+ * A native value's expression as plain data, to hand to a native library that reads, observes or binds it on its own
+ * frame loop (`loom::Expression::compile` in C++). Throws when `value` is not a native value.
  */
-export function toSpec(value: LoomNativeValue): unknown;
+export function toSpec(value: LoomNativeValue): LoomSpec;
+/** How a channel moves by itself once something lets go: a spring from `velocity` to `to`, or to the nearest of `snap`. */
+export interface LoomSettle {
+  to?: number;
+  velocity?: number;
+  stiffness?: number;
+  damping?: number;
+  mass?: number;
+  snap?: number[];
+}
+/**
+ * A kind of per-view source for a native library (`loom::SourceKind` in C++): `channels` are its native values, and a
+ * source of it goes in the view's `prop`. The library's native code gets the view and the source when the view
+ * produces it, and publishes into it.
+ */
+export interface LoomSourceKind<C extends string = string> {
+  readonly name: string;
+  readonly id: number;
+  readonly channels: readonly C[];
+  readonly prop: string;
+  /** A new source of this kind: pass it in `prop` of a view. */
+  create(): LoomKindSource<C>;
+  /** `create()` for this component's lifetime. */
+  use(): LoomKindSource<C>;
+}
+/** A source of a custom kind: a function the view's prop takes, with each channel as a native value. */
+export type LoomKindSource<C extends string = string> = ((...args: any[]) => void) & {readonly [K in C]: LoomNativeValue};
+export function defineSourceKind<const C extends string>(
+  name: string,
+  options: {channels: readonly C[]; prop: string},
+): LoomSourceKind<C>;
 /**
  * A native value for a library prop typed as `number` (or `string` for a color): the same value, typed as the
  * library asks. `<LottieView progress={asProp(scroll.y.interpolate([0, 300], [0, 1]))} />`

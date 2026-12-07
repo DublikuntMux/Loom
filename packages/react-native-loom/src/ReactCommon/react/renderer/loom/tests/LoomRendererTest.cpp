@@ -25,6 +25,8 @@
 #include <folly/json.h>
 #include <gtest/gtest.h>
 #include <thread>
+#include "../core/LoomInput.h"
+#include "../../../loom/Loom.h"
 #include <react/renderer/loom/core/LoomSources.h>
 #include <react/renderer/components/view/ViewComponentDescriptor.h>
 #include <react/renderer/components/view/ConcreteViewShadowNode.h>
@@ -5560,12 +5562,13 @@ TEST(LoomRendererTest, SignalsWrittenTogetherApplyAsOneBatch) {
 
 TEST(LoomSourcesSpring, ReleaseSpringsToTheSnapPointTheVelocityPointsAt) {
   auto& sources = LoomSources::shared();
+  auto& input = LoomInput::shared();
   constexpr Tag kTag = 9901;
   constexpr uint32_t kSource = 9902;
   sources.attach(kTag, kSource, LoomSources::Kind::Pan);
-  LoomSources::Release release;
+  LoomInput::Release release;
   release.snapX = {-300, 0, 300};
-  sources.setRelease(kSource, release);
+  input.setRelease(kSource, release);
   folly::dynamic spec = folly::dynamic::object("transform", folly::dynamic::array(
       folly::dynamic::array("translateX", folly::dynamic::array("source", kSource, 0))));
   double shown = 0;
@@ -5578,17 +5581,17 @@ TEST(LoomSourcesSpring, ReleaseSpringsToTheSnapPointTheVelocityPointsAt) {
     }
   });
   sources.bind(kTag, spec);
-  sources.panned(kTag, 40, 0, true);
+  input.panned(kTag, 40, 0, true);
   // Released at 40 moving right fast: it heads for 300, not back to 0.
-  sources.panned(kTag, 40, 0, false, 1500, 0);
+  input.panned(kTag, 40, 0, false, 1500, 0);
   bool running = true;
   for (int frame = 0; frame < 600 && running; frame++) {
     running = sources.stepSprings(1.0 / 60);
   }
   EXPECT_FALSE(running);
   EXPECT_NEAR(shown, 300, 0.5);
-  sources.panned(kTag, 0, 0, true);
-  sources.panned(kTag, -20, 0, false, 0, 0);
+  input.panned(kTag, 0, 0, true);
+  input.panned(kTag, -20, 0, false, 0, 0);
   // A new drag starts where the spring left it (300): released at 280 with no speed, it settles back on 300.
   running = true;
   for (int frame = 0; frame < 600 && running; frame++) {
@@ -5719,24 +5722,25 @@ TEST(LoomSourcesNamed, AnyThreadPublishesAndAnExpressionReadsIt) {
 
 TEST(LoomSourcesInput, PanStaysAndReportsVelocityAndFingers) {
   auto& sources = LoomSources::shared();
+  auto& input = LoomInput::shared();
   constexpr Tag kTag = 9931;
   constexpr uint32_t kSource = 9932;
   sources.attach(kTag, kSource, LoomSources::Kind::Pan);
-  LoomSources::Release stay;
+  LoomInput::Release stay;
   stay.stay = true;
-  sources.setRelease(kSource, stay);
+  input.setRelease(kSource, stay);
   sources.bind(kTag + 1, folly::dynamic::object("props", folly::dynamic::object("opacity", folly::dynamic::array("source", kSource, 0))));
-  sources.panned(kTag, 40, 10, true, 300, -50, 2);
+  input.panned(kTag, 40, 10, true, 300, -50, 2);
   EXPECT_EQ(sources.read(kSource, 3), 300);
   EXPECT_EQ(sources.read(kSource, 4), -50);
   EXPECT_EQ(sources.read(kSource, 5), 2);
-  sources.panned(kTag, 40, 10, false, 0, 0, 0);
+  input.panned(kTag, 40, 10, false, 0, 0, 0);
   // Released: the translation stays and the live channels rest.
   EXPECT_EQ(sources.read(kSource, 0), 40);
   EXPECT_EQ(sources.read(kSource, 3), 0);
   EXPECT_EQ(sources.read(kSource, 5), 0);
   // The next drag continues from there.
-  sources.panned(kTag, 5, 0, true, 0, 0, 1);
+  input.panned(kTag, 5, 0, true, 0, 0, 1);
   EXPECT_EQ(sources.read(kSource, 0), 45);
   sources.dropTag(kTag);
   sources.dropTag(kTag + 1);
@@ -5744,30 +5748,215 @@ TEST(LoomSourcesInput, PanStaysAndReportsVelocityAndFingers) {
 
 TEST(LoomSourcesInput, GestureStaysAcrossPinchesAndPointerKeepsItsLastPosition) {
   auto& sources = LoomSources::shared();
+  auto& input = LoomInput::shared();
   constexpr Tag kTag = 9941;
   constexpr uint32_t kGesture = 9942;
   constexpr uint32_t kPointer = 9943;
   sources.attach(kTag, kGesture, LoomSources::Kind::Gesture);
   sources.attach(kTag, kPointer, LoomSources::Kind::Pointer);
-  LoomSources::Release stay;
+  LoomInput::Release stay;
   stay.stay = true;
-  sources.setRelease(kGesture, stay);
+  input.setRelease(kGesture, stay);
   sources.bind(kTag + 1, folly::dynamic::object("props", folly::dynamic::object("opacity", folly::dynamic::array("source", kGesture, 0))));
-  sources.gestured(kTag, 2, 30, 0, 0, true, 2);
+  input.gestured(kTag, 2, 30, 0, 0, true, 2);
   EXPECT_EQ(sources.read(kGesture, 0), 1); // scale - 1
-  sources.gestured(kTag, 1, 0, 0, 0, false, 0);
+  input.gestured(kTag, 1, 0, 0, 0, false, 0);
   EXPECT_EQ(sources.read(kGesture, 0), 1); // stays at 2x
   EXPECT_EQ(sources.read(kGesture, 1), 30);
-  sources.gestured(kTag, 1.5, 15, 0, 0, true, 2);
+  input.gestured(kTag, 1.5, 15, 0, 0, true, 2);
   EXPECT_EQ(sources.read(kGesture, 0), 2); // 2 * 1.5 = 3x
   EXPECT_EQ(sources.read(kGesture, 1), 45);
-  sources.pointed(kTag, 12, 34, true);
+  input.pointed(kTag, 12, 34, true);
   EXPECT_EQ(sources.read(kPointer, 2), 1);
-  sources.pointed(kTag, 0, 0, false);
+  input.pointed(kTag, 0, 0, false);
   EXPECT_EQ(sources.read(kPointer, 0), 12);
   EXPECT_EQ(sources.read(kPointer, 2), 0);
   sources.dropTag(kTag);
   sources.dropTag(kTag + 1);
+}
+
+TEST(LoomSourcesKinds, AHookSeesEveryViewThatStartsAndStopsProducingAKind) {
+  auto& sources = LoomSources::shared();
+  const auto kind = sources.registerKind("test.kinds.video", 2);
+  EXPECT_GE(kind, LoomSources::kFirstCustomKind);
+  EXPECT_EQ(sources.registerKind("test.kinds.video", 1), kind);
+  EXPECT_EQ(sources.kindChannels(kind), 2);
+  std::vector<std::pair<Tag, uint32_t>> attached;
+  std::vector<Tag> detached;
+  LoomSources::KindHooks hooks;
+  hooks.attach = [&](Tag tag, uint32_t id) { attached.emplace_back(tag, id); };
+  hooks.detach = [&](Tag tag, uint32_t) { detached.push_back(tag); };
+  const auto token = sources.addKindHooks(kind, hooks);
+  sources.attach(9951, 9952, kind);
+  sources.attach(9951, 9952, kind); // the same source again: nothing new
+  ASSERT_EQ(attached.size(), 1u);
+  EXPECT_EQ(attached[0], (std::pair<Tag, uint32_t>{9951, 9952}));
+  EXPECT_EQ(sources.sourceOf(9951, kind), 9952u);
+  sources.dropTag(9951);
+  ASSERT_EQ(detached.size(), 1u);
+  EXPECT_EQ(sources.sourceOf(9951, kind), 0u);
+  // Hooks added after a view started producing the kind hear about it at once.
+  sources.attach(9955, 9956, kind);
+  const auto late = sources.addKindHooks(kind, hooks);
+  EXPECT_EQ(attached.size(), 3u); // 9955 for the first hooks, then once more for the late ones
+  EXPECT_EQ(attached.back(), (std::pair<Tag, uint32_t>{9955, 9956}));
+  sources.removeKindHooks(late);
+  sources.dropTag(9955);
+  sources.removeKindHooks(token);
+  sources.attach(9953, 9954, kind);
+  EXPECT_EQ(attached.size(), 3u);
+  sources.dropTag(9953);
+}
+
+TEST(LoomSourcesDemand, ReadersCountAndTheHookHearsTheFirstAndTheLast) {
+  auto& sources = LoomSources::shared();
+  const auto named = sources.registerNamed("test.demand.sensor", 1);
+  std::vector<bool> heard;
+  const auto token = sources.addDemandHook(named.id, [&heard](bool wanted) { heard.push_back(wanted); });
+  EXPECT_TRUE(heard.empty());
+  sources.bind(9961, folly::dynamic::object("props", folly::dynamic::object("opacity", folly::dynamic::array("source", named.id, 0))));
+  sources.bind(9962, folly::dynamic::object("props", folly::dynamic::object("opacity", folly::dynamic::array("source", named.id, 0))));
+  ASSERT_EQ(heard.size(), 1u);
+  EXPECT_TRUE(heard[0]);
+  EXPECT_TRUE(sources.demanded(named.id));
+  sources.unbind(9961);
+  EXPECT_EQ(heard.size(), 1u);
+  {
+    const auto compiled = LoomSources::compile(folly::dynamic::array("source", named.id, 0));
+    ASSERT_NE(compiled, nullptr);
+    sources.unbind(9962);
+    EXPECT_TRUE(sources.demanded(named.id)); // the compiled expression still reads it
+  }
+  ASSERT_EQ(heard.size(), 2u);
+  EXPECT_FALSE(heard[1]);
+  EXPECT_FALSE(sources.demanded(named.id));
+  sources.bind(9963, folly::dynamic::object("props", folly::dynamic::object("opacity", folly::dynamic::array("source", named.id, 0))));
+  ASSERT_EQ(heard.size(), 3u);
+  sources.removeDemandHook(token);
+  sources.unbind(9963);
+  EXPECT_EQ(heard.size(), 3u);
+}
+
+TEST(LoomSourcesDemand, AHookAddedWhileWantedHearsItAtOnce) {
+  auto& sources = LoomSources::shared();
+  const auto named = sources.registerNamed("test.demand.late", 1);
+  sources.bind(9965, folly::dynamic::object("props", folly::dynamic::object("opacity", folly::dynamic::array("source", named.id, 0))));
+  bool wanted = false;
+  const auto token = sources.addDemandHook(named.id, [&wanted](bool now) { wanted = now; });
+  EXPECT_TRUE(wanted);
+  sources.removeDemandHook(token);
+  sources.unbind(9965);
+}
+
+TEST(LoomSourcesSettle, AChannelSpringsToTheNearestSnapAndANewValueStopsIt) {
+  auto& sources = LoomSources::shared();
+  const auto named = sources.registerNamed("test.settle.channel", 1);
+  int drivers = 0;
+  LoomSources::setSpringDriver([&drivers] { drivers++; });
+  sources.publish(named.id, 0, 40);
+  LoomSources::Settle settle;
+  settle.snap = {0, 100, 200};
+  settle.velocity = 400; // heads for 40 + 80 = 120: the nearest is 100
+  sources.settle(named.id, 0, settle);
+  EXPECT_EQ(drivers, 1);
+  bool running = true;
+  for (int frame = 0; frame < 600 && running; frame++) {
+    running = sources.stepSprings(1.0 / 60);
+  }
+  EXPECT_FALSE(running);
+  EXPECT_EQ(sources.read(named.id, 0), 100);
+  settle.snap = {};
+  settle.to = 0;
+  settle.velocity = 0;
+  sources.settle(named.id, 0, settle);
+  EXPECT_TRUE(sources.stepSprings(1.0 / 60));
+  sources.publish(named.id, 0, 7); // a new value replaces the motion
+  EXPECT_FALSE(sources.stepSprings(1.0 / 60));
+  EXPECT_EQ(sources.read(named.id, 0), 7);
+  LoomSources::setSpringDriver(nullptr);
+}
+
+TEST(LoomSourcesObserve, ACallbackHearsEveryChangeUntilItIsRemoved) {
+  auto& sources = LoomSources::shared();
+  const auto named = sources.registerNamed("test.observe.value", 1);
+  const auto compiled = LoomSources::compile(folly::dynamic::array("mul", folly::dynamic::array("source", named.id, 0), 2));
+  ASSERT_NE(compiled, nullptr);
+  std::vector<double> heard;
+  const auto id = sources.observe(compiled, [&heard](double value) { heard.push_back(value); });
+  sources.publish(named.id, 0, 3);
+  sources.publish(named.id, 0, 3); // unchanged
+  sources.publish(named.id, 0, 4);
+  EXPECT_EQ(heard, (std::vector<double>{6, 8}));
+  sources.unobserve(id);
+  sources.publish(named.id, 0, 5);
+  EXPECT_EQ(heard.size(), 2u);
+  const auto inputs = LoomSources::inputsOf(compiled);
+  ASSERT_EQ(inputs.size(), 1u);
+  EXPECT_EQ(inputs[0], (std::pair<uint32_t, uint8_t>{named.id, 0}));
+}
+
+TEST(LoomSourcesNamed, ASpecIsVersionedAndUnknownThingsFailSafely) {
+  auto& sources = LoomSources::shared();
+  const auto named = sources.registerNamed("test.spec.value", 1);
+  sources.publish(named.id, 0, 5);
+  const folly::dynamic wrapped = folly::dynamic::object("v", 1)("e", folly::dynamic::array("add", folly::dynamic::array("source", named.id, 0), 1));
+  const auto compiled = LoomSources::compile(wrapped);
+  ASSERT_NE(compiled, nullptr);
+  EXPECT_EQ(sources.valueOf(compiled), 6);
+  EXPECT_EQ(LoomSources::specOf(compiled), folly::dynamic::array("add", folly::dynamic::array("source", named.id, 0), 1));
+  EXPECT_EQ(LoomSources::compile(folly::dynamic::object("v", 99)("e", 1)), nullptr);
+  EXPECT_EQ(LoomSources::compile(folly::dynamic::object("e", 1)), nullptr);
+  EXPECT_EQ(LoomSources::compile(folly::dynamic::array("somethingFromTheFuture", 1)), nullptr);
+}
+
+TEST(LoomApiNativeValues, SourceExpressionBindingAndKindWorkThroughThePublicHeader) {
+  auto level = loom::Source::create("test.api.level", 2);
+  EXPECT_EQ(loom::Source::find("test.api.level")->id(), level.id());
+  level.set({0.25, 0.75});
+  EXPECT_EQ(level.get(1), 0.75);
+
+  std::vector<bool> wanted;
+  auto demand = level.onDemand([&wanted](bool now) { wanted.push_back(now); });
+  std::vector<double> heard;
+  {
+    auto expression = loom::Expression::compile(folly::dynamic::object("v", 1)("e", folly::dynamic::array("mul", folly::dynamic::array("source", level.id(), 1), 4)));
+    ASSERT_TRUE(expression.has_value());
+    EXPECT_EQ(expression->value(), 3);
+    EXPECT_EQ(expression->inputs().size(), 1u);
+    auto observing = expression->observe([&heard](double value) { heard.push_back(value); });
+    level.set(1, 1);
+    EXPECT_EQ(heard, (std::vector<double>{4}));
+
+    double shown = -1;
+    LoomSources::setApplier([&shown](LoomSources::Frame frame, bool) {
+      for (const auto& [tag, props] : frame) {
+        if (const auto* value = props.get(LoomKey::Opacity); value != nullptr && value->isNumber()) {
+          shown = value->asDouble();
+        }
+      }
+    });
+    {
+      auto binding = loom::Binding::bind(9971, {{"opacity", *loom::Expression::compile(folly::dynamic::array("source", level.id(), 0))}});
+      ASSERT_TRUE(binding.has_value());
+      level.set(0, 0.5);
+      EXPECT_EQ(shown, 0.5);
+      EXPECT_FALSE(loom::Binding::bind(9972, {}, {{"opacity", *expression}}).has_value()); // not a transform operation
+    }
+    shown = -1;
+    level.set(0, 0.9);
+    EXPECT_EQ(shown, -1); // the binding ended with its handle
+    LoomSources::setApplier(nullptr);
+  }
+  EXPECT_FALSE(wanted.empty());
+  EXPECT_FALSE(wanted.back());
+
+  std::vector<std::pair<Tag, uint32_t>> views;
+  auto kind = loom::SourceKind::define("test.api.kind", 3, {[&views](Tag tag, loom::Source source) { views.emplace_back(tag, source.id()); }, nullptr});
+  LoomSources::shared().attach(9981, 9982, LoomSources::shared().registerKind("test.api.kind", 3));
+  ASSERT_EQ(views.size(), 1u);
+  EXPECT_EQ(views[0].second, 9982u);
+  LoomSources::shared().dropTag(9981);
+  kind.cancel();
 }
 
 } // namespace facebook::react

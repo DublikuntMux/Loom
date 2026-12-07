@@ -175,6 +175,17 @@ const laid = computed(() =>
   }),
 );
 
+const stats = [
+  {value: '60 fps', label: 'while JavaScript is busy', sub: 'Stock React Native: 28 fps'},
+  {value: '2.5× less', label: 'CPU per frame', sub: 'Animating 60 views'},
+  {value: '180 ms', label: 'faster to first frame', sub: 'Cold start, release build'},
+];
+const clips = [
+  {title: 'Scrolling', line: 'A long feed that stays at 60.', idea: 'Fast fling through a feed, with a frame-time graph under each phone.'},
+  {title: 'Animation', line: 'Keeps moving while JavaScript is blocked.', idea: 'Animated.timing running while a 1.5 s JS block hits every 4 s.'},
+  {title: 'Launch', line: 'First frame sooner on a cold start.', idea: 'Two phones launched on the same tap, a stopwatch overlay.'},
+];
+
 const libs = [
   'Reanimated', 'Gesture Handler', 'React Navigation', 'react-native-screens', 'FlashList', 'LegendList',
   'Skia', 'Bottom Sheet', 'Keyboard Controller', 'Unistyles', 'Lottie', 'Vision Camera', 'Maps', 'Video', 'SVG', 'WebView',
@@ -188,9 +199,8 @@ const libs = [
       <a class="lh-badge" href="https://github.com/streetwriters/Loom">Open source · MIT · Alpha <span>›</span></a>
       <h1>The renderer React Native should have shipped with.</h1>
       <p class="lh-lede">
-        A drop-in replacement for Fabric. Your app and its libraries run as they are, with less work
-        in every commit. When you want more, opt into natively recycled lists, signals that update views
-        without re-rendering, style transitions, and a native canvas with page curls and ripples.
+        Loom is a drop-in replacement for Fabric. Install it, rebuild, and the app you already have
+        renders with less work in every commit. No rewrites. Your libraries keep working.
       </p>
       <div class="lh-actions">
         <a class="lh-btn" :href="withBase('/guide/start/getting-started')">Get started</a>
@@ -200,33 +210,52 @@ const libs = [
         <span class="lh-dollar">$</span><code>npm install react-native-loom</code>
         <span class="lh-copy">{{ copied ? 'Copied' : 'Copy' }}</span>
       </button>
-    </section>
 
-    <section class="lh-demo">
-      <div class="lh-tabs" role="tablist">
-        <button
-          v-for="(t, i) in tabs"
-          :key="t.id"
-          role="tab"
-          :aria-selected="active === i"
-          :class="{on: active === i}"
-          @click="active = i">
-          {{ t.id }}
-        </button>
+      <div class="lh-stage" aria-label="Placeholder: the same app on the same phone, stock React Native next to Loom.">
+        <figure class="lh-phone">
+          <div class="lh-screen lh-ph"><span>VIDEO</span><small>Same app, same Infinix. Stock React Native.</small></div>
+          <figcaption>Stock React Native</figcaption>
+        </figure>
+        <figure class="lh-phone lh-phone-loom">
+          <div class="lh-screen lh-ph"><span>VIDEO</span><small>Same app, same Infinix. Loom.</small></div>
+          <figcaption>Loom</figcaption>
+        </figure>
       </div>
-      <div class="lh-window">
-        <div class="lh-bar"><i /><i /><i /><span>{{ tabs[active].file }}</span></div>
-        <pre><code v-html="highlight(tabs[active].code)" /></pre>
-        <div class="lh-note">
-          <p>{{ tabs[active].note }}</p>
-          <a :href="withBase(tabs[active].href)">Read the guide ›</a>
-        </div>
+      <p class="lh-stage-note">Same app, same low-end phone, one switch apart. <em>Placeholder: a side-by-side recording.</em></p>
+    </section>
+    <section class="lh-stats">
+      <div v-for="s in stats" :key="s.label" class="lh-stat">
+        <b>{{ s.value }}</b>
+        <span>{{ s.label }}</span>
+        <small>{{ s.sub }}</small>
+      </div>
+      <p class="lh-ph-note">Sample numbers for the sketch. Real ones get measured on the Infinix and linked to their recordings.</p>
+    </section>
+    <section class="lh-drop">
+      <p class="lh-kicker">Drop-in</p>
+      <h2>Nothing in your code changes.</h2>
+      <p class="lh-sub">Loom replaces the part of React Native between React's commit and the native views. Your components, hooks and libraries sit above it and never notice.</p>
+      <ol class="lh-steps3">
+        <li><span>1</span><h3>Install</h3><code>npx expo install react-native-loom</code><p>Or <code>npx react-native-loom setup</code> in a bare app.</p></li>
+        <li><span>2</span><h3>Rebuild</h3><code>npx expo run:android</code><p>About five minutes, once.</p></li>
+        <li><span>3</span><h3>Run your app</h3><code>no code changes</code><p>Same screens, same libraries, less work per frame.</p></li>
+      </ol>
+      <p class="lh-undo">Not for you? Switch Loom off and the build is stock React Native again.</p>
+    </section>
+    <section class="lh-watch">
+      <p class="lh-kicker">Watch it</p>
+      <h2>Where it shows.</h2>
+      <p class="lh-sub">Each clip is the same code on the same Infinix, stock on the left and Loom on the right.</p>
+      <div class="lh-clips">
+        <figure v-for="c in clips" :key="c.title" class="lh-clip">
+          <div class="lh-ph lh-ph-wide"><span>VIDEO</span><small>{{ c.idea }}</small></div>
+          <figcaption><b>{{ c.title }}</b><span>{{ c.line }}</span></figcaption>
+        </figure>
       </div>
     </section>
-
     <section class="lh-frame">
-      <p class="lh-kicker">One frame, two renderers</p>
-      <h2>Less work between your tap and the pixels.</h2>
+      <p class="lh-kicker">Why it is faster</p>
+      <h2>Less work in every commit.</h2>
       <div class="lh-viz" aria-label="Illustration: Fabric creates each element with its own native call; Loom sends the whole commit in one.">
         <div class="lh-viz-head">
           <span class="lh-tap"><i :class="{on: t < 6}" />Tap</span>
@@ -261,11 +290,44 @@ const libs = [
         </div>
       </div>
       <p class="lh-frame-note">
-        And for the hottest paths (a scrolling list, a bound value, a :pressed style, a scroll-driven
-        header) JavaScript is skipped entirely. <a :href="withBase('/guide/rendering/js-renderer')">Why a new renderer ›</a>
+        Fabric clones the changed nodes, then diffs the old tree against the new one. Loom updates the
+        nodes in place and sends one batch of view operations. <a :href="withBase('/guide/start/what-is-loom')">What Loom replaces ›</a>
       </p>
     </section>
-
+    <section class="lh-libs">
+      <p class="lh-kicker">Your libraries</p>
+      <h2>Verified with the libraries you already use.</h2>
+      <div class="lh-chips">
+        <span v-for="l in libs" :key="l">{{ l }}</span>
+      </div>
+      <a class="lh-link" :href="withBase('/guide/compatibility/libraries')">Versions and test screens ›</a>
+    </section>
+    <section class="lh-more">
+      <p class="lh-kicker">Optional</p>
+      <h2>Then go further, when you want to.</h2>
+      <p class="lh-sub">None of this is needed for the speed above. Each feature is off until you use it, and you can adopt them one at a time.</p>
+    </section>
+    <section class="lh-demo">
+      <div class="lh-tabs" role="tablist">
+        <button
+          v-for="(t, i) in tabs"
+          :key="t.id"
+          role="tab"
+          :aria-selected="active === i"
+          :class="{on: active === i}"
+          @click="active = i">
+          {{ t.id }}
+        </button>
+      </div>
+      <div class="lh-window">
+        <div class="lh-bar"><i /><i /><i /><span>{{ tabs[active].file }}</span></div>
+        <pre><code v-html="highlight(tabs[active].code)" /></pre>
+        <div class="lh-note">
+          <p>{{ tabs[active].note }}</p>
+          <a :href="withBase(tabs[active].href)">Read the guide ›</a>
+        </div>
+      </div>
+    </section>
     <section class="lh-pillars">
       <a class="lh-pillar" :href="withBase('/guide/rendering/js-renderer')">
         <span class="lh-num">01</span>
@@ -288,20 +350,10 @@ const libs = [
         <p>A release-build reporter with frames by phase and JavaScript profiles you can open in DevTools.</p>
       </a>
     </section>
-
-    <section class="lh-libs">
-      <p class="lh-kicker">Drop-in</p>
-      <h2>Verified with the libraries you already use.</h2>
-      <div class="lh-chips">
-        <span v-for="l in libs" :key="l">{{ l }}</span>
-      </div>
-      <a class="lh-link" :href="withBase('/guide/compatibility/libraries')">Versions and test screens ›</a>
-    </section>
-
     <section class="lh-final">
       <div class="lh-grid lh-grid-up" aria-hidden="true" />
-      <h2>Make it feel native.</h2>
-      <p>Loom is open source under the MIT license. Read the code, file issues, and help shape it.</p>
+      <h2>Put it to the test.</h2>
+      <p>Run it on your own app, on your slowest phone. Five minutes to set up, and one switch to undo. Open source, MIT.</p>
       <div class="lh-actions">
         <a class="lh-btn" :href="withBase('/guide/start/getting-started')">Get started</a>
         <a class="lh-btn lh-btn-line" href="https://github.com/streetwriters/Loom"><svg viewBox="0 0 16 16" width="17" height="17" aria-hidden="true"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>Star on GitHub</a>

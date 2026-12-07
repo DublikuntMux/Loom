@@ -38,7 +38,12 @@ class LoomSources {
   friend struct LoomPaintAccess;
 
  public:
-  enum class Kind : uint8_t { Scroll = 1, Pan = 2, Gesture = 3, Pointer = 4 };
+  /**
+   * The built-in kinds of per-view sources (a kind is a source type a view can produce: its channels, and the hooks that
+   * start and stop the platform's recognizers). Libraries define more with `registerKind`, from `kFirstCustomKind` up.
+   */
+  enum Kind : uint32_t { Scroll = 1, Pan = 2, Gesture = 3, Pointer = 4 };
+  static constexpr uint32_t kFirstCustomKind = 16;
   /** A gesture source's channels: scale - 1, rotation in degrees, the focal point, and 1 while a finger is down. */
   enum GestureChannel : uint8_t {
     kGestureScale = 0,
@@ -77,10 +82,6 @@ class LoomSources {
   using Applier = std::function<void(Frame frame, bool onUIThread)>;
   /** Patches bound non-paint keys (layout lengths, other props) into the renderer's nodes and commits (worker). */
   using LayoutApplier = std::function<void(Frame frame)>;
-  /** Adds (true) or removes (false) the platform's pan or gesture (pinch, rotation, press) recognizers of a view. */
-  using PanAttacher = std::function<void(Tag tag, Kind kind, bool attach)>;
-  /** Starts (true) or stops (false) the platform's keyboard tracking. */
-  using KeyboardTracker = std::function<void(bool track)>;
   /** A view crossed into or out of its pinned position (`:stuck`). */
   using StuckReporter = std::function<void(Tag tag, bool stuck)>;
 
@@ -92,16 +93,65 @@ class LoomSources {
 
   static void setApplier(Applier applier);
   static void setLayoutApplier(LayoutApplier applier);
-  static void setPanAttacher(PanAttacher attacher);
-  static void setKeyboardTracker(KeyboardTracker tracker);
   static void setStuckReporter(StuckReporter reporter);
 
   // JavaScript (any thread).
-  /** `tag` produces `sourceId` (a ScrollView's `scrollSource`, a View's `panSource` or `gestureSource`), one per kind. */
-  void attach(Tag tag, uint32_t sourceId, Kind kind);
-  void detach(Tag tag, Kind kind);
+  /** `tag` produces `sourceId` of kind `kind` (a ScrollView's `scrollSource`, a View's `panSource`...), one per kind. */
+  void attach(Tag tag, uint32_t sourceId, uint32_t kind);
+  void detach(Tag tag, uint32_t kind);
   /** Every source `tag` produces. */
   void detach(Tag tag);
+  /** The source of kind `kind` that `tag` produces, or 0. */
+  uint32_t sourceOf(Tag tag, uint32_t kind);
+
+  /**
+   * A kind of per-view source. `attach` runs when a view starts producing it (JavaScript thread; hop to the main thread
+   * to add a recognizer), `detach` when it stops or the view is deleted. A built-in kind (`Kind`) and a library's are
+   * the same: the platform's pan, gesture and pointer recognizers are hooks of the built-in kinds.
+   */
+  struct KindHooks {
+    std::function<void(Tag tag, uint32_t sourceId)> attach;
+    std::function<void(Tag tag, uint32_t sourceId)> detach;
+  };
+  /** The kind called `name` (made if new, with `channels` channels), with `hooks` added to it. */
+  uint32_t registerKind(const std::string& name, uint8_t channels, KindHooks hooks = {});
+  /** The channel count of a kind, 0 when it does not exist. */
+  uint8_t kindChannels(uint32_t kind);
+  /** More hooks for an existing kind; the token removes them. */
+  uint64_t addKindHooks(uint32_t kind, KindHooks hooks);
+  void removeKindHooks(uint64_t token);
+
+  /**
+   * Called with true when something starts reading `sourceId` (a binding, a watch, a compiled expression) and false when
+   * nothing reads it any more: a producer that is expensive (a sensor, the keyboard) runs only while it is wanted.
+   * Called at once with true when the source is already read. Any thread, outside the lock.
+   */
+  uint64_t addDemandHook(uint32_t sourceId, std::function<void(bool wanted)> hook);
+  void removeDemandHook(uint64_t token);
+  /** True while something reads `sourceId`. */
+  bool demanded(uint32_t sourceId);
+
+  /** A channel that moves to a value by itself: a spring from `velocity` to `to`, or to the `snap` point nearest where it heads. */
+  struct Settle {
+    double to{0};
+    double velocity{0};
+    double stiffness{170};
+    double damping{26};
+    double mass{1};
+    std::vector<double> snap;
+  };
+  /** Moves the channel from its value now, in the platform's frame loop, until it rests. Any thread. */
+  void settle(uint32_t sourceId, uint8_t channel, Settle settle);
+  /** Stops a settling channel where it is. A new `publish` of the channel does the same. */
+  void halt(uint32_t sourceId, uint8_t channel);
+
+  struct Compiled;
+  /**
+   * Native observers: `callback` runs with the expression's value whenever it changes, on the thread that changed
+   * it. Returns an id for `unobserve`.
+   */
+  uint32_t observe(const std::shared_ptr<Compiled>& compiled, std::function<void(double)> callback);
+  void unobserve(uint32_t id);
   /**
    * Binds `tag`'s props to expressions: `{props: {opacity: expr, height: expr, progress: expr}, transform:
    * [[operation, expr], ...]}`. Paint is written in the same UI frame; any other key goes to `LayoutApplier`. An expression
@@ -125,6 +175,11 @@ class LoomSources {
   void scrolled(Tag scrollTag, double x, double y);
   void setValue(uint32_t sourceId, uint8_t channel, double value);
   /**
+   * Several channels of a source in one update (the platform's pan, gesture and pointer report this way). Only changed
+   * values count. `markUsed` false keeps a source nothing reads from turning Loom's native sources on.
+   */
+  void publishBatch(uint32_t sourceId, const std::vector<std::pair<uint8_t, double>>& values, bool onUIThread, bool markUsed);
+  /**
    * A Loom signal's number, from JavaScript (any thread): readable by native expressions as the source
    * `kSignalBase | signalId` channel 0. Views that read it are redrawn without a commit.
    */
@@ -147,39 +202,20 @@ class LoomSources {
    */
   void publish(uint32_t sourceId, uint8_t channel, double value);
 
+  /** The expression spec version `compile` reads: `{v: 1, e: expression}`, or a bare expression (version 1). */
+  static constexpr int kSpecVersion = 1;
   /** An expression (`bind`'s form) compiled once, to be read from any thread. */
-  struct Compiled;
-  /** Nullptr when `spec` is malformed. */
+  /** Nullptr when `spec` is malformed, from a newer version, or has a node this version does not know. */
   static std::shared_ptr<Compiled> compile(const folly::dynamic& spec);
+  /** The `[source id, channel]` pairs an expression reads. */
+  static std::vector<std::pair<uint32_t, uint8_t>> inputsOf(const std::shared_ptr<void>& compiled);
+  /** The expression in `bind`'s form. */
+  static folly::dynamic specOf(const std::shared_ptr<void>& compiled);
   /** The value now. `timing` and `spring` give their target: a reader has no frame to follow them over. */
   double valueOf(const std::shared_ptr<void>& compiled);
   /** The safe area changed: kept for bindings made later, re-applied to those bound now. */
   void setSafeArea(double top, double right, double bottom, double left);
-  /**
-   * The pan of a view: translation, whether a finger is down, and the finger's velocity (points per second). With a
-   * release spring (`setRelease`) the value springs from there on release instead of returning to 0 at once.
-   */
-  void panned(Tag tag, double x, double y, bool active, double vx = 0, double vy = 0, int fingers = 1);
-  /**
-   * A view's pinch scale (1 at rest), rotation in degrees, focal point in its coordinates, whether a finger is down,
-   * and how many are. With `Release::stay` the scale and rotation carry on from where the last pinch left them.
-   */
-  void gestured(Tag tag, double scale, double rotation, double focalX, double focalY, bool pressed, int fingers = 1);
-  /** A pointer (mouse, trackpad, stylus) over a view, in its coordinates; `inside` false once it leaves. */
-  void pointed(Tag tag, double x, double y, bool inside);
-
-  /** A pan source's release: a spring to 0 or to the snap point the release velocity points at. */
-  struct Release {
-    double stiffness{170};
-    double damping{26};
-    double mass{1};
-    std::vector<double> snapX;
-    std::vector<double> snapY;
-    /** Values stay where the finger left them, and the next touch continues from there (no spring). */
-    bool stay{false};
-  };
-  void setRelease(uint32_t sourceId, Release release);
-  /** UI thread, every frame while a spring runs; false when every spring settled. */
+  /** UI thread, every frame while a settle or a follower runs; false when everything rests. */
   bool stepSprings(double dt);
   /** Starts the platform's frame loop, which calls `stepSprings` until it returns false. */
   using SpringDriver = std::function<void()>;
@@ -200,12 +236,12 @@ class LoomSources {
 
   /** True when native sources write `key` of `tag` (a sticky view's transform, a bound key): no style transition animates it. */
   bool owns(Tag tag, LoomPropKey key) const;
-  /** Starts the platform's keyboard tracking (a style reads `env(keyboard-inset-height)`). */
-  void trackKeyboard() {
-    markKeyboard();
+  /** A style reads `env(keyboard-inset-height)`: the keyboard stays demanded for good. */
+  void trackKeyboard();
+  /** True when something reads the keyboard, so the platform tracks it. */
+  bool keyboardUsed() {
+    return demanded(kKeyboardSource);
   }
-  /** True when some binding reads the keyboard, so the platform tracks it. */
-  bool keyboardUsed();
 
  private:
   struct Expr {
@@ -257,12 +293,28 @@ class LoomSources {
     uint32_t root{0};
     std::vector<uint64_t> sources;
     double last{0};
+    /** Set for a native observer; JavaScript's watches are queued instead. */
+    std::function<void(double)> callback;
+  };
+  struct KindInfo {
+    std::string name;
+    uint8_t channels{0};
+    std::vector<std::pair<uint64_t, KindHooks>> hooks;
+  };
+  struct Motion {
+    double velocity{0};
+    double target{0};
+    double stiffness{170};
+    double damping{26};
+    double mass{1};
   };
   struct Sticky {
     StickyGeometry geometry;
     double translate{0};
     bool stuck{false};
   };
+
+  using DemandChanges = std::vector<std::pair<uint32_t, bool>>;
 
   static uint64_t keyOf(uint32_t sourceId, uint8_t channel) {
     return (uint64_t{sourceId} << 8) | channel;
@@ -274,7 +326,7 @@ class LoomSources {
   static bool stepFollowers(const std::vector<Expr>& nodes, double dt);
   /** Builds and applies the paint and props of `tags` now; takes the lock. */
   void apply(const std::unordered_set<Tag>& tags, bool onUIThread);
-  void unwatchLocked(uint32_t watchId);
+  void unwatchLocked(uint32_t watchId, DemandChanges& changes);
   /** The paint of `tag` now (its bindings and sticky offset). */
   LoomProps paintOf(Tag tag) const;
   /** The bound non-paint props of `tag` now. */
@@ -282,7 +334,15 @@ class LoomSources {
   double stickyTranslate(const Sticky& sticky) const;
   /** Recomputes the views that depend on `keys` and the stickies of `scrollTag` (0: none); takes the lock. */
   void update(const std::vector<uint64_t>& keys, Tag scrollTag, bool onUIThread);
-  void markKeyboard();
+  /** Counts a reader of every source in `keys` (once each); the sources whose demand changed are appended to `changes`. */
+  void acquireLocked(const std::vector<uint64_t>& keys, DemandChanges& changes);
+  void releaseLocked(const std::vector<uint64_t>& keys, DemandChanges& changes);
+  void fireDemand(const DemandChanges& changes);
+  void retainSources(const std::vector<uint64_t>& keys);
+  void releaseSources(const std::vector<uint64_t>& keys);
+  void defineBuiltin(uint32_t id, const char* name, uint8_t channels);
+  /** The channel's motion stopped or a new value replaced it. */
+  void haltLocked(uint64_t key);
 
   /** The values `Op::Ext` leaves read (`['ext', index]`), set by the host (`LoomPaint`) around an evaluation. */
   static thread_local const double* ext_;
@@ -292,24 +352,19 @@ class LoomSources {
   std::unordered_map<std::string, NamedSource> named_;
   std::unordered_map<Tag, Binding> bindings_;
   std::unordered_map<uint64_t, std::unordered_set<Tag>> dependents_;
-  std::unordered_map<Tag, std::vector<std::pair<uint32_t, Kind>>> producers_;
-  /** The source of kind `kind` that `tag` produces, or 0. */
-  uint32_t producerOf(Tag tag, Kind kind) const;
-  struct Spring {
-    Release release;
-    bool running{false};
-    double x{0}, y{0}, vx{0}, vy{0}, tx{0}, ty{0};
-    /** Where a pan that grabs the view mid-spring starts from. */
-    double grabX{0}, grabY{0};
-    bool dragging{false};
-  };
-  std::unordered_map<uint32_t, Spring> springs_;
-  /** A gesture source that stays: the scale and rotation the last pinch ended at, and the current one's. */
-  struct Hold {
-    double scale{1}, rotation{0}, lastScale{1}, lastRotation{0};
-    bool pinching{false};
-  };
-  std::unordered_map<uint32_t, Hold> holds_;
+  std::unordered_map<Tag, std::vector<std::pair<uint32_t, uint32_t>>> producers_;
+  /** The source of kind `kind` that `tag` produces, or 0 (lock held). */
+  uint32_t producerOf(Tag tag, uint32_t kind) const;
+  std::unordered_map<uint32_t, KindInfo> kinds_;
+  std::unordered_map<std::string, uint32_t> kindByName_;
+  uint32_t nextKind_{kFirstCustomKind};
+  uint64_t nextToken_{1};
+  std::unordered_map<uint64_t, Motion> motions_;
+  /** How many readers each source has, and who wants to hear when that goes from or to none. */
+  std::unordered_map<uint32_t, int> demand_;
+  std::unordered_map<uint32_t, std::vector<std::pair<uint64_t, std::function<void(bool)>>>> demandHooks_;
+  uint32_t nextObserver_{0xC0000000u};
+  bool keyboardPinned_{false};
   std::unordered_map<Tag, Sticky> stickies_;
   /** The last offset of each scroll view that holds a sticky view or produces a source. */
   std::unordered_map<Tag, std::pair<double, double>> scrollOffsets_;
@@ -322,7 +377,6 @@ class LoomSources {
   std::vector<std::pair<uint32_t, double>> watchChanges_;
   bool watchNotified_{false};
   std::atomic<bool> stickyDirty_{false};
-  bool keyboardTracked_{false};
 };
 
 } // namespace facebook::react
