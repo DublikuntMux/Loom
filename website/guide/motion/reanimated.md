@@ -4,7 +4,8 @@ aside: false
 
 # Reanimated
 
-`react-native-reanimated` works on Loom with no changes to the app or to Reanimated: animated
+`react-native-reanimated` works on Loom with no changes to Reanimated, once the app has enabled
+[Worklets Bundle Mode](#worklets-bundle-mode-is-required): animated
 styles and shared values, `measure` and `scrollTo`, layout animations (`entering`, `exiting`,
 `layout`), and shared element transitions.
 
@@ -14,6 +15,74 @@ styles and shared values, `measure` and `scrollTo`, layout animations (`entering
 | 4.8.0                   | 0.14.x                |
 
 Each Reanimated version needs its own worklets version, as Reanimated's own compatibility table says.
+
+## Worklets Bundle Mode is required
+
+An app that uses Reanimated or `react-native-worklets` must enable Worklets Bundle Mode. Loom does not
+turn it on for you: it changes how every worklet in the app is built, so it stays a choice of the app's
+build, and Loom's builds of Reanimated and worklets assume it.
+
+Both halves are needed. In `babel.config.js`, give the worklets plugin the option, listed last as the
+plugin requires:
+
+```js
+// babel.config.js
+module.exports = {
+  presets: ['module:@react-native/babel-preset'],
+  plugins: ['react-native-loom/babel', ['react-native-worklets/plugin', {bundleMode: true}]],
+};
+```
+
+and in `metro.config.js`, wrap the config with worklets' Bundle Mode helper before `withLoom`:
+
+```js
+// metro.config.js
+const {getDefaultConfig, mergeConfig} = require('@react-native/metro-config');
+const {getBundleModeMetroConfig} = require('react-native-worklets/bundleMode');
+const {withLoom} = require('react-native-loom/integration/metro');
+
+const config = getBundleModeMetroConfig(mergeConfig(getDefaultConfig(__dirname), {}));
+module.exports = withLoom(config, __dirname);
+```
+
+Bundle Mode needs a `react-native-worklets` version that supports it (see the versions above).
+
+### Clean release builds
+
+The worklets plugin writes the files of the worklets it finds into `react-native-worklets/.worklets/`
+while Metro transforms the app. Metro learns about files when it starts, so on a clean build the first
+release bundle can fail with `Failed to get the SHA-1 for: ...react-native-worklets/.worklets/...`.
+The files are kept, so bundling again succeeds. To make a clean build pass in one step, run the release
+bundle through a small entry that repeats the bundle while that is the only error:
+
+```js
+// scripts/bundle-cli.js
+const {spawnSync} = require('child_process');
+const fs = require('fs');
+const path = require('path');
+
+const root = path.resolve(__dirname, '..');
+const cli = require.resolve('react-native/cli.js', {paths: [root]});
+const workletsRoot = path.dirname(require.resolve('react-native-worklets/package.json', {paths: [root]}));
+fs.mkdirSync(path.join(workletsRoot, '.worklets'), {recursive: true});
+
+const missing = /Failed to get the SHA-1 for: [^\n]*react-native-worklets\/\.worklets\//;
+let status = 1;
+for (let attempt = 0; attempt < 8; attempt++) {
+  const run = spawnSync(process.execPath, [cli, ...process.argv.slice(2)], {encoding: 'utf8', maxBuffer: 1 << 28});
+  process.stdout.write(run.stdout);
+  status = run.status ?? 1;
+  if (status === 0 || !missing.test(run.stderr + run.stdout)) {
+    process.stderr.write(run.stderr);
+    break;
+  }
+}
+process.exit(status);
+```
+
+On Android, point Gradle at it with `cliFile = file("../../scripts/bundle-cli.js")` in the `react {}` block
+of `android/app/build.gradle`. On iOS, add `export CLI_PATH="$PROJECT_DIR/../scripts/bundle-cli.js"` to
+`ios/.xcode.env`.
 
 ## Animations
 
