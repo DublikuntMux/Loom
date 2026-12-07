@@ -193,5 +193,48 @@ TEST(LoomApiConformance, ASettledChannelEndsWhereItWasSent) {
   motor.halt(0);
 }
 
+TEST(LoomApiConformance, TwoLibrariesBindTheSameViewAndTheNewestWinsUntilItLeaves) {
+  std::mutex shownMutex;
+  double opacity = -1;
+  LoomSources::setApplier([&](LoomSources::Frame frame, bool) {
+    for (const auto& [tag, props] : frame) {
+      if (tag == 77020 && props.get(LoomKey::Opacity) != nullptr) {
+        std::lock_guard lock(shownMutex);
+        opacity = props.get(LoomKey::Opacity)->asDouble();
+      }
+    }
+  });
+  auto fade = loom::Source::create("conformance.fade", 1);
+  auto boost = loom::Source::create("conformance.boost", 1);
+  const auto fadeExpression = *loom::Expression::compile(folly::dynamic::array("source", fade.id(), 0));
+  const auto boostExpression = *loom::Expression::compile(folly::dynamic::array("source", boost.id(), 0));
+  auto base = loom::Binding::bind(77020, {{"opacity", fadeExpression}});
+  ASSERT_TRUE(base.has_value());
+  fade.set(0, 0.3);
+  boost.set(0, 0.9);
+  {
+    auto over = loom::Binding::bind(77020, {{"opacity", boostExpression}});
+    ASSERT_TRUE(over.has_value());
+    boost.set(0, 0.8);
+    {
+      std::lock_guard lock(shownMutex);
+      EXPECT_EQ(opacity, 0.8);
+    }
+    fade.set(0, 0.35); // the older binding follows its source, but the newer one still wins
+    {
+      std::lock_guard lock(shownMutex);
+      EXPECT_EQ(opacity, 0.8);
+    }
+  }
+  // The newer binding ended: the older one's current value shows at once.
+  {
+    std::lock_guard lock(shownMutex);
+    EXPECT_EQ(opacity, 0.35);
+  }
+  base.reset();
+  LoomSources::shared().dropTag(77020);
+  LoomSources::setApplier(nullptr);
+}
+
 } // namespace
 } // namespace facebook::react

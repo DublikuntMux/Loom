@@ -169,8 +169,22 @@ class LoomSources {
    * outputs (only as a color key's whole expression). Throws `std::invalid_argument` with what was
    * wrong for a malformed spec (JavaScript validates first, so this is a Loom bug).
    */
-  void bind(Tag tag, const folly::dynamic& spec);
-  void unbind(Tag tag);
+  void bind(Tag tag, const folly::dynamic& spec) {
+    bind(tag, spec, kJsOwner);
+  }
+  void unbind(Tag tag) {
+    unbind(tag, kJsOwner);
+  }
+  /**
+   * A view can have several bindings, one per owner: JavaScript's style bindings are owner `kJsOwner`, each library or
+   * feature takes its own from `newOwner`. For a key two owners both bind, the most recently created owner wins; when
+   * it unbinds, the next one takes the key over at once. Transform operations merge by name the same way (an owner's
+   * own operations all stay, in order). Rebinding an owner keeps its place.
+   */
+  static constexpr uint64_t kJsOwner = 0;
+  uint64_t newOwner();
+  void bind(Tag tag, const folly::dynamic& spec, uint64_t owner);
+  void unbind(Tag tag, uint64_t owner);
   /** A node was deleted: everything about it goes. */
   void dropTag(Tag tag);
 
@@ -347,6 +361,7 @@ class LoomSources {
   /** Builds and applies the paint and props of `tags` now; takes the lock. */
   void apply(const std::unordered_set<Tag>& tags, bool onUIThread);
   void unwatchLocked(uint32_t watchId, DemandChanges& changes);
+  void dropBindings(Tag tag);
   /** The paint of `tag` now (its bindings and sticky offset). */
   LoomProps paintOf(Tag tag) const;
   /** The bound non-paint props of `tag` now. */
@@ -370,7 +385,16 @@ class LoomSources {
   mutable std::mutex mutex_;
   std::unordered_map<uint64_t, double> values_;
   std::unordered_map<std::string, NamedSource> named_;
-  std::unordered_map<Tag, Binding> bindings_;
+  struct Owned {
+    uint64_t owner{0};
+    Binding binding;
+  };
+  std::unordered_map<Tag, std::vector<Owned>> bindings_;
+  uint64_t nextOwner_{1};
+  /** Every source a view's bindings read (lock held). */
+  std::vector<uint64_t> sourcesOfLocked(Tag tag) const;
+  /** Brings `dependents_` of `tag` in line with its bindings now; `before` are the sources it read before. */
+  void reindexLocked(Tag tag, const std::vector<uint64_t>& before);
   std::unordered_map<uint64_t, std::unordered_set<Tag>> dependents_;
   std::unordered_map<Tag, std::vector<std::pair<uint32_t, uint32_t>>> producers_;
   /** The source of kind `kind` that `tag` produces, or 0 (lock held). */

@@ -71,6 +71,14 @@ A spec is `{v: 1, e: expression}` (a bare expression is version 1); one from a n
 does not compile. All of this is public API (`react/loom/Loom.h`, API 4: `Source`, `SourceKind`, `Expression`,
 `Binding`); see [Supporting Loom in your library](/guide/compatibility/supporting-loom#_7-native-values).
 
+## Owners
+
+A view's bindings are kept per owner: JavaScript's style bindings are one owner, each library's `loom::Binding` its
+own. For a key two owners bind, the most recently created owner wins; rebinding keeps an owner's place. When an
+owner unbinds, the owners left re-apply their keys in the same call, so the view never shows a stale value from the
+one that left. Transform operations merge by name across owners, and all of one owner's operations stay in order. Each
+owner counts its own sources as read (demand), and a view's deletion drops every owner.
+
 ## Kinds of source
 
 A scroll view's offset, a view's pan, gesture and pointer are kinds of per-view source: each has a name
