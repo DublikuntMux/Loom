@@ -10,23 +10,38 @@ LoomInput& LoomInput::shared() {
 }
 
 void LoomInput::install(LoomSources& sources) {
-  for (const auto kind : {LoomSources::Pan, LoomSources::Gesture}) {
+  for (const auto kind : {LoomSources::Pan, LoomSources::Gesture, LoomSources::Pointer}) {
     LoomSources::KindHooks hooks;
-    hooks.detach = [](Tag, uint32_t sourceId) { LoomInput::shared().forget(sourceId); };
+    hooks.attach = [kind](Tag tag, uint32_t sourceId) { LoomInput::shared().track(kind, tag, sourceId); };
+    hooks.detach = [kind](Tag tag, uint32_t sourceId) { LoomInput::shared().untrack(kind, tag, sourceId); };
     sources.addKindHooks(kind, std::move(hooks));
   }
 }
 
-void LoomInput::forget(uint32_t sourceId) {
+void LoomInput::track(uint32_t kind, Tag tag, uint32_t sourceId) {
   std::lock_guard lock(mutex_);
-  releases_.erase(sourceId);
-  pans_.erase(sourceId);
-  holds_.erase(sourceId);
+  producers_[kind - LoomSources::Pan][tag] = sourceId;
+}
+
+void LoomInput::untrack(uint32_t kind, Tag tag, uint32_t sourceId) {
+  std::lock_guard lock(mutex_);
+  producers_[kind - LoomSources::Pan].erase(tag);
+  if (kind != LoomSources::Pointer) {
+    slots_.erase(sourceId);
+  }
+}
+
+uint32_t LoomInput::idOf(uint32_t kind, Tag tag) const {
+  const auto& list = producers_[kind - LoomSources::Pan];
+  const auto found = list.find(tag);
+  return found == list.end() ? 0 : found->second;
 }
 
 void LoomInput::setRelease(uint32_t sourceId, Release release) {
   std::lock_guard lock(mutex_);
-  releases_[sourceId] = std::move(release);
+  auto& slot = slots_[sourceId];
+  slot.released = true;
+  slot.release = std::move(release);
 }
 
 void LoomInput::panned(Tag tag, double x, double y, bool active, double vx, double vy, int fingers) {
@@ -34,34 +49,35 @@ void LoomInput::panned(Tag tag, double x, double y, bool active, double vx, doub
     return;
   }
   auto& sources = LoomSources::shared();
-  const auto id = sources.sourceOf(tag, LoomSources::Pan);
-  if (id == 0) {
-    return;
-  }
   double outX = x;
   double outY = y;
   bool springs = false;
   Release release;
+  uint32_t id = 0;
   {
     std::lock_guard lock(mutex_);
-    if (const auto found = releases_.find(id); found != releases_.end()) {
-      auto& pan = pans_[id];
-      release = found->second;
+    id = idOf(LoomSources::Pan, tag);
+    if (id == 0) {
+      return;
+    }
+    if (const auto found = slots_.find(id); found != slots_.end() && found->second.released) {
+      auto& pan = found->second;
       if (active) {
         if (!pan.dragging) {
           // A finger lands: the drag continues from where the view is (a running spring stops there).
           pan.dragging = true;
-          pan.grabX = sources.read(id, 0);
-          pan.grabY = sources.read(id, 1);
+          sources.read2(id, 0, 1, pan.grabX, pan.grabY);
         }
         outX = pan.grabX + x;
         outY = pan.grabY + y;
       } else {
         pan.dragging = false;
         // Released: the values stay, or spring from where the finger left at its speed.
-        outX = sources.read(id, 0);
-        outY = sources.read(id, 1);
-        springs = !release.stay;
+        sources.read2(id, 0, 1, outX, outY);
+        springs = !pan.release.stay;
+        if (springs) {
+          release = pan.release;
+        }
       }
     }
   }
@@ -94,15 +110,16 @@ void LoomInput::gestured(Tag tag, double scale, double rotation, double focalX, 
     return;
   }
   auto& sources = LoomSources::shared();
-  const auto id = sources.sourceOf(tag, LoomSources::Gesture);
-  if (id == 0) {
-    return;
-  }
+  uint32_t id = 0;
   {
     std::lock_guard lock(mutex_);
-    if (const auto found = releases_.find(id); found != releases_.end() && found->second.stay) {
+    id = idOf(LoomSources::Gesture, tag);
+    if (id == 0) {
+      return;
+    }
+    if (const auto found = slots_.find(id); found != slots_.end() && found->second.released && found->second.release.stay) {
       // Stays: each pinch continues from where the last one ended.
-      auto& hold = holds_[id];
+      auto& hold = found->second;
       if (fingers >= 2) {
         hold.pinching = true;
         hold.lastScale = hold.scale * scale;
@@ -132,11 +149,15 @@ void LoomInput::pointed(Tag tag, double x, double y, bool inside) {
   if (!LoomSources::used()) {
     return;
   }
-  auto& sources = LoomSources::shared();
-  const auto id = sources.sourceOf(tag, LoomSources::Pointer);
+  uint32_t id = 0;
+  {
+    std::lock_guard lock(mutex_);
+    id = idOf(LoomSources::Pointer, tag);
+  }
   if (id == 0) {
     return;
   }
+  auto& sources = LoomSources::shared();
   // Leaving keeps the last position: a hover effect fades out where the pointer left.
   if (inside) {
     sources.publishBatch(id, {{0, x}, {1, y}, {2, 1.0}}, true, false);

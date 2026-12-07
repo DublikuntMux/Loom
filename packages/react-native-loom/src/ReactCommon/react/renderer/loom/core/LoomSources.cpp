@@ -13,6 +13,7 @@
 #include <cmath>
 #include <cstring>
 #include <stdexcept>
+#include <tuple>
 
 namespace facebook::react {
 
@@ -177,7 +178,7 @@ void LoomSources::setStuckReporter(StuckReporter reporter) {
 
 void LoomSources::attach(Tag tag, uint32_t sourceId, uint32_t kind) {
   used_.store(true, std::memory_order_relaxed);
-  std::vector<std::function<void(Tag, uint32_t)>> hooks;
+  std::vector<std::pair<std::function<void(Tag, uint32_t)>, bool>> hooks;
   {
     std::lock_guard lock(mutex_);
     auto& list = producers_[tag];
@@ -193,18 +194,22 @@ void LoomSources::attach(Tag tag, uint32_t sourceId, uint32_t kind) {
     if (const auto found = kinds_.find(kind); found != kinds_.end()) {
       for (const auto& entry : found->second.hooks) {
         if (entry.second.attach) {
-          hooks.push_back(entry.second.attach);
+          hooks.emplace_back(entry.second.attach, entry.second.onUIThread);
         }
       }
     }
   }
-  for (const auto& hook : hooks) {
-    hook(tag, sourceId);
+  for (const auto& [hook, ui] : hooks) {
+    if (ui) {
+      postToUI([hook, tag, sourceId] { hook(tag, sourceId); });
+    } else {
+      hook(tag, sourceId);
+    }
   }
 }
 
 void LoomSources::detach(Tag tag, uint32_t kind) {
-  std::vector<std::function<void(Tag, uint32_t)>> hooks;
+  std::vector<std::pair<std::function<void(Tag, uint32_t)>, bool>> hooks;
   uint32_t sourceId = 0;
   {
     std::lock_guard lock(mutex_);
@@ -225,13 +230,17 @@ void LoomSources::detach(Tag tag, uint32_t kind) {
     if (const auto info = kinds_.find(kind); info != kinds_.end()) {
       for (const auto& item : info->second.hooks) {
         if (item.second.detach) {
-          hooks.push_back(item.second.detach);
+          hooks.emplace_back(item.second.detach, item.second.onUIThread);
         }
       }
     }
   }
-  for (const auto& hook : hooks) {
-    hook(tag, sourceId);
+  for (const auto& [hook, ui] : hooks) {
+    if (ui) {
+      postToUI([hook, tag, sourceId] { hook(tag, sourceId); });
+    } else {
+      hook(tag, sourceId);
+    }
   }
 }
 
@@ -270,6 +279,10 @@ uint32_t LoomSources::sourceOf(Tag tag, uint32_t kind) {
   return producerOf(tag, kind);
 }
 
+uint32_t LoomSources::registerKind(const std::string& name, uint8_t channels) {
+  return registerKind(name, channels, KindHooks{});
+}
+
 uint32_t LoomSources::registerKind(const std::string& name, uint8_t channels, KindHooks hooks) {
   uint32_t id = 0;
   {
@@ -300,6 +313,7 @@ uint8_t LoomSources::kindChannels(uint32_t kind) {
 uint64_t LoomSources::addKindHooks(uint32_t kind, KindHooks hooks) {
   std::vector<std::pair<Tag, uint32_t>> producing;
   auto attach = hooks.attach;
+  const bool ui = hooks.onUIThread;
   uint64_t token = 0;
   {
     std::lock_guard lock(mutex_);
@@ -317,7 +331,11 @@ uint64_t LoomSources::addKindHooks(uint32_t kind, KindHooks hooks) {
     }
   }
   for (const auto& [tag, id] : producing) {
-    attach(tag, id);
+    if (ui) {
+      postToUI([attach, tag, id] { attach(tag, id); });
+    } else {
+      attach(tag, id);
+    }
   }
   return token;
 }
@@ -350,17 +368,19 @@ void LoomSources::releaseLocked(const std::vector<uint64_t>& keys, DemandChanges
 
 void LoomSources::fireDemand(const DemandChanges& changes) {
   for (const auto& [id, wanted] : changes) {
-    std::vector<std::function<void(bool)>> hooks;
+    std::vector<DemandHook> hooks;
     {
       std::lock_guard lock(mutex_);
       if (const auto found = demandHooks_.find(id); found != demandHooks_.end()) {
-        for (const auto& entry : found->second) {
-          hooks.push_back(entry.second);
-        }
+        hooks = found->second;
       }
     }
-    for (const auto& hook : hooks) {
-      hook(wanted);
+    for (const auto& entry : hooks) {
+      if (entry.onUIThread) {
+        postToUI([hook = entry.hook, wanted] { hook(wanted); });
+      } else {
+        entry.hook(wanted);
+      }
     }
   }
 }
@@ -383,17 +403,21 @@ void LoomSources::releaseSources(const std::vector<uint64_t>& keys) {
   fireDemand(changes);
 }
 
-uint64_t LoomSources::addDemandHook(uint32_t sourceId, std::function<void(bool)> hook) {
+uint64_t LoomSources::addDemandHook(uint32_t sourceId, std::function<void(bool)> hook, bool onUIThread) {
   bool wanted = false;
   uint64_t token = 0;
   {
     std::lock_guard lock(mutex_);
     token = nextToken_++;
-    demandHooks_[sourceId].emplace_back(token, hook);
+    demandHooks_[sourceId].push_back({token, hook, onUIThread});
     wanted = demand_.count(sourceId) != 0;
   }
   if (wanted) {
-    hook(true);
+    if (onUIThread) {
+      postToUI([hook] { hook(true); });
+    } else {
+      hook(true);
+    }
   }
   return token;
 }
@@ -401,7 +425,7 @@ uint64_t LoomSources::addDemandHook(uint32_t sourceId, std::function<void(bool)>
 void LoomSources::removeDemandHook(uint64_t token) {
   std::lock_guard lock(mutex_);
   for (auto& [id, hooks] : demandHooks_) {
-    hooks.erase(std::remove_if(hooks.begin(), hooks.end(), [token](const auto& entry) { return entry.first == token; }), hooks.end());
+    hooks.erase(std::remove_if(hooks.begin(), hooks.end(), [token](const auto& entry) { return entry.token == token; }), hooks.end());
   }
 }
 
@@ -1007,7 +1031,7 @@ void LoomSources::update(const std::vector<uint64_t>& keys, Tag scrollTag, bool 
   }
   std::unordered_set<Tag> tags;
   std::vector<std::pair<Tag, bool>> stuckChanges;
-  std::vector<std::pair<std::function<void(double)>, double>> observed;
+  std::vector<std::tuple<std::function<void(double)>, double, bool>> observed;
   bool notify = false;
   {
     std::lock_guard lock(mutex_);
@@ -1030,7 +1054,7 @@ void LoomSources::update(const std::vector<uint64_t>& keys, Tag scrollTag, bool 
       if (value != watch.last) {
         watch.last = value;
         if (watch.callback) {
-          observed.emplace_back(watch.callback, value);
+          observed.emplace_back(watch.callback, value, watch.onUIThread);
         } else {
           watchChanges_.emplace_back(id, value);
         }
@@ -1073,8 +1097,12 @@ void LoomSources::update(const std::vector<uint64_t>& keys, Tag scrollTag, bool 
       notifier();
     }
   }
-  for (const auto& [callback, value] : observed) {
-    callback(value);
+  for (const auto& [callback, value, ui] : observed) {
+    if (ui && !onUIThread) {
+      postToUI([callback, value] { callback(value); });
+    } else {
+      callback(value);
+    }
   }
 }
 
@@ -1149,12 +1177,22 @@ void LoomSources::setValue(uint32_t sourceId, uint8_t channel, double value) {
   if (!used()) {
     return;
   }
-  publishBatch(sourceId, {{channel, value}}, true, false);
+  const std::pair<uint8_t, double> one{channel, value};
+  publishBatch(sourceId, &one, 1, true, false);
+}
+
+void LoomSources::read2(uint32_t sourceId, uint8_t first, uint8_t second, double& a, double& b) {
+  std::lock_guard lock(mutex_);
+  const auto x = values_.find(keyOf(sourceId, first));
+  const auto y = values_.find(keyOf(sourceId, second));
+  a = x != values_.end() ? x->second : 0;
+  b = y != values_.end() ? y->second : 0;
 }
 
 void LoomSources::publishBatch(
     uint32_t sourceId,
-    const std::vector<std::pair<uint8_t, double>>& values,
+    const std::pair<uint8_t, double>* values,
+    size_t count,
     bool onUIThread,
     bool markUsed) {
   if (markUsed) {
@@ -1163,7 +1201,9 @@ void LoomSources::publishBatch(
   std::vector<uint64_t> keys;
   {
     std::lock_guard lock(mutex_);
-    for (const auto& [channel, value] : values) {
+    for (size_t i = 0; i < count; i++) {
+      const auto channel = values[i].first;
+      const auto value = values[i].second;
       const auto key = keyOf(sourceId, channel);
       haltLocked(key);
       const auto [found, inserted] = values_.try_emplace(key, value);
@@ -1241,13 +1281,14 @@ std::shared_ptr<LoomSources::Compiled> LoomSources::compile(const folly::dynamic
   return compiled;
 }
 
-uint32_t LoomSources::observe(const std::shared_ptr<Compiled>& compiled, std::function<void(double)> callback) {
+uint32_t LoomSources::observe(const std::shared_ptr<Compiled>& compiled, std::function<void(double)> callback, bool onUIThread) {
   used_.store(true, std::memory_order_relaxed);
   Watch watch;
   watch.nodes = compiled->nodes;
   watch.root = compiled->root;
   watch.sources = compiled->sources;
   watch.callback = std::move(callback);
+  watch.onUIThread = onUIThread;
   DemandChanges changes;
   uint32_t id = 0;
   {
@@ -1288,7 +1329,8 @@ double LoomSources::valueOf(const std::shared_ptr<void>& compiled) {
 }
 
 void LoomSources::publish(uint32_t sourceId, uint8_t channel, double value) {
-  publishBatch(sourceId, {{channel, value}}, false, true);
+  const std::pair<uint8_t, double> one{channel, value};
+  publishBatch(sourceId, &one, 1, false, true);
 }
 
 void LoomSources::setSafeArea(double top, double right, double bottom, double left) {
@@ -1299,8 +1341,20 @@ void LoomSources::setSpringDriver(SpringDriver driver) {
   springDriver() = std::move(driver);
 }
 
+void LoomSources::postToUI(std::function<void()> task) {
+  {
+    std::lock_guard lock(mutex_);
+    uiTasks_.push_back(std::move(task));
+  }
+  if (springDriver()) {
+    springDriver()();
+  }
+}
+
 void LoomSources::haltLocked(uint64_t key) {
-  motions_.erase(key);
+  if (!motions_.empty()) {
+    motions_.erase(key);
+  }
 }
 
 void LoomSources::halt(uint32_t sourceId, uint8_t channel) {
@@ -1329,6 +1383,14 @@ void LoomSources::settle(uint32_t sourceId, uint8_t channel, Settle spec) {
 }
 
 bool LoomSources::stepSprings(double dt) {
+  std::vector<std::function<void()>> tasks;
+  {
+    std::lock_guard lock(mutex_);
+    tasks.swap(uiTasks_);
+  }
+  for (const auto& task : tasks) {
+    task();
+  }
   std::vector<uint64_t> keys;
   bool running = false;
   {
@@ -1378,7 +1440,8 @@ bool LoomSources::stepSprings(double dt) {
   if (!stepped.empty()) {
     apply(stepped, true);
   }
-  return running || !following_.empty();
+  std::lock_guard lock(mutex_);
+  return running || !following_.empty() || !uiTasks_.empty();
 }
 
 namespace loom_sources {

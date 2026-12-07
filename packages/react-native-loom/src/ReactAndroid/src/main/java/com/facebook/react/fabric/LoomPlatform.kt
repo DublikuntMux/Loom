@@ -43,6 +43,7 @@ internal object LoomPlatform {
   @JvmStatic private external fun nativeSafeArea(top: Double, right: Double, bottom: Double, left: Double)
 
   @JvmStatic private external fun nativeKeyboard(height: Double, progress: Double)
+  @JvmStatic private external fun nativeKeyboardWanted(): Boolean
 
   @JvmStatic private external fun nativeMedia(colorScheme: Int, reduceMotion: Boolean)
 
@@ -372,6 +373,7 @@ internal object LoomPlatform {
   private var installed = false
   private var keyboardShown = 0.0
   private var springsRunning = false
+  private var probeView: WeakReference<View>? = null
   private var lastFrameNanos = 0L
 
   /** UI thread, when the React host resumes: the native libraries are loaded and the activity is known. */
@@ -408,6 +410,7 @@ internal object LoomPlatform {
         }
     probe.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
     content.addView(probe, 0, ViewGroup.LayoutParams(0, 0))
+    probeView = WeakReference(probe)
     ViewCompat.setOnApplyWindowInsetsListener(probe) { view, insets ->
       sendInsets(view, insets, null)
       insets
@@ -441,7 +444,7 @@ internal object LoomPlatform {
     } else if (ime > keyboardShown) {
       keyboardShown = ime
     }
-    if (nativeSourcesUsed()) {
+    if (nativeKeyboardWanted()) {
       nativeKeyboard(ime, if (keyboardShown > 0) minOf(1.0, ime / keyboardShown) else 0.0)
     }
   }
@@ -696,6 +699,12 @@ internal object LoomPlatform {
         }
       }
     }
+  }
+
+  /** Native: something started reading the keyboard (any thread): report where it is now. */
+  @JvmStatic
+  private fun onKeyboardWanted() {
+    main.post { probeView?.get()?.let { ViewCompat.requestApplyInsets(it) } }
   }
 
   /** Native: a release spring started (any thread). */

@@ -396,17 +396,19 @@ node this Loom does not know, does not compile, so check the result. A library w
 its props only get a number now and then. In JavaScript, `isNativeValue(value)` is false without the Loom renderer, so
 a library can use its own animation path there.
 
-**Hear changes.** `observe` calls you on the thread that changed an input, only when the value changes, until the
-returned handle is destroyed. It works on a channel and on an expression:
+**Hear changes.** `observe` calls you only when the value changes, until the returned handle is destroyed. By default
+it runs on the thread that changed the input, at once. Pass `loom::Thread::UI` to run it on the UI thread in its next
+frame instead, in the order the changes happened. It works on a channel and on an expression:
 
 ```cpp
 auto sub = level.observe(0, [](double rms) { meter.setLevel(rms); });
-auto watch = expression->observe([](double yaw) { camera.setYaw(yaw); });
+auto watch = expression->observe([](double yaw) { camera.setYaw(yaw); }, loom::Thread::UI);
 ```
 
 **Run only while wanted.** A sensor or a decoder should not run for nobody. `onDemand` calls you with `true` when
 something starts reading the source (a bound prop, an observer, a compiled expression) and with `false` when
-nothing does. Loom's own keyboard tracking works this way.
+nothing does. Loom's own keyboard tracking and the device's motion sensors work this way: they run while a bound
+style, a watch or a `paint` reads them. `onDemand` also takes `loom::Thread::UI`.
 
 ```cpp
 auto demand = level.onDemand([](bool wanted) { wanted ? microphone.start() : microphone.stop(); });
@@ -440,8 +442,9 @@ auto kind = loom::SourceKind::define("acme.video", 2, {
 });  // keep `kind` for as long as the library lives
 ```
 
-`attach` runs on the JavaScript thread: find your view by its tag on the main thread yourself. Names starting with
-`loom.` are Loom's own.
+`attach` and `detach` run on the JavaScript thread. Set `.thread = loom::Thread::UI` in the hooks to run them on the UI
+thread in its next frame, where you can find the view by its tag and touch it. A kind defined after views already
+produce it hears about those views at once. Names starting with `loom.` are Loom's own.
 
 Sources are process-wide and found by name; the name is the contract, so choose it once and keep it. None of
 `Source`, `SourceKind`, `Expression` or `Binding` needs a `Runtime`.
