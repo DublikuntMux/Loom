@@ -5,32 +5,35 @@ import ReactAppDependencyProvider
 
 @main
 class AppDelegate: UIResponder, UIApplicationDelegate {
-  var window: UIWindow?
-
-  var reactNativeDelegate: ReactNativeDelegate?
-  var reactNativeFactory: RCTReactNativeFactory?
-
   func application(
     _ application: UIApplication,
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
   ) -> Bool {
-    let delegate = ReactNativeDelegate()
-    let factory = RCTReactNativeFactory(delegate: delegate)
-    delegate.dependencyProvider = RCTAppDependencyProvider()
+    true
+  }
+}
 
-    reactNativeDelegate = delegate
-    reactNativeFactory = factory
+class SceneDelegate: RCTDefaultReactNativeFactoryDelegate, UIWindowSceneDelegate {
+  var window: UIWindow?
+  var reactNativeFactory: RCTReactNativeFactory?
 
-    window = UIWindow(frame: UIScreen.main.bounds)
+  func scene(
+    _ scene: UIScene,
+    willConnectTo session: UISceneSession,
+    options connectionOptions: UIScene.ConnectionOptions
+  ) {
+    guard let windowScene = scene as? UIWindowScene else { return }
 
-    factory.startReactNative(
+    dependencyProvider = RCTAppDependencyProvider()
+    reactNativeFactory = RCTReactNativeFactory(delegate: self)
+    window = UIWindow(windowScene: windowScene)
+
+    reactNativeFactory?.startReactNative(
       withModuleName: "LoomTestApp",
       in: window,
       initialProperties: initialProperties(),
-      launchOptions: launchOptions
+      connectionOptions: connectionOptions
     )
-
-    return true
   }
 
   /// Bench pass-through: `xcrun simctl launch <udid> <bundle id> -scenario burst-raf`
@@ -41,9 +44,7 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
     // `-autoscroll`: Bench.tsx drives the scroll scenarios from JS (the benchmark host has no swipe).
     return ["scenario": args[i + 1], "autoscroll": args.contains("-autoscroll")]
   }
-}
 
-class ReactNativeDelegate: RCTDefaultReactNativeFactoryDelegate {
   override func bundleURL() -> URL? {
 #if DEBUG
     RCTBundleURLProvider.sharedSettings().jsBundleURL(forBundleRoot: "index")
