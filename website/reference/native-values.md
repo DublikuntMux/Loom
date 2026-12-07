@@ -80,6 +80,52 @@ leaves, and `inside` (1 while over it). Give it to the View as `onPointerMove`.
 
 <p class="api-meta"><code>createPointerSource(): LoomPointerSource</code></p>
 
+### `createSource`
+
+A source your code or a native library publishes numbers to, found by `name` (`vendor.library.thing`). Every
+channel is a native value: `source.speed`. The same name is the same source everywhere, and a native library
+publishes it with `loom::Source::create(name, channels)`. Pass the channel names, or how many channels. A
+channel can't be called `name`, `id`, `channels`, `set` or `read`.
+
+<p class="api-meta"><code>createSource(name: string, channels: readonly string[] | number): LoomCustomSource</code></p>
+
+```tsx
+const meter = createSource('app.meter', ['level', 'peak']);
+meter.set({level: 0.4, peak: 0.9});
+<View style={{opacity: meter.level}} />
+```
+
+`set(channel, value)` publishes a number, or `set({channel: value, ...})` several. `read(channel)` gives the
+current value.
+
+### `useSource`
+
+`createSource` for the component's lifetime.
+
+<p class="api-meta"><code>useSource(name: string, channels: readonly string[] | number): LoomCustomSource</code></p>
+
+### `isNativeValue`
+
+Whether a value is a native value. Always false without the Loom renderer, so a library can fall back to its own
+way of animating.
+
+<p class="api-meta"><code>isNativeValue(value: unknown): value is LoomNativeValue</code></p>
+
+### `toSpec`
+
+A native value's expression as plain data, for a native library that reads it itself (in C++,
+`loom::Expression::compile(spec)` then `value()`). Throws for anything that is not a native value.
+
+<p class="api-meta"><code>toSpec(value: LoomNativeValue): unknown</code></p>
+
+### `asProp`
+
+A native value for a library prop typed as `number` (or `string` for a color). It returns the same value and
+only changes its type for TypeScript; the renderer finds the native value in the prop whatever the library
+says the type is. Throws for anything that is not a native value.
+
+<p class="api-meta"><code>asProp&lt;T = number&gt;(value: LoomNativeValue): T</code></p>
+
 ### `keyboard`
 
 The keyboard, followed every frame, interactive dismiss included. `height` is in points; `progress` goes

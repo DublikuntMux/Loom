@@ -639,6 +639,88 @@ function source(kind, channels) {
   return made;
 }
 
+const SOURCE_RESERVED = new Set(['name', 'id', 'channels', 'set', 'read']);
+
+/**
+ * A source of numbers made by your code or by a native library, found by `name`: `createSource('acme.scene',
+ * ['yaw', 'pitch'])`. Each channel is a native value (`source.yaw.mul(2)`) that any prop can follow with no JavaScript
+ * per frame; `source.set({yaw: 0.3})` publishes from JavaScript, and a native library publishes the same source with
+ * `loom::Source::create(name, channels)`. The same name is the same source, so use `vendor.library.thing`.
+ */
+function createSource(name, channels) {
+  if (typeof name !== 'string' || name.length === 0) {
+    throw new TypeError(`Loom: createSource() takes the source's name first, got ${String(name)}.`);
+  }
+  const names = typeof channels === 'number' ? Array.from({length: channels}, (_, i) => String(i)) : channels;
+  if (!Array.isArray(names) || names.length < 1 || names.length > 255 || names.some(n => typeof n !== 'string' || n === '' || SOURCE_RESERVED.has(n))) {
+    throw new TypeError(
+      `Loom: createSource("${name}") takes a channel count or 1 to 255 channel names (not ${[...SOURCE_RESERVED].join(', ')}), got ${JSON.stringify(channels)}.`,
+    );
+  }
+  if (new Set(names).size !== names.length) {
+    throw new TypeError(`Loom: createSource("${name}") has a channel name twice: ${JSON.stringify(names)}.`);
+  }
+  used = true;
+  const ui = manager();
+  const native = ui != null && typeof ui.loomSourceRegister === 'function';
+  const id = native ? ui.loomSourceRegister(name, names.length) : ++nextSourceId;
+  const index = channel => {
+    const at = typeof channel === 'number' ? channel : names.indexOf(channel);
+    if (!Number.isInteger(at) || at < 0 || at >= names.length) {
+      throw new TypeError(`Loom: source "${name}" has no channel ${JSON.stringify(channel)}; its channels are ${JSON.stringify(names)}.`);
+    }
+    return at;
+  };
+  const made = {
+    name,
+    id,
+    channels: names,
+    set(channel, value) {
+      if (channel !== null && typeof channel === 'object') {
+        for (const key in channel) {
+          this.set(key, channel[key]);
+        }
+        return;
+      }
+      if (typeof value !== 'number' || !Number.isFinite(value)) {
+        throw new TypeError(`Loom: source "${name}" takes numbers, got ${String(value)} for ${JSON.stringify(channel)}.`);
+      }
+      if (native) {
+        ui.loomSourceSet(id, index(channel), value);
+      }
+    },
+    read(channel) {
+      return native ? ui.loomSourceRead(id, index(channel)) : 0;
+    },
+  };
+  for (let i = 0; i < names.length; i++) {
+    made[names[i]] = nativeValue(['source', id, i]);
+  }
+  return made;
+}
+
+/**
+ * The expression of a native value as plain data, for a native library to compile (`loom::Expression::compile` in C++)
+ * and read on its own frame loop. Throws for anything that is not a native value; check with `isNativeValue` first.
+ */
+function toSpec(value) {
+  if (!isNativeValue(value)) {
+    throw new TypeError(`Loom: toSpec() takes a native value (scroll.y, source.yaw.mul(2)...), got ${String(value)}.`);
+  }
+  return JSON.parse(JSON.stringify(value.tree));
+}
+
+/**
+ * A native value for a prop whose type is `number` (or a color string): the same value, typed as the library asks. It is
+ * for TypeScript only; the renderer finds the native value in the prop, whatever the library says its type is.
+ */
+function asProp(value) {
+  if (!isNativeValue(value)) {
+    throw new TypeError(`Loom: asProp() takes a native value (scroll.y, source.speed.mul(2)...), got ${String(value)}.`);
+  }
+  return value;
+}
+
 /** A scroll offset source: pass it to a ScrollView (or FlashList, LegendList, FlatList) as `onScroll`. */
 function createScrollSource() {
   return source(KIND_SCROLL, ['x', 'y']);
@@ -919,6 +1001,9 @@ function noise(x, y) {
 module.exports = {
   noise,
   nativeValue,
+  createSource,
+  toSpec,
+  asProp,
   IS_SOURCE,
   KIND_SCROLL,
   KIND_PAN,

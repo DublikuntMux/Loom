@@ -1352,6 +1352,33 @@ jsi::Value LoomBinding::get(
           return jsi::Value::undefined();
         });
   }
+  if (method == "loomSourceRegister") {
+    return jsi::Function::createFromHostFunction(
+        runtime, name, 2, [](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) -> jsi::Value {
+          if (count < 2 || !args[0].isString() || !args[1].isNumber()) {
+            throw jsi::JSError(rt, "loomSourceRegister: expected (name, channels)");
+          }
+          const auto channels = args[1].asNumber();
+          if (!(channels >= 1 && channels <= 255)) {
+            throw jsi::JSError(rt, "loomSourceRegister: a source has 1 to 255 channels");
+          }
+          return static_cast<double>(
+              LoomSources::shared().registerNamed(args[0].asString(rt).utf8(rt), static_cast<uint8_t>(channels)).id);
+        });
+  }
+  if (method == "loomSourceSet") {
+    return jsi::Function::createFromHostFunction(
+        runtime, name, 3, [](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) -> jsi::Value {
+          if (count < 3 || !args[0].isNumber() || !args[1].isNumber() || !args[2].isNumber()) {
+            throw jsi::JSError(rt, "loomSourceSet: expected (sourceId, channel, value)");
+          }
+          LoomSources::shared().publish(
+              static_cast<uint32_t>(args[0].asNumber()),
+              static_cast<uint8_t>(args[1].asNumber()),
+              args[2].asNumber());
+          return jsi::Value::undefined();
+        });
+  }
   if (method == "loomSourceRead") {
     return jsi::Function::createFromHostFunction(
         runtime, name, 2, [](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) -> jsi::Value {

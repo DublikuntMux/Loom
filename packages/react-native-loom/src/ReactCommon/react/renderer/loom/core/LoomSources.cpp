@@ -965,8 +965,63 @@ void LoomSources::setValue(uint32_t sourceId, uint8_t channel, double value) {
 }
 
 void LoomSources::signalSet(uint32_t signalId, double value) {
+  publish(kSignalBase | signalId, 0, value);
+}
+
+LoomSources::NamedSource LoomSources::registerNamed(const std::string& name, uint8_t channels) {
   used_.store(true, std::memory_order_relaxed);
-  const auto key = keyOf(kSignalBase | signalId, 0);
+  std::lock_guard lock(mutex_);
+  const auto found = named_.find(name);
+  if (found != named_.end()) {
+    found->second.channels = std::max(found->second.channels, channels);
+    return found->second;
+  }
+  const NamedSource made{kNamedBase | static_cast<uint32_t>(named_.size() + 1), channels};
+  named_.emplace(name, made);
+  return made;
+}
+
+std::optional<LoomSources::NamedSource> LoomSources::findNamed(const std::string& name) {
+  std::lock_guard lock(mutex_);
+  const auto found = named_.find(name);
+  if (found == named_.end()) {
+    return std::nullopt;
+  }
+  return found->second;
+}
+
+struct LoomSources::Compiled {
+  std::vector<Expr> nodes;
+  uint32_t root{0};
+};
+
+std::shared_ptr<LoomSources::Compiled> LoomSources::compile(const folly::dynamic& spec) {
+  auto compiled = std::make_shared<Compiled>();
+  std::vector<uint64_t> sources;
+  try {
+    compiled->root = parse(spec, compiled->nodes, sources);
+  } catch (const std::exception&) {
+    return nullptr;
+  }
+  used_.store(true, std::memory_order_relaxed);
+  for (const auto source : sources) {
+    if ((source >> 8) == kKeyboardSource) {
+      shared().markKeyboard();
+      break;
+    }
+  }
+  return compiled;
+}
+
+double LoomSources::valueOf(const std::shared_ptr<void>& compiled) {
+  const auto* expression = static_cast<const Compiled*>(compiled.get());
+  std::lock_guard lock(mutex_);
+  return evaluate(expression->nodes, expression->root, false);
+}
+
+void LoomSources::publish(uint32_t sourceId, uint8_t channel, double value) {
+  used_.store(true, std::memory_order_relaxed);
+  const auto key = keyOf(sourceId, channel);
   {
     std::lock_guard lock(mutex_);
     auto [found, inserted] = values_.try_emplace(key, value);
