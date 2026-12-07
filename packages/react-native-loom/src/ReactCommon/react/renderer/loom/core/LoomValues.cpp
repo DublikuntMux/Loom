@@ -20,7 +20,7 @@ struct LoomValues::Compiled {
   struct Node {
     Op op{Op::Const};
     uint64_t key{0};
-    folly::dynamic literal;
+    LoomValue literal;
     uint32_t index{0};
     std::vector<uint32_t> options;
   };
@@ -63,7 +63,7 @@ uint32_t parseNode(const folly::dynamic& value, LoomValues::Compiled& out) {
       throw std::invalid_argument("const takes one literal");
     }
     node.op = Op::Const;
-    node.literal = value[1];
+    node.literal = LoomValue::fromDynamic(value[1]);
   } else if (op == "pick") {
     if (value.size() != 3 || !value[2].isArray() || value[2].empty()) {
       throw std::invalid_argument("pick takes a numeric expression and a list of nodes");
@@ -131,7 +131,7 @@ std::vector<std::pair<uint32_t, uint8_t>> LoomValues::inputsOf(const std::shared
   return inputs;
 }
 
-folly::dynamic LoomValues::evaluate(const Compiled& compiled, uint32_t node) {
+LoomValue LoomValues::evaluate(const Compiled& compiled, uint32_t node) {
   const auto& item = compiled.nodes[node];
   switch (item.op) {
     case Compiled::Op::Const:
@@ -139,7 +139,7 @@ folly::dynamic LoomValues::evaluate(const Compiled& compiled, uint32_t node) {
     case Compiled::Op::Value: {
       std::lock_guard lock(mutex_);
       const auto found = values_.find(item.key);
-      return found == values_.end() ? folly::dynamic(nullptr) : found->second;
+      return found == values_.end() ? LoomValue() : found->second;
     }
     case Compiled::Op::Pick: {
       const double chosen = std::floor(LoomSources::shared().valueOf(compiled.indexes[item.index]));
@@ -147,21 +147,21 @@ folly::dynamic LoomValues::evaluate(const Compiled& compiled, uint32_t node) {
       return evaluate(compiled, item.options[static_cast<size_t>(std::clamp(chosen, 0.0, last))]);
     }
   }
-  return nullptr;
+  return LoomValue();
 }
 
-folly::dynamic LoomValues::valueOf(const std::shared_ptr<Compiled>& compiled) {
+LoomValue LoomValues::valueOf(const std::shared_ptr<Compiled>& compiled) {
   return evaluate(*compiled, compiled->root);
 }
 
-void LoomValues::publish(uint32_t sourceId, uint8_t channel, folly::dynamic value) {
+void LoomValues::publish(uint32_t sourceId, uint8_t channel, LoomValue value) {
   LoomSources::used_.store(true, std::memory_order_relaxed);
   const auto key = (uint64_t{sourceId} << 8) | channel;
   std::vector<uint32_t> affected;
   {
     std::lock_guard lock(mutex_);
     const auto found = values_.find(key);
-    if (found != values_.end() && found->second == value) {
+    if (found != values_.end() && (found->second.identical(value) || found->second == value)) {
       return;
     }
     values_[key] = std::move(value);
@@ -174,10 +174,10 @@ void LoomValues::publish(uint32_t sourceId, uint8_t channel, folly::dynamic valu
   }
 }
 
-folly::dynamic LoomValues::read(uint32_t sourceId, uint8_t channel) {
+LoomValue LoomValues::read(uint32_t sourceId, uint8_t channel) {
   std::lock_guard lock(mutex_);
   const auto found = values_.find((uint64_t{sourceId} << 8) | channel);
-  return found == values_.end() ? folly::dynamic(nullptr) : found->second;
+  return found == values_.end() ? LoomValue() : found->second;
 }
 
 void LoomValues::reevaluate(uint32_t id) {
@@ -196,7 +196,7 @@ void LoomValues::reevaluate(uint32_t id) {
   {
     std::lock_guard lock(mutex_);
     const auto found = listeners_.find(id);
-    if (found == listeners_.end() || found->second.last == value) {
+    if (found == listeners_.end() || found->second.last.identical(value) || found->second.last == value) {
       return;
     }
     found->second.last = value;
@@ -290,9 +290,9 @@ uint64_t LoomValues::bind(Tag tag, std::vector<std::pair<std::string, std::share
     binding.keys.push_back(key);
     binding.listeners.push_back(addListener(
         compiled,
-        [tag, key](const folly::dynamic& value) {
+        [tag, key](const LoomValue& value) {
           LoomProps props;
-          props.set(key, LoomValue::fromDynamic(value));
+          props.set(key, value);
           LoomSources::applyLayout({{tag, std::move(props)}});
         },
         false,

@@ -6191,9 +6191,9 @@ TEST(LoomApiTypedValues, ASourceHoldsAnyValueAndExpressionsReadObserveAndBindIt)
 
   EXPECT_TRUE(label.get(0).isNull());
   label.set(0, "hello");
-  label.set(1, folly::dynamic::array(1, 2, 3));
+  label.set(1, LoomValue::fromDynamic(folly::dynamic::array(1, 2, 3)));
   EXPECT_EQ(label.get(0), "hello");
-  EXPECT_EQ(label.get(1), folly::dynamic::array(1, 2, 3));
+  EXPECT_EQ(label.get(1), LoomValue::fromDynamic(folly::dynamic::array(1, 2, 3)));
 
   const auto text = loom::ValueExpression::compile(api.runtime, folly::dynamic::object("v", 1)("e", folly::dynamic::array("value", label.id(), 0)));
   ASSERT_TRUE(text.has_value());
@@ -6219,18 +6219,20 @@ TEST(LoomApiTypedValues, ASourceHoldsAnyValueAndExpressionsReadObserveAndBindIt)
   index.set(0, -5);
   EXPECT_EQ(pick->value(), "none");
 
-  std::vector<folly::dynamic> heard;
-  auto observing = pick->observe([&heard](const folly::dynamic& value) { heard.push_back(value); });
+  std::vector<LoomValue> heard;
+  auto observing = pick->observe([&heard](const LoomValue& value) { heard.push_back(value); });
   index.set(0, 1);
   label.set(0, "again"); // not chosen: no change
   index.set(0, 2);
   label.set(0, "later");
   label.set(0, "later"); // equal: not an update
-  EXPECT_EQ(heard, (std::vector<folly::dynamic>{"flex", "again", "later"}));
-  std::vector<folly::dynamic> channelHeard;
-  auto channel = label.observe(1, [&channelHeard](const folly::dynamic& value) { channelHeard.push_back(value); });
-  label.set(1, folly::dynamic::object("a", 1));
-  EXPECT_EQ(channelHeard, (std::vector<folly::dynamic>{folly::dynamic::object("a", 1)}));
+  EXPECT_EQ(heard, (std::vector<LoomValue>{"flex", "again", "later"}));
+  std::vector<LoomValue> channelHeard;
+  auto channel = label.observe(1, [&channelHeard](const LoomValue& value) { channelHeard.push_back(value); });
+  const auto object = LoomValue::fromDynamic(folly::dynamic::object("a", 1));
+  label.set(1, object);
+  label.set(1, object); // the same shared value: not an update
+  EXPECT_EQ(channelHeard, (std::vector<LoomValue>{object}));
 
   // Demand counts a typed reader, including the numeric index it follows.
   std::vector<bool> wanted;
@@ -6238,11 +6240,11 @@ TEST(LoomApiTypedValues, ASourceHoldsAnyValueAndExpressionsReadObserveAndBindIt)
   EXPECT_TRUE(!wanted.empty() && wanted.back());
 
   // A typed binding writes a prop with the value now and on every change, through the props lane.
-  std::vector<std::pair<Tag, folly::dynamic>> written;
+  std::vector<std::pair<Tag, LoomValue>> written;
   LoomSources::setLayoutApplier([&written](LoomSources::Frame frame) {
     for (const auto& [tag, props] : frame) {
       if (const auto* value = props.get(LoomPropKeys::idOf("display")); value != nullptr) {
-        written.emplace_back(tag, value->toDynamic());
+        written.emplace_back(tag, *value);
       }
     }
   });

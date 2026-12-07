@@ -75,7 +75,7 @@ does not compile. All of this is public API (`react/loom/Loom.h`, API 4: `Source
 ## Typed values
 
 `LoomValues` is a second, separate path for values that are not numbers: typed sources whose channels hold a
-`folly::dynamic`, and typed expressions (`value`, `const`, and `pick`, which lets a numeric expression choose among
+`LoomValue` (the props' own value type, so a binding writes it with no conversion and a copy never copies contents), and typed expressions (`value`, `const`, and `pick`, which lets a numeric expression choose among
 typed nodes). Nothing numeric reads it: the number fast path is the same code with the same cost, and `LoomSources`
 only asks it three questions (does a typed binding own this key, a view was dropped, the instance ended). A typed source
 is a named source with a `typed` flag, so a name is one kind or the other. A listener re-evaluates when a typed channel

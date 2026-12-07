@@ -330,23 +330,22 @@ uint64_t expressionObserve(
   return scope.instance->own(scope.epoch, [id] { LoomSources::shared().unobserve(id); });
 }
 
-void valuePublish(const Scope& scope, uint32_t id, uint8_t channel, folly::dynamic value) {
+void valuePublish(const Scope& scope, uint32_t id, uint8_t channel, LoomValue value) {
   if (live(scope)) {
     LoomValues::shared().publish(id, channel, std::move(value));
   }
 }
 
-folly::dynamic valueRead(const Scope& scope, uint32_t id, uint8_t channel) {
-  return live(scope) ? LoomValues::shared().read(id, channel) : folly::dynamic(nullptr);
+LoomValue valueRead(const Scope& scope, uint32_t id, uint8_t channel) {
+  return live(scope) ? LoomValues::shared().read(id, channel) : LoomValue();
 }
 
 std::shared_ptr<void> valueCompile(const Scope& scope, const folly::dynamic& spec) {
   return live(scope) ? std::static_pointer_cast<void>(LoomValues::compile(spec)) : nullptr;
 }
 
-folly::dynamic valueEvaluate(const Scope& scope, const std::shared_ptr<void>& compiled) {
-  return live(scope) ? LoomValues::shared().valueOf(std::static_pointer_cast<LoomValues::Compiled>(compiled))
-                     : folly::dynamic(nullptr);
+LoomValue valueEvaluate(const Scope& scope, const std::shared_ptr<void>& compiled) {
+  return live(scope) ? LoomValues::shared().valueOf(std::static_pointer_cast<LoomValues::Compiled>(compiled)) : LoomValue();
 }
 
 std::vector<std::pair<uint32_t, uint8_t>> valueInputs(const std::shared_ptr<void>& compiled) {
@@ -360,7 +359,7 @@ folly::dynamic valueSpec(const std::shared_ptr<void>& compiled) {
 uint64_t valueObserve(
     const Scope& scope,
     const std::shared_ptr<void>& compiled,
-    std::function<void(const folly::dynamic&)> callback,
+    std::function<void(const LoomValue&)> callback,
     bool onUIThread) {
   if (!live(scope)) {
     return 0;
