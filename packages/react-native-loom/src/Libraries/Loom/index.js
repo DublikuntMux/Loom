@@ -54,6 +54,24 @@ function useSource(name, channels) {
   return ref.current;
 }
 
+/**
+ * A kind of per-view source for a native library (`loom::SourceKind` in C++). Returns the kind with `create()` and a
+ * `use()` hook for a source for the component's lifetime; the source goes in the kind's `prop` of a view.
+ */
+function defineSourceKind(name, options) {
+  const kind = Sources.defineSourceKind(name, options);
+  return {
+    ...kind,
+    use() {
+      const ref = React.useRef(null);
+      if (ref.current === null) {
+        ref.current = kind.create();
+      }
+      return ref.current;
+    },
+  };
+}
+
 /** A pan source for this component's lifetime: pass it to a View as `onTouchStart`. */
 function usePanSource(options) {
   const ref = React.useRef(null);
@@ -195,6 +213,7 @@ module.exports = {
   usePointerSource,
   useSource,
   createSource: Sources.createSource,
+  defineSourceKind,
   isNativeValue: Sources.isNativeValue,
   toSpec: Sources.toSpec,
   asProp: Sources.asProp,

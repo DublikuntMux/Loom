@@ -154,6 +154,7 @@ module.exports = {
   usePointerSource: api.usePointerSource,
   useSource: api.useSource,
   createSource: api.createSource,
+  defineSourceKind: api.defineSourceKind,
   isNativeValue: api.isNativeValue,
   toSpec: api.toSpec,
   asProp: api.asProp,

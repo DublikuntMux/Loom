@@ -739,3 +739,59 @@ body:has(.lh) .VPSocialLink { color: var(--vp-c-text-1) !important; }
   box-shadow: 0 0 0 1px var(--vp-c-divider), 0 1px 2px rgba(0, 0, 0, 0.06);
 }
 .pt-panel { padding-top: 8px; }
+
+/* ===== Home: pitch sections ===== */
+.lh-sub { max-width: 620px; margin: 16px auto 0; font-size: 17px; line-height: 1.6; color: var(--vp-c-text-2); }
+.lh-ph {
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; text-align: center;
+  border: 1.5px dashed var(--vp-c-divider); background: var(--vp-c-bg-alt); color: var(--vp-c-text-3);
+}
+.lh-ph span { font-family: var(--vp-font-family-mono); font-size: 12px; letter-spacing: 0.12em; color: var(--vp-c-brand-1); }
+.lh-ph small { max-width: 80%; font-size: 12.5px; line-height: 1.45; }
+.lh-ph-note { grid-column: 1 / -1; margin: 0; font-size: 13px; color: var(--vp-c-text-3); text-align: center; }
+
+.lh-stage { display: flex; justify-content: center; align-items: flex-start; gap: clamp(16px, 5vw, 56px); margin: 64px auto 0; padding: 0 16px; }
+.lh-phone { margin: 0; width: min(250px, 42vw); }
+.lh-phone .lh-screen { aspect-ratio: 9 / 19; border-radius: 28px; border-width: 6px; border-style: solid; border-color: var(--vp-c-text-1); }
+.lh-phone figcaption { margin-top: 14px; font-size: 14px; font-weight: 600; color: var(--vp-c-text-2); }
+.lh-phone-loom { margin-top: -18px; }
+.lh-phone-loom .lh-screen { border-color: var(--vp-c-brand-1); box-shadow: 0 0 0 8px var(--vp-c-brand-soft), 0 30px 80px -20px var(--vp-c-brand-soft); }
+.lh-phone-loom figcaption { color: var(--vp-c-brand-1); }
+.lh-stage-note { margin: 28px 0 0; font-size: 14px; color: var(--vp-c-text-3); }
+.lh-stage-note em { font-style: normal; color: var(--vp-c-text-3); opacity: 0.8; }
+
+.lh-stats { max-width: 920px; margin: 96px auto 0; padding: 0 24px; display: grid; grid-template-columns: repeat(3, 1fr); gap: 0; }
+.lh-stat { padding: 8px 24px; border-left: 1px solid var(--vp-c-divider); text-align: center; }
+.lh-stat:first-child { border-left: 0; }
+.lh-stat b { display: block; font-size: clamp(32px, 5.4vw, 60px); line-height: 1; font-weight: 700; letter-spacing: -0.04em; color: var(--vp-c-brand-1); }
+.lh-stat span { display: block; margin-top: 12px; font-size: 16px; font-weight: 600; color: var(--vp-c-text-1); }
+.lh-stat small { display: block; margin-top: 4px; font-size: 13px; color: var(--vp-c-text-3); }
+.lh-stats .lh-ph-note { margin-top: 28px; }
+
+.lh-drop, .lh-watch, .lh-more { max-width: 920px; margin: 140px auto 0; padding: 0 24px; text-align: center; }
+.lh-steps3 { list-style: none; margin: 48px 0 0; padding: 0; display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; text-align: left; }
+.lh-steps3 li { padding: 22px; border: 1px solid var(--vp-c-divider); border-radius: var(--lh-r); background: var(--vp-c-bg-alt); }
+.lh-steps3 li > span { font-family: var(--vp-font-family-mono); font-size: 12px; color: var(--vp-c-brand-1); }
+.lh-steps3 h3 { margin: 10px 0 12px; padding: 0; border: 0; font-size: 19px; font-weight: 600; letter-spacing: -0.01em; }
+.lh-steps3 code { display: block; padding: 8px 10px; border-radius: 8px; background: var(--vp-c-bg); border: 1px solid var(--vp-c-divider); font-size: 12.5px; overflow-x: auto; white-space: nowrap; }
+.lh-steps3 p { margin: 12px 0 0; font-size: 14.5px; line-height: 1.55; color: var(--vp-c-text-2); }
+.lh-steps3 p code { display: inline; padding: 1px 5px; font-size: 12px; }
+.lh-undo { margin: 28px 0 0; font-size: 15px; color: var(--vp-c-text-2); }
+
+.lh-clips { margin-top: 44px; display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; text-align: left; }
+.lh-clip { margin: 0; }
+.lh-ph-wide { aspect-ratio: 4 / 5; border-radius: var(--lh-r); }
+.lh-clip figcaption { padding-top: 14px; }
+.lh-clip figcaption b { display: block; font-size: 17px; letter-spacing: -0.01em; }
+.lh-clip figcaption span { display: block; margin-top: 4px; font-size: 14.5px; line-height: 1.5; color: var(--vp-c-text-2); }
+
+.lh-more + .lh-demo { margin-top: 48px; }
+
+@media (max-width: 760px) {
+  .lh-stage { margin-top: 44px; }
+  .lh-stats, .lh-steps3, .lh-clips { grid-template-columns: 1fr; }
+  .lh-stats { margin-top: 64px; padding: 0 16px; gap: 28px; }
+  .lh-stat { border-left: 0; }
+  .lh-drop, .lh-watch, .lh-more { margin-top: 84px; padding: 0 16px; }
+  .lh-ph-wide { aspect-ratio: 16 / 10; }
+}

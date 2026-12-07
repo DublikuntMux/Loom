@@ -127,6 +127,8 @@ const createSource = (name, channels) => {
       }
     },
     read: channel => values[names[channel] ?? channel] ?? 0,
+    settle() {},
+    halt() {},
   };
   for (const channel of names) {
     made[channel] = inertValue(0);
@@ -160,6 +162,17 @@ module.exports = {
   registerViewTransitionClass: () => {},
   LoomPerformance,
   createSource,
+  defineSourceKind: (name, options) => {
+    const channels = options?.channels ?? [];
+    const make = () => {
+      const made = () => {};
+      for (const channel of channels) {
+        made[channel] = inertValue(0);
+      }
+      return made;
+    };
+    return {name, id: 0, channels, prop: options?.prop, create: make, use: () => require('react').useState(make)[0]};
+  },
   useSource: (name, channels) => require('react').useState(() => createSource(name, channels))[0],
   isNativeValue: () => false,
   asProp: value => value,

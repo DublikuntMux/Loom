@@ -85,7 +85,7 @@ leaves, and `inside` (1 while over it). Give it to the View as `onPointerMove`.
 A source your code or a native library publishes numbers to, found by `name` (`vendor.library.thing`). Every
 channel is a native value: `source.speed`. The same name is the same source everywhere, and a native library
 publishes it with `loom::Source::create(name, channels)`. Pass the channel names, or how many channels. A
-channel can't be called `name`, `id`, `channels`, `set` or `read`.
+channel can't be called `name`, `id`, `channels`, `set`, `read`, `settle` or `halt`.
 
 <p class="api-meta"><code>createSource(name: string, channels: readonly string[] | number): LoomCustomSource</code></p>
 
@@ -96,7 +96,32 @@ meter.set({level: 0.4, peak: 0.9});
 ```
 
 `set(channel, value)` publishes a number, or `set({channel: value, ...})` several. `read(channel)` gives the
-current value.
+current value. `settle(channel, {to, velocity, stiffness, damping, mass, snap})` moves the channel by itself, as a
+spring in the native frame loop, to `to` or to the nearest of `snap`; a new `set` or `halt(channel)` stops it.
+
+```tsx
+meter.settle('level', {velocity: 2, snap: [0, 0.5, 1]});
+```
+
+### `defineSourceKind`
+
+A kind of per-view source for a native library, like a scroll view's offset or a view's pan. `channels` are its native
+values and a source of the kind goes in the view's `prop`. The library's native side (`loom::SourceKind::define`) hears
+which view produces it and publishes into it. `create()` makes a source, `use()` makes one for the component's
+lifetime. The same name and shape return the same kind.
+
+<p class="api-meta"><code>defineSourceKind(name: string, options: {channels: readonly string[]; prop: string}): LoomSourceKind</code></p>
+
+```tsx
+const progress = defineSourceKind('acme.video', {channels: ['time', 'duration'], prop: 'progressSource'});
+
+function Player() {
+  const source = progress.use();
+  return <VideoView progressSource={source} style={{width: source.time.divide(source.duration).multiply(300)}} />;
+}
+```
+
+Names starting with `loom.` are Loom's own.
 
 ### `useSource`
 
@@ -113,10 +138,11 @@ way of animating.
 
 ### `toSpec`
 
-A native value's expression as plain data, for a native library that reads it itself (in C++,
-`loom::Expression::compile(spec)` then `value()`). Throws for anything that is not a native value.
+A native value's expression as plain data, versioned as `{v: 1, e: expression}`, for a native library that reads,
+observes or binds it itself (in C++, `loom::Expression::compile(spec)`). Throws for anything that is not a native
+value.
 
-<p class="api-meta"><code>toSpec(value: LoomNativeValue): unknown</code></p>
+<p class="api-meta"><code>toSpec(value: LoomNativeValue): LoomSpec</code></p>
 
 ### `asProp`
 

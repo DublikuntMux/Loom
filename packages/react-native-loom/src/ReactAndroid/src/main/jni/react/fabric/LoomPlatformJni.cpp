@@ -129,10 +129,16 @@ JNIEXPORT void JNICALL Java_com_facebook_react_fabric_LoomPlatform_nativeInstall
   LoomFramePhase::markUIThread();
   LoomDisplayLink::setDriver(
       [](bool run) { currentEnv()->CallStaticVoidMethod(gPlatform, gDisplayLink, run ? JNI_TRUE : JNI_FALSE); });
-  LoomSources::setPanAttacher([](Tag tag, LoomSources::Kind kind, bool attach) {
-    currentEnv()->CallStaticVoidMethod(
-        gPlatform, gAttachPan, static_cast<jint>(tag), static_cast<jint>(kind), attach ? JNI_TRUE : JNI_FALSE);
-  });
+  for (const auto kind : {LoomSources::Pan, LoomSources::Gesture, LoomSources::Pointer}) {
+    LoomSources::KindHooks hooks;
+    hooks.attach = [kind](Tag tag, uint32_t) {
+      currentEnv()->CallStaticVoidMethod(gPlatform, gAttachPan, static_cast<jint>(tag), static_cast<jint>(kind), JNI_TRUE);
+    };
+    hooks.detach = [kind](Tag tag, uint32_t) {
+      currentEnv()->CallStaticVoidMethod(gPlatform, gAttachPan, static_cast<jint>(tag), static_cast<jint>(kind), JNI_FALSE);
+    };
+    LoomSources::shared().addKindHooks(kind, std::move(hooks));
+  }
   LoomSources::setSpringDriver([] { currentEnv()->CallStaticVoidMethod(gPlatform, gStartSprings); });
 }
 

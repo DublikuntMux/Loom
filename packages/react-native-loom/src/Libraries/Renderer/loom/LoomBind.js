@@ -803,9 +803,8 @@ function hasNativeValue(item) {
   return false;
 }
 
-// The event props a source goes in: `onScroll={scroll}`, `onTouchStart={pan}` (or `pan.with(gesture)`),
-// `onPointerMove={pointer}`.
-const SOURCE_EVENTS = ['onScroll', 'onTouchStart', 'onPointerMove'];
+// The props a source goes in: `onScroll={scroll}`, `onTouchStart={pan}` (or `pan.with(gesture)`),
+// `onPointerMove={pointer}`, and the prop of each kind a library defines (`defineSourceKind`).
 
 function addProducers(producers, value) {
   const pairs = Sources.producersOf(value);
@@ -834,8 +833,9 @@ function wrappedSources(instance, producers) {
     if (props == null || typeof props !== 'object') {
       continue;
     }
-    for (let i = 0; i < SOURCE_EVENTS.length; i++) {
-      const value = props[SOURCE_EVENTS[i]];
+    const events = Sources.getSourceProps();
+    for (let i = 0; i < events.length; i++) {
+      const value = props[events[i]];
       if (value != null && Sources.isSource(value)) {
         if (producers === null) {
           producers = {};
@@ -856,8 +856,9 @@ function wrappedSources(instance, producers) {
 function resolveSources(instance, props) {
   let out = props;
   let producers = null;
-  for (let i = 0; i < SOURCE_EVENTS.length; i++) {
-    const key = SOURCE_EVENTS[i];
+  const events = Sources.getSourceProps();
+  for (let i = 0; i < events.length; i++) {
+    const key = events[i];
     const value = props[key];
     if (value == null || !Sources.isSource(value)) {
       continue;

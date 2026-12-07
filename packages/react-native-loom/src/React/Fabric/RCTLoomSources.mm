@@ -369,7 +369,7 @@ static void RCTLoomStartKeyboard(void)
 + (void)load
 {
   RCTLoomPanTargets = [NSMutableDictionary new];
-  LoomSources::setPanAttacher([](Tag tag, LoomSources::Kind kind, bool attach) {
+  const auto attachRecognizers = [](Tag tag, LoomSources::Kind kind, bool attach) {
     dispatch_async(dispatch_get_main_queue(), ^{
       NSString *key = RCTLoomTargetKey(tag, kind);
       RCTLoomPanTarget *existing = RCTLoomPanTargets[key];
@@ -387,14 +387,20 @@ static void RCTLoomStartKeyboard(void)
       }
       RCTLoomAttachPan(key, tag, 0);
     });
-  });
+  };
+  for (const auto kind : {LoomSources::Pan, LoomSources::Gesture, LoomSources::Pointer}) {
+    LoomSources::KindHooks hooks;
+    hooks.attach = [attachRecognizers, kind](Tag tag, uint32_t) { attachRecognizers(tag, kind, true); };
+    hooks.detach = [attachRecognizers, kind](Tag tag, uint32_t) { attachRecognizers(tag, kind, false); };
+    LoomSources::shared().addKindHooks(kind, std::move(hooks));
+  }
   LoomSources::setSpringDriver([] {
     dispatch_async(dispatch_get_main_queue(), ^{
       RCTLoomStartSprings();
     });
   });
-  LoomSources::setKeyboardTracker([](bool track) {
-    if (track) {
+  LoomSources::shared().addDemandHook(LoomSources::kKeyboardSource, [](bool wanted) {
+    if (wanted) {
       dispatch_async(dispatch_get_main_queue(), ^{
         RCTLoomStartKeyboard();
       });
