@@ -360,6 +360,23 @@ void LoomRenderer::updateRawText(Tag tag, std::string text) {
   }
 }
 
+void LoomRenderer::setAnimatedText(Tag tag, std::string text) {
+  const auto* node = find(tag);
+  if (node == nullptr) {
+    return;
+  }
+  for (const Tag childTag : node->children) {
+    if (auto* leaf = findRawText(childTag); leaf != nullptr) {
+      if (leaf->text != text) {
+        leaf->text = std::move(text);
+        markTextDirty(leaf->parent);
+        commit();
+      }
+      return;
+    }
+  }
+}
+
 void LoomRenderer::setInstanceHandle(
     Tag tag,
     InstanceHandle::Shared instanceHandle) {

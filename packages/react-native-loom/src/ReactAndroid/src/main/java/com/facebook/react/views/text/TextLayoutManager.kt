@@ -128,10 +128,20 @@ internal object TextLayoutManager {
           TextAttributeProps.TA_KEY_LAYOUT_DIRECTION,
       )
 
+  // Widths arrive in pixels converted from Yoga's floating point DIPs, so a width of a whole number
+  // of pixels can arrive a fraction of a pixel short of it (e.g. 371.99997 instead of 372).
+  private const val PIXEL_WIDTH_TOLERANCE = 0.001f
+
   private val tagToSpannableCache = ConcurrentHashMap<Int, Spannable>()
 
   // Lazily cached Method for StaticLayout.Builder.setUseBoundsForWidth (API 35+).
   // Reflection is needed because some internal targets compile against an SDK older than 35.
+  /**
+   * Rounds a maximum width down to whole pixels, without losing the last pixel of a width that
+   * falls a floating point error short of it.
+   */
+  private fun floorPixelWidth(width: Float): Int = floor(width + PIXEL_WIDTH_TOLERANCE).toInt()
+
   private val setUseBoundsForWidthMethod: java.lang.reflect.Method? by lazy {
     try {
       StaticLayout.Builder::class
@@ -810,7 +820,7 @@ internal object TextLayoutManager {
     // layout as a BoringLayout
     if (
         boring != null &&
-            (widthYogaMeasureMode == YogaMeasureMode.UNDEFINED || boring.width <= floor(width))
+            (widthYogaMeasureMode == YogaMeasureMode.UNDEFINED || boring.width <= floorPixelWidth(width))
     ) {
       // Guard uses floor() but layout width below uses ceil() for EXACTLY mode intentionally:
       // text that barely fails the floor-based guard falls through to StaticLayout, which also
@@ -841,7 +851,7 @@ internal object TextLayoutManager {
     val layoutWidth =
         when (widthYogaMeasureMode) {
           YogaMeasureMode.EXACTLY -> ceil(width).toInt()
-          YogaMeasureMode.AT_MOST -> min(desiredWidth, floor(width).toInt())
+          YogaMeasureMode.AT_MOST -> min(desiredWidth, floorPixelWidth(width))
           else -> desiredWidth
         }
     return buildLayout(
