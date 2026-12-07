@@ -8,6 +8,7 @@
 package com.facebook.react.fabric.mounting
 
 import com.facebook.react.ReactRootView
+import com.facebook.react.views.text.TextAttributeProps
 import com.facebook.react.bridge.JavaOnlyMap
 import com.facebook.react.bridge.JavaOnlyArray
 import com.facebook.react.bridge.ReactTestHelper
@@ -387,7 +388,7 @@ class LoomViewApplierTest {
         .setAlignment(Layout.Alignment.ALIGN_NORMAL)
         .setIncludePad(true)
         .build()
-    val preparedLayout = PreparedLayout(layout, 0, 0f, intArrayOf(childTag), 0, 0)
+    val preparedLayout = PreparedLayout(layout, 0, 0f, intArrayOf(childTag), 0, 0, TextAttributeProps.fromReadableMap(ReactStylesDiffMap(JavaOnlyMap())), layout.text)
 
     preparedApplier.applyBatch(
         surfaceId,

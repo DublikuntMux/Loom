@@ -8,6 +8,8 @@
 package com.facebook.react.views.text
 
 import android.graphics.Paint
+import com.facebook.react.bridge.JavaOnlyMap
+import com.facebook.react.uimanager.ReactStylesDiffMap
 import android.text.Layout
 import android.text.SpannableString
 import android.text.TextPaint
@@ -39,7 +41,7 @@ class PreparedLayoutTextViewTest {
             true,
         )
     val view = PreparedLayoutTextView(RuntimeEnvironment.getApplication())
-    view.preparedLayout = PreparedLayout(layout, 0, 0f, intArrayOf(), 0, 0)
+    view.preparedLayout = PreparedLayout(layout, 0, 0f, intArrayOf(), 0, 0, TextAttributeProps.fromReadableMap(ReactStylesDiffMap(JavaOnlyMap())), layout.text)
     val node = AccessibilityNodeInfo.obtain()
 
     view.onInitializeAccessibilityNodeInfo(node)
@@ -66,7 +68,7 @@ class PreparedLayoutTextViewTest {
         )
     val view = PreparedLayoutTextView(RuntimeEnvironment.getApplication()).apply {
       id = 4207
-      preparedLayout = PreparedLayout(layout, 0, 0f, intArrayOf(), 0, 0)
+      preparedLayout = PreparedLayout(layout, 0, 0f, intArrayOf(), 0, 0, TextAttributeProps.fromReadableMap(ReactStylesDiffMap(JavaOnlyMap())), layout.text)
     }
 
     assertThat(view.reactTagForTouch(1f, 1f)).isEqualTo(4207)
