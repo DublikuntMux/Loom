@@ -28,9 +28,14 @@ LoomSources::Applier& applierHook() {
   static LoomSources::Applier hook;
   return hook;
 }
-LoomSources::LayoutApplier& layoutHook() {
-  static LoomSources::LayoutApplier hook;
+std::shared_ptr<const LoomSources::LayoutApplier>& layoutHook() {
+  static std::shared_ptr<const LoomSources::LayoutApplier> hook;
   return hook;
+}
+/** The layout applier as it is now: a shared handle, so a call never copies the function. */
+std::shared_ptr<const LoomSources::LayoutApplier> layoutSnapshot() {
+  std::lock_guard lock(hooksMutex());
+  return layoutHook();
 }
 LoomSources::SpringDriver& springDriver() {
   static LoomSources::SpringDriver driver;
@@ -169,7 +174,7 @@ void LoomSources::setApplier(Applier applier) {
 
 void LoomSources::setLayoutApplier(LayoutApplier applier) {
   std::lock_guard lock(hooksMutex());
-  layoutHook() = std::move(applier);
+  layoutHook() = applier ? std::make_shared<const LayoutApplier>(std::move(applier)) : nullptr;
 }
 
 void LoomSources::setStuckReporter(StuckReporter reporter) {
@@ -1235,8 +1240,8 @@ void LoomSources::apply(const std::unordered_set<Tag>& tags, bool onUIThread) {
     }
   }
   if (!layout.empty()) {
-    if (auto applier = copyHook(layoutHook())) {
-      applier(std::move(layout));
+    if (auto applier = layoutSnapshot()) {
+      (*applier)(std::move(layout));
     }
   }
   if (!frame.empty()) {
@@ -1342,8 +1347,8 @@ std::optional<LoomSources::NamedSource> LoomSources::registerNamed(const std::st
 }
 
 void LoomSources::applyLayout(Frame frame) {
-  if (auto applier = copyHook(layoutHook())) {
-    applier(std::move(frame));
+  if (auto applier = layoutSnapshot()) {
+    (*applier)(std::move(frame));
   }
 }
 

@@ -76,27 +76,48 @@ class LoomValues {
 
  private:
   struct Listener {
+    uint32_t id{0};
     std::shared_ptr<Compiled> compiled;
-    Callback callback;
+    std::shared_ptr<const Callback> callback;
     bool onUIThread{false};
+    /** The expression is one typed channel, so a publish to it is the new value with no evaluation. */
+    bool direct{false};
     LoomValue last;
     std::vector<uint32_t> numericObservers;
+  };
+  /** A typed channel: its value and the listeners that read it, found with one lookup. */
+  struct Channel {
+    LoomValue value;
+    bool written{false};
+    std::vector<std::shared_ptr<Listener>> readers;
   };
   struct Binding {
     Tag tag{0};
     std::vector<uint32_t> listeners;
     std::vector<LoomPropKey> keys;
   };
+  /** A delivery decided under the lock and made after it. */
+ public:
+  struct Pending {
+    std::shared_ptr<const Callback> callback;
+    LoomValue value;
+    bool onUIThread{false};
+  };
+  using PendingItem = Pending;
 
+ private:
   uint32_t addListener(const std::shared_ptr<Compiled>& compiled, Callback callback, bool onUIThread, bool deliverNow);
   void removeListener(uint32_t id);
   void reevaluate(uint32_t id);
-  LoomValue evaluate(const Compiled& compiled, uint32_t node);
+  /** Re-evaluates `listener` (lock held); queues a delivery when its value changed. */
+  template <typename Queue>
+  void refreshLocked(Listener& listener, const LoomValue* known, Queue& queue);
+  LoomValue evaluateLocked(const Compiled& compiled, uint32_t node) const;
+  static void deliver(Pending& pending);
 
   mutable std::mutex mutex_;
-  std::unordered_map<uint64_t, LoomValue> values_;
-  std::unordered_map<uint32_t, Listener> listeners_;
-  std::unordered_map<uint64_t, std::unordered_set<uint32_t>> dependents_;
+  std::unordered_map<uint64_t, Channel> channels_;
+  std::unordered_map<uint32_t, std::shared_ptr<Listener>> listeners_;
   std::unordered_map<uint64_t, Binding> bindings_;
   std::unordered_map<Tag, std::unordered_set<uint64_t>> bindingsByTag_;
   std::atomic<int> bound_{0};

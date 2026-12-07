@@ -8,7 +8,9 @@
 #include "LoomValues.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <optional>
 #include <stdexcept>
 
 #include <react/renderer/loom/props/LoomProps.h>
@@ -28,6 +30,8 @@ struct LoomValues::Compiled {
   uint32_t root{0};
   /** The numeric expressions of `pick` nodes. */
   std::vector<std::shared_ptr<LoomSources::Compiled>> indexes;
+  /** The typed channels it reads. */
+  std::vector<uint64_t> typedKeys;
   /** Every channel it reads, typed and numeric, counted as wanted while it lives. */
   std::vector<uint64_t> sources;
   folly::dynamic spec;
@@ -38,6 +42,11 @@ struct LoomValues::Compiled {
 };
 
 namespace {
+
+struct Written {
+  std::mutex mutex;
+  LoomProps props;
+};
 
 uint32_t push(LoomValues::Compiled& out, LoomValues::Compiled::Node node) {
   out.nodes.push_back(std::move(node));
@@ -58,6 +67,7 @@ uint32_t parseNode(const folly::dynamic& value, LoomValues::Compiled& out) {
     node.op = Op::Value;
     node.key = (uint64_t{static_cast<uint32_t>(value[1].asInt())} << 8) | static_cast<uint8_t>(value[2].asInt());
     out.sources.push_back(node.key);
+    out.typedKeys.push_back(node.key);
   } else if (op == "const") {
     if (value.size() != 2) {
       throw std::invalid_argument("const takes one literal");
@@ -131,139 +141,170 @@ std::vector<std::pair<uint32_t, uint8_t>> LoomValues::inputsOf(const std::shared
   return inputs;
 }
 
-LoomValue LoomValues::evaluate(const Compiled& compiled, uint32_t node) {
+LoomValue LoomValues::evaluateLocked(const Compiled& compiled, uint32_t node) const {
   const auto& item = compiled.nodes[node];
   switch (item.op) {
     case Compiled::Op::Const:
       return item.literal;
     case Compiled::Op::Value: {
-      std::lock_guard lock(mutex_);
-      const auto found = values_.find(item.key);
-      return found == values_.end() ? LoomValue() : found->second;
+      const auto found = channels_.find(item.key);
+      return found == channels_.end() ? LoomValue() : found->second.value;
     }
     case Compiled::Op::Pick: {
+      // The numeric table's lock is taken under this one, never the other way round.
       const double chosen = std::floor(LoomSources::shared().valueOf(compiled.indexes[item.index]));
       const auto last = static_cast<double>(item.options.size() - 1);
-      return evaluate(compiled, item.options[static_cast<size_t>(std::clamp(chosen, 0.0, last))]);
+      return evaluateLocked(compiled, item.options[static_cast<size_t>(std::clamp(chosen, 0.0, last))]);
     }
   }
   return LoomValue();
 }
 
 LoomValue LoomValues::valueOf(const std::shared_ptr<Compiled>& compiled) {
-  return evaluate(*compiled, compiled->root);
+  std::lock_guard lock(mutex_);
+  return evaluateLocked(*compiled, compiled->root);
 }
+
+template <typename Queue>
+void LoomValues::refreshLocked(Listener& listener, const LoomValue* known, Queue& queue) {
+  LoomValue value = known != nullptr ? *known : evaluateLocked(*listener.compiled, listener.compiled->root);
+  if (listener.last.identical(value) || listener.last == value) {
+    return;
+  }
+  listener.last = value;
+  queue.push_back({listener.callback, std::move(value), listener.onUIThread});
+}
+
+void LoomValues::deliver(Pending& pending) {
+  if (pending.onUIThread) {
+    LoomSources::shared().postToUI([callback = std::move(pending.callback), value = std::move(pending.value)] { (*callback)(value); });
+  } else {
+    (*pending.callback)(pending.value);
+  }
+}
+
+namespace {
+
+/** The deliveries of one publish: a few live on the stack, more spill to the heap. */
+struct PendingQueue {
+  static constexpr size_t kInline = 4;
+  void push_back(LoomValues::PendingItem&& item) {
+    if (count < kInline) {
+      inlined[count++] = std::move(item);
+    } else {
+      spill.push_back(std::move(item));
+    }
+  }
+  std::array<LoomValues::PendingItem, kInline> inlined;
+  size_t count{0};
+  std::vector<LoomValues::PendingItem> spill;
+};
+
+} // namespace
 
 void LoomValues::publish(uint32_t sourceId, uint8_t channel, LoomValue value) {
   LoomSources::used_.store(true, std::memory_order_relaxed);
   const auto key = (uint64_t{sourceId} << 8) | channel;
-  std::vector<uint32_t> affected;
+  std::optional<PendingQueue> queue;
   {
     std::lock_guard lock(mutex_);
-    const auto found = values_.find(key);
-    if (found != values_.end() && (found->second.identical(value) || found->second == value)) {
+    auto& slot = channels_[key];
+    if (slot.written && (slot.value.identical(value) || slot.value == value)) {
       return;
     }
-    values_[key] = std::move(value);
-    if (const auto readers = dependents_.find(key); readers != dependents_.end()) {
-      affected.assign(readers->second.begin(), readers->second.end());
+    slot.value = std::move(value);
+    slot.written = true;
+    if (slot.readers.empty()) {
+      return;
+    }
+    queue.emplace();
+    for (const auto& reader : slot.readers) {
+      refreshLocked(*reader, reader->direct ? &slot.value : nullptr, *queue);
     }
   }
-  for (const auto id : affected) {
-    reevaluate(id);
+  for (size_t i = 0; i < queue->count; i++) {
+    deliver(queue->inlined[i]);
+  }
+  for (auto& pending : queue->spill) {
+    deliver(pending);
   }
 }
 
 LoomValue LoomValues::read(uint32_t sourceId, uint8_t channel) {
   std::lock_guard lock(mutex_);
-  const auto found = values_.find((uint64_t{sourceId} << 8) | channel);
-  return found == values_.end() ? LoomValue() : found->second;
+  const auto found = channels_.find((uint64_t{sourceId} << 8) | channel);
+  return found == channels_.end() ? LoomValue() : found->second.value;
 }
 
 void LoomValues::reevaluate(uint32_t id) {
-  std::shared_ptr<Compiled> compiled;
+  PendingQueue queue;
   {
     std::lock_guard lock(mutex_);
     const auto found = listeners_.find(id);
     if (found == listeners_.end()) {
       return;
     }
-    compiled = found->second.compiled;
+    refreshLocked(*found->second, nullptr, queue);
   }
-  auto value = evaluate(*compiled, compiled->root);
-  Callback callback;
-  bool ui = false;
-  {
-    std::lock_guard lock(mutex_);
-    const auto found = listeners_.find(id);
-    if (found == listeners_.end() || found->second.last.identical(value) || found->second.last == value) {
-      return;
-    }
-    found->second.last = value;
-    callback = found->second.callback;
-    ui = found->second.onUIThread;
-  }
-  if (ui) {
-    LoomSources::shared().postToUI([callback, value = std::move(value)] { callback(value); });
-  } else {
-    callback(value);
+  for (size_t i = 0; i < queue.count; i++) {
+    deliver(queue.inlined[i]);
   }
 }
 
 uint32_t LoomValues::addListener(const std::shared_ptr<Compiled>& compiled, Callback callback, bool onUIThread, bool deliverNow) {
-  Listener listener;
-  listener.compiled = compiled;
-  listener.callback = callback;
-  listener.onUIThread = onUIThread;
-  listener.last = evaluate(*compiled, compiled->root);
-  auto last = listener.last;
+  auto listener = std::make_shared<Listener>();
+  listener->compiled = compiled;
+  listener->callback = std::make_shared<const Callback>(std::move(callback));
+  listener->onUIThread = onUIThread;
+  listener->direct = compiled->nodes[compiled->root].op == Compiled::Op::Value;
   uint32_t id = 0;
+  Pending now;
   {
     std::lock_guard lock(mutex_);
     id = nextListener_++;
-    for (const auto key : compiled->sources) {
-      dependents_[key].insert(id);
+    listener->id = id;
+    listener->last = evaluateLocked(*compiled, compiled->root);
+    for (const auto key : compiled->typedKeys) {
+      channels_[key].readers.push_back(listener);
     }
-    listeners_[id] = std::move(listener);
+    if (deliverNow) {
+      now = {listener->callback, listener->last, onUIThread};
+    }
+    listeners_[id] = listener;
   }
   // A `pick` follows its numeric expression: an observer of it re-evaluates this listener.
   std::vector<uint32_t> numeric;
   for (const auto& index : compiled->indexes) {
     numeric.push_back(LoomSources::shared().observe(index, [this, id](double) { reevaluate(id); }, false));
   }
-  {
+  if (!numeric.empty()) {
     std::lock_guard lock(mutex_);
-    if (const auto found = listeners_.find(id); found != listeners_.end()) {
-      found->second.numericObservers = std::move(numeric);
-    }
+    listener->numericObservers = std::move(numeric);
   }
   if (deliverNow) {
-    if (onUIThread) {
-      LoomSources::shared().postToUI([callback, last = std::move(last)] { callback(last); });
-    } else {
-      callback(last);
-    }
+    deliver(now);
   }
   return id;
 }
 
 void LoomValues::removeListener(uint32_t id) {
-  Listener listener;
+  std::shared_ptr<Listener> listener;
   {
     std::lock_guard lock(mutex_);
     const auto found = listeners_.find(id);
     if (found == listeners_.end()) {
       return;
     }
-    for (const auto key : found->second.compiled->sources) {
-      if (const auto readers = dependents_.find(key); readers != dependents_.end()) {
-        readers->second.erase(id);
-      }
-    }
     listener = std::move(found->second);
     listeners_.erase(found);
+    for (const auto key : listener->compiled->typedKeys) {
+      if (const auto channel = channels_.find(key); channel != channels_.end()) {
+        auto& readers = channel->second.readers;
+        readers.erase(std::remove(readers.begin(), readers.end(), listener), readers.end());
+      }
+    }
   }
-  for (const auto observer : listener.numericObservers) {
+  for (const auto observer : listener->numericObservers) {
     LoomSources::shared().unobserve(observer);
   }
 }
@@ -288,12 +329,20 @@ uint64_t LoomValues::bind(Tag tag, std::vector<std::pair<std::string, std::share
   for (auto& [name, compiled] : entries) {
     const auto key = LoomPropKeys::idOf(name);
     binding.keys.push_back(key);
+    // One props object per entry, overwritten in place: once the frame that carried it is applied it is ours alone
+    // again and the next value costs no allocation.
+    auto written = std::make_shared<Written>();
     binding.listeners.push_back(addListener(
         compiled,
-        [tag, key](const LoomValue& value) {
-          LoomProps props;
-          props.set(key, value);
-          LoomSources::applyLayout({{tag, std::move(props)}});
+        [tag, key, written](const LoomValue& value) {
+          LoomSources::Frame frame;
+          frame.reserve(1);
+          {
+            std::lock_guard lock(written->mutex);
+            written->props.set(key, value);
+            frame.emplace_back(tag, written->props);
+          }
+          LoomSources::applyLayout(std::move(frame));
         },
         false,
         true));
@@ -364,19 +413,18 @@ bool LoomValues::owns(Tag tag, LoomPropKey key) const {
 }
 
 void LoomValues::endInstance() {
-  std::unordered_map<uint32_t, Listener> listeners;
+  std::unordered_map<uint32_t, std::shared_ptr<Listener>> listeners;
   {
     std::lock_guard lock(mutex_);
     listeners = std::move(listeners_);
     listeners_.clear();
-    values_.clear();
-    dependents_.clear();
+    channels_.clear();
     bindings_.clear();
     bindingsByTag_.clear();
     bound_.store(0, std::memory_order_relaxed);
   }
   for (const auto& [id, listener] : listeners) {
-    for (const auto observer : listener.numericObservers) {
+    for (const auto observer : listener->numericObservers) {
       LoomSources::shared().unobserve(observer);
     }
   }
