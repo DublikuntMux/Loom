@@ -1282,7 +1282,9 @@ public class FabricUIManager
         preparedLayout.getVerticalOffset(),
         reactTags,
         preparedLayout.getTextBreakStrategy(),
-        preparedLayout.getJustificationMode());
+        preparedLayout.getJustificationMode(),
+        preparedLayout.getBaseTextAttributes(),
+        preparedLayout.getSourceText());
     result.setProfileSpannableBuildNanos(preparedLayout.getProfileSpannableBuildNanos());
     result.setProfilePaintSetupNanos(preparedLayout.getProfilePaintSetupNanos());
     result.setProfileLayoutCreateNanos(preparedLayout.getProfileLayoutCreateNanos());
