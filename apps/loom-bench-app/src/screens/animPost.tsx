@@ -1,9 +1,12 @@
 // Screens for the animations post: each runs its own loop (for recording) and uses only React Native and React.
 // post-block: the same Animated code on stock and Loom while JavaScript is blocked for 1.5 s every 4 s.
 // post-any: an Animated value on a plain View and an Image. post-style: the `transition` style. post-vt: <ViewTransition>.
-import React, {startTransition, useEffect, useRef, useState, ViewTransition} from 'react';
+import React, {startTransition, useEffect, useRef, useState} from 'react';
 import {Animated, Easing, Image, Pressable, StyleSheet, Text, View} from 'react-native';
 import {useScreenReady} from '../components/common';
+
+// React 19.2 stable does not export ViewTransition; without it the wrapper renders its children as they are.
+const ViewTransition: React.ComponentType<any> = (React as any).ViewTransition ?? (({children}: {children?: React.ReactNode}) => <>{children}</>);
 
 const BG = '#14161a';
 const CARD = '#1f2329';

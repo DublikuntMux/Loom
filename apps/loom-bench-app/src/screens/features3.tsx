@@ -1,5 +1,5 @@
 // Phase 3 feature check screens: each runs its sequence by itself on a timer (for recording).
-import React, {startTransition, useEffect, useRef, useState, ViewTransition} from 'react';
+import React, {startTransition, useEffect, useRef, useState} from 'react';
 import {Appearance, ScrollView, StyleSheet, Text, TextInput, View} from 'react-native';
 import {FlashList} from '@shopify/flash-list';
 import {LegendList} from '@legendapp/list/react-native';
@@ -8,6 +8,9 @@ import {Pressable} from 'react-native';
 import {LoomList, LoomPerformance, LoomScreenPrerender, LoomScreenSnapshot, keyboard, registerViewTransitionClass, useEnv, usePanSource, useScrollSource} from 'react-native-loom';
 import {Screen, useScreenReady} from '../components/common';
 import {tc, themeColors, themedSheet} from '../theme';
+
+// React 19.2 stable does not export ViewTransition; without it the wrapper renders its children as they are.
+const ViewTransition: React.ComponentType<any> = (React as any).ViewTransition ?? (({children}: {children?: React.ReactNode}) => <>{children}</>);
 
 function useSequence(steps: Array<[number, () => void]>) {
   useEffect(() => {

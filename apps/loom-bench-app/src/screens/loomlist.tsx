@@ -1,4 +1,4 @@
-import React, {useCallback, useEffect, useMemo, useRef, useState, ViewTransition} from 'react';
+import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {FlatList, Pressable, RefreshControl, StyleSheet, Text, TextInput, View} from 'react-native';
 import {FlashList} from '@shopify/flash-list';
 import {LegendList} from '@legendapp/list/react-native';
@@ -7,6 +7,9 @@ import {useScreenReady} from '../components/common';
 import {mark} from '../bench/probe';
 import {themeColors, tint} from '../theme';
 import {makeCarousels, makeMessages, makePosts, makeSections, type Post, type Section} from '../data/lists';
+
+// React 19.2 stable does not export ViewTransition; without it the wrapper renders its children as they are.
+const ViewTransition: React.ComponentType<any> = (React as any).ViewTransition ?? (({children}: {children?: React.ReactNode}) => <>{children}</>);
 
 // LoomList behaviour screens for 4a: every scenario from .local/loom-list-plan.md section 15, driven by hand (adb) or by
 // the self-test timeline, plus the Legend List / FlashList / FlatList arms on the same data. Deterministic data, no

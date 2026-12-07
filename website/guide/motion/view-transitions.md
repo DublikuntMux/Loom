@@ -5,6 +5,8 @@ title: View transitions
 # View transitions
 
 React's `<ViewTransition>` works under Loom, animated natively in the frame the update lands in.
+
+`ViewTransition` is part of React 19.3. React Native 0.87 is on React 19.2, which has no `ViewTransition`, so view transitions need React Native 0.88 or newer.
 Wrap what should animate and make the update a transition (`startTransition`, `useDeferredValue`
 or a Suspense reveal):
 
