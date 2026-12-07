@@ -18,10 +18,18 @@ const cli = process.env.LOOM_BENCH_STOCK === '1' || !fs.existsSync(loomCli)
 const workletsDir = path.join(path.dirname(require.resolve('react-native-worklets/package.json', {paths: [app]})), '.worklets');
 fs.mkdirSync(workletsDir, {recursive: true});
 
+// Xcode's bundle script passes `--config-cmd`, which older community CLIs do not know: leave it out for them.
+let args = process.argv.slice(2);
+const help = spawnSync(process.execPath, [cli, 'bundle', '--help'], {encoding: 'utf8'});
+if (!(help.stdout + help.stderr).includes('--config-cmd')) {
+  const i = args.indexOf('--config-cmd');
+  if (i >= 0) args = [...args.slice(0, i), ...args.slice(i + 2)];
+}
+
 const missingWorklet = /Failed to get the SHA-1 for: [^\n]*react-native-worklets\/\.worklets\//;
 let status = 1;
 for (let attempt = 1; attempt <= 8; attempt++) {
-  const run = spawnSync(process.execPath, [cli, ...process.argv.slice(2)], {
+  const run = spawnSync(process.execPath, [cli, ...args], {
     stdio: ['inherit', 'pipe', 'pipe'],
     maxBuffer: 1 << 28,
     encoding: 'utf8',
