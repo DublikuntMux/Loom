@@ -10,6 +10,9 @@ interface Native {
   animate(tags: number[]): boolean;
   stopAnimating(): void;
   animateText(tag: number, stepMs: number): boolean;
+  publishSine(name: string, periodMs: number): boolean;
+  stopPublishing(): void;
+  readExpression(spec: unknown): number | null;
 }
 
 // A C++ TurboModule registered from native code (cpp/LoomExample.cpp): the same on Android and iOS.
@@ -50,6 +53,28 @@ export function animate(tags: number[]): boolean {
  */
 export function animateText(tag: number, stepMs = 100): boolean {
   return native ? native.animateText(tag, stepMs) : false;
+}
+
+/**
+ * Publishes the Loom source `name` (one channel) from a C++ thread: 0.5 + 0.5 * sin over `periodMs`, with no
+ * JavaScript. Bind any prop to `createSource(name, ['value']).value` and it follows natively. False when Loom's
+ * native values (API 4) are not available.
+ */
+export function publishSine(name: string, periodMs = 2000): boolean {
+  return native ? native.publishSine(name, periodMs) : false;
+}
+
+/** Stops `publishSine`. */
+export function stopPublishing(): void {
+  native?.stopPublishing();
+}
+
+/**
+ * Reads a native value from C++: pass `toSpec(value)`. C++ compiles the expression (`loom::Expression`) and returns
+ * its value now, or null when it is malformed or the renderer is not Loom.
+ */
+export function readExpression(spec: unknown): number | null {
+  return native ? native.readExpression(spec) : null;
 }
 
 /** Stops `animate` and `animateText`. */
