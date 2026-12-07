@@ -7,7 +7,6 @@
 
 #import "RCTTurboModule.h"
 
-#import <React/RCTArrayBuffer.h>
 #import <React/RCTBridgeModule.h>
 #import <React/RCTConvert.h>
 #import <React/RCTCxxConvert.h>
@@ -31,8 +30,6 @@
 #import <mutex>
 
 #import <sstream>
-#import <string>
-#import <type_traits>
 #import <vector>
 
 using namespace facebook;
@@ -51,160 +48,83 @@ namespace TurboModuleConvertUtils {
 /**
  * All static helper functions are ObjC++ specific.
  */
-static jsi::Value convertNSNumberToJSIBoolean(jsi::Runtime &runtime, __unsafe_unretained NSNumber *value)
+static jsi::Value convertNSNumberToJSIBoolean(jsi::Runtime &runtime, NSNumber *value)
 {
   return jsi::Value((bool)[value boolValue]);
 }
 
-static jsi::Value convertNSNumberToJSINumber(jsi::Runtime &runtime, __unsafe_unretained NSNumber *value)
+static jsi::Value convertNSNumberToJSINumber(jsi::Runtime &runtime, NSNumber *value)
 {
   return jsi::Value([value doubleValue]);
 }
 
-// Creates a JS string or property name from the string's own ASCII or UTF-16 characters.
-template <typename T>
-static T convertNSStringToJSI(jsi::Runtime &runtime, __unsafe_unretained NSString *value)
+static jsi::String convertNSStringToJSIString(jsi::Runtime &runtime, NSString *value)
 {
-  auto fromAscii = [&](const char *ascii, size_t length) {
-    if constexpr (std::is_same_v<T, jsi::PropNameID>) {
-      return jsi::PropNameID::forAscii(runtime, ascii, length);
-    } else {
-      return jsi::String::createFromAscii(runtime, ascii, length);
-    }
-  };
-  auto fromUtf16 = [&](const char16_t *utf16, size_t length) {
-    if constexpr (std::is_same_v<T, jsi::PropNameID>) {
-      return jsi::PropNameID::forUtf16(runtime, utf16, length);
-    } else {
-      return jsi::String::createFromUtf16(runtime, utf16, length);
-    }
-  };
-
-  if (value == nil) {
-    return fromAscii("", 0);
-  }
-
-  // Hand the JS runtime the string's own ASCII or UTF-16 characters when
-  // CoreFoundation can expose them, and copy them once otherwise.
-  auto string = (__bridge CFStringRef)value;
-  CFIndex length = CFStringGetLength(string);
-  if (const char *ascii = CFStringGetCStringPtr(string, kCFStringEncodingASCII)) {
-    return fromAscii(ascii, static_cast<size_t>(length));
-  }
-  if (const UniChar *characters = CFStringGetCharactersPtr(string)) {
-    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
-    return fromUtf16(reinterpret_cast<const char16_t *>(characters), static_cast<size_t>(length));
-  }
-  std::u16string utf16(length, u'\0');
-  // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
-  CFStringGetCharacters(string, CFRangeMake(0, length), reinterpret_cast<UniChar *>(utf16.data()));
-  return fromUtf16(utf16.data(), utf16.size());
+  return jsi::String::createFromUtf8(runtime, ([value UTF8String] != nullptr) ? [value UTF8String] : "");
 }
 
-// Doesn't retain `value`: the caller holds it, and containers hold what they contain while it is converted.
-static jsi::Value convertUnretainedObjCObjectToJSIValue(jsi::Runtime &runtime, __unsafe_unretained id value);
-
-// Reads a container's objects at once. They aren't retained, as the container holds them.
-template <typename ReadObjects>
-static std::vector<__unsafe_unretained id> getObjects(NSUInteger count, ReadObjects readObjects)
+static jsi::Object convertNSDictionaryToJSIObject(jsi::Runtime &runtime, NSDictionary *value)
 {
-  std::vector<__unsafe_unretained id> objects(count);
-  readObjects(objects.data());
-  return objects;
-}
-
-static jsi::Object convertNSDictionaryToJSIObject(jsi::Runtime &runtime, __unsafe_unretained NSDictionary *value)
-{
-  NSUInteger count = value.count;
-  std::vector<__unsafe_unretained id> keysAndObjects = getObjects(count * 2, [&](__unsafe_unretained id *objects) {
-    [value getObjects:objects + count andKeys:objects count:count];
-  });
   jsi::Object result = jsi::Object(runtime);
-  for (NSUInteger i = 0; i < count; i++) {
-    result.setProperty(
-        runtime,
-        convertNSStringToJSI<jsi::PropNameID>(runtime, keysAndObjects[i]),
-        convertUnretainedObjCObjectToJSIValue(runtime, keysAndObjects[count + i]));
+  for (NSString *k in value) {
+    result.setProperty(runtime, convertNSStringToJSIString(runtime, k), convertObjCObjectToJSIValue(runtime, value[k]));
   }
   return result;
 }
 
-static std::vector<__unsafe_unretained id> getObjects(__unsafe_unretained NSArray *value)
+static jsi::Array convertNSArrayToJSIArray(jsi::Runtime &runtime, NSArray *value)
 {
-  NSUInteger count = value.count;
-  return getObjects(
-      count, [&](__unsafe_unretained id *objects) { [value getObjects:objects range:NSMakeRange(0, count)]; });
-}
-
-static jsi::Array convertNSArrayToJSIArray(jsi::Runtime &runtime, __unsafe_unretained NSArray *value)
-{
-  std::vector<__unsafe_unretained id> objects = getObjects(value);
-  jsi::Array result = jsi::Array(runtime, objects.size());
-  for (size_t i = 0; i < objects.size(); i++) {
-    result.setValueAtIndex(runtime, i, convertUnretainedObjCObjectToJSIValue(runtime, objects[i]));
+  jsi::Array result = jsi::Array(runtime, value.count);
+  for (size_t i = 0; i < value.count; i++) {
+    result.setValueAtIndex(runtime, i, convertObjCObjectToJSIValue(runtime, value[i]));
   }
   return result;
 }
 
-static std::vector<jsi::Value> convertNSArrayToStdVector(jsi::Runtime &runtime, __unsafe_unretained NSArray *value)
+static std::vector<jsi::Value> convertNSArrayToStdVector(jsi::Runtime &runtime, NSArray *value)
 {
-  std::vector<__unsafe_unretained id> objects = getObjects(value);
   std::vector<jsi::Value> result;
-  result.reserve(objects.size());
-  for (__unsafe_unretained id object : objects) {
-    result.emplace_back(convertUnretainedObjCObjectToJSIValue(runtime, object));
+  for (size_t i = 0; i < value.count; i++) {
+    result.emplace_back(convertObjCObjectToJSIValue(runtime, value[i]));
   }
   return result;
 }
 
-static jsi::ArrayBuffer convertRCTArrayBufferToJSIArrayBuffer(jsi::Runtime &runtime, RCTArrayBuffer *value)
+static jsi::ArrayBuffer convertNSMutableDataToJSIArrayBuffer(jsi::Runtime &runtime, NSMutableData *value)
 {
-  class RCTArrayBufferMutableBuffer final : public jsi::MutableBuffer {
+  class NSMutableDataBuffer final : public jsi::MutableBuffer {
    public:
-    explicit RCTArrayBufferMutableBuffer(RCTArrayBuffer *buffer)
-        : buffer_(buffer), data_(static_cast<uint8_t *>(buffer.mutableBytes)), size_(buffer.length)
-    {
-    }
+    explicit NSMutableDataBuffer(NSMutableData *data) : data_(data) {}
 
     size_t size() const override
     {
-      return size_;
+      return data_.length;
     }
 
     uint8_t *data() override
     {
-      return data_;
+      return static_cast<uint8_t *>(data_.mutableBytes);
     }
 
    private:
-    // Never read: retains the buffer so `data_` stays valid for the ArrayBuffer's lifetime.
-    [[maybe_unused]] RCTArrayBuffer *buffer_;
-    uint8_t *data_;
-    size_t size_;
+    NSMutableData *data_;
   };
 
-  // nil would yield a NULL pointer via ObjC nil-messaging and corrupt the ArrayBuffer.
+  // A nil NSMutableData would silently yield a NULL `mutableBytes` pointer
+  // (ObjC nil-messaging) and corrupt the resulting ArrayBuffer. Substitute a
+  // fresh empty NSMutableData so the wrapped pointer is always well-defined.
   if (value == nil) {
-    RCTLogWarn(@"convertRCTArrayBufferToJSIArrayBuffer: received nil RCTArrayBuffer; returning empty ArrayBuffer");
-    value = [RCTArrayBuffer arrayBufferWithLength:0];
+    RCTLogWarn(@"convertNSMutableDataToJSIArrayBuffer: received nil NSMutableData; returning empty ArrayBuffer");
+    value = [NSMutableData data];
   }
-
-  if (!value.isOwningBytes) {
-    value = [RCTArrayBuffer arrayBufferWithCopiedBytes:value.mutableBytes length:value.length];
-  }
-
-  return {runtime, std::make_shared<RCTArrayBufferMutableBuffer>(value)};
+  auto buffer = std::make_shared<NSMutableDataBuffer>(value);
+  return {runtime, std::move(buffer)};
 }
 
 jsi::Value convertObjCObjectToJSIValue(jsi::Runtime &runtime, id value)
 {
-  return convertUnretainedObjCObjectToJSIValue(runtime, value);
-}
-
-static jsi::Value convertUnretainedObjCObjectToJSIValue(jsi::Runtime &runtime, __unsafe_unretained id value)
-{
   if ([value isKindOfClass:[NSString class]]) {
-    return convertNSStringToJSI<jsi::String>(runtime, value);
+    return convertNSStringToJSIString(runtime, (NSString *)value);
   } else if ([value isKindOfClass:[NSNumber class]]) {
     if ([value isKindOfClass:[@YES class]]) {
       return convertNSNumberToJSIBoolean(runtime, (NSNumber *)value);
@@ -214,70 +134,18 @@ static jsi::Value convertUnretainedObjCObjectToJSIValue(jsi::Runtime &runtime, _
     return convertNSDictionaryToJSIObject(runtime, (NSDictionary *)value);
   } else if ([value isKindOfClass:[NSArray class]]) {
     return convertNSArrayToJSIArray(runtime, (NSArray *)value);
-  } else if ([value isKindOfClass:[RCTArrayBuffer class]]) {
-    return convertRCTArrayBufferToJSIArrayBuffer(runtime, (RCTArrayBuffer *)value);
+  } else if ([value isKindOfClass:[NSMutableData class]]) {
+    return convertNSMutableDataToJSIArrayBuffer(runtime, (NSMutableData *)value);
   } else if (value == (id)kCFNull) {
     return jsi::Value::null();
   }
   return jsi::Value::undefined();
 }
 
-static bool hasLoneSurrogate(const char16_t *chars, size_t length)
-{
-  bool hasSurrogate = false;
-  for (size_t i = 0; i < length; i++) {
-    hasSurrogate |= (chars[i] & 0xF800) == 0xD800;
-  }
-  if (!hasSurrogate) {
-    return false;
-  }
-  for (size_t i = 0; i < length; i++) {
-    if ((chars[i] & 0xFC00) == 0xD800 && i + 1 < length && (chars[i + 1] & 0xFC00) == 0xDC00) {
-      i++;
-    } else if ((chars[i] & 0xF800) == 0xD800) {
-      return true;
-    }
-  }
-  return false;
-}
-
 static NSString *convertJSIStringToNSString(jsi::Runtime &runtime, const jsi::String &value)
 {
-  // Copy the string's own ASCII or UTF-16 characters instead of converting them to UTF-8 and back.
-  NSString *result = nil;
-  size_t chunkCount = 0;
-  bool needsUTF8 = false;
-  auto readChunk = [&](bool ascii, const void *data, size_t length) {
-    if (++chunkCount > 1) {
-      needsUTF8 = true;
-      return;
-    }
-    if (ascii) {
-      result = [[NSString alloc] initWithBytes:data length:length encoding:NSASCIIStringEncoding];
-      return;
-    }
-    const auto *chars = static_cast<const char16_t *>(data);
-    // Strings used to reach native code through UTF-8, and decoding UTF-8 into an NSString drops a
-    // byte order mark (U+FEFF) at the start. Drop it here too, so native code gets the same string.
-    if (length > 0 && chars[0] == 0xFEFF) {
-      chars++;
-      length--;
-    }
-    // A lone surrogate can't be encoded as UTF-8, and native code often needs UTF-8, so such strings
-    // keep going through UTF-8, which replaces it as before.
-    if (hasLoneSurrogate(chars, length)) {
-      needsUTF8 = true;
-      return;
-    }
-    result = [[NSString alloc] initWithCharacters:reinterpret_cast<const unichar *>(chars) length:length];
-  };
-  value.getStringData(runtime, readChunk);
-
-  // Strings that arrive in several chunks also take the UTF-8 path. No runtime here splits strings.
-  if (needsUTF8 || (result == nil && chunkCount > 0)) {
-    auto utf8 = value.utf8(runtime);
-    result = [[NSString alloc] initWithBytes:utf8.data() length:utf8.size() encoding:NSUTF8StringEncoding];
-  }
+  auto utf8 = value.utf8(runtime);
+  NSString *result = [[NSString alloc] initWithBytes:utf8.data() length:utf8.size() encoding:NSUTF8StringEncoding];
   return result != nil ? result : @"";
 }
 
@@ -334,41 +202,23 @@ convertJSIFunctionToCallback(jsi::Runtime &rt, jsi::Function &&function, const s
   };
 }
 
-// Native-backed buffers are aliased and keep their backing store alive, so they stay valid for
-// as long as the module holds them. JS-heap buffers have nothing to retain — their bytes are
-// freed when the ArrayBuffer is collected or detached — so `mustCopyBytes` is set whenever the
-// invocation may outlive the JS call, and they are aliased only when it cannot. Engines that
-// don't hand out the backing MutableBuffer fall back to those JS-heap rules for every buffer.
-static RCTArrayBuffer *
-convertJSIArrayBufferToRCTArrayBuffer(jsi::Runtime &rt, const jsi::ArrayBuffer &arrayBuffer, BOOL mustCopyBytes)
+// Copy the ArrayBuffer's bytes into an NSMutableData. A zero-copy wrap is not
+// possible here: NSMutableData needs its own resizable backing store and cannot
+// alias a foreign buffer (even via initWithBytesNoCopy:length:deallocator:, which
+// copies eagerly for the mutable subclass). Copying also makes the result safe to
+// retain in a block, store, or dispatch to another thread, regardless of whether
+// the bytes were owned by JS (valid only for this callstack) or by a native
+// MutableBuffer (which the JS ArrayBuffer may GC concurrently).
+static NSMutableData *convertJSIArrayBufferToNSMutableData(jsi::Runtime &rt, const jsi::ArrayBuffer &value)
 {
-  if (auto nativeBuffer = arrayBuffer.tryGetMutableBuffer(rt)) {
-    auto keepAlive = std::move(nativeBuffer);
-    return [RCTArrayBuffer arrayBufferWithOwnedBytes:keepAlive->data()
-                                              length:keepAlive->size()
-                                             cleanup:^{
-                                               (void)keepAlive;
-                                             }];
-  }
-
-  void *bytes = arrayBuffer.data(rt);
-  size_t size = arrayBuffer.size(rt);
-
-  // The bytes belong to the JS heap -> async call.
-  if (mustCopyBytes) {
-    return [RCTArrayBuffer arrayBufferWithCopiedBytes:bytes length:size];
-  }
-
-  // The bytes belong to the JS heap -> sync call.
-  return [RCTArrayBuffer arrayBufferWithUnownedBytes:bytes length:size];
+  return [NSMutableData dataWithBytes:value.data(rt) length:value.size(rt)];
 }
 
 id convertJSIValueToObjCObject(
     jsi::Runtime &runtime,
     const jsi::Value &value,
     const std::shared_ptr<CallInvoker> &jsInvoker,
-    BOOL useNSNull,
-    BOOL mustCopyBytes)
+    BOOL useNSNull)
 {
   if (value.isUndefined() || (value.isNull() && !useNSNull)) {
     return nil;
@@ -394,7 +244,7 @@ id convertJSIValueToObjCObject(
       return convertJSIFunctionToCallback(runtime, o.getFunction(runtime), jsInvoker);
     }
     if (o.isArrayBuffer(runtime)) {
-      return convertJSIArrayBufferToRCTArrayBuffer(runtime, o.getArrayBuffer(runtime), mustCopyBytes);
+      return convertJSIArrayBufferToNSMutableData(runtime, o.getArrayBuffer(runtime));
     }
     return convertJSIObjectToNSDictionary(runtime, o, jsInvoker, useNSNull);
   }
@@ -752,7 +602,7 @@ jsi::Value ObjCTurboModule::convertReturnIdToJSIValue(
       break;
     }
     case StringKind: {
-      returnValue = convertNSStringToJSI<jsi::String>(runtime, (NSString *)result);
+      returnValue = convertNSStringToJSIString(runtime, (NSString *)result);
       break;
     }
     case ObjectKind: {
@@ -764,11 +614,11 @@ jsi::Value ObjCTurboModule::convertReturnIdToJSIValue(
       break;
     }
     case ArrayBufferKind: {
-      if (result != nil && ![result isKindOfClass:[RCTArrayBuffer class]]) {
-        RCTLogError(@"convertReturnIdToJSIValue: expected RCTArrayBuffer for ArrayBufferKind, got %@", [result class]);
+      if (result != nil && ![result isKindOfClass:[NSMutableData class]]) {
+        RCTLogError(@"convertReturnIdToJSIValue: expected NSMutableData for ArrayBufferKind, got %@", [result class]);
         break;
       }
-      returnValue = convertRCTArrayBufferToJSIArrayBuffer(runtime, (RCTArrayBuffer *)result);
+      returnValue = convertNSMutableDataToJSIArrayBuffer(runtime, (NSMutableData *)result);
       break;
     }
     case FunctionKind:
@@ -793,8 +643,9 @@ jsi::Value ObjCTurboModule::convertReturnIdToJSIValue(
  */
 NSString *ObjCTurboModule::getArgumentTypeName(jsi::Runtime &runtime, NSString *methodName, int argIndex)
 {
-  std::lock_guard<std::mutex> lock(methodInfosMutex_);
-  if (!argumentTypeNamesLoaded_) {
+  if (methodArgumentTypeNames_ == nullptr) {
+    NSMutableDictionary<NSString *, NSArray<NSString *> *> *methodArgumentTypeNames = [NSMutableDictionary new];
+
     unsigned int numberOfMethods;
     Class cls = [instance_ class];
     Method *methods = class_copyMethodList(object_getClass(cls), &numberOfMethods);
@@ -819,21 +670,19 @@ NSString *ObjCTurboModule::getArgumentTypeName(jsi::Runtime &runtime, NSString *
           [argumentTypes addObject:arguments[j].type];
         }
 
-        std::string_view otherMethodNameView = otherMethodName.UTF8String;
-        std::string_view normalizedOtherMethodName = otherMethodNameView.substr(0, otherMethodNameView.find(':'));
-        findOrCreateMethodInfo(normalizedOtherMethodName).argumentTypeNames = argumentTypes;
+        NSString *normalizedOtherMethodName = [otherMethodName componentsSeparatedByString:@":"][0];
+        methodArgumentTypeNames[normalizedOtherMethodName] = argumentTypes;
       }
 
       free(methods);
     }
 
-    argumentTypeNamesLoaded_ = true;
+    methodArgumentTypeNames_ = methodArgumentTypeNames;
   }
 
-  auto it = methodInfos_.find(std::string_view(methodName.UTF8String));
-  if (it != methodInfos_.end() && it->second.argumentTypeNames != nil) {
-    assert([it->second.argumentTypeNames count] > argIndex);
-    return it->second.argumentTypeNames[argIndex];
+  if (methodArgumentTypeNames_[methodName] != nullptr) {
+    assert([methodArgumentTypeNames_[methodName] count] > argIndex);
+    return methodArgumentTypeNames_[methodName][argIndex];
   }
 
   return nil;
@@ -846,8 +695,7 @@ void ObjCTurboModule::setInvocationArg(
     const jsi::Value &arg,
     size_t i,
     NSInvocation *inv,
-    NSMutableArray *retainedObjectsForInvocation,
-    bool mustCopyBytes)
+    NSMutableArray *retainedObjectsForInvocation)
 {
   if (arg.isBool()) {
     bool v = arg.getBool();
@@ -890,15 +738,13 @@ void ObjCTurboModule::setInvocationArg(
    * Convert arg to ObjC objects.
    */
   BOOL enableModuleArgumentNSNullConversionIOS = ReactNativeFeatureFlags::enableModuleArgumentNSNullConversionIOS();
-  id objCArg =
-      convertJSIValueToObjCObject(runtime, arg, jsInvoker_, enableModuleArgumentNSNullConversionIOS, mustCopyBytes);
+  id objCArg = convertJSIValueToObjCObject(runtime, arg, jsInvoker_, enableModuleArgumentNSNullConversionIOS);
 
   // A JS `null` in argument position must reach ObjC as `nil`; only nulls nested inside arrays and
   // dictionaries are preserved as `kCFNull`. Skipping `setArgument:` leaves the slot zeroed.
   if (enableModuleArgumentNSNullConversionIOS && objCArg == (id)kCFNull) {
     return;
   }
-
   if (objCArg != nullptr) {
     NSString *methodNameNSString = @(methodName);
 
@@ -932,19 +778,18 @@ void ObjCTurboModule::setInvocationArg(
     /**
      * Convert objects using RCTCxxConvert to structs.
      */
-    if ([objCArg isKindOfClass:[NSDictionary class]]) {
+    if ([objCArg isKindOfClass:[NSDictionary class]] && hasMethodArgConversionSelector(methodNameNSString, i)) {
       SEL methodArgConversionSelector = getMethodArgConversionSelector(methodNameNSString, i);
-      if (methodArgConversionSelector != nullptr) {
-        // Message dispatch logic from old infra (link:
-        // https://github.com/facebook/react-native/commit/6783694158057662fd7b11fc123c339b2b21bfe6#diff-263fc157dfce55895cdc16495b55d190R350)
-        RCTManagedPointer *(*convert)(id, SEL, id) = (__typeof__(convert))objc_msgSend;
-        RCTManagedPointer *box = convert([RCTCxxConvert class], methodArgConversionSelector, objCArg);
 
-        void *pointer = box.voidPointer;
-        [inv setArgument:&pointer atIndex:i + 2];
-        [retainedObjectsForInvocation addObject:box];
-        return;
-      }
+      // Message dispatch logic from old infra (link:
+      // https://github.com/facebook/react-native/commit/6783694158057662fd7b11fc123c339b2b21bfe6#diff-263fc157dfce55895cdc16495b55d190R350)
+      RCTManagedPointer *(*convert)(id, SEL, id) = (__typeof__(convert))objc_msgSend;
+      RCTManagedPointer *box = convert([RCTCxxConvert class], methodArgConversionSelector, objCArg);
+
+      void *pointer = box.voidPointer;
+      [inv setArgument:&pointer atIndex:i + 2];
+      [retainedObjectsForInvocation addObject:box];
+      return;
     }
   }
 
@@ -957,30 +802,9 @@ void ObjCTurboModule::setInvocationArg(
   }
 }
 
-ObjCTurboModule::MethodInfo &ObjCTurboModule::findOrCreateMethodInfo(std::string_view methodName)
-{
-  auto it = methodInfos_.find(methodName);
-  if (it == methodInfos_.end()) {
-    it = methodInfos_.emplace(std::string(methodName), MethodInfo{}).first;
-  }
-  return it->second;
-}
-
-NSMethodSignature *ObjCTurboModule::getMethodSignature(const char *methodName, SEL selector)
-{
-  std::lock_guard<std::mutex> lock(methodInfosMutex_);
-  MethodInfo &methodInfo = findOrCreateMethodInfo(methodName);
-  if (methodInfo.signature == nil) {
-    const NSObject<RCTBridgeModule> *module = instance_;
-    methodInfo.signature = [module methodSignatureForSelector:selector];
-  }
-  return methodInfo.signature;
-}
-
 NSInvocation *ObjCTurboModule::createMethodInvocation(
     jsi::Runtime &runtime,
     bool isSync,
-    bool mustCopyBytes,
     const char *methodName,
     SEL selector,
     const jsi::Value *args,
@@ -994,7 +818,8 @@ NSInvocation *ObjCTurboModule::createMethodInvocation(
     TurboModulePerfLogger::asyncMethodCallArgConversionStart(moduleName, methodName);
   }
 
-  NSMethodSignature *methodSignature = getMethodSignature(methodName, selector);
+  const NSObject<RCTBridgeModule> *module = instance_;
+  NSMethodSignature *methodSignature = [module methodSignatureForSelector:selector];
   if (count > methodSignature.numberOfArguments - 2) {
     throw jsi::JSError(
         runtime,
@@ -1008,7 +833,7 @@ NSInvocation *ObjCTurboModule::createMethodInvocation(
   for (size_t i = 0; i < count; i++) {
     const jsi::Value &arg = args[i];
     const std::string objCArgType = [methodSignature getArgumentTypeAtIndex:i + 2];
-    setInvocationArg(runtime, methodName, objCArgType, arg, i, inv, retainedObjectsForInvocation, mustCopyBytes);
+    setInvocationArg(runtime, methodName, objCArgType, arg, i, inv, retainedObjectsForInvocation);
   }
 
   if (isSync) {
@@ -1027,12 +852,6 @@ bool ObjCTurboModule::isMethodSync(TurboModuleMethodValueKind returnType)
   }
 
   return returnType != VoidKind && returnType != PromiseKind;
-}
-
-bool ObjCTurboModule::mustCopyJSHeapArrayBufferBytes(TurboModuleMethodValueKind returnType)
-{
-  // Void always dispatches via invokeAsync and promise may.
-  return returnType == VoidKind || returnType == PromiseKind;
 }
 
 ObjCTurboModule::ObjCTurboModule(const InitParams &params)
@@ -1055,7 +874,6 @@ jsi::Value ObjCTurboModule::invokeObjCMethod(
   const char *methodName = methodNameStr.c_str();
 
   bool isSyncInvocation = isMethodSync(returnType);
-  bool mustCopyBytes = mustCopyJSHeapArrayBufferBytes(returnType);
 
   if (isSyncInvocation) {
     TurboModulePerfLogger::syncMethodCallStart(moduleName, methodName);
@@ -1065,7 +883,7 @@ jsi::Value ObjCTurboModule::invokeObjCMethod(
 
   NSMutableArray *retainedObjectsForInvocation = [NSMutableArray arrayWithCapacity:count + 2];
   NSInvocation *inv = createMethodInvocation(
-      runtime, isSyncInvocation, mustCopyBytes, methodName, selector, args, count, retainedObjectsForInvocation);
+      runtime, isSyncInvocation, methodName, selector, args, count, retainedObjectsForInvocation);
 
   jsi::Value returnValue = jsi::Value::undefined();
 
@@ -1120,28 +938,36 @@ jsi::Value ObjCTurboModule::invokeObjCMethod(
 
 BOOL ObjCTurboModule::hasMethodArgConversionSelector(NSString *methodName, size_t argIndex)
 {
-  return getMethodArgConversionSelector(methodName, argIndex) != nullptr;
+  return (methodArgConversionSelectors_ != nullptr) && (methodArgConversionSelectors_[methodName] != nullptr) &&
+      ![methodArgConversionSelectors_[methodName][argIndex] isEqual:(id)kCFNull];
 }
 
 SEL ObjCTurboModule::getMethodArgConversionSelector(NSString *methodName, size_t argIndex)
 {
-  std::lock_guard<std::mutex> lock(methodInfosMutex_);
-  auto it = methodInfos_.find(std::string_view(methodName.UTF8String));
-  if (it == methodInfos_.end() || argIndex >= it->second.argConversionSelectors.size()) {
-    return nullptr;
-  }
-  return it->second.argConversionSelectors[argIndex];
+  assert(hasMethodArgConversionSelector(methodName, argIndex));
+  return (SEL)((NSValue *)methodArgConversionSelectors_[methodName][argIndex]).pointerValue;
 }
 
 void ObjCTurboModule::setMethodArgConversionSelector(NSString *methodName, size_t argIndex, NSString *fnName)
 {
-  const char *methodNameUTF8 = methodName.UTF8String;
-  std::lock_guard<std::mutex> lock(methodInfosMutex_);
-  std::vector<SEL> &selectors = findOrCreateMethodInfo(methodNameUTF8).argConversionSelectors;
-  if (selectors.empty()) {
-    selectors.resize(methodMap_.at(methodNameUTF8).argCount, nullptr);
+  if (methodArgConversionSelectors_ == nullptr) {
+    methodArgConversionSelectors_ = [NSMutableDictionary new];
   }
-  selectors.at(argIndex) = NSSelectorFromString(fnName);
+
+  if (methodArgConversionSelectors_[methodName] == nullptr) {
+    auto metaData = methodMap_.at([methodName UTF8String]);
+    auto argCount = metaData.argCount;
+
+    methodArgConversionSelectors_[methodName] = [NSMutableArray arrayWithCapacity:argCount];
+    for (int i = 0; i < argCount; i += 1) {
+      [methodArgConversionSelectors_[methodName] addObject:(id)kCFNull];
+    }
+  }
+
+  SEL selector = NSSelectorFromString(fnName);
+  NSValue *selectorValue = [NSValue valueWithPointer:selector];
+
+  methodArgConversionSelectors_[methodName][argIndex] = selectorValue;
 }
 
 void ObjCTurboModule::setEventEmitterCallback(EventEmitterCallback eventEmitterCallback)
