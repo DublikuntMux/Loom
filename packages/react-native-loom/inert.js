@@ -111,6 +111,28 @@ function inertValue(value) {
   };
 }
 const createScrollSource = () => ({x: inertValue(0), y: inertValue(0)});
+// Without the Loom renderer nothing is native: a source keeps what was set, its channels are plain inert values.
+const createSource = (name, channels) => {
+  const names = typeof channels === 'number' ? Array.from({length: channels}, (_, i) => String(i)) : channels;
+  const values = {};
+  const made = {
+    name,
+    id: 0,
+    channels: names,
+    set(channel, value) {
+      if (channel !== null && typeof channel === 'object') {
+        Object.assign(values, channel);
+      } else {
+        values[names[channel] ?? channel] = value;
+      }
+    },
+    read: channel => values[names[channel] ?? channel] ?? 0,
+  };
+  for (const channel of names) {
+    made[channel] = inertValue(0);
+  }
+  return made;
+};
 const createPanSource = () => ({x: inertValue(0), y: inertValue(0), active: inertValue(0)});
 const keyboard = {height: inertValue(0), progress: inertValue(0)};
 const useEnv = () => inertValue(0);
@@ -137,6 +159,13 @@ module.exports = {
   measureText,
   registerViewTransitionClass: () => {},
   LoomPerformance,
+  createSource,
+  useSource: (name, channels) => require('react').useState(() => createSource(name, channels))[0],
+  isNativeValue: () => false,
+  asProp: value => value,
+  toSpec: value => {
+    throw new TypeError(`Loom: toSpec() needs the Loom renderer; without it ${String(value)} is not a native value.`);
+  },
   createScrollSource,
   createPanSource,
   useScrollSource: () => require('react').useState(createScrollSource)[0],

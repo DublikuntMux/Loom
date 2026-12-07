@@ -17,6 +17,7 @@
 
 #include <react/renderer/animationbackend/LoomAnimatedProps.h>
 #include <react/renderer/loom/binding/LoomBinding.h>
+#include <react/renderer/loom/core/LoomSources.h>
 #include <react/renderer/loom/host/LoomHost.h>
 #include <react/renderer/uimanager/UIManagerBinding.h>
 #include <glog/logging.h>
@@ -129,6 +130,38 @@ std::shared_ptr<Instance> instanceFrom(const ContextContainer& contextContainer,
     return nullptr;
   }
   return Instance::in(contextContainer);
+}
+
+// ---- Native values ------------------------------------------------------------------------------------
+
+SourceInfo sourceCreate(const std::string& name, uint8_t channels) {
+  const auto named = LoomSources::shared().registerNamed(name, channels);
+  return {named.id, named.channels};
+}
+
+bool sourceFind(const std::string& name, SourceInfo& out) {
+  const auto named = LoomSources::shared().findNamed(name);
+  if (!named) {
+    return false;
+  }
+  out = {named->id, named->channels};
+  return true;
+}
+
+void sourcePublish(uint32_t id, uint8_t channel, double value) {
+  LoomSources::shared().publish(id, channel, value);
+}
+
+double sourceRead(uint32_t id, uint8_t channel) {
+  return LoomSources::shared().read(id, channel);
+}
+
+std::shared_ptr<void> expressionCompile(const folly::dynamic& spec) {
+  return LoomSources::compile(spec);
+}
+
+double expressionValue(const std::shared_ptr<void>& compiled) {
+  return LoomSources::shared().valueOf(compiled);
 }
 
 // ---- Notifications from the renderer ------------------------------------------------------------------

@@ -119,6 +119,59 @@ On a phone with no pointer, `inside` stays 0.
 
 `height` in points, followed every frame (interactive dismiss included); `progress` from 0 to 1.
 
+## Your own values
+
+A source does not have to come from the platform. `createSource` makes one that your code, or a native
+library, publishes numbers to. Each channel is a native value like `scroll.y`, so any prop can follow it
+without JavaScript running per frame.
+
+```tsx
+import {useSource} from 'react-native-loom';
+
+function Meter({level}: {level: number}) {
+  const meter = useSource('app.meter', ['level']);
+  meter.set('level', level); // publish from JavaScript, as often as you like
+  return <View style={{width: meter.level.interpolate([0, 1], [20, 220])}} />;
+}
+```
+
+The name finds the source from anywhere. A native library that publishes `app.meter` (in C++:
+`loom::Source::create("app.meter", 1).set(0, value)`) drives the same source from its own thread, with
+no JavaScript at all. Use `vendor.library.thing` names so two libraries never share one by accident.
+
+`source.set(channel, value)` takes a channel name or number, or an object of several
+(`source.set({x: 1, y: 2})`). `source.read(channel)` gives the current value.
+
+### Props of any library
+
+You can bind a prop of a view from any library on npm. No change to the library is needed. The value
+reaches the view as a prop update with a native commit, the way a layout length does:
+
+```tsx
+import LottieView from 'lottie-react-native';
+import {asProp, useScrollSource} from 'react-native-loom';
+
+function Check() {
+  const scroll = useScrollSource();
+  return (
+    <>
+      <ScrollView onScroll={scroll}>{/* ... */}</ScrollView>
+      <LottieView
+        source={require('./check.json')}
+        progress={asProp(scroll.y.interpolate([0, 300], [0, 1]))}
+      />
+    </>
+  );
+}
+```
+
+The Lottie animation plays as you scroll, with the scroll offset read and the prop updated natively. The
+library types its `progress` as a `number`, so `asProp` hands TypeScript the value as one; it changes nothing at
+run time. It works for any number prop, and for colors with `interpolate` and color outputs
+(`asProp<string>(...)`). A component that checks or
+converts the prop in JavaScript first can't take one (`Text`'s `numberOfLines`). Without the Loom renderer
+the prop gets its first value and stays there.
+
 ## Combining values
 
 A value combines with numbers and other values: `interpolate(inputs, outputs, {extrapolate, easing})`,

@@ -285,6 +285,13 @@
     },
     {
       "type": "platform",
+      "file": "Libraries/Renderer/loom/__tests__/LoomCustomSource-test.js",
+      "area": "misc",
+      "layer": "core",
+      "devOnly": true
+    },
+    {
+      "type": "platform",
       "file": "Libraries/Renderer/loom/__tests__/LoomPaint-test.js",
       "area": "misc",
       "layer": "core",

@@ -45,6 +45,15 @@ function useScrollSource() {
   return ref.current;
 }
 
+/** `createSource(name, channels)` for this component's lifetime. */
+function useSource(name, channels) {
+  const ref = React.useRef(null);
+  if (ref.current === null || ref.current.name !== name) {
+    ref.current = Sources.createSource(name, channels);
+  }
+  return ref.current;
+}
+
 /** A pan source for this component's lifetime: pass it to a View as `onTouchStart`. */
 function usePanSource(options) {
   const ref = React.useRef(null);
@@ -184,6 +193,11 @@ module.exports = {
   usePanSource,
   useGestureSource,
   usePointerSource,
+  useSource,
+  createSource: Sources.createSource,
+  isNativeValue: Sources.isNativeValue,
+  toSpec: Sources.toSpec,
+  asProp: Sources.asProp,
   createScrollSource: Sources.createScrollSource,
   createPanSource: Sources.createPanSource,
   createGestureSource: Sources.createGestureSource,
