@@ -4,6 +4,7 @@
 #include "LoomPaint.h"
 #include "LoomStyleMath.h"
 #include "LoomInteraction.h"
+#include "LoomInput.h"
 
 #include <folly/json.h>
 
@@ -37,14 +38,6 @@ LoomSources::WatchNotifier& watchNotifierHook() {
   static LoomSources::WatchNotifier hook;
   return hook;
 }
-LoomSources::PanAttacher& panHook() {
-  static LoomSources::PanAttacher hook;
-  return hook;
-}
-LoomSources::KeyboardTracker& keyboardHook() {
-  static LoomSources::KeyboardTracker hook;
-  return hook;
-}
 LoomSources::StuckReporter& stuckHook() {
   static LoomSources::StuckReporter hook;
   return hook;
@@ -54,6 +47,32 @@ template <typename Hook>
 Hook copyHook(Hook& hook) {
   std::lock_guard lock(hooksMutex());
   return hook;
+}
+
+/** The distinct sources of `keys` (a key is `source << 8 | channel`). */
+std::vector<uint32_t> distinctSources(const std::vector<uint64_t>& keys) {
+  std::vector<uint32_t> ids;
+  ids.reserve(keys.size());
+  for (const auto key : keys) {
+    ids.push_back(static_cast<uint32_t>(key >> 8));
+  }
+  std::sort(ids.begin(), ids.end());
+  ids.erase(std::unique(ids.begin(), ids.end()), ids.end());
+  return ids;
+}
+
+/** The point of `points` nearest `value`; 0 when there are none. */
+double nearest(const std::vector<double>& points, double value) {
+  if (points.empty()) {
+    return 0;
+  }
+  double best = points.front();
+  for (const double point : points) {
+    if (std::fabs(point - value) < std::fabs(best - value)) {
+      best = point;
+    }
+  }
+  return best;
 }
 
 std::string describe(const folly::dynamic& value) {
@@ -121,8 +140,23 @@ bool LoomSources::StickyGeometry::operator==(const StickyGeometry& other) const 
       inset == other.inset && endInset == other.endInset;
 }
 
+void LoomSources::defineBuiltin(uint32_t id, const char* name, uint8_t channels) {
+  auto& info = kinds_[id];
+  info.name = name;
+  info.channels = channels;
+  kindByName_[name] = id;
+}
+
 LoomSources& LoomSources::shared() {
-  static auto* sources = new LoomSources();
+  static auto* sources = [] {
+    auto* made = new LoomSources();
+    made->defineBuiltin(Scroll, "loom.scroll", 2);
+    made->defineBuiltin(Pan, "loom.pan", 6);
+    made->defineBuiltin(Gesture, "loom.gesture", 6);
+    made->defineBuiltin(Pointer, "loom.pointer", 3);
+    LoomInput::install(*made);
+    return made;
+  }();
   return *sources;
 }
 
@@ -136,23 +170,14 @@ void LoomSources::setLayoutApplier(LayoutApplier applier) {
   layoutHook() = std::move(applier);
 }
 
-void LoomSources::setPanAttacher(PanAttacher attacher) {
-  std::lock_guard lock(hooksMutex());
-  panHook() = std::move(attacher);
-}
-
-void LoomSources::setKeyboardTracker(KeyboardTracker tracker) {
-  std::lock_guard lock(hooksMutex());
-  keyboardHook() = std::move(tracker);
-}
-
 void LoomSources::setStuckReporter(StuckReporter reporter) {
   std::lock_guard lock(hooksMutex());
   stuckHook() = std::move(reporter);
 }
 
-void LoomSources::attach(Tag tag, uint32_t sourceId, Kind kind) {
+void LoomSources::attach(Tag tag, uint32_t sourceId, uint32_t kind) {
   used_.store(true, std::memory_order_relaxed);
+  std::vector<std::function<void(Tag, uint32_t)>> hooks;
   {
     std::lock_guard lock(mutex_);
     auto& list = producers_[tag];
@@ -165,15 +190,22 @@ void LoomSources::attach(Tag tag, uint32_t sourceId, Kind kind) {
     } else {
       list.emplace_back(sourceId, kind);
     }
-  }
-  if (kind != Kind::Scroll) {
-    if (auto attacher = copyHook(panHook())) {
-      attacher(tag, kind, true);
+    if (const auto found = kinds_.find(kind); found != kinds_.end()) {
+      for (const auto& entry : found->second.hooks) {
+        if (entry.second.attach) {
+          hooks.push_back(entry.second.attach);
+        }
+      }
     }
+  }
+  for (const auto& hook : hooks) {
+    hook(tag, sourceId);
   }
 }
 
-void LoomSources::detach(Tag tag, Kind kind) {
+void LoomSources::detach(Tag tag, uint32_t kind) {
+  std::vector<std::function<void(Tag, uint32_t)>> hooks;
+  uint32_t sourceId = 0;
   {
     std::lock_guard lock(mutex_);
     const auto found = producers_.find(tag);
@@ -181,24 +213,30 @@ void LoomSources::detach(Tag tag, Kind kind) {
       return;
     }
     auto& list = found->second;
-    const auto before = list.size();
-    list.erase(std::remove_if(list.begin(), list.end(), [kind](const auto& entry) { return entry.second == kind; }), list.end());
-    if (list.size() == before) {
+    const auto entry = std::find_if(list.begin(), list.end(), [kind](const auto& item) { return item.second == kind; });
+    if (entry == list.end()) {
       return;
     }
+    sourceId = entry->first;
+    list.erase(entry);
     if (list.empty()) {
       producers_.erase(found);
     }
-  }
-  if (kind != Kind::Scroll) {
-    if (auto attacher = copyHook(panHook())) {
-      attacher(tag, kind, false);
+    if (const auto info = kinds_.find(kind); info != kinds_.end()) {
+      for (const auto& item : info->second.hooks) {
+        if (item.second.detach) {
+          hooks.push_back(item.second.detach);
+        }
+      }
     }
+  }
+  for (const auto& hook : hooks) {
+    hook(tag, sourceId);
   }
 }
 
 void LoomSources::detach(Tag tag) {
-  std::vector<Kind> kinds;
+  std::vector<uint32_t> kinds;
   {
     std::lock_guard lock(mutex_);
     const auto found = producers_.find(tag);
@@ -214,7 +252,7 @@ void LoomSources::detach(Tag tag) {
   }
 }
 
-uint32_t LoomSources::producerOf(Tag tag, Kind kind) const {
+uint32_t LoomSources::producerOf(Tag tag, uint32_t kind) const {
   const auto found = producers_.find(tag);
   if (found == producers_.end()) {
     return 0;
@@ -225,6 +263,164 @@ uint32_t LoomSources::producerOf(Tag tag, Kind kind) const {
     }
   }
   return 0;
+}
+
+uint32_t LoomSources::sourceOf(Tag tag, uint32_t kind) {
+  std::lock_guard lock(mutex_);
+  return producerOf(tag, kind);
+}
+
+uint32_t LoomSources::registerKind(const std::string& name, uint8_t channels, KindHooks hooks) {
+  uint32_t id = 0;
+  {
+    std::lock_guard lock(mutex_);
+    const auto found = kindByName_.find(name);
+    if (found == kindByName_.end()) {
+      id = nextKind_++;
+      kindByName_[name] = id;
+      kinds_[id].name = name;
+    } else {
+      id = found->second;
+    }
+    auto& info = kinds_[id];
+    info.channels = std::max(info.channels, channels);
+  }
+  if (hooks.attach || hooks.detach) {
+    addKindHooks(id, std::move(hooks));
+  }
+  return id;
+}
+
+uint8_t LoomSources::kindChannels(uint32_t kind) {
+  std::lock_guard lock(mutex_);
+  const auto found = kinds_.find(kind);
+  return found == kinds_.end() ? 0 : found->second.channels;
+}
+
+uint64_t LoomSources::addKindHooks(uint32_t kind, KindHooks hooks) {
+  std::vector<std::pair<Tag, uint32_t>> producing;
+  auto attach = hooks.attach;
+  uint64_t token = 0;
+  {
+    std::lock_guard lock(mutex_);
+    token = nextToken_++;
+    kinds_[kind].hooks.emplace_back(token, std::move(hooks));
+    if (attach) {
+      // A library that loads after its views mounted still hears about them.
+      for (const auto& [tag, list] : producers_) {
+        for (const auto& [id, entryKind] : list) {
+          if (entryKind == kind) {
+            producing.emplace_back(tag, id);
+          }
+        }
+      }
+    }
+  }
+  for (const auto& [tag, id] : producing) {
+    attach(tag, id);
+  }
+  return token;
+}
+
+void LoomSources::removeKindHooks(uint64_t token) {
+  std::lock_guard lock(mutex_);
+  for (auto& [id, info] : kinds_) {
+    auto& hooks = info.hooks;
+    hooks.erase(std::remove_if(hooks.begin(), hooks.end(), [token](const auto& entry) { return entry.first == token; }), hooks.end());
+  }
+}
+
+void LoomSources::acquireLocked(const std::vector<uint64_t>& keys, DemandChanges& changes) {
+  for (const auto id : distinctSources(keys)) {
+    if (++demand_[id] == 1) {
+      changes.emplace_back(id, true);
+    }
+  }
+}
+
+void LoomSources::releaseLocked(const std::vector<uint64_t>& keys, DemandChanges& changes) {
+  for (const auto id : distinctSources(keys)) {
+    const auto found = demand_.find(id);
+    if (found != demand_.end() && --found->second <= 0) {
+      demand_.erase(found);
+      changes.emplace_back(id, false);
+    }
+  }
+}
+
+void LoomSources::fireDemand(const DemandChanges& changes) {
+  for (const auto& [id, wanted] : changes) {
+    std::vector<std::function<void(bool)>> hooks;
+    {
+      std::lock_guard lock(mutex_);
+      if (const auto found = demandHooks_.find(id); found != demandHooks_.end()) {
+        for (const auto& entry : found->second) {
+          hooks.push_back(entry.second);
+        }
+      }
+    }
+    for (const auto& hook : hooks) {
+      hook(wanted);
+    }
+  }
+}
+
+void LoomSources::retainSources(const std::vector<uint64_t>& keys) {
+  DemandChanges changes;
+  {
+    std::lock_guard lock(mutex_);
+    acquireLocked(keys, changes);
+  }
+  fireDemand(changes);
+}
+
+void LoomSources::releaseSources(const std::vector<uint64_t>& keys) {
+  DemandChanges changes;
+  {
+    std::lock_guard lock(mutex_);
+    releaseLocked(keys, changes);
+  }
+  fireDemand(changes);
+}
+
+uint64_t LoomSources::addDemandHook(uint32_t sourceId, std::function<void(bool)> hook) {
+  bool wanted = false;
+  uint64_t token = 0;
+  {
+    std::lock_guard lock(mutex_);
+    token = nextToken_++;
+    demandHooks_[sourceId].emplace_back(token, hook);
+    wanted = demand_.count(sourceId) != 0;
+  }
+  if (wanted) {
+    hook(true);
+  }
+  return token;
+}
+
+void LoomSources::removeDemandHook(uint64_t token) {
+  std::lock_guard lock(mutex_);
+  for (auto& [id, hooks] : demandHooks_) {
+    hooks.erase(std::remove_if(hooks.begin(), hooks.end(), [token](const auto& entry) { return entry.first == token; }), hooks.end());
+  }
+}
+
+bool LoomSources::demanded(uint32_t sourceId) {
+  std::lock_guard lock(mutex_);
+  return demand_.count(sourceId) != 0;
+}
+
+void LoomSources::trackKeyboard() {
+  DemandChanges changes;
+  {
+    std::lock_guard lock(mutex_);
+    if (keyboardPinned_) {
+      return;
+    }
+    keyboardPinned_ = true;
+    acquireLocked({keyOf(kKeyboardSource, 0)}, changes);
+  }
+  fireDemand(changes);
 }
 
 namespace {
@@ -536,28 +732,30 @@ void LoomSources::watch(uint32_t watchId, const folly::dynamic& expression) {
   used_.store(true, std::memory_order_relaxed);
   Watch watch;
   watch.root = parse(expression, watch.nodes, watch.sources);
-  bool keyboard = false;
+  DemandChanges changes;
   {
     std::lock_guard lock(mutex_);
-    unwatchLocked(watchId);
+    unwatchLocked(watchId, changes);
     watch.last = evaluate(watch.nodes, watch.root, false);
     for (const auto source : watch.sources) {
       watchDependents_[source].insert(watchId);
-      keyboard = keyboard || (source >> 8) == kKeyboardSource;
     }
+    acquireLocked(watch.sources, changes);
     watches_[watchId] = std::move(watch);
   }
-  if (keyboard) {
-    markKeyboard();
-  }
+  fireDemand(changes);
 }
 
 void LoomSources::unwatch(uint32_t watchId) {
-  std::lock_guard lock(mutex_);
-  unwatchLocked(watchId);
+  DemandChanges changes;
+  {
+    std::lock_guard lock(mutex_);
+    unwatchLocked(watchId, changes);
+  }
+  fireDemand(changes);
 }
 
-void LoomSources::unwatchLocked(uint32_t watchId) {
+void LoomSources::unwatchLocked(uint32_t watchId, DemandChanges& changes) {
   const auto found = watches_.find(watchId);
   if (found == watches_.end()) {
     return;
@@ -567,6 +765,7 @@ void LoomSources::unwatchLocked(uint32_t watchId) {
       dependents->second.erase(watchId);
     }
   }
+  releaseLocked(found->second.sources, changes);
   watches_.erase(found);
 }
 
@@ -606,36 +805,22 @@ void LoomSources::bind(Tag tag, const folly::dynamic& spec) {
   for (const auto& node : binding.nodes) {
     binding.followers = binding.followers || node.op == Expr::Op::Timing || node.op == Expr::Op::Spring;
   }
-  bool keyboard = false;
+  DemandChanges changes;
   {
     std::lock_guard lock(mutex_);
     if (const auto previous = bindings_.find(tag); previous != bindings_.end()) {
       for (const auto source : previous->second.sources) {
         dependents_[source].erase(tag);
       }
+      releaseLocked(previous->second.sources, changes);
     }
     for (const auto source : binding.sources) {
       dependents_[source].insert(tag);
-      keyboard = keyboard || (source >> 8) == kKeyboardSource;
     }
+    acquireLocked(binding.sources, changes);
     bindings_[tag] = std::move(binding);
   }
-  if (keyboard) {
-    markKeyboard();
-  }
-}
-
-void LoomSources::markKeyboard() {
-  {
-    std::lock_guard lock(mutex_);
-    if (keyboardTracked_) {
-      return;
-    }
-    keyboardTracked_ = true;
-  }
-  if (auto tracker = copyHook(keyboardHook())) {
-    tracker(true);
-  }
+  fireDemand(changes);
 }
 
 bool LoomSources::owns(Tag tag, LoomPropKey key) const {
@@ -660,22 +845,22 @@ bool LoomSources::owns(Tag tag, LoomPropKey key) const {
   return false;
 }
 
-bool LoomSources::keyboardUsed() {
-  std::lock_guard lock(mutex_);
-  return keyboardTracked_;
-}
-
 void LoomSources::unbind(Tag tag) {
-  std::lock_guard lock(mutex_);
-  const auto found = bindings_.find(tag);
-  if (found == bindings_.end()) {
-    return;
+  DemandChanges changes;
+  {
+    std::lock_guard lock(mutex_);
+    const auto found = bindings_.find(tag);
+    if (found == bindings_.end()) {
+      return;
+    }
+    for (const auto source : found->second.sources) {
+      dependents_[source].erase(tag);
+    }
+    releaseLocked(found->second.sources, changes);
+    bindings_.erase(found);
+    following_.erase(tag);
   }
-  for (const auto source : found->second.sources) {
-    dependents_[source].erase(tag);
-  }
-  bindings_.erase(found);
-  following_.erase(tag);
+  fireDemand(changes);
 }
 
 void LoomSources::dropTag(Tag tag) {
@@ -822,6 +1007,7 @@ void LoomSources::update(const std::vector<uint64_t>& keys, Tag scrollTag, bool 
   }
   std::unordered_set<Tag> tags;
   std::vector<std::pair<Tag, bool>> stuckChanges;
+  std::vector<std::pair<std::function<void(double)>, double>> observed;
   bool notify = false;
   {
     std::lock_guard lock(mutex_);
@@ -835,11 +1021,19 @@ void LoomSources::update(const std::vector<uint64_t>& keys, Tag scrollTag, bool 
       }
     }
     for (const auto id : watched) {
-      auto& watch = watches_[id];
+      const auto found = watches_.find(id);
+      if (found == watches_.end()) {
+        continue;
+      }
+      auto& watch = found->second;
       const double value = evaluate(watch.nodes, watch.root, false);
       if (value != watch.last) {
         watch.last = value;
-        watchChanges_.emplace_back(id, value);
+        if (watch.callback) {
+          observed.emplace_back(watch.callback, value);
+        } else {
+          watchChanges_.emplace_back(id, value);
+        }
       }
     }
     if (!watchChanges_.empty() && !watchNotified_) {
@@ -878,6 +1072,9 @@ void LoomSources::update(const std::vector<uint64_t>& keys, Tag scrollTag, bool 
     if (auto notifier = copyHook(watchNotifierHook())) {
       notifier();
     }
+  }
+  for (const auto& [callback, value] : observed) {
+    callback(value);
   }
 }
 
@@ -952,16 +1149,36 @@ void LoomSources::setValue(uint32_t sourceId, uint8_t channel, double value) {
   if (!used()) {
     return;
   }
-  const auto key = keyOf(sourceId, channel);
+  publishBatch(sourceId, {{channel, value}}, true, false);
+}
+
+void LoomSources::publishBatch(
+    uint32_t sourceId,
+    const std::vector<std::pair<uint8_t, double>>& values,
+    bool onUIThread,
+    bool markUsed) {
+  if (markUsed) {
+    used_.store(true, std::memory_order_relaxed);
+  }
+  std::vector<uint64_t> keys;
   {
     std::lock_guard lock(mutex_);
-    auto& stored = values_[key];
-    if (stored == value) {
-      return;
+    for (const auto& [channel, value] : values) {
+      const auto key = keyOf(sourceId, channel);
+      haltLocked(key);
+      const auto [found, inserted] = values_.try_emplace(key, value);
+      if (!inserted) {
+        if (found->second == value) {
+          continue;
+        }
+        found->second = value;
+      }
+      keys.push_back(key);
     }
-    stored = value;
   }
-  update({key}, 0, true);
+  if (!keys.empty() && used()) {
+    update(keys, 0, onUIThread);
+  }
 }
 
 void LoomSources::signalSet(uint32_t signalId, double value) {
@@ -993,24 +1210,75 @@ std::optional<LoomSources::NamedSource> LoomSources::findNamed(const std::string
 struct LoomSources::Compiled {
   std::vector<Expr> nodes;
   uint32_t root{0};
+  std::vector<uint64_t> sources;
+  folly::dynamic spec;
+
+  ~Compiled() {
+    LoomSources::shared().releaseSources(sources);
+  }
 };
 
-std::shared_ptr<LoomSources::Compiled> LoomSources::compile(const folly::dynamic& spec) {
+std::shared_ptr<LoomSources::Compiled> LoomSources::compile(const folly::dynamic& wrapped) {
+  const folly::dynamic* expression = &wrapped;
+  if (wrapped.isObject()) {
+    const auto* version = wrapped.get_ptr("v");
+    const auto* body = wrapped.get_ptr("e");
+    if (version == nullptr || body == nullptr || !version->isNumber() || version->asDouble() < 1 || version->asDouble() > kSpecVersion) {
+      return nullptr;
+    }
+    expression = body;
+  }
   auto compiled = std::make_shared<Compiled>();
-  std::vector<uint64_t> sources;
   try {
-    compiled->root = parse(spec, compiled->nodes, sources);
+    compiled->root = parse(*expression, compiled->nodes, compiled->sources);
   } catch (const std::exception&) {
+    compiled->sources.clear();
     return nullptr;
   }
+  compiled->spec = *expression;
   used_.store(true, std::memory_order_relaxed);
-  for (const auto source : sources) {
-    if ((source >> 8) == kKeyboardSource) {
-      shared().markKeyboard();
-      break;
-    }
-  }
+  shared().retainSources(compiled->sources);
   return compiled;
+}
+
+uint32_t LoomSources::observe(const std::shared_ptr<Compiled>& compiled, std::function<void(double)> callback) {
+  used_.store(true, std::memory_order_relaxed);
+  Watch watch;
+  watch.nodes = compiled->nodes;
+  watch.root = compiled->root;
+  watch.sources = compiled->sources;
+  watch.callback = std::move(callback);
+  DemandChanges changes;
+  uint32_t id = 0;
+  {
+    std::lock_guard lock(mutex_);
+    id = nextObserver_++;
+    watch.last = evaluate(watch.nodes, watch.root, false);
+    for (const auto source : watch.sources) {
+      watchDependents_[source].insert(id);
+    }
+    acquireLocked(watch.sources, changes);
+    watches_[id] = std::move(watch);
+  }
+  fireDemand(changes);
+  return id;
+}
+
+void LoomSources::unobserve(uint32_t id) {
+  unwatch(id);
+}
+
+std::vector<std::pair<uint32_t, uint8_t>> LoomSources::inputsOf(const std::shared_ptr<void>& compiled) {
+  const auto* expression = static_cast<const Compiled*>(compiled.get());
+  std::vector<std::pair<uint32_t, uint8_t>> inputs;
+  for (const auto key : expression->sources) {
+    inputs.emplace_back(static_cast<uint32_t>(key >> 8), static_cast<uint8_t>(key & 0xff));
+  }
+  return inputs;
+}
+
+folly::dynamic LoomSources::specOf(const std::shared_ptr<void>& compiled) {
+  return static_cast<const Compiled*>(compiled.get())->spec;
 }
 
 double LoomSources::valueOf(const std::shared_ptr<void>& compiled) {
@@ -1020,204 +1288,43 @@ double LoomSources::valueOf(const std::shared_ptr<void>& compiled) {
 }
 
 void LoomSources::publish(uint32_t sourceId, uint8_t channel, double value) {
-  used_.store(true, std::memory_order_relaxed);
-  const auto key = keyOf(sourceId, channel);
-  {
-    std::lock_guard lock(mutex_);
-    auto [found, inserted] = values_.try_emplace(key, value);
-    if (!inserted) {
-      if (found->second == value) {
-        return;
-      }
-      found->second = value;
-    }
-  }
-  update({key}, 0, false);
+  publishBatch(sourceId, {{channel, value}}, false, true);
 }
 
 void LoomSources::setSafeArea(double top, double right, double bottom, double left) {
-  const double values[4] = {top, right, bottom, left};
-  std::vector<uint64_t> keys;
-  {
-    std::lock_guard lock(mutex_);
-    for (uint8_t channel = 0; channel < 4; channel++) {
-      auto& stored = values_[keyOf(kEnvSource, channel)];
-      if (stored != values[channel]) {
-        stored = values[channel];
-        keys.push_back(keyOf(kEnvSource, channel));
-      }
-    }
-  }
-  if (!keys.empty() && used()) {
-    update(keys, 0, true);
-  }
+  publishBatch(kEnvSource, {{0, top}, {1, right}, {2, bottom}, {3, left}}, true, false);
 }
-
-namespace {
-
-double nearest(const std::vector<double>& points, double value) {
-  if (points.empty()) {
-    return 0;
-  }
-  double best = points.front();
-  for (const double point : points) {
-    if (std::fabs(point - value) < std::fabs(best - value)) {
-      best = point;
-    }
-  }
-  return best;
-}
-} // namespace
 
 void LoomSources::setSpringDriver(SpringDriver driver) {
   springDriver() = std::move(driver);
 }
 
-void LoomSources::setRelease(uint32_t sourceId, Release release) {
+void LoomSources::haltLocked(uint64_t key) {
+  motions_.erase(key);
+}
+
+void LoomSources::halt(uint32_t sourceId, uint8_t channel) {
   std::lock_guard lock(mutex_);
-  if (release.stay) {
-    holds_[sourceId];
-  }
-  springs_[sourceId].release = std::move(release);
+  haltLocked(keyOf(sourceId, channel));
 }
 
-void LoomSources::panned(Tag tag, double x, double y, bool active, double vx, double vy, int fingers) {
-  if (!used()) {
-    return;
-  }
-  std::vector<uint64_t> keys;
-  bool startSpring = false;
+void LoomSources::settle(uint32_t sourceId, uint8_t channel, Settle spec) {
+  used_.store(true, std::memory_order_relaxed);
+  const auto key = keyOf(sourceId, channel);
   {
     std::lock_guard lock(mutex_);
-    const auto id = producerOf(tag, Kind::Pan);
-    if (id == 0) {
-      return;
-    }
-    double outX = x;
-    double outY = y;
-    if (auto found = springs_.find(id); found != springs_.end()) {
-      auto& spring = found->second;
-      if (active) {
-        if (!spring.dragging) {
-          // A finger lands: the drag continues from where the view is (a running spring stops there).
-          spring.dragging = true;
-          spring.grabX = spring.x;
-          spring.grabY = spring.y;
-          spring.running = false;
-        }
-        outX = spring.grabX + x;
-        outY = spring.grabY + y;
-        spring.x = outX;
-        spring.y = outY;
-      } else if (spring.release.stay) {
-        // Released: the values stay, and the next drag continues from there.
-        spring.dragging = false;
-        outX = spring.x;
-        outY = spring.y;
-      } else {
-        spring.dragging = false;
-        // Released: spring from where the finger left, at its speed, to the snap point it was heading for.
-        constexpr double kProjection = 0.2;
-        spring.vx = vx;
-        spring.vy = vy;
-        spring.tx = nearest(spring.release.snapX, spring.x + vx * kProjection);
-        spring.ty = nearest(spring.release.snapY, spring.y + vy * kProjection);
-        spring.running = true;
-        startSpring = true;
-        outX = spring.x;
-        outY = spring.y;
-      }
-    }
-    const double next[] = {outX, outY, active ? 1.0 : 0.0, active ? vx : 0.0, active ? vy : 0.0, active ? double(fingers) : 0.0};
-    for (uint8_t channel = 0; channel < 6; ++channel) {
-      auto& stored = values_[keyOf(id, channel)];
-      if (stored != next[channel]) {
-        stored = next[channel];
-        keys.push_back(keyOf(id, channel));
-      }
-    }
+    constexpr double kProjection = 0.2;
+    const double current = values_[key];
+    Motion motion;
+    motion.velocity = spec.velocity;
+    motion.target = spec.snap.empty() ? spec.to : nearest(spec.snap, current + spec.velocity * kProjection);
+    motion.stiffness = spec.stiffness > 0 ? spec.stiffness : motion.stiffness;
+    motion.damping = spec.damping > 0 ? spec.damping : motion.damping;
+    motion.mass = spec.mass > 0 ? spec.mass : motion.mass;
+    motions_[key] = motion;
   }
-  if (!keys.empty()) {
-    update(keys, 0, true);
-  }
-  if (startSpring && springDriver()) {
+  if (springDriver()) {
     springDriver()();
-  }
-}
-
-void LoomSources::gestured(
-    Tag tag,
-    double scale,
-    double rotation,
-    double focalX,
-    double focalY,
-    bool pressed,
-    int fingers) {
-  if (!used()) {
-    return;
-  }
-  std::vector<uint64_t> keys;
-  {
-    std::lock_guard lock(mutex_);
-    const auto id = producerOf(tag, Kind::Gesture);
-    if (id == 0) {
-      return;
-    }
-    if (auto found = holds_.find(id); found != holds_.end()) {
-      // Stays: each pinch continues from where the last one ended.
-      auto& hold = found->second;
-      if (fingers >= 2) {
-        hold.pinching = true;
-        hold.lastScale = hold.scale * scale;
-        hold.lastRotation = hold.rotation + rotation;
-      } else if (hold.pinching) {
-        hold.pinching = false;
-        hold.scale = hold.lastScale;
-        hold.rotation = hold.lastRotation;
-      }
-      scale = hold.pinching ? hold.lastScale : hold.scale;
-      rotation = hold.pinching ? hold.lastRotation : hold.rotation;
-    }
-    const double next[] = {scale - 1, rotation, focalX, focalY, pressed ? 1.0 : 0.0, pressed ? double(fingers) : 0.0};
-    for (uint8_t channel = 0; channel < 6; ++channel) {
-      auto& stored = values_[keyOf(id, channel)];
-      if (stored != next[channel]) {
-        stored = next[channel];
-        keys.push_back(keyOf(id, channel));
-      }
-    }
-  }
-  if (!keys.empty()) {
-    update(keys, 0, true);
-  }
-}
-
-void LoomSources::pointed(Tag tag, double x, double y, bool inside) {
-  if (!used()) {
-    return;
-  }
-  std::vector<uint64_t> keys;
-  {
-    std::lock_guard lock(mutex_);
-    const auto id = producerOf(tag, Kind::Pointer);
-    if (id == 0) {
-      return;
-    }
-    const double next[] = {x, y, inside ? 1.0 : 0.0};
-    for (uint8_t channel = 0; channel < 3; ++channel) {
-      // Leaving keeps the last position: a hover effect fades out where the pointer left.
-      if (!inside && channel < 2) {
-        continue;
-      }
-      auto& stored = values_[keyOf(id, channel)];
-      if (stored != next[channel]) {
-        stored = next[channel];
-        keys.push_back(keyOf(id, channel));
-      }
-    }
-  }
-  if (!keys.empty()) {
-    update(keys, 0, true);
   }
 }
 
@@ -1227,32 +1334,24 @@ bool LoomSources::stepSprings(double dt) {
   {
     std::lock_guard lock(mutex_);
     dt = std::clamp(dt, 0.0, 0.05);
-    for (auto& [id, spring] : springs_) {
-      if (!spring.running) {
-        continue;
-      }
-      const auto& r = spring.release;
+    for (auto it = motions_.begin(); it != motions_.end();) {
+      auto& motion = it->second;
+      double& x = values_[it->first];
       // Semi-implicit Euler in small steps: stable for stiff springs at 60 or 120 Hz.
       constexpr int kSteps = 8;
       const double h = dt / kSteps;
       for (int i = 0; i < kSteps; i++) {
-        spring.vx += (-r.stiffness * (spring.x - spring.tx) - r.damping * spring.vx) / r.mass * h;
-        spring.vy += (-r.stiffness * (spring.y - spring.ty) - r.damping * spring.vy) / r.mass * h;
-        spring.x += spring.vx * h;
-        spring.y += spring.vy * h;
+        motion.velocity += (-motion.stiffness * (x - motion.target) - motion.damping * motion.velocity) / motion.mass * h;
+        x += motion.velocity * h;
       }
-      if (std::fabs(spring.x - spring.tx) < 0.1 && std::fabs(spring.y - spring.ty) < 0.1 &&
-          std::fabs(spring.vx) < 1 && std::fabs(spring.vy) < 1) {
-        spring.x = spring.tx;
-        spring.y = spring.ty;
-        spring.running = false;
+      keys.push_back(it->first);
+      if (std::fabs(x - motion.target) < 0.1 && std::fabs(motion.velocity) < 1) {
+        x = motion.target;
+        it = motions_.erase(it);
       } else {
         running = true;
+        ++it;
       }
-      values_[keyOf(id, 0)] = spring.x;
-      values_[keyOf(id, 1)] = spring.y;
-      keys.push_back(keyOf(id, 0));
-      keys.push_back(keyOf(id, 1));
     }
   }
   std::unordered_set<Tag> stepped;
@@ -1287,13 +1386,13 @@ void scrolled(Tag scrollTag, double x, double y) {
   LoomSources::shared().scrolled(scrollTag, x, y);
 }
 void panned(Tag tag, double x, double y, bool active, double vx, double vy, int fingers) {
-  LoomSources::shared().panned(tag, x, y, active, vx, vy, fingers);
+  LoomInput::shared().panned(tag, x, y, active, vx, vy, fingers);
 }
 void gestured(Tag tag, double scale, double rotation, double focalX, double focalY, bool pressed, int fingers) {
-  LoomSources::shared().gestured(tag, scale, rotation, focalX, focalY, pressed, fingers);
+  LoomInput::shared().gestured(tag, scale, rotation, focalX, focalY, pressed, fingers);
 }
 void pointed(Tag tag, double x, double y, bool inside) {
-  LoomSources::shared().pointed(tag, x, y, inside);
+  LoomInput::shared().pointed(tag, x, y, inside);
 }
 void keyboard(double height, double progress) {
   auto& sources = LoomSources::shared();

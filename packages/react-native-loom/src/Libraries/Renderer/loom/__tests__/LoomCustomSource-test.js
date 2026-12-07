@@ -32,7 +32,7 @@ describe('createSource', () => {
     };
     const source = Sources.createSource('acme.scene', ['yaw', 'pitch']);
     expect(source.id).toBe(0x40000001);
-    expect(Sources.toSpec(source.pitch.mul(2))).toEqual(['mul', ['source', 0x40000001, 1], 2]);
+    expect(Sources.toSpec(source.pitch.mul(2))).toEqual({v: 1, e: ['mul', ['source', 0x40000001, 1], 2]});
     source.set('yaw', 0.5);
     source.set({pitch: 1.5});
     source.set(1, 2);
@@ -63,5 +63,34 @@ describe('createSource', () => {
     source.set('yaw', 1);
     expect(source.read('yaw')).toBe(0);
     expect(Sources.isNativeValue(source.yaw)).toBe(true);
+  });
+
+  it('settles and halts a channel through the host', () => {
+    const settle = jest.fn();
+    const halt = jest.fn();
+    global.nativeFabricUIManager = {loomSourceRegister: () => 0x40000009, loomSourceSet: jest.fn(), loomSourceRead: () => 0, loomSourceSettle: settle, loomSourceHalt: halt};
+    const source = Sources.createSource('acme.motor', ['angle']);
+    source.settle('angle', {to: 90, velocity: 40, snap: [0, 90]});
+    source.halt(0);
+    expect(settle).toHaveBeenCalledWith(0x40000009, 0, {to: 90, velocity: 40, snap: [0, 90]});
+    expect(halt).toHaveBeenCalledWith(0x40000009, 0);
+    expect(() => source.settle('angle', {snap: ['a']})).toThrow(/snap/);
+    expect(() => source.settle('angle', {to: NaN})).toThrow(/number/);
+  });
+
+  it('defines a kind of per-view source and finds its prop', () => {
+    global.nativeFabricUIManager = {loomSourceKind: jest.fn((name, count) => 17)};
+    const kind = Sources.defineSourceKind('acme.video', {channels: ['time', 'duration'], prop: 'progressSource'});
+    expect(kind.id).toBe(17);
+    expect(Sources.getSourceProps()).toEqual(expect.arrayContaining(['onScroll', 'onTouchStart', 'onPointerMove', 'progressSource']));
+    const made = kind.create();
+    expect(Sources.isSource(made)).toBe(true);
+    expect(Sources.producersOf(made)).toEqual([[17, expect.any(Number)]]);
+    expect(Sources.toSpec(made.duration).e[0]).toBe('source');
+    expect(Sources.defineSourceKind('acme.video', {channels: ['time', 'duration'], prop: 'progressSource'})).toBe(kind);
+    expect(() => Sources.defineSourceKind('acme.video', {channels: ['time'], prop: 'progressSource'})).toThrow(/already defined/);
+    expect(() => Sources.defineSourceKind('loom.mine', {channels: ['a'], prop: 'p'})).toThrow(/Loom's own/);
+    expect(() => Sources.defineSourceKind('acme.x', {channels: ['name'], prop: 'p'})).toThrow(/channels/);
+    expect(() => Sources.defineSourceKind('acme.y', {channels: ['a']})).toThrow(/prop/);
   });
 });

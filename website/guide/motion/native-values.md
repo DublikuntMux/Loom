@@ -142,6 +142,28 @@ no JavaScript at all. Use `vendor.library.thing` names so two libraries never sh
 `source.set(channel, value)` takes a channel name or number, or an object of several
 (`source.set({x: 1, y: 2})`). `source.read(channel)` gives the current value.
 
+`source.settle(channel, {to, velocity, snap})` lets the native frame loop move a channel by itself, as a spring,
+until it rests (a new `set` stops it). It is how a pan source springs to a snap point on release.
+
+### A source per view
+
+Scroll offsets and pans belong to a view: each view that wants one produces its own. A native library can offer the
+same for its views. `defineSourceKind` names the kind, its channels and the prop a source goes in:
+
+```tsx
+import {defineSourceKind} from 'react-native-loom';
+
+const progress = defineSourceKind('acme.video', {channels: ['time', 'duration'], prop: 'progressSource'});
+
+function Player() {
+  const source = progress.use();
+  return <VideoView progressSource={source} style={{width: source.time.divide(source.duration).multiply(300)}} />;
+}
+```
+
+The library's native side hears which view produces the source and publishes into it
+(`loom::SourceKind::define`), see [Supporting Loom](/guide/compatibility/supporting-loom#_7-native-values).
+
 ### Props of any library
 
 You can bind a prop of a view from any library on npm. No change to the library is needed. The value

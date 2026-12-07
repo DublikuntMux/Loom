@@ -152,8 +152,68 @@ void sourcePublish(uint32_t id, uint8_t channel, double value) {
   LoomSources::shared().publish(id, channel, value);
 }
 
+void sourcePublishAll(uint32_t id, const double* values, size_t count) {
+  std::vector<std::pair<uint8_t, double>> batch;
+  batch.reserve(count);
+  for (size_t channel = 0; channel < count && channel < 255; channel++) {
+    batch.emplace_back(static_cast<uint8_t>(channel), values[channel]);
+  }
+  LoomSources::shared().publishBatch(id, batch, false, true);
+}
+
 double sourceRead(uint32_t id, uint8_t channel) {
   return LoomSources::shared().read(id, channel);
+}
+
+void sourceSettle(uint32_t id, uint8_t channel, const SettleSpec& spec) {
+  LoomSources::Settle settle;
+  settle.to = spec.to;
+  settle.velocity = spec.velocity;
+  settle.stiffness = spec.stiffness;
+  settle.damping = spec.damping;
+  settle.mass = spec.mass;
+  settle.snap = spec.snap;
+  LoomSources::shared().settle(id, channel, std::move(settle));
+}
+
+void sourceHalt(uint32_t id, uint8_t channel) {
+  LoomSources::shared().halt(id, channel);
+}
+
+uint64_t sourceDemand(uint32_t id, std::function<void(bool)> hook) {
+  return LoomSources::shared().addDemandHook(id, std::move(hook));
+}
+
+void sourceDemandCancel(uint64_t token) {
+  LoomSources::shared().removeDemandHook(token);
+}
+
+uint64_t kindDefine(
+    const std::string& name,
+    uint8_t channels,
+    std::function<void(Tag, SourceInfo)> attach,
+    std::function<void(Tag)> detach) {
+  if (name.empty() || name.rfind("loom.", 0) == 0) {
+    return 0;
+  }
+  auto& sources = LoomSources::shared();
+  const auto kind = sources.registerKind(name, channels);
+  LoomSources::KindHooks hooks;
+  hooks.attach = [attach = std::move(attach), kind](Tag tag, uint32_t id) {
+    if (attach) {
+      attach(tag, SourceInfo{id, LoomSources::shared().kindChannels(kind)});
+    }
+  };
+  hooks.detach = [detach = std::move(detach)](Tag tag, uint32_t) {
+    if (detach) {
+      detach(tag);
+    }
+  };
+  return sources.addKindHooks(kind, std::move(hooks));
+}
+
+void kindCancel(uint64_t token) {
+  LoomSources::shared().removeKindHooks(token);
 }
 
 std::shared_ptr<void> expressionCompile(const folly::dynamic& spec) {
@@ -162,6 +222,35 @@ std::shared_ptr<void> expressionCompile(const folly::dynamic& spec) {
 
 double expressionValue(const std::shared_ptr<void>& compiled) {
   return LoomSources::shared().valueOf(compiled);
+}
+
+std::vector<std::pair<uint32_t, uint8_t>> expressionInputs(const std::shared_ptr<void>& compiled) {
+  return LoomSources::inputsOf(compiled);
+}
+
+folly::dynamic expressionSpec(const std::shared_ptr<void>& compiled) {
+  return LoomSources::specOf(compiled);
+}
+
+uint32_t expressionObserve(const std::shared_ptr<void>& compiled, std::function<void(double)> callback) {
+  return LoomSources::shared().observe(std::static_pointer_cast<LoomSources::Compiled>(compiled), std::move(callback));
+}
+
+void expressionUnobserve(uint32_t id) {
+  LoomSources::shared().unobserve(id);
+}
+
+bool bindingCreate(Tag tag, const folly::dynamic& spec) {
+  try {
+    LoomSources::shared().bind(tag, spec);
+  } catch (const std::invalid_argument&) {
+    return false;
+  }
+  return true;
+}
+
+void bindingRelease(Tag tag) {
+  LoomSources::shared().unbind(tag);
 }
 
 // ---- Notifications from the renderer ------------------------------------------------------------------

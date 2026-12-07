@@ -67,15 +67,37 @@ registers through `loomSourceRegister` and publishes through `loomSourceSet`.
 
 `compile(spec)` parses an expression once, and `valueOf` evaluates it under the table's lock, from any thread.
 Followers (`timing`, `spring`) read as their target there, since a reader has no frame to step them over.
-Both are in the public API as `loom::Source` and `loom::Expression`
-(`react/loom/Loom.h`, API 4); see [Supporting Loom in your library](/guide/compatibility/supporting-loom#_7-native-values).
+A spec is `{v: 1, e: expression}` (a bare expression is version 1); one from a newer version, or with an unknown node,
+does not compile. All of this is public API (`react/loom/Loom.h`, API 4: `Source`, `SourceKind`, `Expression`,
+`Binding`); see [Supporting Loom in your library](/guide/compatibility/supporting-loom#_7-native-values).
 
-## Release springs
+## Kinds of source
 
-A pan source can spring on release. The platform reports the finger's velocity with each pan value;
-on release, the value springs from there to 0, or to the snap point the velocity points at. The
-platform's frame loop calls `stepSprings` each frame until every spring settles. A finger that grabs the
-view mid-spring starts from where the spring is.
+A scroll view's offset, a view's pan, gesture and pointer are kinds of per-view source: each has a name
+(`loom.scroll`, `loom.pan`, `loom.gesture`, `loom.pointer`), a channel count, and hooks that run when a view starts or
+stops producing it. The platform's recognizers are those hooks: they are added when a view produces the kind and
+removed when it stops. A library's kind (`loom::SourceKind::define`, `defineSourceKind` in JavaScript) is the same
+thing from id 16 up. JavaScript names the prop each kind's sources go in, so the renderer has no list of its own.
+
+`LoomInput` turns the platform's pan, gesture and pointer reports into channels with only what a library has:
+`sourceOf`, `publishBatch`, `read` and `settle`.
+
+## Demand
+
+Every binding, watch, observer and live compiled expression counts as a reader of the sources it reads. A source's
+demand hook hears the first reader arrive and the last one leave, and hears at once when it is added to a source that
+is already read. The platform's keyboard tracking is a demand hook of the keyboard source.
+
+## Settling and observing
+
+`settle(source, channel, {to, velocity, stiffness, damping, mass, snap})` moves a channel as a spring in the
+platform's frame loop (`stepSprings`) until it rests; a new value for the channel stops it. A pan's release is a
+settle per axis, from the finger's velocity, to the nearest snap point it heads for, and a finger that grabs the view
+mid-spring continues from where the value is. The platform's frame loop runs until every settle and follower
+rests.
+
+`observe(compiled, callback)` runs a native callback with an expression's value whenever it changes, on the thread
+that changed an input, outside the lock.
 
 ## Sticky views
 

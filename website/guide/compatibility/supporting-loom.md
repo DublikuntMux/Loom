@@ -384,18 +384,67 @@ level.set({rms, peak});                                    // or several channel
 with `toSpec(value)`, pass it to your native module as data, and compile it once:
 
 ```cpp
-auto expression = loom::Expression::compile(spec);  // nullopt when the spec is malformed
+auto expression = loom::Expression::compile(spec);  // nullopt when the spec is malformed, newer or unknown
 // on your own frame loop, any thread:
 camera.yaw = expression->value();
+expression->inputs();                               // the (source id, channel) pairs it reads
 ```
 
 `timing` and `spring` in the expression give their target: you have no Loom frame to follow them over, so smooth
-inside your own loop if you need it. A library written for Fabric alone keeps working: its props only get a number
-now and then. In JavaScript, `isNativeValue(value)` is false without the Loom renderer, so a library can use its own
-animation path there.
+inside your own loop if you need it. A spec is versioned (`{v: 1, e: expression}`): one from a newer Loom, or with a
+node this Loom does not know, does not compile, so check the result. A library written for Fabric alone keeps working:
+its props only get a number now and then. In JavaScript, `isNativeValue(value)` is false without the Loom renderer, so
+a library can use its own animation path there.
 
-Sources are process-wide and found by name; the name is the contract, so choose it once and keep it. Neither
-`Source` nor `Expression` needs a `Runtime`.
+**Hear changes.** `observe` calls you on the thread that changed an input, only when the value changes, until the
+returned handle is destroyed. It works on a channel and on an expression:
+
+```cpp
+auto sub = level.observe(0, [](double rms) { meter.setLevel(rms); });
+auto watch = expression->observe([](double yaw) { camera.setYaw(yaw); });
+```
+
+**Run only while wanted.** A sensor or a decoder should not run for nobody. `onDemand` calls you with `true` when
+something starts reading the source (a bound prop, an observer, a compiled expression) and with `false` when
+nothing does. Loom's own keyboard tracking works this way.
+
+```cpp
+auto demand = level.onDemand([](bool wanted) { wanted ? microphone.start() : microphone.stop(); });
+```
+
+**Let a value settle.** `settle` moves a channel by itself, in Loom's frame loop, as a spring from a velocity to a
+rest point, or to the nearest of several. Publishing a new value stops it. A pan's release is built from this.
+
+```cpp
+level.settle(0, {.velocity = v, .snap = {0, 100, 200}});
+level.halt(0);
+```
+
+**Bind a view of your own.** `loom::Binding` binds a view's props to expressions, so Loom writes them every time an
+input changes: paint in the UI frame, layout lengths and any other prop through a props patch, `transform` operations
+in the same frame. A view has one binding; destroying the handle removes it.
+
+```cpp
+auto binding = loom::Binding::bind(tag, {{"opacity", *fade}}, {{"translateY", *lift}});
+```
+
+**A source per view.** Scroll offsets, pans and pinches are kinds of source: each view that wants one produces its
+own, and the platform's recognizers start only for views that do. A library defines kinds the same way. In
+JavaScript, `defineSourceKind(name, {channels, prop})` gives the app `kind.create()` and `kind.use()`, and the source
+goes in `prop` of your view. In C++ you hear about it:
+
+```cpp
+auto kind = loom::SourceKind::define("acme.video", 2, {
+  .attach = [](Tag tag, loom::Source source) { /* hop to the main thread; publish time and duration into source */ },
+  .detach = [](Tag tag) { /* stop */ },
+});  // keep `kind` for as long as the library lives
+```
+
+`attach` runs on the JavaScript thread: find your view by its tag on the main thread yourself. Names starting with
+`loom.` are Loom's own.
+
+Sources are process-wide and found by name; the name is the contract, so choose it once and keep it. None of
+`Source`, `SourceKind`, `Expression` or `Binding` needs a `Runtime`.
 
 The example library publishes a source from a C++ thread (`publishSine`) and reads an expression back
 (`readExpression`); see `examples/loom-example-library/cpp/LoomExample.cpp`.

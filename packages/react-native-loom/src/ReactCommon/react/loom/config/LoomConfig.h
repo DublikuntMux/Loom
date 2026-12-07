@@ -40,8 +40,10 @@
  *      `setInitialMeasuredSizeTyped` hands them to the provider. `updateAnimatedProps(AnimatedPropBag)`
  *      converts the bag directly (layout props included) instead of through `folly::dynamic`.
  *   4: native values for libraries: `loom::Source` (a library publishes numbers that JavaScript binds to props, and
- *      that other native code reads) and `loom::Expression` (a library evaluates a native value's expression itself,
- *      on any thread, for what is not a view prop).
+ *      that other native code reads; it can `settle` a channel as a spring, hear when it is wanted with `onDemand`, and
+ *      `observe` it), `loom::SourceKind` (a kind of per-view source, like a scroll offset or a pan, with attach and
+ *      detach hooks), `loom::Expression` (a versioned expression a library evaluates, observes or reads the inputs of,
+ *      on any thread) and `loom::Binding` (binds a view's props to expressions natively).
  */
 #define LOOM_API_VERSION 4
 /** The oldest library API version this Loom still serves through `Runtime::from`. */

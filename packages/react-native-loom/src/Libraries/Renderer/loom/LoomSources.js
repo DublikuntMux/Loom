@@ -22,6 +22,8 @@ const KIND_GESTURE = 3;
 const KIND_POINTER = 4;
 const KEYBOARD_SOURCE = 1;
 const ENV_SOURCE = 2;
+// The version of the expression data `toSpec` gives a native library (`{v, e}`).
+const SPEC_VERSION = 1;
 
 const NUMBER_KEYS = new Set(['opacity', 'shadowOpacity', 'shadowRadius', 'elevation']);
 const COLOR_KEYS = new Set(['backgroundColor', 'tintColor', 'shadowColor']);
@@ -639,7 +641,61 @@ function source(kind, channels) {
   return made;
 }
 
-const SOURCE_RESERVED = new Set(['name', 'id', 'channels', 'set', 'read']);
+const SOURCE_RESERVED = new Set(['name', 'id', 'channels', 'set', 'read', 'settle', 'halt']);
+
+// The event props a source goes in, one per kind of per-view source: scroll in `onScroll`, pan and gesture in
+// `onTouchStart`, pointer in `onPointerMove`, and the prop of every kind a library defines.
+const sourceProps = ['onScroll', 'onTouchStart', 'onPointerMove'];
+const definedKinds = new Map();
+let nextKind = 16;
+const KIND_RESERVED = new Set(['name', 'length', 'id', 'with', 'call', 'apply', 'bind', 'toString', 'prototype', 'caller', 'arguments', 'constructor']);
+
+/** The props a source can go in: `onScroll`, `onTouchStart`, `onPointerMove` and the props of the kinds defined with `defineSourceKind`. */
+function getSourceProps() {
+  return sourceProps;
+}
+
+/**
+ * A kind of per-view source for a native library: `defineSourceKind('acme.video', {channels: ['time', 'duration'], prop:
+ * 'progressSource'})`. `kind.create()` makes a source of it; passed in `prop` of a view, the library's native code gets
+ * `attach(tag, source)` (`loom::SourceKind::define`) and publishes into it while the view produces it. Scroll, pan, gesture
+ * and pointer sources are kinds defined the same way.
+ */
+function defineSourceKind(name, options) {
+  if (typeof name !== 'string' || name.length === 0 || name.startsWith('loom.')) {
+    throw new TypeError(`Loom: defineSourceKind() takes a name like 'vendor.library.kind' ('loom.' is Loom's own), got ${String(name)}.`);
+  }
+  const channels = options != null ? options.channels : undefined;
+  const prop = options != null ? options.prop : undefined;
+  if (
+    !Array.isArray(channels) || channels.length < 1 || channels.length > 255 ||
+    channels.some(n => typeof n !== 'string' || n === '' || KIND_RESERVED.has(n)) || new Set(channels).size !== channels.length
+  ) {
+    throw new TypeError(
+      `Loom: defineSourceKind("${name}") takes channels: 1 to 255 distinct names (not ${[...KIND_RESERVED].join(', ')}), got ${JSON.stringify(channels)}.`,
+    );
+  }
+  if (typeof prop !== 'string' || prop.length === 0) {
+    throw new TypeError(`Loom: defineSourceKind("${name}") takes prop: the name of the prop its sources go in, got ${String(prop)}.`);
+  }
+  const existing = definedKinds.get(name);
+  if (existing !== undefined) {
+    if (existing.prop !== prop || existing.channels.join() !== channels.join()) {
+      throw new Error(`Loom: the source kind "${name}" is already defined with other channels or prop.`);
+    }
+    return existing;
+  }
+  used = true;
+  const ui = manager();
+  const id = ui != null && typeof ui.loomSourceKind === 'function' ? ui.loomSourceKind(name, channels.length) : nextKind++;
+  const names = channels.slice();
+  const kind = {name, id, channels: names, prop, create: () => source(id, names)};
+  definedKinds.set(name, kind);
+  if (!sourceProps.includes(prop)) {
+    sourceProps.push(prop);
+  }
+  return kind;
+}
 
 /**
  * A source of numbers made by your code or by a native library, found by `name`: `createSource('acme.scene',
@@ -689,6 +745,27 @@ function createSource(name, channels) {
         ui.loomSourceSet(id, index(channel), value);
       }
     },
+    /** The channel moves by itself to `to` (or the nearest of `snap`), as a spring from `velocity`. */
+    settle(channel, motion) {
+      const spec = motion == null ? {} : motion;
+      for (const key of ['to', 'velocity', 'stiffness', 'damping', 'mass']) {
+        if (spec[key] != null && (typeof spec[key] !== 'number' || !Number.isFinite(spec[key]))) {
+          throw new TypeError(`Loom: source "${name}" settle.${key} must be a number, got ${JSON.stringify(spec[key])}.`);
+        }
+      }
+      if (spec.snap != null && (!Array.isArray(spec.snap) || spec.snap.some(n => typeof n !== 'number' || !Number.isFinite(n)))) {
+        throw new TypeError(`Loom: source "${name}" settle.snap must be an array of numbers, got ${JSON.stringify(spec.snap)}.`);
+      }
+      if (native && typeof ui.loomSourceSettle === 'function') {
+        ui.loomSourceSettle(id, index(channel), spec);
+      }
+    },
+    /** Stops a settling channel where it is (a new `set` does too). */
+    halt(channel) {
+      if (native && typeof ui.loomSourceHalt === 'function') {
+        ui.loomSourceHalt(id, index(channel));
+      }
+    },
     read(channel) {
       return native ? ui.loomSourceRead(id, index(channel)) : 0;
     },
@@ -700,14 +777,14 @@ function createSource(name, channels) {
 }
 
 /**
- * The expression of a native value as plain data, for a native library to compile (`loom::Expression::compile` in C++)
- * and read on its own frame loop. Throws for anything that is not a native value; check with `isNativeValue` first.
+ * The expression of a native value as plain data (`{v: 1, e: expression}`), for a native library to compile
+ * (`loom::Expression::compile` in C++) and read, observe or bind on its own frame loop. Throws for anything that is not a native value; check with `isNativeValue` first.
  */
 function toSpec(value) {
   if (!isNativeValue(value)) {
     throw new TypeError(`Loom: toSpec() takes a native value (scroll.y, source.yaw.mul(2)...), got ${String(value)}.`);
   }
-  return JSON.parse(JSON.stringify(value.tree));
+  return {v: SPEC_VERSION, e: JSON.parse(JSON.stringify(value.tree))};
 }
 
 /**
@@ -1002,6 +1079,8 @@ module.exports = {
   noise,
   nativeValue,
   createSource,
+  defineSourceKind,
+  getSourceProps,
   toSpec,
   asProp,
   IS_SOURCE,
