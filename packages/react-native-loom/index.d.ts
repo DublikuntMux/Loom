@@ -852,7 +852,7 @@ export type LoomCustomSource<C extends string = string> = {
 
 /**
  * The source called `name`, made if it does not exist (a native library publishes the same one with
- * `loom::Source::create(name, channels)`). Pass the channel names, or how many channels there are.
+ * `loom::Source::create(runtime, name, channels)`). Pass the channel names, or how many channels there are.
  */
 export function createSource<const C extends string>(name: string, channels: readonly C[]): LoomCustomSource<C>;
 export function createSource(name: string, channels: number): LoomCustomSource;
@@ -868,7 +868,7 @@ export interface LoomSpec {
 }
 /**
  * A native value's expression as plain data, to hand to a native library that reads, observes or binds it on its own
- * frame loop (`loom::Expression::compile` in C++). Throws when `value` is not a native value.
+ * frame loop (`loom::Expression::compile(runtime, spec)` in C++). Throws when `value` is not a native value.
  */
 export function toSpec(value: LoomNativeValue): LoomSpec;
 /** How a channel moves by itself once something lets go: a spring from `velocity` to `to`, or to the nearest of `snap`. */

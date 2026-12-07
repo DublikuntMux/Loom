@@ -216,13 +216,22 @@ class LoomSources {
   /** Ids of named sources (`registerNamed`) start here; scroll, pan and the other built-in sources count up from 3. */
   static constexpr uint32_t kNamedBase = 0x40000000u;
 
-  /** A source a library or an app names (`"vendor.library.thing"`): process-wide, found by name, `channels` numbers. */
+  /** A source a library or an app names (`"vendor.library.thing"`): found by name within one renderer instance, `channels` numbers. */
   struct NamedSource {
     uint32_t id{0};
     uint8_t channels{0};
   };
-  /** The source called `name`; the same name is the same id, with at least `channels` channels. Any thread. */
-  NamedSource registerNamed(const std::string& name, uint8_t channels);
+  /**
+   * The source called `name`; the same name is the same id. Nullopt when `name` exists with another channel count (two
+   * libraries picked one name for different things). Ids are never reused, so a stale id reads nothing. Any thread.
+   */
+  std::optional<NamedSource> registerNamed(const std::string& name, uint8_t channels);
+  /**
+   * The renderer instance ended: releases what it owned (bindings, watches, motions, named sources and their values,
+   * custom kinds, sticky state). The platform's own sources, kinds and hooks stay. Libraries' own hooks and observers
+   * are released through their handles before this.
+   */
+  void endInstance();
   std::optional<NamedSource> findNamed(const std::string& name);
   /**
    * A new value of a source channel from any thread (the platform's own sources use `setValue` on the UI thread). Views
@@ -385,6 +394,7 @@ class LoomSources {
   mutable std::mutex mutex_;
   std::unordered_map<uint64_t, double> values_;
   std::unordered_map<std::string, NamedSource> named_;
+  uint32_t nextNamed_{1};
   struct Owned {
     uint64_t owner{0};
     Binding binding;

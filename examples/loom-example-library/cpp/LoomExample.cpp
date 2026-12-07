@@ -357,32 +357,6 @@ class LoomExampleModule : public TurboModule {
     methodMap_["stopPublishing"] = MethodMetadata{0, &LoomExampleModule::stopPublishing};
     methodMap_["readExpression"] = MethodMetadata{1, &LoomExampleModule::readExpression};
     methodMap_["kindReport"] = MethodMetadata{0, &LoomExampleModule::kindReport};
-#ifdef LOOM_EXAMPLE_NATIVE_VALUES
-    // A kind of per-view source: a view that produces `loomexample.pulse` in JavaScript starts at 1 and settles at 0.25
-    // by itself. The source tells this library when something reads it and hears each change.
-    auto state = kindState_;
-    loom::KindHooks hooks;
-    hooks.attach = [state](Tag, loom::Source source) {
-      state->attached++;
-      state->demand = source.onDemand([state](bool wanted) { state->wanted += wanted ? 1 : -1; });
-      state->observing = source.observe(0, [state](double value) {
-        state->heard++;
-        state->last = value;
-      });
-      source.set(0, 1.0);
-      loom::Settle motion;
-      motion.to = 0.25;
-      motion.stiffness = 120;
-      motion.damping = 18;
-      source.settle(0, motion);
-    };
-    hooks.detach = [state](Tag) {
-      state->detached++;
-      state->observing.cancel();
-      state->demand.cancel();
-    };
-    kind_ = loom::SourceKind::define("loomexample.pulse", 1, std::move(hooks));
-#endif
   }
 
   ~LoomExampleModule() override {
@@ -390,6 +364,44 @@ class LoomExampleModule : public TurboModule {
   }
 
  private:
+#ifdef LOOM_EXAMPLE_NATIVE_VALUES
+  // The library's native values belong to the React instance it runs in, which is known at the first call from JS.
+  // They end with it: a new instance (a reload) makes this module again and defines the kind afresh.
+  bool nativeValues(jsi::Runtime& rt) {
+    if (!values_) {
+      values_ = loom::Runtime::from(rt);
+      if (!values_) {
+        return false;
+      }
+      // A kind of per-view source: a view that produces `loomexample.pulse` in JavaScript starts at 1 and settles at 0.25
+      // by itself. The source tells this library when something reads it and hears each change.
+      auto state = kindState_;
+      loom::KindHooks hooks;
+      hooks.attach = [state](Tag, loom::Source source) {
+        state->attached++;
+        state->demand = source.onDemand([state](bool wanted) { state->wanted += wanted ? 1 : -1; });
+        state->observing = source.observe(0, [state](double value) {
+          state->heard++;
+          state->last = value;
+        });
+        source.set(0, 1.0);
+        loom::Settle motion;
+        motion.to = 0.25;
+        motion.stiffness = 120;
+        motion.damping = 18;
+        source.settle(0, motion);
+      };
+      hooks.detach = [state](Tag) {
+        state->detached++;
+        state->observing.cancel();
+        state->demand.cancel();
+      };
+      kind_ = loom::SourceKind::define(*values_, "loomexample.pulse", 1, std::move(hooks));
+    }
+    return true;
+  }
+#endif
+
   // The backend is created on first use, with the JS runtime of the call.
   Backend* backend(jsi::Runtime& rt) {
     if (!backend_) {
@@ -399,6 +411,9 @@ class LoomExampleModule : public TurboModule {
   }
 
   static jsi::Value renderer(jsi::Runtime& rt, TurboModule& self, const jsi::Value*, size_t) {
+#ifdef LOOM_EXAMPLE_NATIVE_VALUES
+    static_cast<LoomExampleModule&>(self).nativeValues(rt);
+#endif
     auto* backend = static_cast<LoomExampleModule&>(self).backend(rt);
     return backend ? jsi::Value(jsi::String::createFromAscii(rt, backend->name())) : jsi::Value::null();
   }
@@ -454,7 +469,14 @@ class LoomExampleModule : public TurboModule {
 #ifdef LOOM_EXAMPLE_NATIVE_VALUES
     auto& module = static_cast<LoomExampleModule&>(self);
     module.stopPublisher();
-    const auto source = loom::Source::create(args[0].asString(rt).utf8(rt), 1);
+    if (!module.nativeValues(rt)) {
+      return jsi::Value(false);
+    }
+    const auto created = loom::Source::create(*module.values_, args[0].asString(rt).utf8(rt), 1);
+    if (!created) {
+      return jsi::Value(false);
+    }
+    const auto source = *created;
     const double periodMs = args[1].asNumber();
     module.publishing_ = true;
     module.publisher_ = std::thread([source, periodMs, &running = module.publishing_] {
@@ -478,9 +500,13 @@ class LoomExampleModule : public TurboModule {
 
   // readExpression(spec): C++ compiles a native value's expression (`toSpec(value)`) and reads it now, the way a
   // library reads a value on its own frame loop. Null when the expression is malformed or Loom is not the renderer.
-  static jsi::Value readExpression(jsi::Runtime& rt, TurboModule&, const jsi::Value* args, size_t) {
+  static jsi::Value readExpression(jsi::Runtime& rt, TurboModule& self, const jsi::Value* args, size_t) {
 #ifdef LOOM_EXAMPLE_NATIVE_VALUES
-    if (const auto expression = loom::Expression::compile(jsi::dynamicFromValue(rt, args[0]))) {
+    auto& module = static_cast<LoomExampleModule&>(self);
+    if (!module.nativeValues(rt)) {
+      return jsi::Value::null();
+    }
+    if (const auto expression = loom::Expression::compile(*module.values_, jsi::dynamicFromValue(rt, args[0]))) {
       return jsi::Value(expression->value());
     }
 #endif
@@ -491,6 +517,7 @@ class LoomExampleModule : public TurboModule {
   static jsi::Value kindReport(jsi::Runtime& rt, TurboModule& self, const jsi::Value*, size_t) {
     auto report = jsi::Object(rt);
 #ifdef LOOM_EXAMPLE_NATIVE_VALUES
+    static_cast<LoomExampleModule&>(self).nativeValues(rt);
     const auto& state = *static_cast<LoomExampleModule&>(self).kindState_;
     report.setProperty(rt, "attached", static_cast<double>(state.attached));
     report.setProperty(rt, "detached", static_cast<double>(state.detached));
@@ -523,6 +550,7 @@ class LoomExampleModule : public TurboModule {
   };
   std::shared_ptr<KindState> kindState_ = std::make_shared<KindState>();
   loom::Subscription kind_;
+  std::optional<loom::Runtime> values_;
 #endif
 };
 

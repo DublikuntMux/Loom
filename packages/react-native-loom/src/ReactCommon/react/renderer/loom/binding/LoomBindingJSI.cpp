@@ -1353,8 +1353,13 @@ jsi::Value LoomBinding::get(
           if (!(channels >= 1 && channels <= 255)) {
             throw jsi::JSError(rt, "loomSourceRegister: a source has 1 to 255 channels");
           }
-          return static_cast<double>(
-              LoomSources::shared().registerNamed(args[0].asString(rt).utf8(rt), static_cast<uint8_t>(channels)).id);
+          const auto sourceName = args[0].asString(rt).utf8(rt);
+          const auto named = LoomSources::shared().registerNamed(sourceName, static_cast<uint8_t>(channels));
+          if (!named) {
+            throw jsi::JSError(
+                rt, "loomSourceRegister: '" + sourceName + "' already exists with another channel count; name yours vendor.library.thing");
+          }
+          return static_cast<double>(named->id);
         });
   }
   if (method == "loomSourceSet") {

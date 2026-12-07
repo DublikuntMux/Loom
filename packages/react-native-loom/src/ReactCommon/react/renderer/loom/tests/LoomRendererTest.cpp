@@ -5680,18 +5680,35 @@ TEST(LoomSourcesFollow, SpringSettlesOnTheTargetAndWatchesReportChanges) {
   sources.dropTag(kTag + 1);
 }
 
+LoomSources::NamedSource namedSource(LoomSources& sources, const std::string& name, uint8_t channels) {
+  return sources.registerNamed(name, channels).value();
+}
+
+// One React instance's ContextContainer with the loom host registered: what a library's `Runtime::from` needs.
+struct ApiInstance {
+  std::shared_ptr<ContextContainer> container{[] {
+    auto made = std::make_shared<ContextContainer>();
+    LoomHost::registerIn(*made, std::make_shared<TestLoomHost>());
+    return made;
+  }()};
+  loom::Runtime runtime{*loom::Runtime::from(*container)};
+  void end() const {
+    loom::internal::Instance::in(*container)->end();
+  }
+};
+
 TEST(LoomSourcesNamed, AnyThreadPublishesAndAnExpressionReadsIt) {
   auto& sources = LoomSources::shared();
-  const auto made = sources.registerNamed("test.scene", 2);
+  const auto made = namedSource(sources, "test.scene", 2);
   EXPECT_GE(made.id, LoomSources::kNamedBase);
   EXPECT_LT(made.id, LoomSources::kSignalBase);
-  // The same name is the same source, and it grows to the larger channel count.
-  const auto again = sources.registerNamed("test.scene", 3);
+  // The same name is the same source; another channel count for it is refused.
+  const auto again = namedSource(sources, "test.scene", 2);
   EXPECT_EQ(again.id, made.id);
-  EXPECT_EQ(again.channels, 3);
+  EXPECT_FALSE(sources.registerNamed("test.scene", 3).has_value());
   ASSERT_TRUE(sources.findNamed("test.scene").has_value());
   EXPECT_FALSE(sources.findNamed("test.nothing").has_value());
-  EXPECT_NE(sources.registerNamed("test.other", 1).id, made.id);
+  EXPECT_NE(namedSource(sources, "test.other", 1).id, made.id);
 
   const auto spec = folly::dynamic::array("mul", folly::dynamic::array("source", made.id, 1), 2);
   const auto compiled = LoomSources::compile(spec);
@@ -5811,7 +5828,7 @@ TEST(LoomSourcesKinds, AHookSeesEveryViewThatStartsAndStopsProducingAKind) {
 
 TEST(LoomSourcesDemand, ReadersCountAndTheHookHearsTheFirstAndTheLast) {
   auto& sources = LoomSources::shared();
-  const auto named = sources.registerNamed("test.demand.sensor", 1);
+  const auto named = namedSource(sources, "test.demand.sensor", 1);
   std::vector<bool> heard;
   const auto token = sources.addDemandHook(named.id, [&heard](bool wanted) { heard.push_back(wanted); });
   EXPECT_TRUE(heard.empty());
@@ -5840,7 +5857,7 @@ TEST(LoomSourcesDemand, ReadersCountAndTheHookHearsTheFirstAndTheLast) {
 
 TEST(LoomSourcesDemand, AHookAddedWhileWantedHearsItAtOnce) {
   auto& sources = LoomSources::shared();
-  const auto named = sources.registerNamed("test.demand.late", 1);
+  const auto named = namedSource(sources, "test.demand.late", 1);
   sources.bind(9965, folly::dynamic::object("props", folly::dynamic::object("opacity", folly::dynamic::array("source", named.id, 0))));
   bool wanted = false;
   const auto token = sources.addDemandHook(named.id, [&wanted](bool now) { wanted = now; });
@@ -5851,7 +5868,7 @@ TEST(LoomSourcesDemand, AHookAddedWhileWantedHearsItAtOnce) {
 
 TEST(LoomSourcesSettle, AChannelSpringsToTheNearestSnapAndANewValueStopsIt) {
   auto& sources = LoomSources::shared();
-  const auto named = sources.registerNamed("test.settle.channel", 1);
+  const auto named = namedSource(sources, "test.settle.channel", 1);
   int drivers = 0;
   LoomSources::setSpringDriver([&drivers] { drivers++; });
   sources.publish(named.id, 0, 40);
@@ -5879,7 +5896,7 @@ TEST(LoomSourcesSettle, AChannelSpringsToTheNearestSnapAndANewValueStopsIt) {
 
 TEST(LoomSourcesObserve, ACallbackHearsEveryChangeUntilItIsRemoved) {
   auto& sources = LoomSources::shared();
-  const auto named = sources.registerNamed("test.observe.value", 1);
+  const auto named = namedSource(sources, "test.observe.value", 1);
   const auto compiled = LoomSources::compile(folly::dynamic::array("mul", folly::dynamic::array("source", named.id, 0), 2));
   ASSERT_NE(compiled, nullptr);
   std::vector<double> heard;
@@ -5898,7 +5915,7 @@ TEST(LoomSourcesObserve, ACallbackHearsEveryChangeUntilItIsRemoved) {
 
 TEST(LoomSourcesNamed, ASpecIsVersionedAndUnknownThingsFailSafely) {
   auto& sources = LoomSources::shared();
-  const auto named = sources.registerNamed("test.spec.value", 1);
+  const auto named = namedSource(sources, "test.spec.value", 1);
   sources.publish(named.id, 0, 5);
   const folly::dynamic wrapped = folly::dynamic::object("v", 1)("e", folly::dynamic::array("add", folly::dynamic::array("source", named.id, 0), 1));
   const auto compiled = LoomSources::compile(wrapped);
@@ -5911,8 +5928,9 @@ TEST(LoomSourcesNamed, ASpecIsVersionedAndUnknownThingsFailSafely) {
 }
 
 TEST(LoomApiNativeValues, SourceExpressionBindingAndKindWorkThroughThePublicHeader) {
-  auto level = loom::Source::create("test.api.level", 2);
-  EXPECT_EQ(loom::Source::find("test.api.level")->id(), level.id());
+  ApiInstance api;
+  auto level = loom::Source::create(api.runtime, "test.api.level", 2).value();
+  EXPECT_EQ(loom::Source::find(api.runtime, "test.api.level")->id(), level.id());
   level.set({0.25, 0.75});
   EXPECT_EQ(level.get(1), 0.75);
 
@@ -5920,7 +5938,7 @@ TEST(LoomApiNativeValues, SourceExpressionBindingAndKindWorkThroughThePublicHead
   auto demand = level.onDemand([&wanted](bool now) { wanted.push_back(now); });
   std::vector<double> heard;
   {
-    auto expression = loom::Expression::compile(folly::dynamic::object("v", 1)("e", folly::dynamic::array("mul", folly::dynamic::array("source", level.id(), 1), 4)));
+    auto expression = loom::Expression::compile(api.runtime, folly::dynamic::object("v", 1)("e", folly::dynamic::array("mul", folly::dynamic::array("source", level.id(), 1), 4)));
     ASSERT_TRUE(expression.has_value());
     EXPECT_EQ(expression->value(), 3);
     EXPECT_EQ(expression->inputs().size(), 1u);
@@ -5937,11 +5955,11 @@ TEST(LoomApiNativeValues, SourceExpressionBindingAndKindWorkThroughThePublicHead
       }
     });
     {
-      auto binding = loom::Binding::bind(9971, {{"opacity", *loom::Expression::compile(folly::dynamic::array("source", level.id(), 0))}});
+      auto binding = loom::Binding::bind(api.runtime, 9971, {{"opacity", *loom::Expression::compile(api.runtime, folly::dynamic::array("source", level.id(), 0))}});
       ASSERT_TRUE(binding.has_value());
       level.set(0, 0.5);
       EXPECT_EQ(shown, 0.5);
-      EXPECT_FALSE(loom::Binding::bind(9972, {}, {{"opacity", *expression}}).has_value()); // not a transform operation
+      EXPECT_FALSE(loom::Binding::bind(api.runtime, 9972, {}, {{"opacity", *expression}}).has_value()); // not a transform operation
     }
     shown = -1;
     level.set(0, 0.9);
@@ -5952,7 +5970,7 @@ TEST(LoomApiNativeValues, SourceExpressionBindingAndKindWorkThroughThePublicHead
   EXPECT_FALSE(wanted.back());
 
   std::vector<std::pair<Tag, uint32_t>> views;
-  auto kind = loom::SourceKind::define("test.api.kind", 3, {[&views](Tag tag, loom::Source source) { views.emplace_back(tag, source.id()); }, nullptr});
+  auto kind = loom::SourceKind::define(api.runtime, "test.api.kind", 3, {[&views](Tag tag, loom::Source source) { views.emplace_back(tag, source.id()); }, nullptr});
   LoomSources::shared().attach(9981, 9982, LoomSources::shared().registerKind("test.api.kind", 3));
   ASSERT_EQ(views.size(), 1u);
   EXPECT_EQ(views[0].second, 9982u);
@@ -5962,7 +5980,7 @@ TEST(LoomApiNativeValues, SourceExpressionBindingAndKindWorkThroughThePublicHead
 
 TEST(LoomSourcesThreads, UICallbacksWaitForTheUIFrameAndKeepTheirOrder) {
   auto& sources = LoomSources::shared();
-  const auto named = sources.registerNamed("test.threads.value", 1);
+  const auto named = namedSource(sources, "test.threads.value", 1);
   int drivers = 0;
   LoomSources::setSpringDriver([&drivers] { drivers++; });
   const auto compiled = LoomSources::compile(folly::dynamic::array("source", named.id, 0));
@@ -6025,7 +6043,7 @@ TEST(LoomSourcesDemand, MotionSensorsRunWhileABindingReadsAMotionChannel) {
 
 TEST(LoomSourcesOwners, SeveralOwnersShareAViewAndTheNewestWinsPerKey) {
   auto& sources = LoomSources::shared();
-  const auto named = sources.registerNamed("test.owners.value", 2);
+  const auto named = namedSource(sources, "test.owners.value", 2);
   std::mutex mutex;
   double opacity = -1;
   double translateX = -1;
@@ -6105,6 +6123,61 @@ TEST(LoomSourcesOwners, SeveralOwnersShareAViewAndTheNewestWinsPerKey) {
   (void)scaleSeen;
   (void)transforms;
   LoomSources::setApplier(nullptr);
+}
+
+TEST(LoomApiNativeValues, EverythingALibraryRegisteredEndsWithTheInstance) {
+  ApiInstance api;
+  auto level = loom::Source::create(api.runtime, "test.life.level", 1).value();
+  EXPECT_FALSE(loom::Source::create(api.runtime, "test.life.level", 2).has_value()); // another channel count
+  EXPECT_EQ(loom::Source::create(api.runtime, "test.life.level", 1)->id(), level.id());
+
+  std::vector<bool> wanted;
+  auto demand = level.onDemand([&wanted](bool now) { wanted.push_back(now); });
+  std::vector<double> heard;
+  auto expression = loom::Expression::compile(api.runtime, folly::dynamic::array("source", level.id(), 0)).value();
+  auto observing = expression.observe([&heard](double value) { heard.push_back(value); });
+  auto binding = loom::Binding::bind(api.runtime, 9961, {{"opacity", expression}});
+  ASSERT_TRUE(binding.has_value());
+  int attached = 0;
+  auto kind = loom::SourceKind::define(api.runtime, "test.life.kind", 1, {[&attached](Tag, loom::Source) { attached++; }, nullptr});
+  level.set(0, 2);
+  EXPECT_EQ(level.get(0), 2);
+  EXPECT_EQ(heard, (std::vector<double>{2}));
+  EXPECT_TRUE(LoomSources::shared().owns(9961, LoomKey::Opacity));
+
+  api.end();
+  EXPECT_FALSE(LoomSources::shared().owns(9961, LoomKey::Opacity));
+  EXPECT_FALSE(LoomSources::shared().demanded(level.id()));
+  EXPECT_FALSE(wanted.empty());
+  EXPECT_FALSE(wanted.back()); // the demand hook heard the last reader leave
+  level.set(0, 5); // a handle from before does nothing
+  EXPECT_EQ(level.get(0), 0);
+  EXPECT_EQ(heard, (std::vector<double>{2}));
+  EXPECT_FALSE(loom::Source::find(api.runtime, "test.life.level").has_value());
+  EXPECT_FALSE(loom::Source::create(api.runtime, "test.life.again", 1).has_value());
+  EXPECT_FALSE(loom::Expression::compile(api.runtime, folly::dynamic::array("source", level.id(), 0)).has_value());
+  LoomSources::shared().attach(9962, 9963, LoomSources::shared().registerKind("test.life.kind", 1));
+  EXPECT_EQ(attached, 0); // its hooks are gone
+  LoomSources::shared().dropTag(9962);
+  binding.reset(); // releasing after the end is safe
+  kind.cancel();
+  demand.cancel();
+}
+
+TEST(LoomApiNativeValues, ANewInstanceStartsWithoutTheOldOnesSources) {
+  loom::internal::SourceInfo before;
+  {
+    ApiInstance first;
+    auto old = loom::Source::create(first.runtime, "test.life.fresh", 1).value();
+    old.set(0, 7);
+    before = {old.id(), 1};
+    first.end();
+  }
+  ApiInstance second;
+  auto again = loom::Source::create(second.runtime, "test.life.fresh", 1).value();
+  EXPECT_NE(again.id(), before.id); // ids are never reused, so a stale handle cannot reach a new source
+  EXPECT_EQ(again.get(0), 0);
+  EXPECT_TRUE(loom::Source::create(second.runtime, "test.life.fresh", 1).has_value());
 }
 
 } // namespace facebook::react

@@ -136,8 +136,9 @@ function Meter({level}: {level: number}) {
 ```
 
 The name finds the source from anywhere. A native library that publishes `app.meter` (in C++:
-`loom::Source::create("app.meter", 1).set(0, value)`) drives the same source from its own thread, with
-no JavaScript at all. Use `vendor.library.thing` names so two libraries never share one by accident.
+`loom::Source::create(runtime, "app.meter", 1)->set(0, value)`) drives the same source from its own thread, with
+no JavaScript at all. Use `vendor.library.thing` names so two libraries never share one by accident: a name with a
+different channel count than the existing source is an error.
 
 `source.set(channel, value)` takes a channel name or number, or an object of several
 (`source.set({x: 1, y: 2})`). `source.read(channel)` gives the current value.

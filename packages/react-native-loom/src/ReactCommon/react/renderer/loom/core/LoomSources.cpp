@@ -1321,17 +1321,60 @@ void LoomSources::signalSet(uint32_t signalId, double value) {
   publish(kSignalBase | signalId, 0, value);
 }
 
-LoomSources::NamedSource LoomSources::registerNamed(const std::string& name, uint8_t channels) {
+std::optional<LoomSources::NamedSource> LoomSources::registerNamed(const std::string& name, uint8_t channels) {
   used_.store(true, std::memory_order_relaxed);
   std::lock_guard lock(mutex_);
   const auto found = named_.find(name);
   if (found != named_.end()) {
-    found->second.channels = std::max(found->second.channels, channels);
+    if (found->second.channels != channels) {
+      return std::nullopt;
+    }
     return found->second;
   }
-  const NamedSource made{kNamedBase | static_cast<uint32_t>(named_.size() + 1), channels};
+  const NamedSource made{kNamedBase | nextNamed_++, channels};
   named_.emplace(name, made);
   return made;
+}
+
+void LoomSources::endInstance() {
+  DemandChanges changes;
+  {
+    std::lock_guard lock(mutex_);
+    bindings_.clear();
+    dependents_.clear();
+    following_.clear();
+    watches_.clear();
+    // Nothing of the instance reads anything any more, whoever still holds a compiled expression: a sensor that was
+    // running for it hears that it is not wanted.
+    for (const auto& [id, count] : demand_) {
+      changes.emplace_back(id, false);
+    }
+    demand_.clear();
+    keyboardPinned_ = false;
+    watchDependents_.clear();
+    watchChanges_.clear();
+    watchNotified_ = false;
+    motions_.clear();
+    uiTasks_.clear();
+    stickies_.clear();
+    stickiesByScroll_.clear();
+    dirtySticky_.clear();
+    scrollOffsets_.clear();
+    named_.clear();
+    for (auto it = values_.begin(); it != values_.end();) {
+      const auto id = static_cast<uint32_t>(it->first >> 8);
+      it = id >= kNamedBase && id < kSignalBase ? values_.erase(it) : std::next(it);
+    }
+    for (auto it = kinds_.begin(); it != kinds_.end();) {
+      if (it->first >= kFirstCustomKind) {
+        kindByName_.erase(it->second.name);
+        it = kinds_.erase(it);
+      } else {
+        ++it;
+      }
+    }
+  }
+  fireDemand(changes);
 }
 
 std::optional<LoomSources::NamedSource> LoomSources::findNamed(const std::string& name) {

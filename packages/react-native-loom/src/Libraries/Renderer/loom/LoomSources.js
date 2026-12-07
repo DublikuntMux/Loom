@@ -701,7 +701,7 @@ function defineSourceKind(name, options) {
  * A source of numbers made by your code or by a native library, found by `name`: `createSource('acme.scene',
  * ['yaw', 'pitch'])`. Each channel is a native value (`source.yaw.mul(2)`) that any prop can follow with no JavaScript
  * per frame; `source.set({yaw: 0.3})` publishes from JavaScript, and a native library publishes the same source with
- * `loom::Source::create(name, channels)`. The same name is the same source, so use `vendor.library.thing`.
+ * `loom::Source::create(runtime, name, channels)`. The same name is the same source, so use `vendor.library.thing`.
  */
 function createSource(name, channels) {
   if (typeof name !== 'string' || name.length === 0) {
@@ -778,7 +778,7 @@ function createSource(name, channels) {
 
 /**
  * The expression of a native value as plain data (`{v: 1, e: expression}`), for a native library to compile
- * (`loom::Expression::compile` in C++) and read, observe or bind on its own frame loop. Throws for anything that is not a native value; check with `isNativeValue` first.
+ * (`loom::Expression::compile(runtime, spec)` in C++) and read, observe or bind on its own frame loop. Throws for anything that is not a native value; check with `isNativeValue` first.
  */
 function toSpec(value) {
   if (!isNativeValue(value)) {
