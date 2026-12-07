@@ -26,6 +26,7 @@
 #include <gtest/gtest.h>
 #include <thread>
 #include "../core/LoomInput.h"
+#include "../core/LoomPaint.h"
 #include "../../../loom/Loom.h"
 #include <react/renderer/loom/core/LoomSources.h>
 #include <react/renderer/components/view/ViewComponentDescriptor.h>
@@ -5957,6 +5958,69 @@ TEST(LoomApiNativeValues, SourceExpressionBindingAndKindWorkThroughThePublicHead
   EXPECT_EQ(views[0].second, 9982u);
   LoomSources::shared().dropTag(9981);
   kind.cancel();
+}
+
+TEST(LoomSourcesThreads, UICallbacksWaitForTheUIFrameAndKeepTheirOrder) {
+  auto& sources = LoomSources::shared();
+  const auto named = sources.registerNamed("test.threads.value", 1);
+  int drivers = 0;
+  LoomSources::setSpringDriver([&drivers] { drivers++; });
+  const auto compiled = LoomSources::compile(folly::dynamic::array("source", named.id, 0));
+  ASSERT_NE(compiled, nullptr);
+  std::vector<std::string> log;
+  const auto observed = sources.observe(compiled, [&log](double value) { log.push_back("ui:" + std::to_string(int(value))); }, true);
+  const auto plain = sources.observe(compiled, [&log](double value) { log.push_back("now:" + std::to_string(int(value))); });
+  std::thread([&] {
+    sources.publish(named.id, 0, 1);
+    sources.publish(named.id, 0, 2);
+  }).join();
+  EXPECT_EQ(log, (std::vector<std::string>{"now:1", "now:2"}));
+  EXPECT_GT(drivers, 0);
+  EXPECT_FALSE(sources.stepSprings(1.0 / 60)); // the queue drained: the loop can stop
+  EXPECT_EQ(log, (std::vector<std::string>{"now:1", "now:2", "ui:1", "ui:2"}));
+  EXPECT_FALSE(sources.stepSprings(1.0 / 60));
+  sources.unobserve(observed);
+  sources.unobserve(plain);
+
+  std::vector<std::string> hooks;
+  const auto kind = sources.registerKind("test.threads.kind", 1);
+  LoomSources::KindHooks kindHooks;
+  kindHooks.onUIThread = true;
+  kindHooks.attach = [&hooks](Tag tag, uint32_t) { hooks.push_back("attach" + std::to_string(tag)); };
+  kindHooks.detach = [&hooks](Tag tag, uint32_t) { hooks.push_back("detach" + std::to_string(tag)); };
+  const auto token = sources.addKindHooks(kind, kindHooks);
+  sources.attach(9991, 9992, kind);
+  sources.dropTag(9991);
+  EXPECT_TRUE(hooks.empty());
+  sources.stepSprings(1.0 / 60);
+  EXPECT_EQ(hooks, (std::vector<std::string>{"attach9991", "detach9991"}));
+  sources.removeKindHooks(token);
+
+  std::vector<bool> wanted;
+  const auto demand = sources.addDemandHook(named.id, [&wanted](bool now) { wanted.push_back(now); }, true);
+  sources.bind(9993, folly::dynamic::object("props", folly::dynamic::object("opacity", folly::dynamic::array("source", named.id, 0))));
+  EXPECT_TRUE(wanted.empty());
+  sources.stepSprings(1.0 / 60);
+  EXPECT_EQ(wanted, (std::vector<bool>{true}));
+  sources.removeDemandHook(demand);
+  sources.unbind(9993);
+  LoomSources::setSpringDriver(nullptr);
+}
+
+TEST(LoomSourcesDemand, MotionSensorsRunWhileABindingReadsAMotionChannel) {
+  std::vector<bool> motion;
+  LoomPaint::setMotionHandler([&motion](bool on) { motion.push_back(on); });
+  auto& sources = LoomSources::shared();
+  const auto gravityY = LoomSources::kSignalBase | (LoomPaint::kMotionSignal + 1);
+  const auto shake = LoomSources::kSignalBase | (LoomPaint::kMotionSignal + 6);
+  sources.bind(9994, folly::dynamic::object("props", folly::dynamic::object("opacity", folly::dynamic::array("source", gravityY, 0))));
+  sources.bind(9995, folly::dynamic::object("props", folly::dynamic::object("opacity", folly::dynamic::array("source", shake, 0))));
+  EXPECT_EQ(motion, (std::vector<bool>{true})); // one start for both
+  sources.unbind(9994);
+  EXPECT_EQ(motion.size(), 1u);
+  sources.unbind(9995);
+  EXPECT_EQ(motion, (std::vector<bool>{true, false}));
+  LoomPaint::setMotionHandler(nullptr);
 }
 
 } // namespace facebook::react

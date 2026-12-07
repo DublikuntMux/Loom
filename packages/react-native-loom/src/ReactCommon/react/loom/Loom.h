@@ -212,20 +212,21 @@ void sourcePublishAll(uint32_t id, const double* values, size_t count);
 double sourceRead(uint32_t id, uint8_t channel);
 void sourceSettle(uint32_t id, uint8_t channel, const SettleSpec& spec);
 void sourceHalt(uint32_t id, uint8_t channel);
-uint64_t sourceDemand(uint32_t id, std::function<void(bool)> hook);
+uint64_t sourceDemand(uint32_t id, std::function<void(bool)> hook, bool onUIThread);
 void sourceDemandCancel(uint64_t token);
 /** Returns a token for `kindCancel`, or 0 when the name is not allowed (`loom.` is Loom's own). */
 uint64_t kindDefine(
     const std::string& name,
     uint8_t channels,
     std::function<void(Tag, SourceInfo)> attach,
-    std::function<void(Tag)> detach);
+    std::function<void(Tag)> detach,
+    bool onUIThread);
 void kindCancel(uint64_t token);
 std::shared_ptr<void> expressionCompile(const folly::dynamic& spec);
 double expressionValue(const std::shared_ptr<void>& compiled);
 std::vector<std::pair<uint32_t, uint8_t>> expressionInputs(const std::shared_ptr<void>& compiled);
 folly::dynamic expressionSpec(const std::shared_ptr<void>& compiled);
-uint32_t expressionObserve(const std::shared_ptr<void>& compiled, std::function<void(double)> callback);
+uint32_t expressionObserve(const std::shared_ptr<void>& compiled, std::function<void(double)> callback, bool onUIThread);
 void expressionUnobserve(uint32_t id);
 bool bindingCreate(Tag tag, const folly::dynamic& spec);
 void bindingRelease(Tag tag);
@@ -391,6 +392,12 @@ class Runtime {
   std::shared_ptr<internal::Instance> instance_;
 };
 
+/**
+ * Where a callback runs. `Publisher`: on the thread that changed the value (the UI thread for the platform's own
+ * sources), at once. `UI`: on the UI thread, in its next frame, in the order they happened.
+ */
+enum class Thread { Publisher, UI };
+
 /** How a channel moves by itself once a producer lets go: a spring, in Loom's frame loop. */
 struct Settle {
   /** Where it rests, when `snap` is empty. */
@@ -455,14 +462,14 @@ class Source {
   /**
    * `hook(true)` when something starts reading this source (a bound prop, an observer, a compiled expression) and
    * `hook(false)` when nothing does: run a sensor or a decoder only while it is wanted. Called at once when it is
-   * wanted already, on the thread that changed the demand.
+   * wanted already. Runs on `thread`.
    */
-  Subscription onDemand(std::function<void(bool wanted)> hook) const {
-    const auto token = internal::sourceDemand(info_.id, std::move(hook));
+  Subscription onDemand(std::function<void(bool wanted)> hook, Thread thread = Thread::Publisher) const {
+    const auto token = internal::sourceDemand(info_.id, std::move(hook), thread == Thread::UI);
     return Subscription([token] { internal::sourceDemandCancel(token); });
   }
-  /** `callback(value)` on the thread that changes a channel, whenever it does. */
-  inline Subscription observe(uint8_t channel, std::function<void(double)> callback) const;
+  /** `callback(value)` on `thread` whenever the channel changes. */
+  inline Subscription observe(uint8_t channel, std::function<void(double)> callback, Thread thread = Thread::Publisher) const;
 
  private:
   friend class SourceKind;
@@ -472,10 +479,12 @@ class Source {
 
 /** What a kind of per-view source does when a view starts or stops producing it. */
 struct KindHooks {
-  /** A view `tag` produces `source` (JavaScript thread: hop to the main thread to touch the view). Publish into it. */
+  /** A view `tag` produces `source`. Publish into it. */
   std::function<void(Tag tag, Source source)> attach;
   /** The view stopped producing it, or was deleted. */
   std::function<void(Tag tag)> detach;
+  /** Where the hooks run: `Publisher` is the JavaScript thread, `UI` the UI thread (where you can touch the view). */
+  Thread thread{Thread::Publisher};
 };
 
 /**
@@ -505,7 +514,8 @@ class SourceKind {
           if (detach) {
             detach(tag);
           }
-        });
+        },
+        hooks.thread == Thread::UI);
     return Subscription([token] { internal::kindCancel(token); });
   }
 };
@@ -539,9 +549,9 @@ class Expression {
   folly::dynamic spec() const {
     return internal::expressionSpec(compiled_);
   }
-  /** `callback(value)` on the thread that changes an input, whenever the value changes. */
-  Subscription observe(std::function<void(double)> callback) const {
-    const auto id = internal::expressionObserve(compiled_, std::move(callback));
+  /** `callback(value)` on `thread` whenever the value changes. */
+  Subscription observe(std::function<void(double)> callback, Thread thread = Thread::Publisher) const {
+    const auto id = internal::expressionObserve(compiled_, std::move(callback), thread == Thread::UI);
     return Subscription([id] { internal::expressionUnobserve(id); });
   }
 
@@ -550,9 +560,9 @@ class Expression {
   std::shared_ptr<void> compiled_;
 };
 
-inline Subscription Source::observe(uint8_t channel, std::function<void(double)> callback) const {
+inline Subscription Source::observe(uint8_t channel, std::function<void(double)> callback, Thread thread) const {
   const auto expression = Expression::compile(folly::dynamic::array("source", info_.id, channel));
-  return expression->observe(std::move(callback));
+  return expression->observe(std::move(callback), thread);
 }
 
 /**

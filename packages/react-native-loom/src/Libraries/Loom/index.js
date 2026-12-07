@@ -108,13 +108,12 @@ function useTouchSource() {
   return ref.current;
 }
 
-/** Gravity, rotation rate and shake as native values; the sensors run while this component is mounted. */
+/** Gravity, rotation rate and shake as native values; the sensors run while a style, a watch or a `paint` reads them. */
 function useMotionSource() {
   const ref = React.useRef(null);
   if (ref.current === null) {
     ref.current = Paint.createMotionSource();
   }
-  React.useEffect(() => Paint.retainMotion(), []);
   return ref.current;
 }
 

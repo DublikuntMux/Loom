@@ -248,6 +248,14 @@ using namespace facebook::react;
   [self follow];
 }
 
+- (void)stop
+{
+  [_link invalidate];
+  _link = nil;
+  [NSNotificationCenter.defaultCenter removeObserver:self];
+  [self removeFromSuperview];
+}
+
 @end
 
 @interface RCTLoomSpringLink : NSObject
@@ -331,15 +339,28 @@ static void RCTLoomAttachPan(NSString *key, Tag tag, int attempt)
   }
 }
 
+/** The keyboard is tracked while something reads it (the source's demand). */
+static BOOL RCTLoomKeyboardWanted;
+
+static void RCTLoomStopKeyboard(void)
+{
+  RCTLoomKeyboardWanted = NO;
+  [RCTLoomKeyboard stop];
+  RCTLoomKeyboard = nil;
+}
+
 static void RCTLoomStartKeyboard(void)
 {
+  RCTLoomKeyboardWanted = YES;
   if (RCTLoomKeyboard != nil) {
     return;
   }
   UIWindow *window = RCTLoomKeyWindow();
   if (window == nil) {
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 100 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
-      RCTLoomStartKeyboard();
+      if (RCTLoomKeyboardWanted) {
+        RCTLoomStartKeyboard();
+      }
     });
     return;
   }
@@ -400,11 +421,9 @@ static void RCTLoomStartKeyboard(void)
     });
   });
   LoomSources::shared().addDemandHook(LoomSources::kKeyboardSource, [](bool wanted) {
-    if (wanted) {
-      dispatch_async(dispatch_get_main_queue(), ^{
-        RCTLoomStartKeyboard();
-      });
-    }
+    dispatch_async(dispatch_get_main_queue(), ^{
+      wanted ? RCTLoomStartKeyboard() : RCTLoomStopKeyboard();
+    });
   });
 }
 

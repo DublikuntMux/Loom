@@ -86,7 +86,9 @@ thing from id 16 up. JavaScript names the prop each kind's sources go in, so the
 
 Every binding, watch, observer and live compiled expression counts as a reader of the sources it reads. A source's
 demand hook hears the first reader arrive and the last one leave, and hears at once when it is added to a source that
-is already read. The platform's keyboard tracking is a demand hook of the keyboard source.
+is already read. The platform's keyboard tracking is a demand hook of the keyboard source: it starts when a binding,
+watch or style reads the keyboard and stops when none does. The motion sensors are demand hooks of the motion
+channels, and a paint program reads its sources for as long as it is set.
 
 ## Settling and observing
 
@@ -96,8 +98,15 @@ settle per axis, from the finger's velocity, to the nearest snap point it heads 
 mid-spring continues from where the value is. The platform's frame loop runs until every settle and follower
 rests.
 
-`observe(compiled, callback)` runs a native callback with an expression's value whenever it changes, on the thread
-that changed an input, outside the lock.
+`observe(compiled, callback)` runs a native callback with an expression's value whenever it changes, outside the lock:
+on the thread that changed an input, or with the UI option on the UI thread in its next frame.
+
+## UI thread delivery
+
+`postToUI(task)` queues a task and starts the platform's frame loop (the spring driver). Each frame, `stepSprings`
+runs the queued tasks in order before it steps motions and followers, and the loop keeps running while tasks wait.
+Observers, demand hooks and kind hooks with the UI option are delivered this way, so a library never needs a
+platform thread hop of its own.
 
 ## Sticky views
 

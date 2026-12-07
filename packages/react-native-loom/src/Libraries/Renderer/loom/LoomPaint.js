@@ -1014,7 +1014,6 @@ function createTouchSource() {
 
 const MOTION_BASE = 0x0f000000;
 const motionValue = channel => nativeValue(['source', SIGNAL_BASE + MOTION_BASE + channel, 0]);
-let motionReaders = 0;
 
 /**
  * The device's motion as native values, read on the UI thread with no JavaScript per sample:
@@ -1026,24 +1025,6 @@ function createMotionSource() {
     gravity: {x: motionValue(0), y: motionValue(1), z: motionValue(2)},
     rotation: {x: motionValue(3), y: motionValue(4), z: motionValue(5)},
     shake: motionValue(6),
-  };
-}
-
-/** Starts the sensors for the first reader and stops them after the last one; returns the stop function. */
-function retainMotion() {
-  const ui = manager();
-  if (ui == null || typeof ui.loomPaintMotion !== 'function') {
-    return () => {};
-  }
-  if (motionReaders++ === 0) {
-    ui.loomPaintMotion(true);
-  }
-  let released = false;
-  return () => {
-    if (!released && --motionReaders === 0) {
-      ui.loomPaintMotion(false);
-    }
-    released = true;
   };
 }
 
@@ -1141,7 +1122,6 @@ module.exports = {
   size: SIZE,
   createTouchSource,
   createMotionSource,
-  retainMotion,
   toImage,
   parsePathData,
   processColor: value => RNContract.processColor(value),

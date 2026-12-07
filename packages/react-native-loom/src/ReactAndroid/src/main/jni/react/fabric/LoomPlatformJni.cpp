@@ -25,6 +25,7 @@ namespace {
 JavaVM* gVm = nullptr;
 jclass gPlatform = nullptr;
 jmethodID gAttachPan = nullptr;
+jmethodID gKeyboardWanted = nullptr;
 jmethodID gStartSprings = nullptr;
 jmethodID gDisplayLink = nullptr;
 jmethodID gVtCapture = nullptr;
@@ -91,6 +92,7 @@ JNIEXPORT void JNICALL Java_com_facebook_react_fabric_LoomPlatform_nativeInstall
   gPlatform = static_cast<jclass>(env->NewGlobalRef(cls));
   gAttachPan = env->GetStaticMethodID(gPlatform, "onAttachPan", "(IIZ)V");
   gStartSprings = env->GetStaticMethodID(gPlatform, "onStartSprings", "()V");
+  gKeyboardWanted = env->GetStaticMethodID(gPlatform, "onKeyboardWanted", "()V");
   gDisplayLink = env->GetStaticMethodID(gPlatform, "onDisplayLink", "(Z)V");
   gVtCapture = env->GetStaticMethodID(
       gPlatform, "onViewTransitionCapture", "([I[Ljava/lang/String;[Ljava/lang/String;[D)Ljava/lang/Object;");
@@ -140,6 +142,11 @@ JNIEXPORT void JNICALL Java_com_facebook_react_fabric_LoomPlatform_nativeInstall
     LoomSources::shared().addKindHooks(kind, std::move(hooks));
   }
   LoomSources::setSpringDriver([] { currentEnv()->CallStaticVoidMethod(gPlatform, gStartSprings); });
+  LoomSources::shared().addDemandHook(LoomSources::kKeyboardSource, [](bool wanted) {
+    if (wanted) {
+      currentEnv()->CallStaticVoidMethod(gPlatform, gKeyboardWanted);
+    }
+  });
 }
 
 JNIEXPORT void JNICALL Java_com_facebook_react_fabric_LoomPlatform_nativeSafeArea(
@@ -150,6 +157,10 @@ JNIEXPORT void JNICALL Java_com_facebook_react_fabric_LoomPlatform_nativeSafeAre
     jdouble bottom,
     jdouble left) {
   loom_interaction::setSafeArea(top, right, bottom, left);
+}
+
+JNIEXPORT jboolean JNICALL Java_com_facebook_react_fabric_LoomPlatform_nativeKeyboardWanted(JNIEnv*, jclass) {
+  return LoomSources::shared().keyboardUsed() ? JNI_TRUE : JNI_FALSE;
 }
 
 JNIEXPORT void JNICALL
