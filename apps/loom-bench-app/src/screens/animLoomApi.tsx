@@ -51,7 +51,7 @@ export function AnimTextScreen() {
   useScreenReady('anim-text', true);
   useEffect(() => {
     const tag = textRef.current ? findNodeHandle(textRef.current) : null;
-    const started = tag != null && animateText(tag, 100);
+    const started = tag != null && typeof animateText === 'function' && animateText(tag, 100);
     const widths = new Set<number>();
     let last = -1;
     let changes = 0;
