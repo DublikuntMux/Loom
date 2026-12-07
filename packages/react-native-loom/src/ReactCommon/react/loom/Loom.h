@@ -228,8 +228,8 @@ std::vector<std::pair<uint32_t, uint8_t>> expressionInputs(const std::shared_ptr
 folly::dynamic expressionSpec(const std::shared_ptr<void>& compiled);
 uint32_t expressionObserve(const std::shared_ptr<void>& compiled, std::function<void(double)> callback, bool onUIThread);
 void expressionUnobserve(uint32_t id);
-bool bindingCreate(Tag tag, const folly::dynamic& spec);
-void bindingRelease(Tag tag);
+bool bindingCreate(Tag tag, const folly::dynamic& spec, uint64_t& owner);
+void bindingRelease(Tag tag, uint64_t owner);
 } // namespace internal
 
 class Runtime;
@@ -568,8 +568,10 @@ inline Subscription Source::observe(uint8_t channel, std::function<void(double)>
 /**
  * Binds a view's props to expressions (API 4), so Loom writes them natively every time an input changes: paint keys
  * (`opacity`, colors) in the UI frame, layout lengths and any other prop of any view through a props patch,
- * `transform` operations in the same frame. A view has one binding: this replaces JavaScript's, and destroying the
- * handle removes it. The view's own deletion ends it too.
+ * `transform` operations in the same frame. A view can have several bindings, JavaScript's style bindings and each
+ * `Binding` among them, and they work together. For a prop two of them bind, the most recently created wins; when it
+ * is destroyed the next one takes the prop over at once. `transform` operations merge by name the same way (all of one
+ * binding's operations stay, in order). Destroying the handle removes only this binding; the view's deletion ends all.
  */
 class Binding {
  public:
@@ -585,18 +587,20 @@ class Binding {
       operations.push_back(folly::dynamic::array(name, expression.spec()));
     }
     spec["transform"] = std::move(operations);
-    if (!internal::bindingCreate(tag, spec)) {
+    uint64_t owner = 0;
+    if (!internal::bindingCreate(tag, spec, owner)) {
       return std::nullopt;
     }
-    return Binding(tag);
+    return Binding(tag, owner);
   }
-  Binding(Binding&& other) noexcept : tag_(other.tag_), active_(other.active_) {
+  Binding(Binding&& other) noexcept : tag_(other.tag_), owner_(other.owner_), active_(other.active_) {
     other.active_ = false;
   }
   Binding& operator=(Binding&& other) noexcept {
     if (this != &other) {
       release();
       tag_ = other.tag_;
+      owner_ = other.owner_;
       active_ = other.active_;
       other.active_ = false;
     }
@@ -609,14 +613,15 @@ class Binding {
   }
 
  private:
-  explicit Binding(Tag tag) : tag_(tag) {}
+  Binding(Tag tag, uint64_t owner) : tag_(tag), owner_(owner) {}
   void release() {
     if (active_) {
       active_ = false;
-      internal::bindingRelease(tag_);
+      internal::bindingRelease(tag_, owner_);
     }
   }
   Tag tag_{0};
+  uint64_t owner_{0};
   bool active_{true};
 };
 

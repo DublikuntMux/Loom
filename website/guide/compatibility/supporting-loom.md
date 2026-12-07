@@ -424,7 +424,10 @@ level.halt(0);
 
 **Bind a view of your own.** `loom::Binding` binds a view's props to expressions, so Loom writes them every time an
 input changes: paint in the UI frame, layout lengths and any other prop through a props patch, `transform` operations
-in the same frame. A view has one binding; destroying the handle removes it.
+in the same frame. A view can have several bindings (JavaScript's style bindings, yours, another library's) and they
+work together. For a prop two of them bind, the most recently created one wins, and when it is destroyed the next one
+takes the prop over at once. `transform` operations merge by name the same way. Destroying your handle removes only your
+binding.
 
 ```cpp
 auto binding = loom::Binding::bind(tag, {{"opacity", *fade}}, {{"translateY", *lift}});
