@@ -804,7 +804,31 @@ void LoomSources::setWatchNotifier(WatchNotifier notifier) {
   watchNotifierHook() = std::move(notifier);
 }
 
-void LoomSources::bind(Tag tag, const folly::dynamic& spec) {
+uint64_t LoomSources::newOwner() {
+  std::lock_guard lock(mutex_);
+  return nextOwner_++;
+}
+
+std::vector<uint64_t> LoomSources::sourcesOfLocked(Tag tag) const {
+  std::vector<uint64_t> sources;
+  if (const auto found = bindings_.find(tag); found != bindings_.end()) {
+    for (const auto& owned : found->second) {
+      sources.insert(sources.end(), owned.binding.sources.begin(), owned.binding.sources.end());
+    }
+  }
+  return sources;
+}
+
+void LoomSources::reindexLocked(Tag tag, const std::vector<uint64_t>& before) {
+  for (const auto source : before) {
+    dependents_[source].erase(tag);
+  }
+  for (const auto source : sourcesOfLocked(tag)) {
+    dependents_[source].insert(tag);
+  }
+}
+
+void LoomSources::bind(Tag tag, const folly::dynamic& spec, uint64_t owner) {
   used_.store(true, std::memory_order_relaxed);
   Binding binding;
   if (const auto* props = spec.get_ptr("props"); props != nullptr && props->isObject()) {
@@ -832,17 +856,18 @@ void LoomSources::bind(Tag tag, const folly::dynamic& spec) {
   DemandChanges changes;
   {
     std::lock_guard lock(mutex_);
-    if (const auto previous = bindings_.find(tag); previous != bindings_.end()) {
-      for (const auto source : previous->second.sources) {
-        dependents_[source].erase(tag);
-      }
-      releaseLocked(previous->second.sources, changes);
+    const auto before = sourcesOfLocked(tag);
+    auto& list = bindings_[tag];
+    const auto mine = std::find_if(list.begin(), list.end(), [owner](const Owned& owned) { return owned.owner == owner; });
+    if (mine != list.end()) {
+      releaseLocked(mine->binding.sources, changes);
+      acquireLocked(binding.sources, changes);
+      mine->binding = std::move(binding);
+    } else {
+      acquireLocked(binding.sources, changes);
+      list.push_back({owner, std::move(binding)});
     }
-    for (const auto source : binding.sources) {
-      dependents_[source].insert(tag);
-    }
-    acquireLocked(binding.sources, changes);
-    bindings_[tag] = std::move(binding);
+    reindexLocked(tag, before);
   }
   fireDemand(changes);
 }
@@ -854,22 +879,65 @@ bool LoomSources::owns(Tag tag, LoomPropKey key) const {
   std::lock_guard lock(mutex_);
   const auto found = bindings_.find(tag);
   if (key == LoomKey::Transform) {
-    return stickies_.count(tag) != 0 || (found != bindings_.end() && !found->second.transform.empty());
+    if (stickies_.count(tag) != 0) {
+      return true;
+    }
+    if (found != bindings_.end()) {
+      for (const auto& owned : found->second) {
+        if (!owned.binding.transform.empty()) {
+          return true;
+        }
+      }
+    }
+    return false;
   }
   if (found == bindings_.end()) {
     return false;
   }
-  for (const auto* list : {&found->second.props, &found->second.layout}) {
-    for (const auto& [bound, index] : *list) {
-      if (bound == key) {
-        return true;
+  for (const auto& owned : found->second) {
+    for (const auto* list : {&owned.binding.props, &owned.binding.layout}) {
+      for (const auto& [bound, index] : *list) {
+        if (bound == key) {
+          return true;
+        }
       }
     }
   }
   return false;
 }
 
-void LoomSources::unbind(Tag tag) {
+void LoomSources::unbind(Tag tag, uint64_t owner) {
+  DemandChanges changes;
+  bool remaining = false;
+  {
+    std::lock_guard lock(mutex_);
+    const auto found = bindings_.find(tag);
+    if (found == bindings_.end()) {
+      return;
+    }
+    auto& list = found->second;
+    const auto mine = std::find_if(list.begin(), list.end(), [owner](const Owned& owned) { return owned.owner == owner; });
+    if (mine == list.end()) {
+      return;
+    }
+    const auto before = sourcesOfLocked(tag);
+    releaseLocked(mine->binding.sources, changes);
+    list.erase(mine);
+    remaining = !list.empty();
+    if (!remaining) {
+      bindings_.erase(found);
+      following_.erase(tag);
+    }
+    reindexLocked(tag, before);
+  }
+  fireDemand(changes);
+  if (remaining) {
+    // The owners left take their keys over now.
+    apply({tag}, false);
+  }
+}
+
+void LoomSources::dropBindings(Tag tag) {
   DemandChanges changes;
   {
     std::lock_guard lock(mutex_);
@@ -877,12 +945,13 @@ void LoomSources::unbind(Tag tag) {
     if (found == bindings_.end()) {
       return;
     }
-    for (const auto source : found->second.sources) {
-      dependents_[source].erase(tag);
+    const auto before = sourcesOfLocked(tag);
+    for (const auto& owned : found->second) {
+      releaseLocked(owned.binding.sources, changes);
     }
-    releaseLocked(found->second.sources, changes);
     bindings_.erase(found);
     following_.erase(tag);
+    reindexLocked(tag, before);
   }
   fireDemand(changes);
 }
@@ -891,7 +960,7 @@ void LoomSources::dropTag(Tag tag) {
   if (!used()) {
     return;
   }
-  unbind(tag);
+  dropBindings(tag);
   clearSticky(tag);
   detach(tag);
   std::lock_guard lock(mutex_);
@@ -991,18 +1060,38 @@ LoomProps LoomSources::paintOf(Tag tag) const {
         folly::dynamic::object(sticky->second.geometry.vertical ? "translateY" : "translateX", sticky->second.translate));
   }
   if (const auto found = bindings_.find(tag); found != bindings_.end()) {
-    const auto& binding = found->second;
-    for (const auto& [key, index] : binding.props) {
-      const double value = evaluate(binding.nodes, index);
-      props.set(key, binding.nodes[index].color ? LoomValue(static_cast<int64_t>(value)) : LoomValue(value));
-    }
-    for (const auto& [name, index] : binding.transform) {
-      const double value = evaluate(binding.nodes, index);
-      if (name == "rotate" || name == "rotateZ" || name == "rotateX" || name == "rotateY") {
-        transform.push_back(folly::dynamic::object(name, std::to_string(value) + "deg"));
-      } else {
-        transform.push_back(folly::dynamic::object(name, value));
+    // Owners in creation order: a later owner replaces an earlier one's value for the same key, and its transform
+    // operations replace the earlier owners' operations of the same name.
+    std::vector<std::pair<size_t, folly::dynamic>> operations;
+    for (size_t index = 0; index < found->second.size(); ++index) {
+      const auto& binding = found->second[index].binding;
+      for (const auto& [key, node] : binding.props) {
+        const double value = evaluate(binding.nodes, node);
+        props.set(key, binding.nodes[node].color ? LoomValue(static_cast<int64_t>(value)) : LoomValue(value));
       }
+      if (binding.transform.empty()) {
+        continue;
+      }
+      operations.erase(
+          std::remove_if(
+              operations.begin(),
+              operations.end(),
+              [&](const auto& entry) {
+                const auto& name = entry.second.items().begin()->first.getString();
+                return std::any_of(binding.transform.begin(), binding.transform.end(), [&](const auto& op) { return op.first == name; });
+              }),
+          operations.end());
+      for (const auto& [name, node] : binding.transform) {
+        const double value = evaluate(binding.nodes, node);
+        if (name == "rotate" || name == "rotateZ" || name == "rotateX" || name == "rotateY") {
+          operations.emplace_back(index, folly::dynamic::object(name, std::to_string(value) + "deg"));
+        } else {
+          operations.emplace_back(index, folly::dynamic::object(name, value));
+        }
+      }
+    }
+    for (auto& entry : operations) {
+      transform.push_back(std::move(entry.second));
     }
   }
   if (!transform.empty()) {
@@ -1014,8 +1103,10 @@ LoomProps LoomSources::paintOf(Tag tag) const {
 LoomProps LoomSources::layoutOf(Tag tag) const {
   LoomProps props;
   if (const auto found = bindings_.find(tag); found != bindings_.end()) {
-    for (const auto& [key, index] : found->second.layout) {
-      props.set(key, LoomValue(evaluate(found->second.nodes, index)));
+    for (const auto& owned : found->second) {
+      for (const auto& [key, index] : owned.binding.layout) {
+        props.set(key, LoomValue(evaluate(owned.binding.nodes, index)));
+      }
     }
   }
   return props;
@@ -1123,9 +1214,14 @@ void LoomSources::apply(const std::unordered_set<Tag>& tags, bool onUIThread) {
         layout.emplace_back(tag, std::move(lengths));
       }
       // A follower that got a new target moves from the next frame on.
-      if (const auto found = bindings_.find(tag); found != bindings_.end() && found->second.followers) {
-        for (const auto& node : found->second.nodes) {
-          if (node.follow.moving) {
+      if (const auto found = bindings_.find(tag); found != bindings_.end()) {
+        for (const auto& owned : found->second) {
+          if (!owned.binding.followers) {
+            continue;
+          }
+          const bool moving = std::any_of(
+              owned.binding.nodes.begin(), owned.binding.nodes.end(), [](const Expr& node) { return node.follow.moving; });
+          if (moving) {
             startFollowing = following_.insert(tag).second || startFollowing;
             break;
           }
@@ -1426,7 +1522,11 @@ bool LoomSources::stepSprings(double dt) {
         continue;
       }
       stepped.insert(*it);
-      if (stepFollowers(found->second.nodes, dt)) {
+      bool moving = false;
+      for (const auto& owned : found->second) {
+        moving = stepFollowers(owned.binding.nodes, dt) || moving;
+      }
+      if (moving) {
         running = true;
         ++it;
       } else {

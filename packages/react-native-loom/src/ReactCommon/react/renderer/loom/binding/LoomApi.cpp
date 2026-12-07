@@ -242,17 +242,20 @@ void expressionUnobserve(uint32_t id) {
   LoomSources::shared().unobserve(id);
 }
 
-bool bindingCreate(Tag tag, const folly::dynamic& spec) {
+bool bindingCreate(Tag tag, const folly::dynamic& spec, uint64_t& owner) {
+  auto& sources = LoomSources::shared();
+  const auto mine = sources.newOwner();
   try {
-    LoomSources::shared().bind(tag, spec);
+    sources.bind(tag, spec, mine);
   } catch (const std::invalid_argument&) {
     return false;
   }
+  owner = mine;
   return true;
 }
 
-void bindingRelease(Tag tag) {
-  LoomSources::shared().unbind(tag);
+void bindingRelease(Tag tag, uint64_t owner) {
+  LoomSources::shared().unbind(tag, owner);
 }
 
 // ---- Notifications from the renderer ------------------------------------------------------------------

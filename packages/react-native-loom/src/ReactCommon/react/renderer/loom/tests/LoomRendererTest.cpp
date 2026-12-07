@@ -6023,4 +6023,88 @@ TEST(LoomSourcesDemand, MotionSensorsRunWhileABindingReadsAMotionChannel) {
   LoomPaint::setMotionHandler(nullptr);
 }
 
+TEST(LoomSourcesOwners, SeveralOwnersShareAViewAndTheNewestWinsPerKey) {
+  auto& sources = LoomSources::shared();
+  const auto named = sources.registerNamed("test.owners.value", 2);
+  std::mutex mutex;
+  double opacity = -1;
+  double translateX = -1;
+  double scaleSeen = -1;
+  int transforms = 0;
+  LoomSources::setApplier([&](LoomSources::Frame frame, bool) {
+    std::lock_guard lock(mutex);
+    for (const auto& [tag, props] : frame) {
+      if (tag != 9996) {
+        continue;
+      }
+      if (const auto* value = props.get(LoomKey::Opacity); value != nullptr) {
+        opacity = value->asDouble();
+      }
+      if (const auto* value = props.get(LoomKey::Transform); value != nullptr && value->isTransform()) {
+        transforms++;
+        for (const auto& operation : value->transform()->operations) {
+          if (operation.op == LoomTransform::Op::TranslateX) {
+            translateX = operation.value;
+          }
+          if (operation.op == LoomTransform::Op::Scale) {
+            scaleSeen = operation.value;
+          }
+        }
+      }
+    }
+  });
+  const auto spec = [&](uint32_t channel, const char* key, bool transform) {
+    return transform
+        ? folly::dynamic::object("transform", folly::dynamic::array(folly::dynamic::array(key, folly::dynamic::array("source", named.id, channel))))
+        : folly::dynamic::object("props", folly::dynamic::object(key, folly::dynamic::array("source", named.id, channel)));
+  };
+  const auto first = sources.newOwner();
+  const auto second = sources.newOwner();
+  sources.bind(
+      9996,
+      folly::dynamic::object("props", folly::dynamic::object("opacity", folly::dynamic::array("source", named.id, 0)))(
+          "transform", folly::dynamic::array(folly::dynamic::array("translateX", folly::dynamic::array("source", named.id, 0)))),
+      first);
+  sources.bind(9996, folly::dynamic::object("props", folly::dynamic::object("opacity", folly::dynamic::array("add", folly::dynamic::array("source", named.id, 1), 10))), second);
+  sources.publish(named.id, 0, 0.25);
+  sources.publish(named.id, 1, 0.5);
+  {
+    std::lock_guard lock(mutex);
+    EXPECT_EQ(opacity, 10.5);  // the newest owner wins the key
+    EXPECT_EQ(translateX, 0.25); // the other owner's transform still applies
+  }
+  EXPECT_TRUE(sources.owns(9996, LoomKey::Opacity));
+  EXPECT_TRUE(sources.owns(9996, LoomKey::Transform));
+  // The newest owner leaves: the first takes opacity over in the same call.
+  sources.unbind(9996, second);
+  {
+    std::lock_guard lock(mutex);
+    EXPECT_EQ(opacity, 0.25);
+  }
+  EXPECT_TRUE(sources.demanded(named.id));
+  // A transform from another owner replaces an earlier owner's operation of the same name.
+  const auto third = sources.newOwner();
+  sources.bind(9996, spec(1, "translateX", true), third);
+  sources.publish(named.id, 1, 7);
+  {
+    std::lock_guard lock(mutex);
+    EXPECT_EQ(translateX, 7);
+  }
+  sources.unbind(9996, third);
+  {
+    std::lock_guard lock(mutex);
+    EXPECT_EQ(translateX, 0.25); // back to the first owner's
+  }
+  // JavaScript's owner is separate: unbinding it leaves the others, and a deleted view drops all.
+  sources.bind(9996, spec(1, "opacity", false));
+  sources.unbind(9996);
+  EXPECT_TRUE(sources.owns(9996, LoomKey::Opacity)); // the first owner still binds it
+  sources.dropTag(9996);
+  EXPECT_FALSE(sources.owns(9996, LoomKey::Opacity));
+  EXPECT_FALSE(sources.demanded(named.id));
+  (void)scaleSeen;
+  (void)transforms;
+  LoomSources::setApplier(nullptr);
+}
+
 } // namespace facebook::react
