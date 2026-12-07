@@ -50,9 +50,58 @@ void Instance::attach(std::weak_ptr<LoomBinding::Lifetime> lifetime) {
 }
 
 void Instance::detach(const LoomBinding::Lifetime* lifetime) {
-  std::lock_guard lock(bindingMutex_);
-  if (lifetime_.lock().get() == lifetime) {
-    lifetime_.reset();
+  bool mine = false;
+  {
+    std::lock_guard lock(bindingMutex_);
+    if (lifetime_.lock().get() == lifetime) {
+      lifetime_.reset();
+      mine = true;
+    }
+  }
+  if (mine) {
+    end();
+  }
+}
+
+uint64_t Instance::own(uint64_t atEpoch, std::function<void()> release) {
+  std::lock_guard lock(ownedMutex_);
+  if (atEpoch != epoch.load(std::memory_order_acquire)) {
+    return 0;
+  }
+  const auto token = nextOwned_++;
+  owned_.emplace(token, std::move(release));
+  return token;
+}
+
+void Instance::disown(uint64_t atEpoch, uint64_t token) {
+  std::function<void()> release;
+  {
+    std::lock_guard lock(ownedMutex_);
+    if (atEpoch != epoch.load(std::memory_order_acquire)) {
+      return;
+    }
+    const auto found = owned_.find(token);
+    if (found == owned_.end()) {
+      return;
+    }
+    release = std::move(found->second);
+    owned_.erase(found);
+  }
+  release();
+}
+
+void Instance::end() {
+  std::unordered_map<uint64_t, std::function<void()>> owned;
+  {
+    std::lock_guard lock(ownedMutex_);
+    owned = std::move(owned_);
+    owned_.clear();
+    epoch.fetch_add(1, std::memory_order_acq_rel);
+  }
+  // The table lets go first, so hooks hear their last demand change; the library's own registrations follow.
+  LoomSources::shared().endInstance();
+  for (auto& [token, release] : owned) {
+    release();
   }
 }
 
@@ -134,12 +183,36 @@ std::shared_ptr<Instance> instanceFrom(const ContextContainer& contextContainer,
 
 // ---- Native values ------------------------------------------------------------------------------------
 
-SourceInfo sourceCreate(const std::string& name, uint8_t channels) {
-  const auto named = LoomSources::shared().registerNamed(name, channels);
-  return {named.id, named.channels};
+Scope scopeOf(const std::shared_ptr<Instance>& instance) {
+  return {instance, instance == nullptr ? 0 : instance->epoch.load(std::memory_order_acquire)};
 }
 
-bool sourceFind(const std::string& name, SourceInfo& out) {
+bool live(const Scope& scope) {
+  return scope.instance != nullptr && scope.instance->epoch.load(std::memory_order_acquire) == scope.epoch;
+}
+
+void disown(const Scope& scope, uint64_t token) {
+  if (scope.instance != nullptr && token != 0) {
+    scope.instance->disown(scope.epoch, token);
+  }
+}
+
+bool sourceCreate(const Scope& scope, const std::string& name, uint8_t channels, SourceInfo& out) {
+  if (!live(scope)) {
+    return false;
+  }
+  const auto named = LoomSources::shared().registerNamed(name, channels);
+  if (!named) {
+    return false;
+  }
+  out = {named->id, named->channels};
+  return true;
+}
+
+bool sourceFind(const Scope& scope, const std::string& name, SourceInfo& out) {
+  if (!live(scope)) {
+    return false;
+  }
   const auto named = LoomSources::shared().findNamed(name);
   if (!named) {
     return false;
@@ -148,11 +221,16 @@ bool sourceFind(const std::string& name, SourceInfo& out) {
   return true;
 }
 
-void sourcePublish(uint32_t id, uint8_t channel, double value) {
-  LoomSources::shared().publish(id, channel, value);
+void sourcePublish(const Scope& scope, uint32_t id, uint8_t channel, double value) {
+  if (live(scope)) {
+    LoomSources::shared().publish(id, channel, value);
+  }
 }
 
-void sourcePublishAll(uint32_t id, const double* values, size_t count) {
+void sourcePublishAll(const Scope& scope, uint32_t id, const double* values, size_t count) {
+  if (!live(scope)) {
+    return;
+  }
   std::vector<std::pair<uint8_t, double>> batch;
   batch.reserve(count);
   for (size_t channel = 0; channel < count && channel < 255; channel++) {
@@ -161,11 +239,14 @@ void sourcePublishAll(uint32_t id, const double* values, size_t count) {
   LoomSources::shared().publishBatch(id, batch.data(), batch.size(), false, true);
 }
 
-double sourceRead(uint32_t id, uint8_t channel) {
-  return LoomSources::shared().read(id, channel);
+double sourceRead(const Scope& scope, uint32_t id, uint8_t channel) {
+  return live(scope) ? LoomSources::shared().read(id, channel) : 0;
 }
 
-void sourceSettle(uint32_t id, uint8_t channel, const SettleSpec& spec) {
+void sourceSettle(const Scope& scope, uint32_t id, uint8_t channel, const SettleSpec& spec) {
+  if (!live(scope)) {
+    return;
+  }
   LoomSources::Settle settle;
   settle.to = spec.to;
   settle.velocity = spec.velocity;
@@ -176,25 +257,28 @@ void sourceSettle(uint32_t id, uint8_t channel, const SettleSpec& spec) {
   LoomSources::shared().settle(id, channel, std::move(settle));
 }
 
-void sourceHalt(uint32_t id, uint8_t channel) {
-  LoomSources::shared().halt(id, channel);
+void sourceHalt(const Scope& scope, uint32_t id, uint8_t channel) {
+  if (live(scope)) {
+    LoomSources::shared().halt(id, channel);
+  }
 }
 
-uint64_t sourceDemand(uint32_t id, std::function<void(bool)> hook, bool onUIThread) {
-  return LoomSources::shared().addDemandHook(id, std::move(hook), onUIThread);
-}
-
-void sourceDemandCancel(uint64_t token) {
-  LoomSources::shared().removeDemandHook(token);
+uint64_t sourceDemand(const Scope& scope, uint32_t id, std::function<void(bool)> hook, bool onUIThread) {
+  if (!live(scope)) {
+    return 0;
+  }
+  const auto token = LoomSources::shared().addDemandHook(id, std::move(hook), onUIThread);
+  return scope.instance->own(scope.epoch, [token] { LoomSources::shared().removeDemandHook(token); });
 }
 
 uint64_t kindDefine(
+    const Scope& scope,
     const std::string& name,
     uint8_t channels,
     std::function<void(Tag, SourceInfo)> attach,
     std::function<void(Tag)> detach,
     bool onUIThread) {
-  if (name.empty() || name.rfind("loom.", 0) == 0) {
+  if (!live(scope) || name.empty() || name.rfind("loom.", 0) == 0) {
     return 0;
   }
   auto& sources = LoomSources::shared();
@@ -211,19 +295,16 @@ uint64_t kindDefine(
       detach(tag);
     }
   };
-  return sources.addKindHooks(kind, std::move(hooks));
+  const auto token = sources.addKindHooks(kind, std::move(hooks));
+  return scope.instance->own(scope.epoch, [token] { LoomSources::shared().removeKindHooks(token); });
 }
 
-void kindCancel(uint64_t token) {
-  LoomSources::shared().removeKindHooks(token);
+std::shared_ptr<void> expressionCompile(const Scope& scope, const folly::dynamic& spec) {
+  return live(scope) ? LoomSources::compile(spec) : nullptr;
 }
 
-std::shared_ptr<void> expressionCompile(const folly::dynamic& spec) {
-  return LoomSources::compile(spec);
-}
-
-double expressionValue(const std::shared_ptr<void>& compiled) {
-  return LoomSources::shared().valueOf(compiled);
+double expressionValue(const Scope& scope, const std::shared_ptr<void>& compiled) {
+  return live(scope) ? LoomSources::shared().valueOf(compiled) : 0;
 }
 
 std::vector<std::pair<uint32_t, uint8_t>> expressionInputs(const std::shared_ptr<void>& compiled) {
@@ -234,28 +315,31 @@ folly::dynamic expressionSpec(const std::shared_ptr<void>& compiled) {
   return LoomSources::specOf(compiled);
 }
 
-uint32_t expressionObserve(const std::shared_ptr<void>& compiled, std::function<void(double)> callback, bool onUIThread) {
-  return LoomSources::shared().observe(std::static_pointer_cast<LoomSources::Compiled>(compiled), std::move(callback), onUIThread);
-}
-
-void expressionUnobserve(uint32_t id) {
-  LoomSources::shared().unobserve(id);
-}
-
-bool bindingCreate(Tag tag, const folly::dynamic& spec, uint64_t& owner) {
-  auto& sources = LoomSources::shared();
-  const auto mine = sources.newOwner();
-  try {
-    sources.bind(tag, spec, mine);
-  } catch (const std::invalid_argument&) {
-    return false;
+uint64_t expressionObserve(
+    const Scope& scope,
+    const std::shared_ptr<void>& compiled,
+    std::function<void(double)> callback,
+    bool onUIThread) {
+  if (!live(scope)) {
+    return 0;
   }
-  owner = mine;
-  return true;
+  const auto id =
+      LoomSources::shared().observe(std::static_pointer_cast<LoomSources::Compiled>(compiled), std::move(callback), onUIThread);
+  return scope.instance->own(scope.epoch, [id] { LoomSources::shared().unobserve(id); });
 }
 
-void bindingRelease(Tag tag, uint64_t owner) {
-  LoomSources::shared().unbind(tag, owner);
+uint64_t bindingCreate(const Scope& scope, Tag tag, const folly::dynamic& spec) {
+  if (!live(scope)) {
+    return 0;
+  }
+  auto& sources = LoomSources::shared();
+  const auto owner = sources.newOwner();
+  try {
+    sources.bind(tag, spec, owner);
+  } catch (const std::invalid_argument&) {
+    return 0;
+  }
+  return scope.instance->own(scope.epoch, [tag, owner] { LoomSources::shared().unbind(tag, owner); });
 }
 
 // ---- Notifications from the renderer ------------------------------------------------------------------
