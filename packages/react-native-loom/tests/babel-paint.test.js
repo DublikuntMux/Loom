@@ -32,7 +32,7 @@ function run(code) {
   const module_ = {exports: {}};
   const require_ = name => {
     if (name === 'react-native-loom') {
-      return rt.paint;
+      return {...rt.paint, svg: rt.svg.svg};
     }
     if (name === 'react-native-loom/runtime/blocks') {
       return {paintConst: (value, encoding) => rt.paint.constant(value, encoding), paintProgram: (value, encoding) => rt.paint.program(value, encoding)};
@@ -208,5 +208,12 @@ test('it works on code the React Native preset has not yet changed: const stays 
     caller: {name: 'test', platform: 'ios'},
     plugins: [[PLUGIN, {listBind: false, fold: false}], '@babel/plugin-transform-block-scoping', '@babel/plugin-transform-modules-commonjs'],
   }).code;
+  assert.match(out, /paint(Const|Program)\(/);
+});
+
+test('an svg drawing with fixed parts is built ahead of time', () => {
+  const src =
+    "import {paint, svg, clock} from 'react-native-loom';\nconst ART = '<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 20 20\"><g id=\"wheel\"><circle cx=\"10\" cy=\"10\" r=\"5\" fill=\"#ff0000\"/></g><path id=\"wave\" d=\"M0 0 L10 10\" stroke=\"#00ff00\" fill=\"none\"/></svg>';\nexport const make = () => paint(() => svg(ART, {parts: {wheel: {rotate: clock.mul(90)}, wave: {trim: [0, 1]}}}));";
+  const out = same(src, {name: 'make', args: []});
   assert.match(out, /paint(Const|Program)\(/);
 });
