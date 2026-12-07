@@ -58,7 +58,10 @@ function dispatchInBatch(handle, topLevelType, nativeEvent) {
     eventTargetDispatching = FeatureFlags.enableNativeEventTargetEventDispatching();
   }
   if (eventTargetDispatching) {
-    dispatchNativeEvent(eventTarget, topLevelType, nativeEvent);
+    // As in Fabric, an event for a node that is gone has no target to dispatch to.
+    if (eventTarget !== null) {
+      dispatchNativeEvent(eventTarget, topLevelType, nativeEvent);
+    }
   } else {
     extractAndRun(handle, topLevelType, nativeEvent, eventTarget);
   }
