@@ -8,9 +8,9 @@
 #import "RCTScrollViewComponentView.h"
 
 #import <React/RCTAssert.h>
+#import <React/RCTBridge+Private.h>
 #import <React/RCTConstants.h>
 #import <React/RCTScrollEvent.h>
-#import <React/RCTUtils.h>
 
 #import <react/featureflags/ReactNativeFeatureFlags.h>
 #import <react/renderer/components/scrollview/RCTComponentViewHelpers.h>
@@ -24,7 +24,6 @@
 #import "RCTCustomPullToRefreshViewProtocol.h"
 #import "RCTEnhancedScrollView.h"
 #import "RCTFabricComponentsPlugins.h"
-#import "RCTScrollContentViewComponentView.h"
 #import "RCTVirtualViewContainerState.h"
 
 #if LOOM_RENDERER
@@ -133,37 +132,6 @@ RCTSendScrollEventForNativeAnimations_DEPRECATED(UIScrollView *scrollView, NSInt
   [[NSNotificationCenter defaultCenter] postNotificationName:RCTNotifyEventDispatcherObserversOfEvent_DEPRECATED
                                                       object:nil
                                                     userInfo:userInfo];
-}
-
-/*
- * Whether React Native pads the content container by the safe area across the scrollable axis. Along-axis insets
- * still come from UIKit for every value except `never`.
- */
-static BOOL RCTPadsContentForSafeArea(ContentInsetAdjustmentBehavior contentInsetAdjustmentBehavior)
-{
-  return contentInsetAdjustmentBehavior == ContentInsetAdjustmentBehavior::Automatic ||
-      contentInsetAdjustmentBehavior == ContentInsetAdjustmentBehavior::Always;
-}
-
-static UIEdgeInsets RCTWindowSafeAreaInsetsInView(UIView *view)
-{
-  UIWindow *window = view.window;
-  if (window == nil) {
-    return UIEdgeInsetsZero;
-  }
-  UIEdgeInsets insets = window.safeAreaInsets;
-  CGRect frame = [view convertRect:view.bounds toView:nil];
-  CGRect bounds = window.bounds;
-  return UIEdgeInsetsMake(
-      MAX(0, insets.top - CGRectGetMinY(frame)),
-      MAX(0, insets.left - CGRectGetMinX(frame)),
-      MAX(0, insets.bottom - (CGRectGetMaxY(bounds) - CGRectGetMaxY(frame))),
-      MAX(0, insets.right - (CGRectGetMaxX(bounds) - CGRectGetMaxX(frame))));
-}
-
-static CGFloat RCTWindowSafeAreaContentInset(CGFloat contentInset, CGFloat windowSafeAreaInset)
-{
-  return RCTRoundPixelValue(contentInset) > RCTRoundPixelValue(windowSafeAreaInset) ? 0 : contentInset;
 }
 
 @interface RCTScrollViewComponentView () <
@@ -290,9 +258,7 @@ static CGFloat RCTWindowSafeAreaContentInset(CGFloat contentInset, CGFloat windo
   CGPoint absoluteViewOrigin = [self convertPoint:self.bounds.origin toView:nil];
   CGFloat scrollViewLowerY = isInverted ? absoluteViewOrigin.y : absoluteViewOrigin.y + self.bounds.size.height;
 
-  auto *enhancedScrollView = (RCTEnhancedScrollView *)_scrollView;
-  UIEdgeInsets newEdgeInsets =
-      enhancedScrollView.padsContentForSafeArea ? enhancedScrollView.baseContentInset : enhancedScrollView.contentInset;
+  UIEdgeInsets newEdgeInsets = _scrollView.contentInset;
   CGFloat inset = MAX(scrollViewLowerY - keyboardEndFrame.origin.y, 0);
   const auto &props = static_cast<const ScrollViewProps &>(*_props);
   if (isInverted) {
@@ -345,7 +311,7 @@ static CGFloat RCTWindowSafeAreaContentInset(CGFloat contentInset, CGFloat windo
                         delay:0.0
                       options:animationOptionsWithCurve(curve)
                    animations:^{
-                     ((RCTEnhancedScrollView *)self->_scrollView).baseContentInset = newEdgeInsets;
+                     self->_scrollView.contentInset = newEdgeInsets;
                      self->_scrollView.verticalScrollIndicatorInsets = newEdgeInsets;
                      [self scrollTo:newContentOffset.x y:newContentOffset.y animated:NO];
                    }
@@ -467,7 +433,6 @@ static inline UIViewAnimationOptions animationOptionsWithCurve(UIViewAnimationCu
   MAP_SCROLL_VIEW_PROP(bouncesZoom);
   MAP_SCROLL_VIEW_PROP(canCancelContentTouches);
   MAP_SCROLL_VIEW_PROP(centerContent);
-  MAP_SCROLL_VIEW_PROP(horizontal);
   // MAP_SCROLL_VIEW_PROP(automaticallyAdjustContentInsets);
   MAP_SCROLL_VIEW_PROP(decelerationRate);
   MAP_SCROLL_VIEW_PROP(directionalLockEnabled);
@@ -519,15 +484,13 @@ static inline UIViewAnimationOptions animationOptionsWithCurve(UIViewAnimationCu
   // When disabling centerContent, reset inset to prop value
   // (enabling is handled automatically by the setCenterContent: setter)
   if (oldScrollViewProps.centerContent && !newScrollViewProps.centerContent) {
-    ((RCTEnhancedScrollView *)_scrollView).baseContentInset =
-        RCTUIEdgeInsetsFromEdgeInsets(newScrollViewProps.contentInset);
+    _scrollView.contentInset = RCTUIEdgeInsetsFromEdgeInsets(newScrollViewProps.contentInset);
   }
 
   // Only apply contentInset from props if centerContent is disabled
   // When centerContent is enabled, the inset is calculated by centerContentIfNeeded
   if (oldScrollViewProps.contentInset != newScrollViewProps.contentInset && !newScrollViewProps.centerContent) {
-    ((RCTEnhancedScrollView *)_scrollView).baseContentInset =
-        RCTUIEdgeInsetsFromEdgeInsets(newScrollViewProps.contentInset);
+    _scrollView.contentInset = RCTUIEdgeInsetsFromEdgeInsets(newScrollViewProps.contentInset);
   }
   if (oldScrollViewProps.contentOffset != newScrollViewProps.contentOffset) {
     _scrollView.contentOffset = RCTCGPointFromPoint(newScrollViewProps.contentOffset);
@@ -537,8 +500,7 @@ static inline UIViewAnimationOptions animationOptionsWithCurve(UIViewAnimationCu
 
   auto *scrollView = (RCTEnhancedScrollView *)_scrollView;
   if (oldScrollViewProps.snapToAlignment != newScrollViewProps.snapToAlignment) {
-    scrollView.snapToAlignment =
-        RCTNSStringFromString(toString(newScrollViewProps.snapToAlignment.value_or(ScrollViewSnapToAlignment::Start)));
+    scrollView.snapToAlignment = RCTNSStringFromString(toString(newScrollViewProps.snapToAlignment));
   }
 
   scrollView.snapToStart = newScrollViewProps.snapToStart;
@@ -569,8 +531,6 @@ static inline UIViewAnimationOptions animationOptionsWithCurve(UIViewAnimationCu
     } else if (contentInsetAdjustmentBehavior == ContentInsetAdjustmentBehavior::Always) {
       scrollView.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentAlways;
     }
-    ((RCTEnhancedScrollView *)_scrollView).padsContentForSafeArea =
-        RCTPadsContentForSafeArea(contentInsetAdjustmentBehavior);
     _shouldUpdateContentInsetAdjustmentBehavior = NO;
   }
 
@@ -582,10 +542,6 @@ static inline UIViewAnimationOptions animationOptionsWithCurve(UIViewAnimationCu
   }
 
   [super updateProps:props oldProps:oldProps];
-
-  // Must run after `super updateProps:` so it is based on the latest calculated view.
-  ((RCTEnhancedScrollView *)_scrollView).inverted = [self isInverted];
-  [self _updateContentViewSafeAreaPadding];
 }
 
 - (void)updateState:(const State::Shared &)state oldState:(const State::Shared &)oldState
@@ -685,7 +641,6 @@ static inline UIViewAnimationOptions animationOptionsWithCurve(UIViewAnimationCu
   [_containerView insertSubview:childComponentView atIndex:index];
   if (![childComponentView conformsToProtocol:@protocol(RCTCustomPullToRefreshViewProtocol)]) {
     _contentView = childComponentView;
-    [self _updateContentViewSafeAreaPadding];
   }
 }
 
@@ -725,9 +680,7 @@ static inline UIViewAnimationOptions animationOptionsWithCurve(UIViewAnimationCu
   auto metrics = ScrollViewEventEmitter::Metrics{};
   metrics.contentSize = RCTSizeFromCGSize(_scrollView.contentSize);
   metrics.contentOffset = RCTPointFromCGPoint(_scrollView.contentOffset);
-  auto *scrollView = (RCTEnhancedScrollView *)_scrollView;
-  metrics.contentInset = RCTEdgeInsetsFromUIEdgeInsets(
-      scrollView.padsContentForSafeArea ? scrollView.baseContentInset : scrollView.contentInset);
+  metrics.contentInset = RCTEdgeInsetsFromUIEdgeInsets(_scrollView.contentInset);
   metrics.containerSize = RCTSizeFromCGSize(_scrollView.bounds.size);
   metrics.zoomScale = _scrollView.zoomScale;
   metrics.timestamp = CACurrentMediaTime();
@@ -823,20 +776,17 @@ static inline UIViewAnimationOptions animationOptionsWithCurve(UIViewAnimationCu
   _state.reset();
 
   const auto &props = static_cast<const ScrollViewProps &>(*_props);
-  // Reset zoom scale to default. This must happen before resetting contentOffset:
-  // in RTL the mirroring transform makes UIKit report zoomScale == -1, and changing
-  // it to 1 makes UIKit move contentOffset.
-  _scrollView.zoomScale = 1.0;
   _scrollView.contentOffset = RCTCGPointFromPoint(props.contentOffset);
+  // Reset zoom scale to default
+  _scrollView.zoomScale = 1.0;
   // Invalidate cached content size so that updateState: recalculates the
   // container frame after zoomScale reset (which may have mutated it in RTL).
   _contentSize = CGSizeZero;
-  ((RCTEnhancedScrollView *)_scrollView).baseContentInset = RCTUIEdgeInsetsFromEdgeInsets(props.contentInset);
+  _scrollView.contentInset = RCTUIEdgeInsetsFromEdgeInsets(props.contentInset);
   // We set the default behavior to "never" so that iOS
   // doesn't do weird things to UIScrollView insets automatically
   // and keeps it as an opt-in behavior.
   _scrollView.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentNever;
-  ((RCTEnhancedScrollView *)_scrollView).padsContentForSafeArea = NO;
   _shouldUpdateContentInsetAdjustmentBehavior = YES;
   _automaticallyAdjustKeyboardInsets = NO;
   _isUserTriggeredScrolling = NO;
@@ -993,70 +943,6 @@ static inline UIViewAnimationOptions animationOptionsWithCurve(UIViewAnimationCu
     // The view is being removed, ensure that the scroll end event is dispatched
     [self _handleScrollEndIfNeeded];
   }
-  [self _updateContentViewSafeAreaPadding];
-}
-
-- (void)safeAreaInsetsDidChange
-{
-  [super safeAreaInsetsDidChange];
-  [self _updateContentViewSafeAreaPadding];
-}
-
-- (void)layoutSubviews
-{
-  [super layoutSubviews];
-  // Moving or resizing the view changes its insets without `safeAreaInsetsDidChange` firing; that only reports
-  // window-level changes.
-  [self _updateContentViewSafeAreaPadding];
-}
-
-- (void)scrollViewDidChangeAdjustedContentInset:(UIScrollView *)scrollView
-{
-  [self _updateContentViewSafeAreaPadding];
-}
-
-/*
- * Hands the content container the safe area to lay its content out clear of.
- *
- * Along the scrollable axis, UIKit adds the safe area as a content inset unless `contentInsetAdjustmentBehavior` is
- * `never`. On an edge where the window's safe area (the status bar, sensor housing or home indicator) alone makes up
- * that inset, the content container's padding counts toward it. On an edge where a view controller's navigation bar,
- * tab bar or toolbar adds to it, the padding adds on top, keeping the content's spacing from that bar.
- *
- * Across the axis, for `automatic` and `always`, the content container is padded by the whole safe area.
- */
-- (void)_updateContentViewSafeAreaPadding
-{
-  if (![_contentView isKindOfClass:[RCTScrollContentViewComponentView class]]) {
-    return;
-  }
-  const auto &props = static_cast<const ScrollViewProps &>(*_props);
-  auto *scrollView = (RCTEnhancedScrollView *)_scrollView;
-  UIEdgeInsets padding = UIEdgeInsetsZero;
-  UIEdgeInsets contentInset = UIEdgeInsetsZero;
-  if (props.contentInsetAdjustmentBehavior != ContentInsetAdjustmentBehavior::Never) {
-    UIEdgeInsets adjusted = scrollView.adjustedContentInset;
-    UIEdgeInsets current = scrollView.contentInset;
-    UIEdgeInsets window = RCTWindowSafeAreaInsetsInView(scrollView);
-    if (props.horizontal) {
-      contentInset.left = RCTWindowSafeAreaContentInset(adjusted.left - current.left, window.left);
-      contentInset.right = RCTWindowSafeAreaContentInset(adjusted.right - current.right, window.right);
-    } else {
-      contentInset.top = RCTWindowSafeAreaContentInset(adjusted.top - current.top, window.top);
-      contentInset.bottom = RCTWindowSafeAreaContentInset(adjusted.bottom - current.bottom, window.bottom);
-    }
-  }
-  if (scrollView.padsContentForSafeArea) {
-    UIEdgeInsets insets = self.safeAreaInsets;
-    if (props.horizontal) {
-      padding.top = insets.top;
-      padding.bottom = insets.bottom;
-    } else {
-      padding.left = insets.left;
-      padding.right = insets.right;
-    }
-  }
-  [(RCTScrollContentViewComponentView *)_contentView setSafeAreaPadding:padding contentInsetAdjustment:contentInset];
 }
 
 - (void)_handleScrollEndIfNeeded
@@ -1270,78 +1156,23 @@ static inline UIViewAnimationOptions animationOptionsWithCurve(UIViewAnimationCu
   }
 
   BOOL horizontal = _scrollView.contentSize.width > self.frame.size.width;
-  int minIndex = props.maintainVisibleContentPosition.value().minIndexForVisible;
-  NSArray<UIView *> *subviews =
-      minIndex > 0 ? [self _sortedContentSubviewsWithHorizontal:horizontal] : _contentView.subviews;
-  if ((NSUInteger)minIndex >= subviews.count) {
-    return;
-  }
-
-  CGFloat currentScroll = horizontal ? _scrollView.contentOffset.x : _scrollView.contentOffset.y;
-  UIView *firstVisibleView = nil;
-  // We cannot assume that the views will be in position order because of things like z-index
-  // which will change the order of views in their parent. This means we need to iterate through
-  // the full children array and find the view with the smallest position that is bigger than
-  // the scroll position.
-  CGFloat firstVisibleViewPosition = CGFLOAT_MAX;
-  for (NSUInteger index = minIndex; index < subviews.count; ++index) {
-    UIView *subview = subviews[index];
-
-    // Compute the position of the end of the child
-    CGFloat position = horizontal ? subview.frame.origin.x + subview.frame.size.width
-                                  : subview.frame.origin.y + subview.frame.size.height;
-
-    // If we encounter a zero-sized view as the first subview, assume it's the anchor without
-    // checking anything else.
-    //
-    // This is the easiest way to accommodate LegendList without introducing new APIs. LegendList
-    // renders a zero-sized, absolutely positioned `ScrollAdjust` view as the first child of the
-    // scroll content. It sits at a large biased offset and moves by the amount the list wants
-    // the scroll position adjusted. Because its end position is past every other child, the
-    // smallest-end scan below would otherwise pick a stationary sibling and skip the adjustment.
-    // See:
-    // https://github.com/react/react-native/pull/57959#issuecomment-6341492122
-    // https://github.com/LegendApp/legend-list/blob/v3.7.0/src/components/ScrollAdjust.native.tsx#L15-L24
-    // https://github.com/LegendApp/legend-list/blob/v3.7.0/src/components/ListComponent.tsx#L246-L257
-    if (index == (NSUInteger)minIndex && CGSizeEqualToSize(subview.frame.size, CGSizeZero) &&
-        position > currentScroll) {
-      firstVisibleView = subview;
+  int minIdx = props.maintainVisibleContentPosition.value().minIndexForVisible;
+  for (NSUInteger ii = minIdx; ii < _contentView.subviews.count; ++ii) {
+    // Find the first view that is partially or fully visible.
+    UIView *subview = _contentView.subviews[ii];
+    BOOL hasNewView = NO;
+    if (horizontal) {
+      hasNewView = subview.frame.origin.x + subview.frame.size.width > _scrollView.contentOffset.x;
+    } else {
+      hasNewView = subview.frame.origin.y + subview.frame.size.height > _scrollView.contentOffset.y;
+    }
+    if (hasNewView || ii == _contentView.subviews.count - 1) {
+      _prevFirstVisibleFrame = subview.frame;
+      _firstVisibleView = subview;
+      _firstVisibleViewTag = subview.tag;
       break;
     }
-
-    // If the child is partially visible or this is the last child, select it as the anchor.
-    if ((position > currentScroll && position < firstVisibleViewPosition) ||
-        (firstVisibleView == nil && index == subviews.count - 1)) {
-      firstVisibleView = subview;
-      firstVisibleViewPosition = position;
-    }
   }
-
-  if (firstVisibleView == nil) {
-    return;
-  }
-
-  _prevFirstVisibleFrame = firstVisibleView.frame;
-  _firstVisibleView = firstVisibleView;
-  _firstVisibleViewTag = firstVisibleView.tag;
-}
-
-/// Returns scroll content subviews sorted by layout position along the scroll axis.
-///
-/// Call this only when minIndexForVisible > 0. In those cases, we need to skip in-order items, and
-/// sorting allows us to do that.
-- (NSArray<UIView *> *)_sortedContentSubviewsWithHorizontal:(BOOL)horizontal
-{
-  NSArray<UIView *> *subviews = _contentView.subviews;
-  return [subviews sortedArrayUsingComparator:^NSComparisonResult(UIView *a, UIView *b) {
-    CGFloat offsetA = horizontal ? CGRectGetMinX(a.frame) : CGRectGetMinY(a.frame);
-    CGFloat offsetB = horizontal ? CGRectGetMinX(b.frame) : CGRectGetMinY(b.frame);
-    if (offsetA != offsetB) {
-      return offsetA < offsetB ? NSOrderedAscending : NSOrderedDescending;
-    }
-    // Stable ordering for ties.
-    return [@([subviews indexOfObject:a]) compare:@([subviews indexOfObject:b])];
-  }];
 }
 
 // Loom: the anchored view can move where the content cannot scroll to (a reversed FlashList anchors the
@@ -1383,6 +1214,7 @@ static CGFloat RCTClampAnchoredOffset(CGFloat target, CGFloat current, CGFloat m
 
   std::optional<int> autoscrollThreshold = props.maintainVisibleContentPosition.value().autoscrollToTopThreshold;
   BOOL horizontal = _scrollView.contentSize.width > self.frame.size.width;
+  // TODO: detect and handle/ignore re-ordering
   if (horizontal) {
     CGFloat deltaX = _firstVisibleView.frame.origin.x - _prevFirstVisibleFrame.origin.x;
     if (ABS(deltaX) > 0.5) {

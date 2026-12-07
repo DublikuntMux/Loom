@@ -9,7 +9,7 @@
    as the min SDK to lint the file.-->
   <uses-sdk
       android:minSdkVersion="24"
-      android:targetSdkVersion="37"
+      android:targetSdkVersion="36"
       />
 
   <!-- Loom: loads React Native's native libraries off the main thread before Application.onCreate. -->
