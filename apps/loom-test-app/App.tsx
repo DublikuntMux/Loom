@@ -15,6 +15,7 @@ import Compat from './Compat';
 import Gaps from './Gaps';
 import LoomExample from './LoomExample';
 import LoomSmokeTest from './LoomSmokeTest';
+import LoomSourcesCheck from './LoomSourcesCheck';
 
 // `scenario` comes from the launch intent (see MainActivity) when bench/run.js drives the app.
 function App({
@@ -35,6 +36,8 @@ function App({
         <Gaps scenario={scenario} />
       ) : scenario === 'example' ? (
         <LoomExample />
+      ) : scenario === 'sources' ? (
+        <LoomSourcesCheck />
       ) : scenario ? (
         <Bench scenario={scenario} autoscroll={autoscroll} />
       ) : (
