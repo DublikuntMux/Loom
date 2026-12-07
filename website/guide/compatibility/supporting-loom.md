@@ -443,6 +443,27 @@ binding.
 auto binding = loom::Binding::bind(runtime, tag, {{"opacity", *fade}}, {{"translateY", *lift}});
 ```
 
+**Values that are not numbers.** A native value is a number, and that is what keeps it cheap. For a string, a
+boolean, an array or an object, a library uses a typed source and a typed expression, a separate path that does not
+touch the number one. A `ValueSource` holds a `folly::dynamic` in each channel; a `ValueExpression` is a node, `["value",
+sourceId, channel]`, `["const", literal]` or `["pick", numericExpression, [node, ...]]`, where a number (a scroll offset, a
+`Source` channel) chooses among typed values.
+
+```cpp
+auto label = loom::ValueSource::create(runtime, "acme.player.title", 1);  // typed: a name is numeric or typed, never both
+label->set(0, "Now playing");                                             // any thread; an equal value is not an update
+auto shown = loom::ValueExpression::compile(runtime, folly::dynamic::array(
+    "pick", folly::dynamic::array("source", progress->id(), 0),
+    folly::dynamic::array(folly::dynamic::array("const", "Loading"), folly::dynamic::array("value", label->id(), 0))));
+shown->value();                                                            // "Loading", then the title once progress >= 1
+auto sub = shown->observe([](const folly::dynamic& text) { title.setText(text.getString()); });
+auto binding = loom::Binding::bindValues(runtime, tag, {{"display", *shown}});  // writes the prop now and on each change
+```
+
+`onDemand` and `observe` (with `loom::Thread::UI`) work as for numbers. Typed bindings are independent of the numeric
+ones, so do not bind one key both ways. JavaScript cannot build a typed expression yet, so a library that wants a typed
+value in JavaScript exposes it through its own module.
+
 **A source per view.** Scroll offsets, pans and pinches are kinds of source: each view that wants one produces its
 own, and the platform's recognizers start only for views that do. A library defines kinds the same way. In
 JavaScript, `defineSourceKind(name, {channels, prop})` gives the app `kind.create()` and `kind.use()`, and the source

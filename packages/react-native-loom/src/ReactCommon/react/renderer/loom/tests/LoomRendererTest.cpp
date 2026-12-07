@@ -6180,4 +6180,112 @@ TEST(LoomApiNativeValues, ANewInstanceStartsWithoutTheOldOnesSources) {
   EXPECT_TRUE(loom::Source::create(second.runtime, "test.life.fresh", 1).has_value());
 }
 
+TEST(LoomApiTypedValues, ASourceHoldsAnyValueAndExpressionsReadObserveAndBindIt) {
+  ApiInstance api;
+  auto label = loom::ValueSource::create(api.runtime, "test.typed.label", 2).value();
+  EXPECT_FALSE(loom::Source::create(api.runtime, "test.typed.label", 2).has_value()); // a name is numeric or typed
+  EXPECT_FALSE(loom::ValueSource::create(api.runtime, "test.typed.label", 3).has_value());
+  EXPECT_FALSE(loom::Source::find(api.runtime, "test.typed.label").has_value());
+  EXPECT_EQ(loom::ValueSource::find(api.runtime, "test.typed.label")->id(), label.id());
+  auto index = loom::Source::create(api.runtime, "test.typed.index", 1).value();
+
+  EXPECT_TRUE(label.get(0).isNull());
+  label.set(0, "hello");
+  label.set(1, folly::dynamic::array(1, 2, 3));
+  EXPECT_EQ(label.get(0), "hello");
+  EXPECT_EQ(label.get(1), folly::dynamic::array(1, 2, 3));
+
+  const auto text = loom::ValueExpression::compile(api.runtime, folly::dynamic::object("v", 1)("e", folly::dynamic::array("value", label.id(), 0)));
+  ASSERT_TRUE(text.has_value());
+  EXPECT_EQ(text->value(), "hello");
+  EXPECT_EQ(text->inputs().size(), 1u);
+
+  // A number chooses among typed values.
+  const auto pick = loom::ValueExpression::compile(
+      api.runtime,
+      folly::dynamic::array(
+          "pick",
+          folly::dynamic::array("source", index.id(), 0),
+          folly::dynamic::array(
+              folly::dynamic::array("const", "none"),
+              folly::dynamic::array("const", "flex"),
+              folly::dynamic::array("value", label.id(), 0))));
+  ASSERT_TRUE(pick.has_value());
+  EXPECT_EQ(pick->value(), "none");
+  index.set(0, 1.9);
+  EXPECT_EQ(pick->value(), "flex");
+  index.set(0, 99);
+  EXPECT_EQ(pick->value(), "hello"); // clamped to the last
+  index.set(0, -5);
+  EXPECT_EQ(pick->value(), "none");
+
+  std::vector<folly::dynamic> heard;
+  auto observing = pick->observe([&heard](const folly::dynamic& value) { heard.push_back(value); });
+  index.set(0, 1);
+  label.set(0, "again"); // not chosen: no change
+  index.set(0, 2);
+  label.set(0, "later");
+  label.set(0, "later"); // equal: not an update
+  EXPECT_EQ(heard, (std::vector<folly::dynamic>{"flex", "again", "later"}));
+  std::vector<folly::dynamic> channelHeard;
+  auto channel = label.observe(1, [&channelHeard](const folly::dynamic& value) { channelHeard.push_back(value); });
+  label.set(1, folly::dynamic::object("a", 1));
+  EXPECT_EQ(channelHeard, (std::vector<folly::dynamic>{folly::dynamic::object("a", 1)}));
+
+  // Demand counts a typed reader, including the numeric index it follows.
+  std::vector<bool> wanted;
+  auto demand = label.onDemand([&wanted](bool now) { wanted.push_back(now); });
+  EXPECT_TRUE(!wanted.empty() && wanted.back());
+
+  // A typed binding writes a prop with the value now and on every change, through the props lane.
+  std::vector<std::pair<Tag, folly::dynamic>> written;
+  LoomSources::setLayoutApplier([&written](LoomSources::Frame frame) {
+    for (const auto& [tag, props] : frame) {
+      if (const auto* value = props.get(LoomPropKeys::idOf("display")); value != nullptr) {
+        written.emplace_back(tag, value->toDynamic());
+      }
+    }
+  });
+  {
+    auto binding = loom::Binding::bindValues(api.runtime, 9951, {{"display", *pick}});
+    ASSERT_TRUE(binding.has_value());
+    EXPECT_TRUE(LoomSources::shared().owns(9951, LoomPropKeys::idOf("display")));
+    EXPECT_EQ(written.size(), 1u);
+    EXPECT_EQ(written.back().second, "later");
+    index.set(0, 1);
+    EXPECT_EQ(written.back().second, "flex");
+    index.set(0, 0);
+    EXPECT_EQ(written.back().second, "none");
+  }
+  const auto count = written.size();
+  index.set(0, 1);
+  EXPECT_EQ(written.size(), count); // the handle ended the binding
+  EXPECT_FALSE(LoomSources::shared().owns(9951, LoomPropKeys::idOf("display")));
+
+  auto dropped = loom::Binding::bindValues(api.runtime, 9952, {{"display", *text}});
+  EXPECT_TRUE(LoomSources::shared().owns(9952, LoomPropKeys::idOf("display")));
+  LoomSources::shared().dropTag(9952); // the view's deletion ends it
+  EXPECT_FALSE(LoomSources::shared().owns(9952, LoomPropKeys::idOf("display")));
+  LoomSources::setLayoutApplier(nullptr);
+
+  // Malformed, newer or unknown specs do not compile.
+  const std::vector<folly::dynamic> malformed{
+      folly::dynamic::array("value", 1),
+      folly::dynamic::array("nope"),
+      folly::dynamic::array("pick", 1, folly::dynamic::array()),
+      folly::dynamic(folly::dynamic::object("v", 99)("e", folly::dynamic::array("const", 1))),
+      folly::dynamic(5)};
+  for (const auto& bad : malformed) {
+    EXPECT_FALSE(loom::ValueExpression::compile(api.runtime, bad).has_value());
+  }
+
+  api.end();
+  EXPECT_TRUE(label.get(0).isNull());
+  label.set(0, "after");
+  EXPECT_TRUE(label.get(0).isNull());
+  EXPECT_FALSE(loom::ValueExpression::compile(api.runtime, folly::dynamic::array("const", 1)).has_value());
+  EXPECT_FALSE(wanted.back());
+  dropped.reset();
+}
+
 } // namespace facebook::react

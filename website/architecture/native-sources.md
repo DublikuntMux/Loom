@@ -72,6 +72,17 @@ A spec is `{v: 1, e: expression}` (a bare expression is version 1); one from a n
 does not compile. All of this is public API (`react/loom/Loom.h`, API 4: `Source`, `SourceKind`, `Expression`,
 `Binding`); see [Supporting Loom in your library](/guide/compatibility/supporting-loom#_7-native-values).
 
+## Typed values
+
+`LoomValues` is a second, separate path for values that are not numbers: typed sources whose channels hold a
+`folly::dynamic`, and typed expressions (`value`, `const`, and `pick`, which lets a numeric expression choose among
+typed nodes). Nothing numeric reads it: the number fast path is the same code with the same cost, and `LoomSources`
+only asks it three questions (does a typed binding own this key, a view was dropped, the instance ended). A typed source
+is a named source with a `typed` flag, so a name is one kind or the other. A listener re-evaluates when a typed channel
+it reads is published, or when the numeric index of a `pick` changes (through an ordinary observer), and delivers only
+when the value differs from the last. A typed binding is a listener that writes its prop through the layout lane. Demand
+counts a typed reader like any other, so `onDemand` works on a typed source.
+
 ## Instance lifetime
 
 The table is one object, but what is in it belongs to one renderer instance. A library's handles (`Source`,

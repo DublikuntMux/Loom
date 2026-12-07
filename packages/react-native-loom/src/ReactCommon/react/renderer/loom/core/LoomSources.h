@@ -36,6 +36,7 @@ namespace facebook::react {
  */
 class LoomSources {
   friend class LoomPaint;
+  friend class LoomValues;
   friend struct LoomPaintAccess;
 
  public:
@@ -220,12 +221,18 @@ class LoomSources {
   struct NamedSource {
     uint32_t id{0};
     uint8_t channels{0};
+    /** Its channels hold any value (`LoomValues`), not numbers. */
+    bool typed{false};
   };
   /**
    * The source called `name`; the same name is the same id. Nullopt when `name` exists with another channel count (two
    * libraries picked one name for different things). Ids are never reused, so a stale id reads nothing. Any thread.
    */
-  std::optional<NamedSource> registerNamed(const std::string& name, uint8_t channels);
+  std::optional<NamedSource> registerNamed(const std::string& name, uint8_t channels, bool typed = false);
+  /** Writes props of views through the layout lane, the way a bound layout length is written. */
+  static void applyLayout(Frame frame);
+  /** The channels a compiled expression reads, as keys. */
+  static const std::vector<uint64_t>& sourceKeysOf(const std::shared_ptr<Compiled>& compiled);
   /**
    * The renderer instance ended: releases what it owned (bindings, watches, motions, named sources and their values,
    * custom kinds, sticky state). The platform's own sources, kinds and hooks stay. Libraries' own hooks and observers

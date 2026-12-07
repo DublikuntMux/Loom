@@ -1,6 +1,7 @@
 /* Copyright (c) Meta Platforms, Inc. and affiliates. */
 
 #include "LoomSources.h"
+#include "LoomValues.h"
 #include "LoomPaint.h"
 #include "LoomStyleMath.h"
 #include "LoomInteraction.h"
@@ -876,6 +877,9 @@ bool LoomSources::owns(Tag tag, LoomPropKey key) const {
   if (!used()) {
     return false;
   }
+  if (LoomValues::shared().owns(tag, key)) {
+    return true;
+  }
   std::lock_guard lock(mutex_);
   const auto found = bindings_.find(tag);
   if (key == LoomKey::Transform) {
@@ -961,6 +965,7 @@ void LoomSources::dropTag(Tag tag) {
     return;
   }
   dropBindings(tag);
+  LoomValues::shared().dropTag(tag);
   clearSticky(tag);
   detach(tag);
   std::lock_guard lock(mutex_);
@@ -1321,19 +1326,25 @@ void LoomSources::signalSet(uint32_t signalId, double value) {
   publish(kSignalBase | signalId, 0, value);
 }
 
-std::optional<LoomSources::NamedSource> LoomSources::registerNamed(const std::string& name, uint8_t channels) {
+std::optional<LoomSources::NamedSource> LoomSources::registerNamed(const std::string& name, uint8_t channels, bool typed) {
   used_.store(true, std::memory_order_relaxed);
   std::lock_guard lock(mutex_);
   const auto found = named_.find(name);
   if (found != named_.end()) {
-    if (found->second.channels != channels) {
+    if (found->second.channels != channels || found->second.typed != typed) {
       return std::nullopt;
     }
     return found->second;
   }
-  const NamedSource made{kNamedBase | nextNamed_++, channels};
+  const NamedSource made{kNamedBase | nextNamed_++, channels, typed};
   named_.emplace(name, made);
   return made;
+}
+
+void LoomSources::applyLayout(Frame frame) {
+  if (auto applier = copyHook(layoutHook())) {
+    applier(std::move(frame));
+  }
 }
 
 void LoomSources::endInstance() {
@@ -1418,6 +1429,10 @@ std::shared_ptr<LoomSources::Compiled> LoomSources::compile(const folly::dynamic
   used_.store(true, std::memory_order_relaxed);
   shared().retainSources(compiled->sources);
   return compiled;
+}
+
+const std::vector<uint64_t>& LoomSources::sourceKeysOf(const std::shared_ptr<Compiled>& compiled) {
+  return compiled->sources;
 }
 
 uint32_t LoomSources::observe(const std::shared_ptr<Compiled>& compiled, std::function<void(double)> callback, bool onUIThread) {
