@@ -1267,16 +1267,6 @@ jsi::Value LoomBinding::get(
           return jsi::Value::undefined();
         });
   }
-  if (method == "loomPaintMotion") {
-    return jsi::Function::createFromHostFunction(
-        runtime, name, 1, [](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) -> jsi::Value {
-          if (count < 1 || !args[0].isBool()) {
-            throw jsi::JSError(rt, "loomPaintMotion: expected (on)");
-          }
-          LoomPaint::motion(args[0].getBool());
-          return jsi::Value::undefined();
-        });
-  }
   if (method == "loomPaintHits") {
     return jsi::Function::createFromHostFunction(
         runtime, name, 0, [](jsi::Runtime&, const jsi::Value&, const jsi::Value*, size_t) -> jsi::Value {

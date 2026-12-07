@@ -42,20 +42,24 @@ class LoomInput {
   void pointed(Tag tag, double x, double y, bool inside);
 
  private:
-  struct Hold {
+  /** What is kept for one source: its release, and where a pan or a pinch continues from. */
+  struct Slot {
+    bool released{false};
+    Release release;
+    bool dragging{false};
+    double grabX{0}, grabY{0};
     double scale{1}, rotation{0}, lastScale{1}, lastRotation{0};
     bool pinching{false};
   };
-  struct Pan {
-    bool dragging{false};
-    double grabX{0}, grabY{0};
-  };
-  void forget(uint32_t sourceId);
+  void track(uint32_t kind, Tag tag, uint32_t sourceId);
+  void untrack(uint32_t kind, Tag tag, uint32_t sourceId);
+  /** The source `tag` produces of `kind` (Pan, Gesture or Pointer), 0 when none. Lock held. */
+  uint32_t idOf(uint32_t kind, Tag tag) const;
 
   std::mutex mutex_;
-  std::unordered_map<uint32_t, Release> releases_;
-  std::unordered_map<uint32_t, Pan> pans_;
-  std::unordered_map<uint32_t, Hold> holds_;
+  std::unordered_map<uint32_t, Slot> slots_;
+  /** Per kind (Pan, Gesture, Pointer), the source each view produces: the platform reports by tag. */
+  std::unordered_map<Tag, uint32_t> producers_[3];
 };
 
 } // namespace facebook::react

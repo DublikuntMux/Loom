@@ -11,6 +11,7 @@
 #include <atomic>
 #include <cstdint>
 #include <functional>
+#include <initializer_list>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -112,9 +113,12 @@ class LoomSources {
   struct KindHooks {
     std::function<void(Tag tag, uint32_t sourceId)> attach;
     std::function<void(Tag tag, uint32_t sourceId)> detach;
+    /** Run the hooks on the UI thread (in its next frame) instead of the thread that attached the view. */
+    bool onUIThread{false};
   };
   /** The kind called `name` (made if new, with `channels` channels), with `hooks` added to it. */
-  uint32_t registerKind(const std::string& name, uint8_t channels, KindHooks hooks = {});
+  uint32_t registerKind(const std::string& name, uint8_t channels);
+  uint32_t registerKind(const std::string& name, uint8_t channels, KindHooks hooks);
   /** The channel count of a kind, 0 when it does not exist. */
   uint8_t kindChannels(uint32_t kind);
   /** More hooks for an existing kind; the token removes them. */
@@ -126,7 +130,7 @@ class LoomSources {
    * nothing reads it any more: a producer that is expensive (a sensor, the keyboard) runs only while it is wanted.
    * Called at once with true when the source is already read. Any thread, outside the lock.
    */
-  uint64_t addDemandHook(uint32_t sourceId, std::function<void(bool wanted)> hook);
+  uint64_t addDemandHook(uint32_t sourceId, std::function<void(bool wanted)> hook, bool onUIThread = false);
   void removeDemandHook(uint64_t token);
   /** True while something reads `sourceId`. */
   bool demanded(uint32_t sourceId);
@@ -147,10 +151,15 @@ class LoomSources {
 
   struct Compiled;
   /**
+   * Runs `task` on the UI thread in its next frame (the platform's frame loop, `SpringDriver`, runs it from
+   * `stepSprings`). Tasks keep their order. Any thread.
+   */
+  void postToUI(std::function<void()> task);
+  /**
    * Native observers: `callback` runs with the expression's value whenever it changes, on the thread that changed
    * it. Returns an id for `unobserve`.
    */
-  uint32_t observe(const std::shared_ptr<Compiled>& compiled, std::function<void(double)> callback);
+  uint32_t observe(const std::shared_ptr<Compiled>& compiled, std::function<void(double)> callback, bool onUIThread = false);
   void unobserve(uint32_t id);
   /**
    * Binds `tag`'s props to expressions: `{props: {opacity: expr, height: expr, progress: expr}, transform:
@@ -178,7 +187,12 @@ class LoomSources {
    * Several channels of a source in one update (the platform's pan, gesture and pointer report this way). Only changed
    * values count. `markUsed` false keeps a source nothing reads from turning Loom's native sources on.
    */
-  void publishBatch(uint32_t sourceId, const std::vector<std::pair<uint8_t, double>>& values, bool onUIThread, bool markUsed);
+  void publishBatch(uint32_t sourceId, const std::pair<uint8_t, double>* values, size_t count, bool onUIThread, bool markUsed);
+  void publishBatch(uint32_t sourceId, std::initializer_list<std::pair<uint8_t, double>> values, bool onUIThread, bool markUsed) {
+    publishBatch(sourceId, values.begin(), values.size(), onUIThread, markUsed);
+  }
+  /** Two channels' values under one lock. */
+  void read2(uint32_t sourceId, uint8_t first, uint8_t second, double& a, double& b);
   /**
    * A Loom signal's number, from JavaScript (any thread): readable by native expressions as the source
    * `kSignalBase | signalId` channel 0. Views that read it are redrawn without a commit.
@@ -295,11 +309,17 @@ class LoomSources {
     double last{0};
     /** Set for a native observer; JavaScript's watches are queued instead. */
     std::function<void(double)> callback;
+    bool onUIThread{false};
   };
   struct KindInfo {
     std::string name;
     uint8_t channels{0};
     std::vector<std::pair<uint64_t, KindHooks>> hooks;
+  };
+  struct DemandHook {
+    uint64_t token{0};
+    std::function<void(bool)> hook;
+    bool onUIThread{false};
   };
   struct Motion {
     double velocity{0};
@@ -362,7 +382,8 @@ class LoomSources {
   std::unordered_map<uint64_t, Motion> motions_;
   /** How many readers each source has, and who wants to hear when that goes from or to none. */
   std::unordered_map<uint32_t, int> demand_;
-  std::unordered_map<uint32_t, std::vector<std::pair<uint64_t, std::function<void(bool)>>>> demandHooks_;
+  std::unordered_map<uint32_t, std::vector<DemandHook>> demandHooks_;
+  std::vector<std::function<void()>> uiTasks_;
   uint32_t nextObserver_{0xC0000000u};
   bool keyboardPinned_{false};
   std::unordered_map<Tag, Sticky> stickies_;

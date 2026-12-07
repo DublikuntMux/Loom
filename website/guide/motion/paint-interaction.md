@@ -163,7 +163,7 @@ export function Level() {
 }
 ```
 
-The sensors run only while a component using them is mounted. The axes belong to the device and do not
+The sensors run only while a style, a watch or a `paint` reads them. The axes belong to the device and do not
 turn with the screen's orientation. A device without the sensor reads 0.
 
 ## With Reanimated and Gesture Handler

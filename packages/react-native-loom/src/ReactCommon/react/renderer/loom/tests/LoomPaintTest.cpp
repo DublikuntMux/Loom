@@ -166,6 +166,20 @@ TEST(LoomPaint, ExpressionsAndSources) {
   EXPECT_EQ(g[op + 2], 31);
 }
 
+TEST(LoomPaint, AProgramReadingMotionStartsTheSensorsUntilItIsRemoved) {
+  Cleanup cleanup;
+  std::vector<bool> motion;
+  LoomPaint::setMotionHandler([&motion](bool on) { motion.push_back(on); });
+  const auto id = LoomSources::kSignalBase | (LoomPaint::kMotionSignal + 2);
+  const std::string program =
+      R"({"v":1,"below":[{"t":"circle","x":0,"y":["source",)" + std::to_string(id) + R"(,0],"radius":4,"fill":-1}],"above":[]})";
+  frameOf(program.c_str());
+  EXPECT_EQ(motion, (std::vector<bool>{true}));
+  LoomPaint::shared().removeProgram(kTag);
+  EXPECT_EQ(motion, (std::vector<bool>{true, false}));
+  LoomPaint::setMotionHandler(nullptr);
+}
+
 TEST(LoomPaint, FrameUsesTheDrawnSize) {
   Cleanup cleanup;
   auto f = frameOf(R"({"v":1,"below":[{"t":"circle","x":["size",0],"y":0,"radius":4,"fill":-1}],"above":[]})", 200, 80);

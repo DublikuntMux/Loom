@@ -1,0 +1,197 @@
+/* Copyright (c) Meta Platforms, Inc. and affiliates. */
+
+// A library written only against react/loom/Loom.h, the way a third party would: it never includes a Loom core header.
+// The harness at the bottom stands in for the platform (its frame loop and the view's props writes); nothing else does.
+
+#include "../../../loom/Loom.h"
+
+#include <gtest/gtest.h>
+
+#include <atomic>
+#include <chrono>
+#include <mutex>
+#include <thread>
+#include <unordered_map>
+#include <vector>
+
+// The platform's side of the contract, for the tests only.
+#include "../core/LoomSources.h"
+
+namespace facebook::react {
+namespace {
+
+using namespace std::chrono_literals;
+
+// A microphone meter library: a sensor that runs only while something reads the level, a view kind that carries its
+// own level, and a binding of a view of its own.
+class MeterLibrary {
+ public:
+  MeterLibrary() : level_(loom::Source::create("meter.level", 2)) {
+    wanted_ = level_.onDemand([this](bool wanted) { wanted ? startSensor() : stopSensor(); });
+    loom::KindHooks hooks;
+    hooks.thread = loom::Thread::UI;
+    hooks.attach = [this](Tag tag, loom::Source source) {
+      std::lock_guard lock(mutex_);
+      views_[tag] = source.id();
+    };
+    hooks.detach = [this](Tag tag) {
+      std::lock_guard lock(mutex_);
+      views_.erase(tag);
+    };
+    kind_ = loom::SourceKind::define("meter.view", 1, std::move(hooks));
+  }
+
+  ~MeterLibrary() {
+    stopSensor();
+  }
+
+  bool sensorRunning() const {
+    return running_;
+  }
+  int starts() const {
+    return starts_;
+  }
+  int stops() const {
+    return stops_;
+  }
+  size_t views() {
+    std::lock_guard lock(mutex_);
+    return views_.size();
+  }
+  loom::Source level() const {
+    return level_;
+  }
+
+ private:
+  void startSensor() {
+    stopSensor();
+    starts_++;
+    running_ = true;
+    sensor_ = std::thread([this] {
+      double rms = 0;
+      while (running_) {
+        rms += 0.05;
+        level_.set({rms, rms * 2});
+        std::this_thread::sleep_for(1ms);
+      }
+    });
+  }
+  void stopSensor() {
+    if (running_.exchange(false)) {
+      stops_++;
+    }
+    if (sensor_.joinable()) {
+      sensor_.join();
+    }
+  }
+
+  loom::Source level_;
+  loom::Subscription wanted_;
+  loom::Subscription kind_;
+  std::thread sensor_;
+  std::atomic<bool> running_{false};
+  std::atomic<int> starts_{0};
+  std::atomic<int> stops_{0};
+  std::mutex mutex_;
+  std::unordered_map<Tag, uint32_t> views_;
+};
+
+template <typename Predicate>
+bool eventually(Predicate predicate) {
+  for (int i = 0; i < 1000; i++) {
+    if (predicate()) {
+      return true;
+    }
+    std::this_thread::sleep_for(2ms);
+  }
+  return false;
+}
+
+TEST(LoomApiConformance, ASensorRunsOnlyWhileSomethingReadsItAndViewsFollowIt) {
+  LoomSources::setSpringDriver([] {});
+  std::mutex shownMutex;
+  double shown = -1;
+  LoomSources::setApplier([&](LoomSources::Frame frame, bool) {
+    for (const auto& [tag, props] : frame) {
+      if (tag == 77001) {
+        std::lock_guard lock(shownMutex);
+        shown = props.get(LoomKey::Opacity) != nullptr ? props.get(LoomKey::Opacity)->asDouble() : shown;
+      }
+    }
+  });
+  {
+    MeterLibrary meter;
+    EXPECT_FALSE(meter.sensorRunning()); // nothing reads the level yet
+    EXPECT_EQ(meter.level().get(0), 0);
+
+    // The library binds a view of its own to the level, read through a spec JavaScript could have sent.
+    const auto expression = loom::Expression::compile(
+        folly::dynamic::object("v", 1)("e", folly::dynamic::array("clamp", folly::dynamic::array("source", meter.level().id(), 0), 0, 1)));
+    ASSERT_TRUE(expression.has_value());
+    EXPECT_EQ(expression->inputs().size(), 1u);
+    {
+      auto binding = loom::Binding::bind(77001, {{"opacity", *expression}});
+      ASSERT_TRUE(binding.has_value());
+      ASSERT_TRUE(eventually([&] { return meter.sensorRunning(); }));
+      ASSERT_TRUE(eventually([&] {
+        std::lock_guard lock(shownMutex);
+        return shown > 0;
+      }));
+    }
+    // The binding ended, but the expression is still alive: the sensor keeps running until it goes too.
+    EXPECT_TRUE(meter.sensorRunning());
+  }
+  // Destroying the library stopped its sensor; a second one starts afresh.
+  {
+    MeterLibrary meter;
+    EXPECT_FALSE(meter.sensorRunning());
+    EXPECT_GE(meter.level().get(0), 0);
+  }
+  LoomSources::setApplier(nullptr);
+  LoomSources::setSpringDriver(nullptr);
+}
+
+TEST(LoomApiConformance, UICallbacksAndKindHooksRunWhenThePlatformsFrameDoes) {
+  MeterLibrary meter;
+  auto& platform = LoomSources::shared();
+  LoomSources::setSpringDriver([] {});
+  auto gauge = loom::Source::create("conformance.gauge", 1);
+  std::vector<double> onUI;
+  auto subscription = gauge.observe(0, [&onUI](double value) { onUI.push_back(value); }, loom::Thread::UI);
+  gauge.set(0, 0.25);
+  gauge.set(0, 0.5);
+  EXPECT_TRUE(onUI.empty()); // queued for the UI thread
+  platform.stepSprings(1.0 / 60);
+  EXPECT_EQ(onUI, (std::vector<double>{0.25, 0.5}));
+
+  // JavaScript made a view produce the library's kind (`defineSourceKind('meter.view', ...)` and a source in a prop).
+  const auto kind = platform.registerKind("meter.view", 1);
+  platform.attach(77010, 78010, kind);
+  EXPECT_EQ(meter.views(), 0u);
+  platform.stepSprings(1.0 / 60);
+  EXPECT_EQ(meter.views(), 1u);
+  platform.dropTag(77010);
+  platform.stepSprings(1.0 / 60);
+  EXPECT_EQ(meter.views(), 0u);
+  LoomSources::setSpringDriver(nullptr);
+}
+
+TEST(LoomApiConformance, ASettledChannelEndsWhereItWasSent) {
+  auto motor = loom::Source::create("conformance.motor", 1);
+  motor.set(0, 10);
+  loom::Settle settle;
+  settle.snap = {0, 50, 100};
+  settle.velocity = 200;
+  motor.settle(0, settle);
+  auto& platform = LoomSources::shared();
+  bool running = true;
+  for (int frame = 0; frame < 600 && running; frame++) {
+    running = platform.stepSprings(1.0 / 60);
+  }
+  EXPECT_FALSE(running);
+  EXPECT_EQ(motor.get(0), 50);
+  motor.halt(0);
+}
+
+} // namespace
+} // namespace facebook::react

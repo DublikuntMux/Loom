@@ -158,7 +158,7 @@ void sourcePublishAll(uint32_t id, const double* values, size_t count) {
   for (size_t channel = 0; channel < count && channel < 255; channel++) {
     batch.emplace_back(static_cast<uint8_t>(channel), values[channel]);
   }
-  LoomSources::shared().publishBatch(id, batch, false, true);
+  LoomSources::shared().publishBatch(id, batch.data(), batch.size(), false, true);
 }
 
 double sourceRead(uint32_t id, uint8_t channel) {
@@ -180,8 +180,8 @@ void sourceHalt(uint32_t id, uint8_t channel) {
   LoomSources::shared().halt(id, channel);
 }
 
-uint64_t sourceDemand(uint32_t id, std::function<void(bool)> hook) {
-  return LoomSources::shared().addDemandHook(id, std::move(hook));
+uint64_t sourceDemand(uint32_t id, std::function<void(bool)> hook, bool onUIThread) {
+  return LoomSources::shared().addDemandHook(id, std::move(hook), onUIThread);
 }
 
 void sourceDemandCancel(uint64_t token) {
@@ -192,13 +192,15 @@ uint64_t kindDefine(
     const std::string& name,
     uint8_t channels,
     std::function<void(Tag, SourceInfo)> attach,
-    std::function<void(Tag)> detach) {
+    std::function<void(Tag)> detach,
+    bool onUIThread) {
   if (name.empty() || name.rfind("loom.", 0) == 0) {
     return 0;
   }
   auto& sources = LoomSources::shared();
   const auto kind = sources.registerKind(name, channels);
   LoomSources::KindHooks hooks;
+  hooks.onUIThread = onUIThread;
   hooks.attach = [attach = std::move(attach), kind](Tag tag, uint32_t id) {
     if (attach) {
       attach(tag, SourceInfo{id, LoomSources::shared().kindChannels(kind)});
@@ -232,8 +234,8 @@ folly::dynamic expressionSpec(const std::shared_ptr<void>& compiled) {
   return LoomSources::specOf(compiled);
 }
 
-uint32_t expressionObserve(const std::shared_ptr<void>& compiled, std::function<void(double)> callback) {
-  return LoomSources::shared().observe(std::static_pointer_cast<LoomSources::Compiled>(compiled), std::move(callback));
+uint32_t expressionObserve(const std::shared_ptr<void>& compiled, std::function<void(double)> callback, bool onUIThread) {
+  return LoomSources::shared().observe(std::static_pointer_cast<LoomSources::Compiled>(compiled), std::move(callback), onUIThread);
 }
 
 void expressionUnobserve(uint32_t id) {

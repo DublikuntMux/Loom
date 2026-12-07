@@ -1754,8 +1754,22 @@ void LoomPaint::setHitHandler(HitHandler handler) {
 }
 
 void LoomPaint::setMotionHandler(MotionHandler handler) {
-  std::lock_guard lock(hooksMutex());
-  motionHook() = std::move(handler);
+  {
+    std::lock_guard lock(hooksMutex());
+    motionHook() = std::move(handler);
+  }
+  // The sensors run while something reads a motion channel (a bound style, a watch, a paint program).
+  static std::once_flag once;
+  std::call_once(once, [] {
+    auto readers = std::make_shared<std::atomic<int>>(0);
+    for (uint32_t channel = 0; channel < kMotionChannels; ++channel) {
+      LoomSources::shared().addDemandHook(LoomSources::kSignalBase | (kMotionSignal + channel), [readers](bool wanted) {
+        if (wanted ? readers->fetch_add(1) == 0 : readers->fetch_sub(1) == 1) {
+          LoomPaint::motion(wanted);
+        }
+      });
+    }
+  });
 }
 
 void LoomPaint::motion(bool on) {
@@ -1819,9 +1833,13 @@ void LoomPaint::setProgram(Tag tag, const std::shared_ptr<const void>& handle) {
   auto program = std::static_pointer_cast<const Program>(handle);
   used_.store(true, std::memory_order_relaxed);
   LoomPaintAccess::markUsed();
+  // A program reads its sources for as long as it is set: they count as wanted (a sensor runs only while read).
+  const auto sources = program->sources;
+  std::shared_ptr<const Program> previous;
   {
     std::lock_guard lock(mutex_);
     auto& state = states_[tag];
+    previous = state.program;
     for (auto& [key, tags] : readers_) {
       tags.erase(std::remove(tags.begin(), tags.end(), tag), tags.end());
     }
@@ -1834,6 +1852,10 @@ void LoomPaint::setProgram(Tag tag, const std::shared_ptr<const void>& handle) {
     if ((state.program->touch || state.program->hits) && !state.touch) {
       state.touch = std::make_shared<Touch>();
     }
+  }
+  LoomSources::shared().retainSources(sources);
+  if (previous != nullptr) {
+    LoomSources::shared().releaseSources(previous->sources);
   }
   invalidate(tag);
 }
@@ -1857,12 +1879,21 @@ void LoomPaint::setSize(Tag tag, double width, double height) {
 }
 
 void LoomPaint::dropTag(Tag tag) {
-  std::lock_guard lock(mutex_);
-  if (states_.erase(tag) == 0) {
-    return;
+  std::shared_ptr<const Program> program;
+  {
+    std::lock_guard lock(mutex_);
+    const auto found = states_.find(tag);
+    if (found == states_.end()) {
+      return;
+    }
+    program = found->second.program;
+    states_.erase(found);
+    for (auto& [key, tags] : readers_) {
+      tags.erase(std::remove(tags.begin(), tags.end(), tag), tags.end());
+    }
   }
-  for (auto& [key, tags] : readers_) {
-    tags.erase(std::remove(tags.begin(), tags.end(), tag), tags.end());
+  if (program != nullptr) {
+    LoomSources::shared().releaseSources(program->sources);
   }
 }
 

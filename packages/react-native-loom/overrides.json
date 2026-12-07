@@ -2138,6 +2138,13 @@
     },
     {
       "type": "platform",
+      "file": "ReactCommon/react/renderer/loom/tests/LoomApiConformanceTest.cpp",
+      "devOnly": true,
+      "area": "renderer-core",
+      "layer": "core"
+    },
+    {
+      "type": "platform",
       "file": "ReactCommon/react/renderer/loom/tests/LoomListControllerTest.cpp",
       "area": "lists",
       "layer": "core",
