@@ -357,6 +357,7 @@ class LoomExampleModule : public TurboModule {
     methodMap_["stopPublishing"] = MethodMetadata{0, &LoomExampleModule::stopPublishing};
     methodMap_["readExpression"] = MethodMetadata{1, &LoomExampleModule::readExpression};
     methodMap_["kindReport"] = MethodMetadata{0, &LoomExampleModule::kindReport};
+    methodMap_["typedProbe"] = MethodMetadata{1, &LoomExampleModule::typedProbe};
   }
 
   ~LoomExampleModule() override {
@@ -508,6 +509,35 @@ class LoomExampleModule : public TurboModule {
     }
     if (const auto expression = loom::Expression::compile(*module.values_, jsi::dynamicFromValue(rt, args[0]))) {
       return jsi::Value(expression->value());
+    }
+#endif
+    return jsi::Value::null();
+  }
+
+  // typedProbe(index): a typed source holds a string and a number chooses between it and a literal, evaluated natively.
+  // Returns the chosen value as a string, or null when Loom is not the renderer.
+  static jsi::Value typedProbe(jsi::Runtime& rt, TurboModule& self, const jsi::Value* args, size_t) {
+#ifdef LOOM_EXAMPLE_NATIVE_VALUES
+    auto& module = static_cast<LoomExampleModule&>(self);
+    if (!module.nativeValues(rt)) {
+      return jsi::Value::null();
+    }
+    const auto label = loom::ValueSource::create(*module.values_, "loomexample.label", 1);
+    const auto index = loom::Source::create(*module.values_, "loomexample.labelIndex", 1);
+    if (!label || !index) {
+      return jsi::Value::null();
+    }
+    label->set(0, "from-c++");
+    index->set(0, args[0].asNumber());
+    const auto chosen = loom::ValueExpression::compile(
+        *module.values_,
+        folly::dynamic::array(
+            "pick",
+            folly::dynamic::array("source", index->id(), 0),
+            folly::dynamic::array(folly::dynamic::array("const", "literal"), folly::dynamic::array("value", label->id(), 0))));
+    if (chosen) {
+      const auto value = chosen->value();
+      return jsi::String::createFromUtf8(rt, value.isString() ? value.getString() : "");
     }
 #endif
     return jsi::Value::null();

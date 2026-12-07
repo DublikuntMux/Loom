@@ -14,6 +14,7 @@ import {
   measure,
   publishSine,
   readExpression,
+  typedProbe,
   renderer,
   setOpacity,
   stopPublishing,
@@ -56,6 +57,7 @@ export default function LoomExample() {
         published: started,
         value: Math.round(value * 1000) / 1000,
         expression: doubled == null ? null : Math.round(doubled * 1000) / 1000,
+        typed: [typedProbe(0), typedProbe(1)],
         widths,
       });
       console.log('[example-sources] ' + text);
