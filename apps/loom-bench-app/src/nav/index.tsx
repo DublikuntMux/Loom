@@ -33,7 +33,8 @@ import {MicroBenchScreen} from '../screens/microBench';
 import {MountBenchScreen, MountHooksLoop, MountNativeLoop, MountNoTrackLoop, MountDeriveLoop, MountOneLoop, MountPlainLoop, MountSignalLoop, MountStateLoop} from '../screens/mountBench';
 import {ReactiveScreen} from '../screens/reactive';
 import {AnimatedCheckScreen} from '../screens/animatedCheck';
-import {PostAnyScreen, PostBlockScreen, PostStyleScreen, PostVtScreen} from '../screens/animPost';
+import {PostHomeScreen, PostOrbitScreen, PostPlayerJsScreen, PostPlayerScreen, PostShopScreen, PostWalletJsScreen, PostWalletScreen} from '../screens/paintPost';
+import {PostAnyAScreen, PostAnyBScreen, PostAnyCScreen, PostBlockScreen, PostStyleScreen, PostVtScreen} from '../screens/animPost';
 import {AnimLayoutScreen, AnimPaintScreen} from '../screens/animStress';
 import {CommitHeavyScreen} from '../screens/commitHeavy';
 import {AnimReanimatedScreen} from '../screens/animReanimated';
@@ -187,7 +188,16 @@ const PROFILE_SCREENS: [string, React.ComponentType<any>][] = [
   ['reactive', ReactiveScreen],
   ['animated', AnimatedCheckScreen],
   ['post-block', PostBlockScreen],
-  ['post-any', PostAnyScreen],
+  ['post-wallet', PostWalletScreen],
+  ['post-wallet-js', PostWalletJsScreen],
+  ['post-player', PostPlayerScreen],
+  ['post-home', PostHomeScreen],
+  ['post-player-js', PostPlayerJsScreen],
+  ['post-shop', PostShopScreen],
+  ['post-orbit', PostOrbitScreen],
+  ['post-any-a', PostAnyAScreen],
+  ['post-any-b', PostAnyBScreen],
+  ['post-any-c', PostAnyCScreen],
   ['post-style', PostStyleScreen],
   ['post-vt', PostVtScreen],
   ['anim-paint', AnimPaintScreen],

@@ -7,7 +7,7 @@ const noop = () => {};
 const React = require('react');
 const {View} = require('react-native');
 
-module.exports = {
+const stub = {
   // Stock React Native has no LoomList: the screens fall back to Legend List.
   LoomList: null,
   // LoomShell is a plain View in stock: it has no snapshot to be a placeholder in.
@@ -28,3 +28,11 @@ module.exports = {
   },
   createStore: initial => initial,
 };
+
+// Names the stock build has no use for (paint, native sources, ...) are inert: any property or call on them gives another one,
+// so module-level calls in unused screens (`clock.loop(2000)`) do not throw.
+const inert = new Proxy(function () {}, {
+  get: (_, key) => (typeof key === 'symbol' ? undefined : inert),
+  apply: () => inert,
+});
+module.exports = new Proxy(stub, {get: (target, key) => (key in target || typeof key === 'symbol' ? target[key] : inert)});
