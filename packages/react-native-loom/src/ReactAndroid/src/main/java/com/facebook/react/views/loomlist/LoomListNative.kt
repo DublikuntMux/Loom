@@ -7,10 +7,13 @@
 
 package com.facebook.react.views.loomlist
 
+import com.facebook.proguard.annotations.DoNotStripAny
+
 /**
  * The host's way to the list core (jni/react/fabric/LoomListJni.cpp). Every call stores into the list's inbox and queues
  * at most one worker step; none of them blocks or touches JS.
  */
+@DoNotStripAny
 internal object LoomListNative {
   /**
    * The scroll offset (dip, the native offset in content coordinates), the velocity (dip per second) and whether a

@@ -18,6 +18,7 @@ import com.facebook.proguard.annotations.DoNotStrip;
  * produced a commit. Registering after it fired calls the listener immediately, so a late adapter
  * still hides its splash. Nothing is allocated when the listener list is empty.
  */
+@DoNotStrip
 public final class LoomSnapshotEvents {
   private LoomSnapshotEvents() {}
 
