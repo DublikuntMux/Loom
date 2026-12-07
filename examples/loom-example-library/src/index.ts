@@ -13,6 +13,7 @@ interface Native {
   publishSine(name: string, periodMs: number): boolean;
   stopPublishing(): void;
   readExpression(spec: unknown): number | null;
+  kindReport(): {attached: number; detached: number; wanted: number; heard: number; last: number};
 }
 
 // A C++ TurboModule registered from native code (cpp/LoomExample.cpp): the same on Android and iOS.
@@ -75,6 +76,14 @@ export function stopPublishing(): void {
  */
 export function readExpression(spec: unknown): number | null {
   return native ? native.readExpression(spec) : null;
+}
+
+/**
+ * What the native `loomexample.pulse` source kind saw (`defineSourceKind('loomexample.pulse', {channels: ['value'], prop:
+ * 'pulseSource'})`): views that produced it, readers now, and the changes it heard while it settled.
+ */
+export function kindReport(): {attached: number; detached: number; wanted: number; heard: number; last: number} | null {
+  return native ? native.kindReport() : null;
 }
 
 /** Stops `animate` and `animateText`. */
