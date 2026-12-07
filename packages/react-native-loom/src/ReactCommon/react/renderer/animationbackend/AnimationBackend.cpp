@@ -95,6 +95,25 @@ void AnimationBackend::unpackMutations(
     std::set<SurfaceId>& asyncFlushSurfaces) {
   for (auto& mutation : mutations.batch) {
     const auto family = mutation.family;
+#if LOOM_RENDERER
+    // Loom applies by tag and has no shadow tree, so a library driving Loom may have no family to give: it goes to
+    // surface 0. Mutations of one view in one frame merge, typed on both sides.
+    auto& [families, updates, hasLayoutUpdates] =
+        surfaceUpdates[family != nullptr ? family->getSurfaceId() : 0];
+    hasLayoutUpdates |= mutation.hasLayoutUpdates;
+    if (family != nullptr) {
+      families.insert(family);
+    }
+    if (auto it = updates.find(mutation.tag); it != updates.end()) {
+      auto merged = loomPropsOf(it->second);
+      merged.merge(loomPropsOf(mutation.props));
+      AnimatedProps combined;
+      combined.loomProps = std::move(merged);
+      it->second = std::move(combined);
+    } else {
+      updates.emplace(mutation.tag, std::move(mutation.props));
+    }
+#else
     react_native_assert(family != nullptr);
 
     auto& [families, updates, hasLayoutUpdates] =
@@ -102,6 +121,7 @@ void AnimationBackend::unpackMutations(
     hasLayoutUpdates |= mutation.hasLayoutUpdates;
     families.insert(family);
     updates[mutation.tag] = std::move(mutation.props);
+#endif
   }
 
   asyncFlushSurfaces.merge(mutations.asyncFlushSurfaces);
