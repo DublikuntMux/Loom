@@ -371,20 +371,30 @@ A library can take part in both directions. This needs `LOOM_API_VERSION >= 4`.
 delivers the number to your view as a prop update, the way a React render would. Your view needs no change. Read
 the prop as you always did; do not assume it only changes on renders.
 
+Everything here belongs to a `loom::Runtime`, the Loom renderer of one React instance. Get it where you get it for
+the rest of the API (`Runtime::from(rt)` on the JS thread, or from the instance's `ContextContainer` in your module's
+provider). What you create ends with that instance: when the renderer is torn down (a reload, the app closing) your
+sources, hooks, observers and bindings are released and a handle you still hold does nothing. A new instance starts
+empty, so create them again from its `Runtime`.
+
 **Publish a value.** Create a source, name it `vendor.library.thing`, and write to it from any thread. An app binds
 props to it in JavaScript with `createSource(name, channels)` (the same name is the same source):
 
 ```cpp
-auto level = loom::Source::create("acme.audio.level", 2);  // two channels
-level.set(0, rms);                                         // any thread, cheap when nothing reads it
-level.set({rms, peak});                                    // or several channels at once
+auto level = loom::Source::create(runtime, "acme.audio.level", 2);  // two channels; nullopt if the name has another count
+level->set(0, rms);                                                 // any thread, cheap when nothing reads it
+level->set({rms, peak});                                            // or several channels at once
 ```
+
+A name is one source within the instance, and its channel count is part of the name: asking for `acme.audio.level`
+with another count fails (`nullopt` in C++, an error in JavaScript) instead of silently sharing one. Use the
+`vendor.library.thing` form so two libraries never meet.
 
 **Read a value.** For anything that is not a view prop (a camera, a scene parameter), take the value in JavaScript
 with `toSpec(value)`, pass it to your native module as data, and compile it once:
 
 ```cpp
-auto expression = loom::Expression::compile(spec);  // nullopt when the spec is malformed, newer or unknown
+auto expression = loom::Expression::compile(runtime, spec);  // nullopt when the spec is malformed, newer or unknown
 // on your own frame loop, any thread:
 camera.yaw = expression->value();
 expression->inputs();                               // the (source id, channel) pairs it reads
@@ -401,7 +411,7 @@ it runs on the thread that changed the input, at once. Pass `loom::Thread::UI` t
 frame instead, in the order the changes happened. It works on a channel and on an expression:
 
 ```cpp
-auto sub = level.observe(0, [](double rms) { meter.setLevel(rms); });
+auto sub = level->observe(0, [](double rms) { meter.setLevel(rms); });
 auto watch = expression->observe([](double yaw) { camera.setYaw(yaw); }, loom::Thread::UI);
 ```
 
@@ -411,15 +421,15 @@ nothing does. Loom's own keyboard tracking and the device's motion sensors work 
 style, a watch or a `paint` reads them. `onDemand` also takes `loom::Thread::UI`.
 
 ```cpp
-auto demand = level.onDemand([](bool wanted) { wanted ? microphone.start() : microphone.stop(); });
+auto demand = level->onDemand([](bool wanted) { wanted ? microphone.start() : microphone.stop(); });
 ```
 
 **Let a value settle.** `settle` moves a channel by itself, in Loom's frame loop, as a spring from a velocity to a
 rest point, or to the nearest of several. Publishing a new value stops it. A pan's release is built from this.
 
 ```cpp
-level.settle(0, {.velocity = v, .snap = {0, 100, 200}});
-level.halt(0);
+level->settle(0, {.velocity = v, .snap = {0, 100, 200}});
+level->halt(0);
 ```
 
 **Bind a view of your own.** `loom::Binding` binds a view's props to expressions, so Loom writes them every time an
@@ -430,7 +440,7 @@ takes the prop over at once. `transform` operations merge by name the same way. 
 binding.
 
 ```cpp
-auto binding = loom::Binding::bind(tag, {{"opacity", *fade}}, {{"translateY", *lift}});
+auto binding = loom::Binding::bind(runtime, tag, {{"opacity", *fade}}, {{"translateY", *lift}});
 ```
 
 **A source per view.** Scroll offsets, pans and pinches are kinds of source: each view that wants one produces its
@@ -439,7 +449,7 @@ JavaScript, `defineSourceKind(name, {channels, prop})` gives the app `kind.creat
 goes in `prop` of your view. In C++ you hear about it:
 
 ```cpp
-auto kind = loom::SourceKind::define("acme.video", 2, {
+auto kind = loom::SourceKind::define(runtime, "acme.video", 2, {
   .attach = [](Tag tag, loom::Source source) { /* hop to the main thread; publish time and duration into source */ },
   .detach = [](Tag tag) { /* stop */ },
 });  // keep `kind` for as long as the library lives
@@ -449,8 +459,7 @@ auto kind = loom::SourceKind::define("acme.video", 2, {
 thread in its next frame, where you can find the view by its tag and touch it. A kind defined after views already
 produce it hears about those views at once. Names starting with `loom.` are Loom's own.
 
-Sources are process-wide and found by name; the name is the contract, so choose it once and keep it. None of
-`Source`, `SourceKind`, `Expression` or `Binding` needs a `Runtime`.
+Sources are found by name within the instance; the name is the contract, so choose it once and keep it.
 
 The example library publishes a source from a C++ thread (`publishSine`) and reads an expression back
 (`readExpression`); see `examples/loom-example-library/cpp/LoomExample.cpp`.

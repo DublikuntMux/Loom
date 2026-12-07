@@ -70,17 +70,19 @@
  * and Loom's props (`Props`). No ShadowNode, ShadowTree, ShadowNodeFamily or MountingCoordinator appears
  * in this API.
  *
- * Native values (API 4). `Source` and `Expression` are the two halves of Loom's native values, for a library:
+ * Native values (API 4). `Source` and `Expression` are the two halves of Loom's native values, for a library. They
+ * belong to the `Runtime` they came from and end with it: after the renderer instance is gone every call does nothing,
+ * and what the library registered (hooks, observers, bindings) is released.
  *
  *   // Produce: publish numbers; an app binds any prop to them from JavaScript, with no JavaScript per frame.
- *   auto yaw = loom::Source::create("acme.scene.yaw", 1);
- *   yaw.set(0, 0.35);                                  // any thread; cheap when nothing reads it
+ *   auto yaw = loom::Source::create(runtime, "acme.scene.yaw", 1);   // nullopt: the name has another channel count
+ *   yaw->set(0, 0.35);                                               // any thread; cheap when nothing reads it
  *
  *   // Consume: evaluate a native value's expression (`toSpec(value)` in JavaScript) on your own frame loop.
- *   auto expression = loom::Expression::compile(spec); // nullopt when the spec is malformed
- *   double now = expression->value();                  // any thread
+ *   auto expression = loom::Expression::compile(runtime, spec);      // nullopt when the spec is malformed
+ *   double now = expression->value();                                // any thread
  *
- * Sources are process-wide and found by name, so name them `vendor.library.thing`. Neither needs a `Runtime`.
+ * Sources are found by name within the instance, so name them `vendor.library.thing`.
  */
 
 #pragma once
@@ -99,6 +101,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <folly/dynamic.h>
@@ -205,31 +208,42 @@ struct SettleSpec {
   double mass{1};
   std::vector<double> snap;
 };
-SourceInfo sourceCreate(const std::string& name, uint8_t channels);
-bool sourceFind(const std::string& name, SourceInfo& out);
-void sourcePublish(uint32_t id, uint8_t channel, double value);
-void sourcePublishAll(uint32_t id, const double* values, size_t count);
-double sourceRead(uint32_t id, uint8_t channel);
-void sourceSettle(uint32_t id, uint8_t channel, const SettleSpec& spec);
-void sourceHalt(uint32_t id, uint8_t channel);
-uint64_t sourceDemand(uint32_t id, std::function<void(bool)> hook, bool onUIThread);
-void sourceDemandCancel(uint64_t token);
-/** Returns a token for `kindCancel`, or 0 when the name is not allowed (`loom.` is Loom's own). */
+/** The renderer instance a handle belongs to, at the epoch it was made: it stops working when the instance ends. */
+struct Scope {
+  std::shared_ptr<Instance> instance;
+  uint64_t epoch{0};
+};
+Scope scopeOf(const std::shared_ptr<Instance>& instance);
+bool live(const Scope& scope);
+/** Releases what `token` registered (an observer, a hook, a binding), unless the instance ended and did already. */
+void disown(const Scope& scope, uint64_t token);
+bool sourceCreate(const Scope& scope, const std::string& name, uint8_t channels, SourceInfo& out);
+bool sourceFind(const Scope& scope, const std::string& name, SourceInfo& out);
+void sourcePublish(const Scope& scope, uint32_t id, uint8_t channel, double value);
+void sourcePublishAll(const Scope& scope, uint32_t id, const double* values, size_t count);
+double sourceRead(const Scope& scope, uint32_t id, uint8_t channel);
+void sourceSettle(const Scope& scope, uint32_t id, uint8_t channel, const SettleSpec& spec);
+void sourceHalt(const Scope& scope, uint32_t id, uint8_t channel);
+/** The token for `disown`, or 0 when the instance ended. */
+uint64_t sourceDemand(const Scope& scope, uint32_t id, std::function<void(bool)> hook, bool onUIThread);
+/** The token for `disown`, or 0 when the name is not allowed (`loom.` is Loom's own) or the instance ended. */
 uint64_t kindDefine(
+    const Scope& scope,
     const std::string& name,
     uint8_t channels,
     std::function<void(Tag, SourceInfo)> attach,
     std::function<void(Tag)> detach,
     bool onUIThread);
-void kindCancel(uint64_t token);
-std::shared_ptr<void> expressionCompile(const folly::dynamic& spec);
-double expressionValue(const std::shared_ptr<void>& compiled);
+std::shared_ptr<void> expressionCompile(const Scope& scope, const folly::dynamic& spec);
+double expressionValue(const Scope& scope, const std::shared_ptr<void>& compiled);
 std::vector<std::pair<uint32_t, uint8_t>> expressionInputs(const std::shared_ptr<void>& compiled);
 folly::dynamic expressionSpec(const std::shared_ptr<void>& compiled);
-uint32_t expressionObserve(const std::shared_ptr<void>& compiled, std::function<void(double)> callback, bool onUIThread);
-void expressionUnobserve(uint32_t id);
-bool bindingCreate(Tag tag, const folly::dynamic& spec, uint64_t& owner);
-void bindingRelease(Tag tag, uint64_t owner);
+uint64_t expressionObserve(
+    const Scope& scope,
+    const std::shared_ptr<void>& compiled,
+    std::function<void(double)> callback,
+    bool onUIThread);
+uint64_t bindingCreate(const Scope& scope, Tag tag, const folly::dynamic& spec);
 } // namespace internal
 
 class Runtime;
@@ -381,7 +395,15 @@ class Runtime {
   std::optional<int> setting(LoomSettingId id) const;
 
  private:
-  explicit Runtime(std::shared_ptr<internal::Instance> instance) : instance_(std::move(instance)) {}
+  friend class Source;
+  friend class SourceKind;
+  friend class Expression;
+  friend class Binding;
+  internal::Scope scope() const {
+    return {instance_, epoch_};
+  }
+  explicit Runtime(std::shared_ptr<internal::Instance> instance)
+      : instance_(std::move(instance)), epoch_(internal::scopeOf(instance_).epoch) {}
   static std::optional<Runtime> wrap(std::shared_ptr<internal::Instance> instance) {
     if (instance == nullptr) {
       return std::nullopt;
@@ -390,6 +412,7 @@ class Runtime {
   }
   // The only member: the handle's size and layout never change as the API grows.
   std::shared_ptr<internal::Instance> instance_;
+  uint64_t epoch_{0};
 };
 
 /**
@@ -414,23 +437,33 @@ struct Settle {
 class Expression;
 
 /**
- * A source of numbers (API 4): `channels` numbers under one name, process-wide. JavaScript gets the same source with
- * `createSource(name, [...channel names])` and binds any prop to a channel (`<Thing speed={source.speed.mul(2)} />`).
- * Other native code reads it with `get`, `observe` or an `Expression`. Cheap to copy, any thread.
+ * A source of numbers (API 4): `channels` numbers under one name, in one renderer instance. JavaScript gets the same
+ * source with `createSource(name, [...channel names])` and binds any prop to a channel
+ * (`<Thing speed={source.speed.mul(2)} />`). Other native code reads it with `get`, `observe` or an `Expression`.
+ * Cheap to copy, any thread. It ends with the instance: after that every call does nothing and `get` reads 0.
  */
 class Source {
  public:
-  /** The source called `name`, made if it does not exist (an existing one grows to `channels` if it had fewer). */
-  static Source create(const std::string& name, uint8_t channels) {
-    return Source(internal::sourceCreate(name, channels));
-  }
-  /** The source called `name` when JavaScript or another library made it. */
-  static std::optional<Source> find(const std::string& name) {
+  /**
+   * The source called `name` in `runtime`'s instance, made if it does not exist. Nullopt when `name` exists with
+   * another channel count, so two libraries cannot share a name by accident: prefix yours (`vendor.library.thing`).
+   */
+  static std::optional<Source> create(const Runtime& runtime, const std::string& name, uint8_t channels) {
+    auto scope = runtime.scope();
     internal::SourceInfo info;
-    if (!internal::sourceFind(name, info)) {
+    if (!internal::sourceCreate(scope, name, channels, info)) {
       return std::nullopt;
     }
-    return Source(info);
+    return Source(std::move(scope), info);
+  }
+  /** The source called `name` when JavaScript or another library made it. */
+  static std::optional<Source> find(const Runtime& runtime, const std::string& name) {
+    auto scope = runtime.scope();
+    internal::SourceInfo info;
+    if (!internal::sourceFind(scope, name, info)) {
+      return std::nullopt;
+    }
+    return Source(std::move(scope), info);
   }
 
   uint32_t id() const {
@@ -441,23 +474,23 @@ class Source {
   }
   /** Publishes a channel's value, from any thread. Views and props that read it follow in the next frame. Stops a `settle`. */
   void set(uint8_t channel, double value) const {
-    internal::sourcePublish(info_.id, channel, value);
+    internal::sourcePublish(scope_, info_.id, channel, value);
   }
   /** Publishes the first channels in one update. */
   void set(std::initializer_list<double> values) const {
-    internal::sourcePublishAll(info_.id, values.begin(), values.size());
+    internal::sourcePublishAll(scope_, info_.id, values.begin(), values.size());
   }
   /** A channel's current value (0 before anything published it). */
   double get(uint8_t channel) const {
-    return internal::sourceRead(info_.id, channel);
+    return internal::sourceRead(scope_, info_.id, channel);
   }
   /** Lets Loom's frame loop move a channel from its value now to a rest point, as a spring, until it settles. */
   void settle(uint8_t channel, const Settle& motion) const {
-    internal::sourceSettle(info_.id, channel, {motion.to, motion.velocity, motion.stiffness, motion.damping, motion.mass, motion.snap});
+    internal::sourceSettle(scope_, info_.id, channel, {motion.to, motion.velocity, motion.stiffness, motion.damping, motion.mass, motion.snap});
   }
   /** Stops a settling channel where it is. */
   void halt(uint8_t channel) const {
-    internal::sourceHalt(info_.id, channel);
+    internal::sourceHalt(scope_, info_.id, channel);
   }
   /**
    * `hook(true)` when something starts reading this source (a bound prop, an observer, a compiled expression) and
@@ -465,15 +498,23 @@ class Source {
    * wanted already. Runs on `thread`.
    */
   Subscription onDemand(std::function<void(bool wanted)> hook, Thread thread = Thread::Publisher) const {
-    const auto token = internal::sourceDemand(info_.id, std::move(hook), thread == Thread::UI);
-    return Subscription([token] { internal::sourceDemandCancel(token); });
+    return subscription(internal::sourceDemand(scope_, info_.id, std::move(hook), thread == Thread::UI));
   }
   /** `callback(value)` on `thread` whenever the channel changes. */
   inline Subscription observe(uint8_t channel, std::function<void(double)> callback, Thread thread = Thread::Publisher) const;
 
  private:
   friend class SourceKind;
-  explicit Source(internal::SourceInfo info) : info_(info) {}
+  friend class Expression;
+  friend class Binding;
+  Source(internal::Scope scope, internal::SourceInfo info) : scope_(std::move(scope)), info_(info) {}
+  static Subscription subscription(const internal::Scope& scope, uint64_t token) {
+    return Subscription([scope, token] { internal::disown(scope, token); });
+  }
+  Subscription subscription(uint64_t token) const {
+    return subscription(scope_, token);
+  }
+  internal::Scope scope_;
   internal::SourceInfo info_;
 };
 
@@ -497,17 +538,19 @@ class SourceKind {
  public:
   /**
    * Defines `name` (`vendor.library.kind`; `loom.` is Loom's own) with `channels` channels. Keep the subscription for
-   * as long as the library wants the hooks.
+   * as long as the library wants the hooks; it ends with the instance.
    */
-  static Subscription define(const std::string& name, uint8_t channels, KindHooks hooks) {
+  static Subscription define(const Runtime& runtime, const std::string& name, uint8_t channels, KindHooks hooks) {
+    const auto scope = runtime.scope();
     auto attach = hooks.attach;
     auto detach = hooks.detach;
     const auto token = internal::kindDefine(
+        scope,
         name,
         channels,
-        [attach](Tag tag, internal::SourceInfo info) {
+        [attach, scope](Tag tag, internal::SourceInfo info) {
           if (attach) {
-            attach(tag, Source(info));
+            attach(tag, Source(scope, info));
           }
         },
         [detach](Tag tag) {
@@ -516,7 +559,7 @@ class SourceKind {
           }
         },
         hooks.thread == Thread::UI);
-    return Subscription([token] { internal::kindCancel(token); });
+    return Source::subscription(scope, token);
   }
 };
 
@@ -530,16 +573,17 @@ class SourceKind {
 class Expression {
  public:
   /** Nullopt when `spec` is not a valid expression. */
-  static std::optional<Expression> compile(const folly::dynamic& spec) {
-    auto compiled = internal::expressionCompile(spec);
+  static std::optional<Expression> compile(const Runtime& runtime, const folly::dynamic& spec) {
+    auto scope = runtime.scope();
+    auto compiled = internal::expressionCompile(scope, spec);
     if (compiled == nullptr) {
       return std::nullopt;
     }
-    return Expression(std::move(compiled));
+    return Expression(std::move(scope), std::move(compiled));
   }
   /** The value now, from any thread. */
   double value() const {
-    return internal::expressionValue(compiled_);
+    return internal::expressionValue(scope_, compiled_);
   }
   /** The `(source id, channel)` pairs it reads. */
   std::vector<std::pair<uint32_t, uint8_t>> inputs() const {
@@ -551,18 +595,24 @@ class Expression {
   }
   /** `callback(value)` on `thread` whenever the value changes. */
   Subscription observe(std::function<void(double)> callback, Thread thread = Thread::Publisher) const {
-    const auto id = internal::expressionObserve(compiled_, std::move(callback), thread == Thread::UI);
-    return Subscription([id] { internal::expressionUnobserve(id); });
+    return Source::subscription(scope_, internal::expressionObserve(scope_, compiled_, std::move(callback), thread == Thread::UI));
   }
 
  private:
-  explicit Expression(std::shared_ptr<void> compiled) : compiled_(std::move(compiled)) {}
+  friend class Source;
+  friend class Binding;
+  Expression(internal::Scope scope, std::shared_ptr<void> compiled)
+      : scope_(std::move(scope)), compiled_(std::move(compiled)) {}
+  internal::Scope scope_;
   std::shared_ptr<void> compiled_;
 };
 
 inline Subscription Source::observe(uint8_t channel, std::function<void(double)> callback, Thread thread) const {
-  const auto expression = Expression::compile(folly::dynamic::array("source", info_.id, channel));
-  return expression->observe(std::move(callback), thread);
+  const auto expression = internal::expressionCompile(scope_, folly::dynamic::array("source", info_.id, channel));
+  if (expression == nullptr) {
+    return Subscription();
+  }
+  return Expression(scope_, expression).observe(std::move(callback), thread);
 }
 
 /**
@@ -571,13 +621,14 @@ inline Subscription Source::observe(uint8_t channel, std::function<void(double)>
  * `transform` operations in the same frame. A view can have several bindings, JavaScript's style bindings and each
  * `Binding` among them, and they work together. For a prop two of them bind, the most recently created wins; when it
  * is destroyed the next one takes the prop over at once. `transform` operations merge by name the same way (all of one
- * binding's operations stay, in order). Destroying the handle removes only this binding; the view's deletion ends all.
+ * binding's operations stay, in order). Destroying the handle removes only this binding; the view's deletion ends all,
+ * and so does the end of the instance.
  */
 class Binding {
  public:
   using Entries = std::vector<std::pair<std::string, Expression>>;
-  /** Nullopt when a transform operation cannot take an expression. */
-  static std::optional<Binding> bind(Tag tag, const Entries& props, const Entries& transform = {}) {
+  /** Nullopt when a transform operation cannot take an expression, or the instance ended. */
+  static std::optional<Binding> bind(const Runtime& runtime, Tag tag, const Entries& props, const Entries& transform = {}) {
     folly::dynamic spec = folly::dynamic::object("props", folly::dynamic::object());
     for (const auto& [name, expression] : props) {
       spec["props"][name] = expression.spec();
@@ -587,22 +638,22 @@ class Binding {
       operations.push_back(folly::dynamic::array(name, expression.spec()));
     }
     spec["transform"] = std::move(operations);
-    uint64_t owner = 0;
-    if (!internal::bindingCreate(tag, spec, owner)) {
+    auto scope = runtime.scope();
+    const auto token = internal::bindingCreate(scope, tag, spec);
+    if (token == 0) {
       return std::nullopt;
     }
-    return Binding(tag, owner);
+    return Binding(std::move(scope), token);
   }
-  Binding(Binding&& other) noexcept : tag_(other.tag_), owner_(other.owner_), active_(other.active_) {
-    other.active_ = false;
+  Binding(Binding&& other) noexcept : scope_(std::move(other.scope_)), token_(other.token_) {
+    other.token_ = 0;
   }
   Binding& operator=(Binding&& other) noexcept {
     if (this != &other) {
       release();
-      tag_ = other.tag_;
-      owner_ = other.owner_;
-      active_ = other.active_;
-      other.active_ = false;
+      scope_ = std::move(other.scope_);
+      token_ = other.token_;
+      other.token_ = 0;
     }
     return *this;
   }
@@ -613,16 +664,14 @@ class Binding {
   }
 
  private:
-  Binding(Tag tag, uint64_t owner) : tag_(tag), owner_(owner) {}
+  Binding(internal::Scope scope, uint64_t token) : scope_(std::move(scope)), token_(token) {}
   void release() {
-    if (active_) {
-      active_ = false;
-      internal::bindingRelease(tag_, owner_);
+    if (token_ != 0) {
+      internal::disown(scope_, std::exchange(token_, 0));
     }
   }
-  Tag tag_{0};
-  uint64_t owner_{0};
-  bool active_{true};
+  internal::Scope scope_;
+  uint64_t token_{0};
 };
 
 } // namespace facebook::react::loom

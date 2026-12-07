@@ -84,7 +84,8 @@ leaves, and `inside` (1 while over it). Give it to the View as `onPointerMove`.
 
 A source your code or a native library publishes numbers to, found by `name` (`vendor.library.thing`). Every
 channel is a native value: `source.speed`. The same name is the same source everywhere, and a native library
-publishes it with `loom::Source::create(name, channels)`. Pass the channel names, or how many channels. A
+publishes it with `loom::Source::create(runtime, name, channels)`. Pass the channel names, or how many channels; a name
+that exists with another count throws. A
 channel can't be called `name`, `id`, `channels`, `set`, `read`, `settle` or `halt`.
 
 <p class="api-meta"><code>createSource(name: string, channels: readonly string[] | number): LoomCustomSource</code></p>
@@ -139,7 +140,7 @@ way of animating.
 ### `toSpec`
 
 A native value's expression as plain data, versioned as `{v: 1, e: expression}`, for a native library that reads,
-observes or binds it itself (in C++, `loom::Expression::compile(spec)`). Throws for anything that is not a native
+observes or binds it itself (in C++, `loom::Expression::compile(runtime, spec)`). Throws for anything that is not a native
 value.
 
 <p class="api-meta"><code>toSpec(value: LoomNativeValue): LoomSpec</code></p>

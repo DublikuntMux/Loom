@@ -55,6 +55,18 @@ struct Instance {
   void attach(std::weak_ptr<LoomBinding::Lifetime> lifetime);
   void detach(const LoomBinding::Lifetime* lifetime);
 
+  // ---- Native values ---------------------------------------------------------------------------------
+  /**
+   * Native-values handles belong to one life of the instance: its epoch goes up when its binding ends, and everything
+   * a library registered (hooks, observers, bindings) is released then, so a handle from before does nothing after.
+   */
+  std::atomic<uint64_t> epoch{1};
+  /** Registers `release`, run by `disown` or when the instance ends; 0 when `epoch` is not current. */
+  uint64_t own(uint64_t atEpoch, std::function<void()> release);
+  void disown(uint64_t atEpoch, uint64_t token);
+  /** The binding ended: releases everything owned, starts a new epoch and lets the sources table go. */
+  void end();
+
   // ---- Listeners -------------------------------------------------------------------------------------
   std::mutex mutex;
   uint64_t next{1};
@@ -69,6 +81,9 @@ struct Instance {
   std::atomic<int> beforeCount{0};
 
  private:
+  std::mutex ownedMutex_;
+  std::unordered_map<uint64_t, std::function<void()>> owned_;
+  uint64_t nextOwned_{1};
   mutable std::mutex bindingMutex_;
   // Weak: the binding's lifetime gate keeps it alive (and its pointer valid) for the duration of
   // `withBinding`'s body.

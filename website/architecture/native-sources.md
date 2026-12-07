@@ -2,7 +2,7 @@
 
 A native value (`scroll.y.interpolate(...)`, `keyboard.height`) is an expression the UI thread evaluates
 each frame and writes straight to a view's paint. Nothing goes through JavaScript or a commit. This page
-covers `LoomSources`, the process-wide table behind it, and `position: 'sticky'`, which uses the same
+covers `LoomSources`, the table behind it, and `position: 'sticky'`, which uses the same
 path.
 
 ```
@@ -61,7 +61,8 @@ producer call is one relaxed atomic load.
 
 Libraries and apps can make sources of their own. `registerNamed(name, channels)` gives a name an id (the
 same name is the same id, in `0x40000000` and up, apart from the platform's own sources and the signals at
-`0x80000000`). `publish(id, channel, value)` stores a value from any thread and updates what reads it
+`0x80000000`); a name asked for again with another channel count is refused, and ids are never reused, so a handle
+from an earlier instance cannot reach a new source. `publish(id, channel, value)` stores a value from any thread and updates what reads it
 the way a signal does: paint in the UI frame, other props through the layout lane. JavaScript's `createSource`
 registers through `loomSourceRegister` and publishes through `loomSourceSet`.
 
@@ -70,6 +71,16 @@ Followers (`timing`, `spring`) read as their target there, since a reader has no
 A spec is `{v: 1, e: expression}` (a bare expression is version 1); one from a newer version, or with an unknown node,
 does not compile. All of this is public API (`react/loom/Loom.h`, API 4: `Source`, `SourceKind`, `Expression`,
 `Binding`); see [Supporting Loom in your library](/guide/compatibility/supporting-loom#_7-native-values).
+
+## Instance lifetime
+
+The table is one object, but what is in it belongs to one renderer instance. A library's handles (`Source`,
+`Expression`, `Binding`, `SourceKind`) come from its `loom::Runtime` and record the instance's epoch. When the
+instance's binding is destroyed the epoch goes up and `endInstance` empties the table of everything the instance
+owned: bindings, watches, motions, named sources and their values, custom kinds, sticky state and the demand counts.
+The sources' demand hooks hear that nothing is wanted, then each registration the library made (hooks, observers,
+bindings) is released through the instance, so a sensor stops and a handle that outlives the instance does nothing.
+The platform's own sources, kinds and recognizers stay, since they belong to the process.
 
 ## Owners
 

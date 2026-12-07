@@ -15,18 +15,33 @@
 #include <vector>
 
 // The platform's side of the contract, for the tests only.
+#include <react/renderer/loom/binding/LoomApiInternal.h>
 #include "../core/LoomSources.h"
+#include "TestUIManagerDelegate.h"
 
 namespace facebook::react {
 namespace {
 
 using namespace std::chrono_literals;
 
+// One React instance as a library sees it: the `Runtime` from its ContextContainer. `end()` is the renderer going away.
+struct ApiInstance {
+  std::shared_ptr<ContextContainer> container{[] {
+    auto made = std::make_shared<ContextContainer>();
+    LoomHost::registerIn(*made, std::make_shared<TestLoomHost>());
+    return made;
+  }()};
+  loom::Runtime runtime{*loom::Runtime::from(*container)};
+  void end() const {
+    loom::internal::Instance::in(*container)->end();
+  }
+};
+
 // A microphone meter library: a sensor that runs only while something reads the level, a view kind that carries its
 // own level, and a binding of a view of its own.
 class MeterLibrary {
  public:
-  MeterLibrary() : level_(loom::Source::create("meter.level", 2)) {
+  explicit MeterLibrary(const loom::Runtime& runtime) : runtime_(runtime), level_(loom::Source::create(runtime, "meter.level", 2).value()) {
     wanted_ = level_.onDemand([this](bool wanted) { wanted ? startSensor() : stopSensor(); });
     loom::KindHooks hooks;
     hooks.thread = loom::Thread::UI;
@@ -38,7 +53,7 @@ class MeterLibrary {
       std::lock_guard lock(mutex_);
       views_.erase(tag);
     };
-    kind_ = loom::SourceKind::define("meter.view", 1, std::move(hooks));
+    kind_ = loom::SourceKind::define(runtime, "meter.view", 1, std::move(hooks));
   }
 
   ~MeterLibrary() {
@@ -85,6 +100,7 @@ class MeterLibrary {
     }
   }
 
+  loom::Runtime runtime_;
   loom::Source level_;
   loom::Subscription wanted_;
   loom::Subscription kind_;
@@ -108,6 +124,7 @@ bool eventually(Predicate predicate) {
 }
 
 TEST(LoomApiConformance, ASensorRunsOnlyWhileSomethingReadsItAndViewsFollowIt) {
+  ApiInstance api;
   LoomSources::setSpringDriver([] {});
   std::mutex shownMutex;
   double shown = -1;
@@ -120,17 +137,17 @@ TEST(LoomApiConformance, ASensorRunsOnlyWhileSomethingReadsItAndViewsFollowIt) {
     }
   });
   {
-    MeterLibrary meter;
+    MeterLibrary meter(api.runtime);
     EXPECT_FALSE(meter.sensorRunning()); // nothing reads the level yet
     EXPECT_EQ(meter.level().get(0), 0);
 
     // The library binds a view of its own to the level, read through a spec JavaScript could have sent.
     const auto expression = loom::Expression::compile(
-        folly::dynamic::object("v", 1)("e", folly::dynamic::array("clamp", folly::dynamic::array("source", meter.level().id(), 0), 0, 1)));
+        api.runtime, folly::dynamic::object("v", 1)("e", folly::dynamic::array("clamp", folly::dynamic::array("source", meter.level().id(), 0), 0, 1)));
     ASSERT_TRUE(expression.has_value());
     EXPECT_EQ(expression->inputs().size(), 1u);
     {
-      auto binding = loom::Binding::bind(77001, {{"opacity", *expression}});
+      auto binding = loom::Binding::bind(api.runtime, 77001, {{"opacity", *expression}});
       ASSERT_TRUE(binding.has_value());
       ASSERT_TRUE(eventually([&] { return meter.sensorRunning(); }));
       ASSERT_TRUE(eventually([&] {
@@ -143,7 +160,7 @@ TEST(LoomApiConformance, ASensorRunsOnlyWhileSomethingReadsItAndViewsFollowIt) {
   }
   // Destroying the library stopped its sensor; a second one starts afresh.
   {
-    MeterLibrary meter;
+    MeterLibrary meter(api.runtime);
     EXPECT_FALSE(meter.sensorRunning());
     EXPECT_GE(meter.level().get(0), 0);
   }
@@ -152,10 +169,11 @@ TEST(LoomApiConformance, ASensorRunsOnlyWhileSomethingReadsItAndViewsFollowIt) {
 }
 
 TEST(LoomApiConformance, UICallbacksAndKindHooksRunWhenThePlatformsFrameDoes) {
-  MeterLibrary meter;
+  ApiInstance api;
+  MeterLibrary meter(api.runtime);
   auto& platform = LoomSources::shared();
   LoomSources::setSpringDriver([] {});
-  auto gauge = loom::Source::create("conformance.gauge", 1);
+  auto gauge = loom::Source::create(api.runtime, "conformance.gauge", 1).value();
   std::vector<double> onUI;
   auto subscription = gauge.observe(0, [&onUI](double value) { onUI.push_back(value); }, loom::Thread::UI);
   gauge.set(0, 0.25);
@@ -177,7 +195,8 @@ TEST(LoomApiConformance, UICallbacksAndKindHooksRunWhenThePlatformsFrameDoes) {
 }
 
 TEST(LoomApiConformance, ASettledChannelEndsWhereItWasSent) {
-  auto motor = loom::Source::create("conformance.motor", 1);
+  ApiInstance api;
+  auto motor = loom::Source::create(api.runtime, "conformance.motor", 1).value();
   motor.set(0, 10);
   loom::Settle settle;
   settle.snap = {0, 50, 100};
@@ -194,6 +213,7 @@ TEST(LoomApiConformance, ASettledChannelEndsWhereItWasSent) {
 }
 
 TEST(LoomApiConformance, TwoLibrariesBindTheSameViewAndTheNewestWinsUntilItLeaves) {
+  ApiInstance api;
   std::mutex shownMutex;
   double opacity = -1;
   LoomSources::setApplier([&](LoomSources::Frame frame, bool) {
@@ -204,16 +224,16 @@ TEST(LoomApiConformance, TwoLibrariesBindTheSameViewAndTheNewestWinsUntilItLeave
       }
     }
   });
-  auto fade = loom::Source::create("conformance.fade", 1);
-  auto boost = loom::Source::create("conformance.boost", 1);
-  const auto fadeExpression = *loom::Expression::compile(folly::dynamic::array("source", fade.id(), 0));
-  const auto boostExpression = *loom::Expression::compile(folly::dynamic::array("source", boost.id(), 0));
-  auto base = loom::Binding::bind(77020, {{"opacity", fadeExpression}});
+  auto fade = loom::Source::create(api.runtime, "conformance.fade", 1).value();
+  auto boost = loom::Source::create(api.runtime, "conformance.boost", 1).value();
+  const auto fadeExpression = *loom::Expression::compile(api.runtime, folly::dynamic::array("source", fade.id(), 0));
+  const auto boostExpression = *loom::Expression::compile(api.runtime, folly::dynamic::array("source", boost.id(), 0));
+  auto base = loom::Binding::bind(api.runtime, 77020, {{"opacity", fadeExpression}});
   ASSERT_TRUE(base.has_value());
   fade.set(0, 0.3);
   boost.set(0, 0.9);
   {
-    auto over = loom::Binding::bind(77020, {{"opacity", boostExpression}});
+    auto over = loom::Binding::bind(api.runtime, 77020, {{"opacity", boostExpression}});
     ASSERT_TRUE(over.has_value());
     boost.set(0, 0.8);
     {
