@@ -33,6 +33,7 @@ class MainActivity : ReactActivity() {
     if (intent.hasExtra("scenario")) {
       BenchProbe.attach(this)
     }
+    TestInjector.register(this)
   }
 
   override fun dispatchTouchEvent(event: MotionEvent): Boolean {
