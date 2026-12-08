@@ -202,37 +202,6 @@ function withLoomMetro(config) {
   ]);
 }
 
-// With JavaScript on the main thread, Expo's Android `installOnUIRuntime` deadlocks (see
-// transforms.expoCoreModuleKt). Patch the one call in node_modules/expo-modules-core on prebuild.
-function withLoomMainThreadFix(config) {
-  return withDangerousMod(config, [
-    'android',
-    async c => {
-      let pkg;
-      try {
-        pkg = require.resolve('expo-modules-core/package.json', {paths: [c.modRequest.projectRoot]});
-      } catch {
-        console.warn('react-native-loom: expo-modules-core not found; skipping the loom.js=main fix.');
-        return c;
-      }
-      const file = path.join(
-        path.dirname(pkg),
-        'android/src/main/java/expo/modules/kotlin/defaultmodules/CoreModule.kt',
-      );
-      if (!fs.existsSync(file)) {
-        console.warn('react-native-loom: expo-modules-core CoreModule.kt not found; skipping the loom.js=main fix.');
-        return c;
-      }
-      const before = fs.readFileSync(file, 'utf8');
-      const after = apply(transforms.expoCoreModuleKt, before, 'expo-modules-core CoreModule.kt');
-      if (after !== before) {
-        fs.writeFileSync(file, after);
-      }
-      return c;
-    },
-  ]);
-}
-
 /**
  * Options (all optional; same meaning as the `loom.*` switches in getting-started):
  *   renderer           boolean  Loom renderer on (default true); false builds stock React Native and
@@ -264,9 +233,6 @@ function withLoom(config, props) {
   config = withLoomIos(config, options);
   config = withLoomRuntimeSettings(config, options);
   config = withLoomBundledSnapshots(config, options);
-  if (options.js === 'main') {
-    config = withLoomMainThreadFix(config);
-  }
   return withLoomMetro(config);
 }
 

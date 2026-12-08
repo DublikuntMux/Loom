@@ -262,6 +262,7 @@ function materialize({projectRoot, force = false, out, log = console.log}) {
       fs.rmSync(path.join(dest, 'ReactAndroid/build/prefab-headers'), {recursive: true, force: true});
     }
     writeSwitches(upstream, dest, switches);
+    patchDependencies(projectRoot, log);
     placeContent(stampFile, JSON.stringify({...stamp, gradleSwitches: switches}, null, 2) + '\n');
     writeTypesConfig(dest);
     log(
@@ -349,6 +350,31 @@ function writeSwitches(upstream, dest, switches) {
     : '';
   if (!base && !block) return;
   placeContent(path.join(dest, 'gradle.properties'), base + block);
+}
+
+/**
+ * Libraries that need a change to run on Loom, patched in node_modules on every build so a reinstall never undoes it.
+ * expo-modules-core's Android `installOnUIRuntime` blocks the calling thread on work for the main thread: with
+ * `loom.js=main` the caller is the main thread, a deadlock at startup (transforms.expoCoreModuleKt).
+ */
+function patchDependencies(projectRoot, log) {
+  const {expoCoreModuleKt} = require('../plugin/transforms');
+  let pkg;
+  try {
+    pkg = require.resolve('expo-modules-core/package.json', {paths: [projectRoot]});
+  } catch {
+    return;
+  }
+  const file = path.join(path.dirname(pkg), 'android/src/main/java/expo/modules/kotlin/defaultmodules/CoreModule.kt');
+  if (!fs.existsSync(file)) return;
+  const before = fs.readFileSync(file, 'utf8');
+  const result = expoCoreModuleKt(before);
+  if (result.warning) {
+    log(`loom: warning: expo-modules-core CoreModule.kt: ${result.warning}; loom.js=main may deadlock at startup`);
+  }
+  if (result.contents !== before) {
+    fs.writeFileSync(file, result.contents);
+  }
 }
 
 module.exports = {materialize, materializedDir, readGradleSwitches, GRADLE_SWITCHES, STAMP, FILES};
