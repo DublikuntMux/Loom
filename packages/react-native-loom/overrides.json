@@ -1595,6 +1595,13 @@
     },
     {
       "type": "patch",
+      "file": "ReactCommon/react/runtime/React-RuntimeHermes.podspec",
+      "area": "misc",
+      "baseHash": "dc90d81d6c87ec075acae42255094d0f7497c181c5173174a8fce940ef909516",
+      "layer": "core"
+    },
+    {
+      "type": "patch",
       "file": "ReactCommon/react/renderer/core/ComponentDescriptor.cpp",
       "area": "misc",
       "baseHash": "2f743e40734c8d3ca1aaefc1fdd9a7767ea18093ee640e93b7aa6009a543e9e9",
