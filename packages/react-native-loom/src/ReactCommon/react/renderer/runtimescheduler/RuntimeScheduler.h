@@ -56,23 +56,24 @@ class RuntimeSchedulerBase : public facebook::hermes::IEventLoopControl {
   virtual void callExpiredTasks(jsi::Runtime &runtime) = 0;
   virtual void scheduleRenderingUpdate(SurfaceId surfaceId, RuntimeSchedulerRenderingUpdate &&renderingUpdate) = 0;
 
-  /**
-   * Loom (animation fast lane): invoked at the end of the rendering-update
-   * phase of every task the scheduler ran, which is the end of every JS task for
-   * the modern fork (see `RuntimeScheduler_Modern::updateRendering`). The legacy
-   * fork applies rendering updates immediately and has no phase to observe, so
-   * the default is deliberately a no-op rather than a new pure virtual.
-   */
-  virtual void setRenderingUpdateListener(std::function<void()> listener) {
-    (void)listener;
-  }
-
   virtual void setShadowTreeRevisionConsistencyManager(ShadowTreeRevisionConsistencyManager *provider) = 0;
   virtual void setPerformanceEntryReporter(PerformanceEntryReporter *reporter) = 0;
   virtual void setEventTimingDelegate(RuntimeSchedulerEventTimingDelegate *eventTimingDelegate) = 0;
   virtual void setIntersectionObserverDelegate(
       RuntimeSchedulerIntersectionObserverDelegate *intersectionObserverDelegate) = 0;
   virtual void setResizeObserverDelegate(RuntimeSchedulerResizeObserverDelegate *resizeObserverDelegate) = 0;
+
+  /**
+   * Loom (animation fast lane): invoked at the end of the rendering-update
+   * phase of every task the scheduler ran, which is the end of every JS task for
+   * the modern fork (see `RuntimeScheduler_Modern::updateRendering`). The legacy
+   * fork applies rendering updates immediately and has no phase to observe, so
+   * the default is deliberately a no-op rather than a new pure virtual. Last, so
+   * the slots before it stay React Native's.
+   */
+  virtual void setRenderingUpdateListener(std::function<void()> listener) {
+    (void)listener;
+  }
 };
 
 // This is a proxy for RuntimeScheduler implementation, which will be selected

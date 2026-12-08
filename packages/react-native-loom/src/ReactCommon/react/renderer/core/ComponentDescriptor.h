@@ -112,18 +112,22 @@ class ComponentDescriptor {
   /** Loom: receives one prop (a null-terminated name and its value). */
   using LoomPropFn = std::function<void(std::string_view name, const RawValue &value)>;
 
+  /** Loom: a props type's `loomCloneProps`, registered by `ConcreteComponentDescriptor`. */
+  using LoomClonePropsFn = Props::Shared (*)(
+      const PropsParserContext &context,
+      const Props::Shared &props,
+      const std::function<void(const LoomPropFn &)> &forEach);
+
   /*
    * Loom: `cloneProps` with the props handed over one by one (`forEach` calls its argument once per prop), for a props
-   * type that sets them key by key (`HasIteratorSetterCtor`): no props map is built. Null for any other props type;
-   * the caller builds `RawProps` for `cloneProps` then.
+   * type that sets them key by key (`HasIteratorSetterCtor`): no props map is built. Null for any other props type, and
+   * for a descriptor compiled against React Native's own headers (a prebuilt library); the caller builds `RawProps` for
+   * `cloneProps` then. Not virtual: the class keeps React Native's layout, so prebuilt descriptors still work.
    */
-  virtual Props::Shared loomCloneProps(
-      const PropsParserContext & /*context*/,
-      const Props::Shared & /*props*/,
-      const std::function<void(const LoomPropFn &)> & /*forEach*/) const
-  {
-    return nullptr;
-  }
+  Props::Shared loomCloneProps(
+      const PropsParserContext &context,
+      const Props::Shared &props,
+      const std::function<void(const LoomPropFn &)> &forEach) const;
 
   /*
    * Create an initial State object that represents (and contains) an initial
@@ -165,6 +169,9 @@ class ComponentDescriptor {
    * `ModalHostViewComponentDescriptor`.
    */
   virtual void adopt(ShadowNode &shadowNode) const = 0;
+
+  /** Loom: `loomCloneProps` for the descriptors whose component handle is `handle`. */
+  static void loomRegisterCloneProps(ComponentHandle handle, LoomClonePropsFn cloneProps);
 };
 
 /*

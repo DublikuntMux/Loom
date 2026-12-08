@@ -1595,6 +1595,13 @@
     },
     {
       "type": "patch",
+      "file": "ReactCommon/react/renderer/core/ComponentDescriptor.cpp",
+      "area": "misc",
+      "baseHash": "2f743e40734c8d3ca1aaefc1fdd9a7767ea18093ee640e93b7aa6009a543e9e9",
+      "layer": "core"
+    },
+    {
+      "type": "patch",
       "file": "ReactCommon/react/renderer/core/ComponentDescriptor.h",
       "area": "misc",
       "baseHash": "0e45f28713f872acf029f1154d6bb00a8073fd346fcc378007254afbaf7e95bb",
