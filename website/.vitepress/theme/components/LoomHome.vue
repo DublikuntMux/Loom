@@ -181,15 +181,15 @@ const stats = [
   {value: '3× more frames', label: 'updating text with useState', sub: '15 against 5 frames a second with 240 of 1,200 text cells rewritten every frame', stock: 100, loom: 33},
 ];
 const feats = [
-  {title: "Animations that don't stall.", line: "300 circles bounce on the same phone, once with Reanimated and once with React Native's own Animated. Loom draws 4.5× the frames with Reanimated and about 10× with Animated, on far less CPU per frame.", stat: '4.5× more frames with Reanimated', phones: [
-    {label: 'Reanimated, stock', note: '6.6 fps · 213 ms CPU per frame', video: '/hero/anim-reanimated-stock.mp4', poster: '/hero/anim-reanimated-stock-poster.png'},
-    {label: 'Reanimated, Loom', note: '29.9 fps · 49 ms CPU per frame', video: '/hero/anim-reanimated-loom.mp4', poster: '/hero/anim-reanimated-loom-poster.png', loom: true},
-    {label: 'Animated, Loom', note: '60 fps · 27 ms CPU per frame', video: '/hero/anim-animated-loom.mp4', poster: '/hero/anim-animated-loom-poster.png', loom: true},
+  {title: "Animations that don't stall.", line: "300 circles bounce on the same phone, once with Reanimated and once with React Native's own Animated. Loom draws 4.5× the frames with Reanimated and about 10× with Animated, on far less CPU per frame, summed over all threads.", stat: '4.5× more frames with Reanimated', phones: [
+    {label: 'Reanimated, stock', note: '6.6 fps · 213 ms CPU, all threads', video: '/hero/anim-reanimated-stock.mp4', poster: '/hero/anim-reanimated-stock-poster.png'},
+    {label: 'Reanimated, Loom', note: '29.9 fps · 49 ms CPU, all threads', video: '/hero/anim-reanimated-loom.mp4', poster: '/hero/anim-reanimated-loom-poster.png', loom: true},
+    {label: 'Animated, Loom', note: '60 fps · 27 ms CPU, all threads', video: '/hero/anim-animated-loom.mp4', poster: '/hero/anim-animated-loom-poster.png', loom: true},
   ], href: '/guide/motion/'},
-  {title: 'Lists that never go blank.', line: 'FlatList and FlashList need JavaScript every frame while you scroll, and slow JavaScript shows up as blank rows. LoomList recycles rows and fills them with the next item in native code, so scrolling runs no JavaScript. Reordering is built in. In fast flings through a long feed, Legend List on stock leaves 60% of the list blank on average and LoomList leaves none, on 27% less CPU per frame.', stat: '0% blank, against 60% on stock', phones: [
-    {label: 'Legend List, stock', note: '55 fps · 33 ms CPU per frame · 60% blank', video: '/hero/lists-legend-stock.mp4', poster: '/hero/lists-legend-stock-poster.png'},
-    {label: 'Legend List, Loom', note: '57 fps · 29 ms CPU per frame · 26% blank', video: '/hero/lists-legend-loom.mp4', poster: '/hero/lists-legend-loom-poster.png', loom: true},
-    {label: 'LoomList', note: '55 fps · 24 ms CPU per frame · 0% blank', video: '/hero/lists-loomlist.mp4', poster: '/hero/lists-loomlist-poster.png', loom: true},
+  {title: 'Lists that never go blank.', line: 'FlatList and FlashList need JavaScript every frame while you scroll, and slow JavaScript shows up as blank rows. LoomList recycles rows and fills them with the next item in native code, so scrolling runs no JavaScript. Reordering is built in. In fast flings through a long feed, Legend List on stock leaves 60% of the list blank on average and LoomList leaves none, on 27% less CPU per frame, summed over all threads.', stat: '0% blank, against 60% on stock', phones: [
+    {label: 'Legend List, stock', note: '55 fps · 33 ms CPU, all threads · 60% blank', video: '/hero/lists-legend-stock.mp4', poster: '/hero/lists-legend-stock-poster.png'},
+    {label: 'Legend List, Loom', note: '57 fps · 29 ms CPU, all threads · 26% blank', video: '/hero/lists-legend-loom.mp4', poster: '/hero/lists-legend-loom-poster.png', loom: true},
+    {label: 'LoomList', note: '55 fps · 24 ms CPU, all threads · 0% blank', video: '/hero/lists-loomlist.mp4', poster: '/hero/lists-loomlist-poster.png', loom: true},
   ], href: '/guide/lists/'},
 ];
 
