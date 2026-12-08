@@ -241,10 +241,24 @@ module Loom
     end
   end
 
+  # A pod that finds React Native through Node (Reanimated, Worklets) puts the installed package's ReactCommon on its
+  # header path, not the tree the app builds with: its code would compile against React Native's own headers, whose
+  # inline functions lack Loom's changes. Point every pod at the tree instead; it holds every file the package does.
+  def self.use_materialized_headers(sandbox_root)
+    path = @path
+    return unless path && path.end_with?(File.join('node_modules', '.loom', 'react-native'))
+    Dir.glob(File.join(sandbox_root.to_s, 'Target Support Files', '*', '*.xcconfig')).each do |file|
+      text = File.read(file)
+      fixed = text.gsub(%r{node_modules/react-native/}, 'node_modules/.loom/react-native/')
+      File.write(file, fixed) unless fixed == text
+    end
+  end
+
   module ReanimatedAdapterSources
     def run_podfile_post_install_hooks
       super
       Loom.add_reanimated_adapter(generated_projects || [pods_project]) if Loom.reanimated_adapter_supported?
+      Loom.use_materialized_headers(sandbox.root)
     end
   end
 end
