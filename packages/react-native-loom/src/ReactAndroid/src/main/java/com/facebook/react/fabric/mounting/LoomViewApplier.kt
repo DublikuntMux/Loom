@@ -722,7 +722,8 @@ internal class LoomViewApplier(
         deleteIndex += 2
       }
     }
-    val primaryEnd = phaseOffsets?.get(4) ?: instructions.size
+    // Padding waits for state, as on Fabric: a view's first state may reset it (TextInput clears the theme's).
+    val primaryEnd = phaseOffsets?.get(3) ?: instructions.size
     while (index < primaryEnd) {
       if (!surfaceGenerationIsCurrent()) return
       failingOffset = index
@@ -871,9 +872,28 @@ internal class LoomViewApplier(
         profile?.stateCalls = (profile?.stateCalls ?: 0) + 1
       }
     }
-    // Layout/deletes are explicit trailing phases, after props and state.
+    // Padding, layout and deletes are explicit trailing phases, after props and state.
     // This avoids rescanning and decoding operations that are already applied.
     if (phaseOffsets != null) {
+      index = phaseOffsets[3]
+      while (index < phaseOffsets[4]) {
+        if (!surfaceGenerationIsCurrent()) return
+        failingOffset = index
+        val op = instructions[index++]
+        failingOpcode = opcodeName(op)
+        val tag = instructions[index++]
+        failingTag = tag
+        check(op == OP_PADDING || op == OP_OVERFLOW_INSET) { "Expected padding in padding phase" }
+        val left = dipToPixel(Float.fromBits(instructions[index++]))
+        val top = dipToPixel(Float.fromBits(instructions[index++]))
+        val right = dipToPixel(Float.fromBits(instructions[index++]))
+        val bottom = dipToPixel(Float.fromBits(instructions[index++]))
+        if (op == OP_PADDING) {
+          profileTimed(profile, "padding") { manager.updatePadding(tag, left, top, right, bottom) }
+        } else {
+          profileTimed(profile, "padding") { manager.updateOverflowInset(tag, left, top, right, bottom) }
+        }
+      }
       index = phaseOffsets[4]
       while (index < phaseOffsets[5]) {
         if (!surfaceGenerationIsCurrent()) return
