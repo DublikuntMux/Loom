@@ -54,6 +54,14 @@ module.exports = function listBindFeature(api) {
     return path;
   }
 
+  /** A JSX child that renders something: not whitespace between lines, not a container holding only a comment. */
+  function rendersSomething(child) {
+    if (child.isJSXText()) {
+      return t.react.buildChildren({children: [child.node]}).length > 0;
+    }
+    return !(child.isJSXExpressionContainer() && child.get('expression').isJSXEmptyExpression());
+  }
+
   function place(path, state) {
     const loc = path.node.loc;
     const file = (state.file.opts.filename || 'unknown').split('/').slice(-2).join('/');
@@ -927,7 +935,7 @@ module.exports = function listBindFeature(api) {
       }
       entry.done.add('#text');
       const before = new Set(entry.site.props);
-      const children = element.get('children').filter(child => !(child.isJSXText() && t.react.buildChildren({children: [child.node]}).length === 0));
+      const children = element.get('children').filter(rendersSomething);
       try {
         const parts = [];
         const values = [];
@@ -1871,7 +1879,7 @@ module.exports = function listBindFeature(api) {
             tainted.add(name);
           }
         }
-        const children = element.get('children').filter(child => !(child.isJSXText() && t.react.buildChildren({children: [child.node]}).length === 0));
+        const children = element.get('children').filter(rendersSomething);
         const isText = child => child.isJSXText() || (child.isJSXExpressionContainer() && !containsJsx(child.get('expression')));
         const tainting = child => child.isJSXExpressionContainer() && propsIn(child.get('expression')).size > 0;
         // The text a native text node shows: the leading run of text children (`{m.text}<Spacer/>`). Item text after
@@ -2023,7 +2031,7 @@ module.exports = function listBindFeature(api) {
         if (site.host === 'Text' && site.textTainted) {
           // The leading text run becomes one raw text child, the one native writes (React shows the same string);
           // the elements after it stay.
-          const children = site.element.get('children').filter(child => !(child.isJSXText() && t.react.buildChildren({children: [child.node]}).length === 0));
+          const children = site.element.get('children').filter(rendersSomething);
           if (site.textRun > 1 || children.length > site.textRun) {
             const values = children.slice(0, site.textRun).map(child => (child.isJSXText() ? t.stringLiteral(t.react.buildChildren({children: [child.node]})[0].value) : t.cloneNode(child.node.expression, true)));
             site.element.node.children = [t.jsxExpressionContainer(t.callExpression(runtime('text'), [t.arrayExpression(values)]))].concat(children.slice(site.textRun).map(child => child.node));
@@ -2241,8 +2249,9 @@ module.exports = function listBindFeature(api) {
             attrs.push(t.objectProperty(t.stringLiteral(name), value));
           }
           if (info.textTainted) {
-            const parts = site.element.node.children
-              .filter(child => !(t.isJSXText(child) && t.react.buildChildren({children: [child]}).length === 0))
+            const parts = site.element.get('children')
+              .filter(rendersSomething)
+              .map(child => child.node)
               .filter((child, i, all) => all.slice(0, i + 1).every(one => t.isJSXText(one) || (t.isJSXExpressionContainer(one) && !t.isJSXElement(one.expression) && !t.isJSXFragment(one.expression))))
               .map(child => (t.isJSXText(child) ? t.stringLiteral(t.react.buildChildren({children: [child]})[0].value) : t.cloneNode(child.expression, true)));
             const text = t.callExpression(runtime('text'), [t.arrayExpression(parts)]);
