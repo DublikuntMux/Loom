@@ -38,6 +38,8 @@ import {PostAnyAScreen, PostAnyBScreen, PostAnyCScreen, PostBlockScreen, PostSty
 import {AnimLayoutScreen, AnimPaintScreen} from '../screens/animStress';
 import {CommitHeavyScreen} from '../screens/commitHeavy';
 import {AnimReanimatedScreen} from '../screens/animReanimated';
+import {AnimBallsScreen} from '../screens/animBalls';
+import {AnimBallsCoreScreen} from '../screens/animBallsCore';
 import {ReaLabScreen} from '../screens/reaLab';
 import {ReaLayoutScreen} from '../screens/reaLayout';
 import {LayoutAnimScreen} from '../screens/layoutAnim';
@@ -204,6 +206,8 @@ const PROFILE_SCREENS: [string, React.ComponentType<any>][] = [
   ['anim-layout', AnimLayoutScreen],
   ['commit-heavy', CommitHeavyScreen],
   ['anim-reanimated', AnimReanimatedScreen],
+  ['anim-balls', AnimBallsScreen],
+  ['anim-balls-core', AnimBallsCoreScreen],
   ['anim-loom-api', AnimLoomApiScreen],
   ['anim-text', AnimTextScreen],
   ['input-format', InputFormatScreen],
