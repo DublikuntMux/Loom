@@ -856,8 +856,12 @@ module.exports = function listBindFeature(api) {
       return [...site.props].filter(prop => !before.has(prop));
     }
 
-    function allPropsIn(path) {
+    function allPropsIn(path, seen = new Set()) {
       const found = new Set();
+      if (seen.has(path.node)) {
+        return found; // an alias that reads itself, directly or through other aliases
+      }
+      seen.add(path.node);
       const check = inner => {
         const carrier = carrierOf(inner);
         if (carrier !== undefined && carrier.prop !== undefined) {
@@ -865,7 +869,7 @@ module.exports = function listBindFeature(api) {
         }
         const alias = aliasOf(inner);
         if (alias !== undefined) {
-          allPropsIn(alias.init).forEach(prop => found.add(prop));
+          allPropsIn(alias.init, seen).forEach(prop => found.add(prop));
         }
         if (inner.isMemberExpression() && carrierOf(inner.get('object')) !== undefined && carrierOf(inner.get('object')).object === true && !inner.node.computed) {
           found.add(inner.node.property.name);
