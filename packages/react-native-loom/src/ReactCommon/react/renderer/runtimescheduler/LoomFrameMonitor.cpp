@@ -6,6 +6,8 @@
  */
 
 #include "LoomFrameMonitor.h"
+#include "LoomJavaScriptThread.h"
+#include "LoomSettings.h"
 
 #include <algorithm>
 #include <cstring>
@@ -24,6 +26,12 @@
 #endif
 
 namespace facebook::react {
+
+std::atomic<int> LoomSettings::values_[LoomSettings::kCount]{1, 1, 1, 0, 0, 1, 50, 0, 0, 0, 1, 0, 1, 0, 1, 0};
+std::atomic<uint8_t> LoomSettings::platformSlot_{kLoomPlatformAny};
+std::atomic<int8_t> LoomJavaScriptThread::state_{LoomJavaScriptThread::kUnset};
+std::atomic<bool> LoomJavaScriptThread::read_{false};
+
 
 std::atomic<bool> LoomFrameMonitor::active_{false};
 

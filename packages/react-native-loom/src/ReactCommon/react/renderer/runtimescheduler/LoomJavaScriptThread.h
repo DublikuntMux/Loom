@@ -91,8 +91,9 @@ class LoomJavaScriptThread final {
 
   // Process-wide state lives in `static inline` data members, never in a function-local
   // `static` of an inline function (see LoomPlatformTraits): one definition across targets.
-  static inline std::atomic<int8_t> state_{kUnset};
-  static inline std::atomic<bool> read_{false};
+  // Defined once (LoomFrameMonitor.cpp): with dynamic frameworks, a header-defined static would be one copy per framework.
+  static std::atomic<int8_t> state_;
+  static std::atomic<bool> read_;
 };
 
 /** Shorthand for `LoomJavaScriptThread::onUIThread()`. */

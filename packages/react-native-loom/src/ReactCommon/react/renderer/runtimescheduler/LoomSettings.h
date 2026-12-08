@@ -369,12 +369,13 @@ class LoomSettings {
   static std::atomic<int>* values() {
     return values_;
   }
-  static inline std::atomic<int> values_[kCount]{1, 1, 1, 0, 0, 1, 50, 0, 0, 0, 1, 0, 1, 0, 1, 0};
+  // Defined once (LoomFrameMonitor.cpp): with dynamic frameworks, a header-defined static would be one copy per framework.
+  static std::atomic<int> values_[kCount];
 
   static std::atomic<uint8_t>& platform_() {
     return platformSlot_;
   }
-  static inline std::atomic<uint8_t> platformSlot_{kLoomPlatformAny};
+  static std::atomic<uint8_t> platformSlot_;
 
   static std::atomic<ChangeListener>& listener_() {
     return listenerSlot_;

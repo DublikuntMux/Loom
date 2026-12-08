@@ -339,7 +339,8 @@ struct LoomPlatformTraits {
   // per-target prelinking (`ld -r`, as SwiftPM builds package targets), each target keeps
   // its own copy of such a static, so a value installed by one target is invisible to
   // another. Inline variables keep default visibility and stay one definition.
-  static inline std::atomic<const LoomPlatformTraits*> installed_{nullptr};
+  // Defined once (LoomPlatformTraits.cpp): with dynamic frameworks, a header-defined static would be one copy per framework.
+  static std::atomic<const LoomPlatformTraits*> installed_;
   // Constant, so a per-target copy would be harmless.
   static const LoomPlatformTraits& defaults() {
     static const LoomPlatformTraits traits;

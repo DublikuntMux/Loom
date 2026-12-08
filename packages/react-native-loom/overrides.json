@@ -2046,6 +2046,12 @@
     },
     {
       "type": "platform",
+      "file": "ReactCommon/react/renderer/loom/host/LoomPlatformTraits.cpp",
+      "area": "renderer-core",
+      "layer": "core"
+    },
+    {
+      "type": "platform",
       "file": "ReactCommon/react/renderer/loom/host/LoomPlatformTraits.h",
       "area": "renderer-core",
       "layer": "core"
