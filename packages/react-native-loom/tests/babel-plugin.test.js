@@ -208,3 +208,15 @@ test('values after a hole are evaluated through temporaries, in source order', (
   const out = compile(HEAD + 'export function Row({item}) { return <View>{item.a ? <Foo /> : null}<Text>{item.t}</Text></View>; }');
   assert.match(out, /_v\d* = /);
 });
+
+test('leaves JSX untouched when Babel caller platform is web', () => {
+  const out = babel.transformSync(HEAD + 'export const A = () => <View><View /><Text>hi</Text></View>;', {
+    filename: '/app/src/Screen.js',
+    babelrc: false,
+    configFile: false,
+    caller: {name: 'metro', platform: 'web'},
+    plugins: [[path.join(__dirname, '../babel'), {listBind: false}], ['@babel/plugin-transform-react-jsx', {runtime: 'automatic'}]],
+  }).code;
+  assert.doesNotMatch(out, /_loom/);
+  assert.doesNotMatch(out, /react-native-loom/);
+});
