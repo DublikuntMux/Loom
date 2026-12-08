@@ -1242,6 +1242,63 @@ function createSolver(summaryOf, base) {
   const escaped = new Set();
   const forwards = new Map(); // 'file|id' -> [[file, id], ...] (props forwarded from)
   let memo = new Map();
+  // What `value` gives with an argument list, and what `readsValue` gives, by ref or function and then by the argument
+  // values (`argsKey`). Without them a helper's result is worked out again for every path that reaches it, which grows
+  // exponentially with how many helpers each helper calls.
+  let argsMemo = new Map();
+  let readsMemo = new Map();
+  // Evaluations in progress, for the two tables above: a call that comes back to one of them (recursion) reads no
+  // Loom state from it. `lowestRead` is the outermost one the current evaluation came back to: an evaluation that came
+  // back to one outside itself depends on a result not known yet, so it is not kept.
+  let evaluating = 0;
+  let lowestRead = Infinity;
+
+  /** The arguments of a call as a key: null (none), every argument Loom state (`ALL_LOOM` in flowIndex.js), or each one. */
+  function argsKey(env) {
+    if (env === null) {
+      return 'none';
+    }
+    if (env.length === 0 && env[0] === LOOM) {
+      return 'all';
+    }
+    return Array.prototype.join.call(env, ',');
+  }
+
+  function remembered(table, owner, key, compute) {
+    let byKey = table.get(owner);
+    if (byKey === undefined) {
+      byKey = new Map();
+      table.set(owner, byKey);
+    }
+    const entry = byKey.get(key);
+    if (entry !== undefined) {
+      if (entry.level < 0) {
+        return entry.result;
+      }
+      lowestRead = Math.min(lowestRead, entry.level); // a recursive call: the evaluation in progress reads nothing more
+      return NONE;
+    }
+    const level = evaluating++;
+    const mine = {level, result: NONE};
+    byKey.set(key, mine);
+    const outer = lowestRead;
+    lowestRead = Infinity;
+    let result;
+    try {
+      result = compute();
+    } finally {
+      evaluating--;
+    }
+    const dependsAbove = lowestRead < level;
+    if (dependsAbove) {
+      byKey.delete(key); // depends on an evaluation still in progress above it
+    } else {
+      mine.level = -1;
+      mine.result = result;
+    }
+    lowestRead = Math.min(outer, dependsAbove ? lowestRead : Infinity);
+    return result;
+  }
 
   function exportRef(file, name, depth) {
     const summary = summaryOf(file);
@@ -1313,6 +1370,13 @@ function createSolver(summaryOf, base) {
     if (ref === undefined || ref === null || depth > 25) {
       return NONE;
     }
+    if (env !== null) {
+      return remembered(argsMemo, ref, argsKey(env), () => valueOf(ref, env, depth));
+    }
+    return valueOf(ref, env, depth);
+  }
+
+  function valueOf(ref, env, depth) {
     const memoable = env === null;
     if (memoable && memo.has(ref)) {
       return memo.get(ref);
@@ -1385,6 +1449,10 @@ function createSolver(summaryOf, base) {
     if (fn === null || depth > 15) {
       return NONE;
     }
+    return remembered(readsMemo, fn, argsKey(env), () => readsOf(fn, env, depth));
+  }
+
+  function readsOf(fn, env, depth) {
     let result = NONE;
     for (const ref of fn.reads) {
       result = Math.max(result, value(ref, env, depth));
@@ -1477,6 +1545,8 @@ function createSolver(summaryOf, base) {
     for (let pass = 0; pass < 50; pass++) {
       let changed = false;
       memo = new Map();
+      argsMemo = new Map();
+      readsMemo = new Map();
       for (const [key, refs] of sources) {
         const current = nodeValue(key);
         if (current === LOOM) {
@@ -1499,6 +1569,8 @@ function createSolver(summaryOf, base) {
       }
     }
     memo = new Map();
+    argsMemo = new Map();
+    readsMemo = new Map();
     return sources;
   }
 
@@ -1535,6 +1607,8 @@ function createSolver(summaryOf, base) {
     forwards,
     reset() {
       memo = new Map();
+      argsMemo = new Map();
+      readsMemo = new Map();
     },
   };
 }
