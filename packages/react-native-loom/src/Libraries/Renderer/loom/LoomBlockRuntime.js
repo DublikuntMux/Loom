@@ -40,6 +40,8 @@ function define(spec, types, place) {
   desc.view = null; // the components an unfolded render uses, set at the first render
   desc.text = null;
   desc.unfold = false; // a component is not React Native's: the tree always renders unfolded
+  desc.viewHost = null; // `loomHost` of a replaced View / Text (below): what the tree's nodes run instead of unfolding
+  desc.textHost = null;
   desc.place = place; // development: file:line of the tree
   desc.type = 'LoomBlock:' + nextId++;
   desc.ready = false;
@@ -98,14 +100,26 @@ function bindHost(node) {
 }
 
 /** Once per tree: the components the module names, and whether both are React Native's. */
+let adaptersLoaded = false;
+
 function bindTypes(desc) {
+  if (!adaptersLoaded) {
+    adaptersLoaded = true;
+    // The JavaScript adapters of the libraries installed (adapters/js.json): they put `loomHost` on a library's components.
+    require('react-native-loom/js-adapters');
+  }
   if (View === null) {
     load();
   }
   const named = desc.types === undefined ? undefined : desc.types();
   desc.view = named === undefined || named[0] === undefined ? View : named[0];
   desc.text = named === undefined || named[1] === undefined ? Text : named[1];
-  desc.unfold = desc.view !== View || desc.text !== Text;
+  // A replaced View or Text that carries `loomHost` (a function a library puts on its component, called with a node's
+  // props and `{ref, read}` and returning the ref callback it would pass to the host) keeps the tree folded: the block
+  // runs it for the nodes of that type. Without it, the library's own component renders the tree unfolded.
+  desc.viewHost = desc.view !== View && typeof desc.view.loomHost === 'function' ? desc.view.loomHost : null;
+  desc.textHost = desc.text !== Text && typeof desc.text.loomHost === 'function' ? desc.text.loomHost : null;
+  desc.unfold = (desc.view !== View && desc.viewHost === null) || (desc.text !== Text && desc.textHost === null);
   if (__DEV__ && desc.unfold) {
     Devtools.foldCompileFallback('View or Text is replaced by another module', desc.place);
   }

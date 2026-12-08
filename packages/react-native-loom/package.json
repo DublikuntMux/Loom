@@ -37,6 +37,7 @@
     "signals.js",
     "host.d.ts",
     "host.js",
+    "js-adapters.js",
     "bin",
     "adapters",
     "hosts",

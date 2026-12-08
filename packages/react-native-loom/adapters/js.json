@@ -1,0 +1,29 @@
+{
+  "comment": "JavaScript adapters: a library's own components get `loomHost` (see adapters/unistyles/README.md) when that library is installed. `versions` are the major versions an adapter was written for (the minors it was tested on are in its README); `files` are the library files it imports, which must exist.",
+  "adapters": [
+    {
+      "package": "react-native-unistyles",
+      "entry": "unistyles/index.js",
+      "versions": ["3"],
+      "files": [
+        "src/specs/index.native.ts",
+        "src/core/hasUnistyles.ts",
+        "src/components/ScopedThemeContext.ts",
+        "src/components/native/View.tsx",
+        "src/components/native/Text.tsx"
+      ]
+    },
+    {
+      "package": "uniwind",
+      "entry": "uniwind/index.js",
+      "versions": ["1"],
+      "files": [
+        "src/core/native/index.ts",
+        "src/core/listener.ts",
+        "src/core/context.ts",
+        "src/components/native/View.tsx",
+        "src/components/native/Text.tsx"
+      ]
+    }
+  ]
+}

@@ -71,7 +71,7 @@ const HOLE = 2;
 
 /** A block description; the structure is built on first use, when the host types are registered. */
 function defineBlock(spec) {
-  return {spec, nodes: null, slots: null, holeNodes: null, virtual: null, rootText: Array.isArray(spec) && spec[6] === 1};
+  return {spec, nodes: null, slots: null, holeNodes: null, virtual: null, viewHost: null, textHost: null, rootText: Array.isArray(spec) && spec[6] === 1};
 }
 
 /** The description to build for a root Text that sits inside another Text: the same tree, its root a virtual text. */
@@ -82,6 +82,8 @@ function variantFor(desc, inText) {
   if (desc.virtual === null) {
     desc.virtual = defineBlock(desc.spec);
     desc.virtual.isVirtual = true;
+    desc.virtual.viewHost = desc.viewHost;
+    desc.virtual.textHost = desc.textHost;
   }
   return desc.virtual;
 }
@@ -126,7 +128,7 @@ function build(desc) {
     const props = child[1];
     const isText = child[6] === 1;
     const virtual = isText && (inText || (parent === null && desc.isVirtual === true));
-    const node = {kind: ELEMENT, index, type: getType(virtual ? 'RCTVirtualText' : child[0]), hostType: child[4], isText, virtual, staticProps: {}, dynamic: [], children: [], needsHandle: child[3] === true, bound: child[5] === true, parentIndex: parent === null ? -1 : parent.index, refSlot: -1, inline: false, textStatic: null, textStyleSlot: -1, bindSlot: -1, provenanceSlot: -1};
+    const node = {kind: ELEMENT, index, type: getType(virtual ? 'RCTVirtualText' : child[0]), hostType: child[4], isText, virtual, staticProps: {}, dynamic: [], children: [], needsHandle: child[3] === true, bound: child[5] === true, parentIndex: parent === null ? -1 : parent.index, refSlot: -1, host: null, hostMaps: false, inline: false, textStatic: null, textStyleSlot: -1, bindSlot: -1, provenanceSlot: -1};
     nodes.push(node);
     for (const key in props) {
       const value = props[key];
@@ -151,9 +153,16 @@ function build(desc) {
         node.staticProps[key] = value;
       }
     }
-    if (isText && node.dynamic.length === 0) {
+    // A replaced View / Text with `loomHost`: a node runs it when it has a dynamic prop, or when the function maps props
+    // (`loomHost.mapsProps`): a static `className` is then a prop to map too.
+    const nodeHost = isText ? desc.textHost : desc.viewHost;
+    if (nodeHost !== null && nodeHost !== undefined && child[8] === undefined && (node.dynamic.length > 0 || nodeHost.mapsProps === true)) {
+      node.host = nodeHost;
+      node.hostMaps = nodeHost.mapsProps === true;
+    }
+    if (isText && node.dynamic.length === 0 && !node.hostMaps) {
       node.staticProps = textNodeProps(node, node.staticProps); // fully static: mapped once
-    } else if (isText && typeof mapTextStyle === 'function') {
+    } else if (isText && !node.hostMaps && typeof mapTextStyle === 'function') {
       const styleSlot = textStyleSlot(node);
       if (styleSlot !== -2) {
         // Only its style (or ref) changes: the rest is mapped once, the style per resolve (`mapTextStyle`).
@@ -165,7 +174,7 @@ function build(desc) {
         node.textStyleSlot = styleSlot;
       }
     }
-    if (__DEV__ && node.dynamic.length === 0) {
+    if (__DEV__ && node.dynamic.length === 0 && !node.hostMaps) {
       Object.freeze(node.staticProps); // shared by every instance of the block (`resolveNodeProps`)
     }
     const children = child[2] || [];
@@ -272,7 +281,167 @@ function attachRef(block, index, instance, ref) {
   (block.refs || (block.refs = {}))[index] = {ref, cleanup};
 }
 
+/** A node's props as its host function reads them: the static ones and the slot values, before a Text's mapping. */
+function rawNodeProps(node, values) {
+  const props = {...node.staticProps};
+  const dynamic = node.dynamic;
+  for (let i = 0; i < dynamic.length; i += 2) {
+    props[dynamic[i]] = values[dynamic[i + 1]];
+  }
+  return props;
+}
+
+/** The value of a React context at a node, read from the nearest provider above it (the handles chain up to React's fibers). */
+function readContext(handle, context) {
+  for (let fiber = handle; fiber != null; fiber = fiber.return) {
+    if (fiber.tag === 10 && (fiber.type === context || fiber.type._context === context)) {
+      return fiber.memoizedProps.value;
+    }
+  }
+  return context._currentValue;
+}
+
+/**
+ * Runs a node's host function (`loomHost` of a replaced View / Text): `{props, ref, subscribe}` or null. The function
+ * may return the ref callback alone. The result is kept for the node (`block.hosts`), where `attachNodeRef` finds it.
+ */
+function runHost(block, node, values) {
+  const index = node.index;
+  if (block.hostState === null) {
+    block.hostState = [];
+  }
+  const env = {
+    ref: node.refSlot >= 0 ? values[node.refSlot] : undefined,
+    read: context => readContext(block.internalInstanceHandle, context),
+    state: block.hostState[index] || (block.hostState[index] = {}),
+    invalidate: () => queueRefresh(block, index),
+  };
+  const result = node.host(rawNodeProps(node, values), env);
+  const hosted = result == null ? null : typeof result === 'function' ? {props: undefined, ref: result, subscribe: undefined} : result;
+  if (block.hosts === null) {
+    block.hosts = [];
+  }
+  block.hosts[index] = hosted;
+  return hosted;
+}
+
+/**
+ * Attaches the node's ref: its own ref prop, or, for a node of a replaced View / Text with a `loomHost`, the ref callback
+ * that function returned (it forwards the node's own ref, which it got as `env.ref`), and subscribes to what the
+ * function asked to follow.
+ */
+function attachNodeRef(block, index, node, instance, values) {
+  let ref = node.refSlot >= 0 ? values[node.refSlot] : undefined;
+  if (node.host !== null) {
+    const hosted = node.hostMaps && block.hosts !== null && block.hosts[index] !== undefined ? block.hosts[index] : runHost(block, node, values);
+    if (hosted !== null) {
+      disposeHostSub(block, index);
+      if (typeof hosted.subscribe === 'function') {
+        const unsubscribe = hosted.subscribe(() => queueRefresh(block, index));
+        if (typeof unsubscribe === 'function') {
+          (block.hostSubs || (block.hostSubs = []))[index] = unsubscribe;
+        }
+      }
+      if (hosted.ref != null) {
+        // A library links the node to its native one, which exists once this commit's operations are sent.
+        (pendingHostLinks || (pendingHostLinks = [])).push({block, index, instance, ref: hosted.ref});
+        return;
+      }
+    }
+  }
+  attachRef(block, index, instance, ref);
+}
+
+function disposeHostSub(block, index) {
+  const subs = block.hostSubs;
+  if (subs !== null && subs !== undefined && subs[index] !== undefined) {
+    const unsubscribe = subs[index];
+    subs[index] = undefined;
+    unsubscribe();
+  }
+}
+
+let refreshQueue = null;
+
+/**
+ * A notification from what a host function follows: the node is refreshed after the notifier returns. Refreshing
+ * subscribes again, and a library notifying its listeners from a set it iterates would call the new subscription too.
+ */
+function queueRefresh(block, index) {
+  if (refreshQueue === null) {
+    refreshQueue = [];
+    Promise.resolve().then(() => {
+      const queued = refreshQueue;
+      refreshQueue = null;
+      for (let i = 0; i < queued.length; i++) {
+        refreshHosted(queued[i].block, queued[i].index);
+      }
+    });
+  }
+  for (let i = 0; i < refreshQueue.length; i++) {
+    if (refreshQueue[i].block === block && refreshQueue[i].index === index) {
+      return;
+    }
+  }
+  refreshQueue.push({block, index});
+}
+
+/** What a node's host function follows changed: its props are resolved again and written, with no render. */
+function refreshHosted(block, index) {
+  if (block.deleted === true || block.block === undefined) {
+    return;
+  }
+  const node = block.block.nodes[index];
+  const owner = index === 0 ? block : block.instances[index];
+  if (node === undefined || node.host === null || owner === undefined) {
+    return;
+  }
+  const before = index === 0 ? block.currentProps : block.props[index];
+  const after = node.hostMaps ? resolveNodeProps(node, block.values, block) : before;
+  if (!node.hostMaps) {
+    runHost(block, node, block.values);
+  }
+  block.props[index] = after;
+  if (index === 0) {
+    block.currentProps = after;
+  }
+  disposeHostSub(block, index);
+  const hosted = block.hosts[index];
+  if (hosted != null && typeof hosted.subscribe === 'function') {
+    const unsubscribe = hosted.subscribe(() => queueRefresh(block, index));
+    if (typeof unsubscribe === 'function') {
+      (block.hostSubs || (block.hostSubs = []))[index] = unsubscribe;
+    }
+  }
+  if (!sameProps(before, after, owner.propCount)) {
+    writeUpdate(owner, before, after);
+    Bind.scheduleBoundCommit(block.container);
+  }
+}
+
+let pendingHostLinks = null;
+
+/** After a commit: attaches the refs of nodes whose host function returned one (the nodes are created natively now). */
+function flushHostLinks() {
+  if (pendingHostLinks === null) {
+    return;
+  }
+  const links = pendingHostLinks;
+  pendingHostLinks = null;
+  for (let i = 0; i < links.length; i++) {
+    attachRef(links[i].block, links[i].index, links[i].instance, links[i].ref);
+  }
+}
+
+/** The node's ref is detached, or the block deleted, before the commit ended: its pending link is dropped. */
+function dropHostLinks(block, index) {
+  if (pendingHostLinks !== null) {
+    pendingHostLinks = pendingHostLinks.filter(link => link.block !== block || (index >= 0 && link.index !== index));
+  }
+}
+
 function detachRef(block, index) {
+  dropHostLinks(block, index);
   const entry = block.refs !== undefined && block.refs !== null ? block.refs[index] : undefined;
   if (entry === undefined) {
     return;
@@ -289,6 +458,12 @@ function detachRef(block, index) {
 
 /** The block is deleted: its inner refs are detached, as React detaches the refs of deleted host components. */
 function detachBlock(block) {
+  dropHostLinks(block, -1);
+  if (block.hostSubs !== null && block.hostSubs !== undefined) {
+    for (let i = 0; i < block.hostSubs.length; i++) {
+      disposeHostSub(block, i);
+    }
+  }
   if (block.refs === null && block.texts === null && block.table === null && block.block.hasBound === false) {
     return; // nothing in the block holds a ref or a binding: no walk (most blocks)
   }
@@ -322,7 +497,25 @@ function detachBlock(block) {
   }
 }
 
-function resolveNodeProps(node, values) {
+function resolveNodeProps(node, values, block) {
+  if (node.hostMaps && block !== undefined) {
+    // The host function maps the props: its result also holds the node's ref and subscription (`attachNodeRef`).
+    const hosted = runHost(block, node, values);
+    const props = hosted !== null && hosted.props != null ? hosted.props : rawNodeProps(node, values);
+    if (!node.isText) {
+      return props;
+    }
+    const mapped = textNodeProps(node, props);
+    if (mapped !== null) {
+      return mapped;
+    }
+    // The library set a prop only an unfolded Text handles (a selection color, accessibility): the node keeps its own
+    // props, which the compiler checked a folded Text can take.
+    if (__DEV__) {
+      console.warn('Loom: a folded Text got a prop from ' + (node.host.name || 'a library') + ' that only an unfolded Text handles; it is left out.');
+    }
+    return textNodeProps(node, rawNodeProps(node, values));
+  }
   const dynamic = node.dynamic;
   if (dynamic.length === 0) {
     return node.staticProps; // nothing in it changes: every instance shares it (frozen in development)
@@ -360,6 +553,9 @@ function createBlockInstance(desc, values, props, container, fiber) {
   instance.pseudo = null;
   instance.instances = []; // inner nodes that have an instance handle (events, refs): the Instance of each
   instance.refs = null;
+  instance.hosts = null; // the result of each node's host function, by node index (`runHost`)
+  instance.hostSubs = null; // the subscriptions those results asked for, by node index
+  instance.hostState = null; // the state each node's host function keeps between runs, by node index
   instance.texts = null; // the raw text instances that carry a signal binding, by node index
   instance.table = null; // the TextTable that binds the block's other signal texts (LoomBind.js)
   instance.tags = null; // a hydrated block: the replayed tag of each node (a mounted block's are contiguous)
@@ -418,7 +614,7 @@ function placeNode(block, index, placeHole, parentTag, capturing) {
   // A text node whose only child is its text carries it in its own CREATE (the text node, the next one in
   // preorder, has the tag + 2 that native gives an inline raw text).
   const inline = node.inline;
-  let props = resolveNodeProps(node, block.values);
+  let props = resolveNodeProps(node, block.values, block);
   // Every element node gets an instance handle shaped like the parts of a fiber the event and public-instance
   // code reads: the Instance as `stateNode`, the parent node's handle (or the block's own fiber) as `return`.
   // Native reports an event only for a node that has a handle, and a touch lands on the innermost node, so a
@@ -455,8 +651,8 @@ function placeNode(block, index, placeHole, parentTag, capturing) {
   }
   if (instance !== null) {
     instance.propCount = block.propCounts[index];
-    if (node.refSlot >= 0) {
-      attachRef(block, index, instance, block.values[node.refSlot]);
+    if (node.refSlot >= 0 || node.host !== null) {
+      attachNodeRef(block, index, node, instance, block.values);
     }
   }
   for (let i = inline ? 1 : 0; i < children.length; i++) {
@@ -896,7 +1092,7 @@ function hydrateBlock(instance, desc, props, handle, digestProps) {
       instance.instances[index] = owner;
       nodeHandle = owner;
     }
-    let nodeProps = resolveNodeProps(node, values);
+    let nodeProps = resolveNodeProps(node, values, instance);
     if (node.bound && bindingUsed()) {
       nodeProps = Bind.resolveProps(owner, nodeProps);
     }
@@ -971,8 +1167,8 @@ function commitHydratedBlock(instance) {
   const nodes = instance.block.nodes;
   for (let index = 0; index < nodes.length; index++) {
     const node = nodes[index];
-    if (node.kind === ELEMENT && node.refSlot >= 0) {
-      attachRef(instance, index, index === 0 ? instance : instance.instances[index], instance.values[node.refSlot]);
+    if (node.kind === ELEMENT && (node.refSlot >= 0 || node.host !== null)) {
+      attachNodeRef(instance, index, node, index === 0 ? instance : instance.instances[index], instance.values);
     }
   }
 }
@@ -1023,7 +1219,7 @@ function textStyleSlot(node) {
 
 /** An element node with a handler or a ref: it gets an instance handle of its own (`BlockNode`). */
 function ownsHandle(node) {
-  if (node.refSlot >= 0) {
+  if (node.refSlot >= 0 || node.host !== null) {
     return true;
   }
   for (const key in node.staticProps) {
@@ -1055,6 +1251,11 @@ function templateOf(desc) {
   // A writer without templates (a test's stand-in), or turned off (`global.__LOOM_TEMPLATES = false`, for A/B runs).
   if (typeof defineTemplate !== 'function' || global.__LOOM_TEMPLATES === false) {
     return 0;
+  }
+  for (let i = 0; i < nodes.length; i++) {
+    if (nodes[i].kind === ELEMENT && nodes[i].hostMaps) {
+      return 0; // a node's props come from a library's function, per instance: the nodes are placed one by one
+    }
   }
   const plans = [];
   const records = [];
@@ -1343,8 +1544,8 @@ function placeTemplate(block, placeHole, parentTag) {
   }
   for (let i = 0; i < nodes.length; i++) {
     const node = nodes[i];
-    if (node.kind === ELEMENT && node.refSlot >= 0) {
-      attachRef(block, i, i === 0 ? block : block.instances[i], values[node.refSlot]);
+    if (node.kind === ELEMENT && (node.refSlot >= 0 || node.host !== null)) {
+      attachNodeRef(block, i, node, i === 0 ? block : block.instances[i], values);
     }
   }
   if (signalTexts !== null) {
@@ -1418,7 +1619,7 @@ function updateBlock(block, oldProps, newProps) {
           }
         }
       } else {
-        if (target.ref) {
+        if (target.ref && desc.nodes[target.node].host === null) {
           // A new ref: the old one is detached, the new one attached (as React does on an update).
           const owner = target.node === 0 ? block : block.instances[target.node];
           detachRef(block, target.node);
@@ -1451,7 +1652,7 @@ function updateBlock(block, oldProps, newProps) {
       if (pseudo === undefined) {
         pseudo = block.pseudo[index] = {nativeTag: tagOf(block, index), type: node.type, propCount: block.propCounts[index]};
       }
-      let after = resolveNodeProps(node, newValues);
+      let after = resolveNodeProps(node, newValues, block);
       if (node.bound && bindingUsed()) {
         let bindOwner = owner;
         if (bindOwner === undefined && holdsSignal(after, 0)) {
@@ -1468,6 +1669,11 @@ function updateBlock(block, oldProps, newProps) {
       if (index === 0) {
         block.currentProps = after; // the handlers listeners read are the committed ones
       }
+      if (node.host !== null && owner !== undefined && owner !== null) {
+        // The node's host function runs again with the new props, as the replaced component's ref callback would.
+        detachRef(block, index);
+        attachNodeRef(block, index, node, owner, newValues);
+      }
       if (!sameProps(before, after, pseudo.propCount)) {
         writeUpdate(pseudo, before, after);
         if (Snapshot.isCapturing()) {
@@ -1480,4 +1686,4 @@ function updateBlock(block, oldProps, newProps) {
 
 module.exports = {
   nextHoleOf,
-  matchBlock, hydrateBlock, commitHydratedBlock, isBlockType, isSlotValue, textSlot, setTextMapper, variantFor, setPublicInstanceGetter, detachBlock, defineBlock, slot, signalSlot, hole, createBlockInstance, placeBlock, updateBlock, createSlotInstance, slotAppend, slotInsert, slotRemove, blockAppendHole, blockInsertHole, blockRemoveHole};
+  matchBlock, hydrateBlock, commitHydratedBlock, isBlockType, isSlotValue, textSlot, setTextMapper, variantFor, setPublicInstanceGetter, detachBlock, defineBlock, slot, signalSlot, hole, createBlockInstance, placeBlock, updateBlock, flushHostLinks, createSlotInstance, slotAppend, slotInsert, slotRemove, blockAppendHole, blockInsertHole, blockRemoveHole};
