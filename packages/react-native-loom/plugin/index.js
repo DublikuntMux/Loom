@@ -4,12 +4,16 @@ const fs = require('node:fs');
 const path = require('node:path');
 const transforms = require('./transforms');
 
+// A linked or workspace install resolves from Loom's own folder, outside the app: look from the app too.
 function loadConfigPlugins() {
-  try {
-    return require('expo/config-plugins');
-  } catch {
-    return require('@expo/config-plugins');
+  for (const name of ['expo/config-plugins', '@expo/config-plugins']) {
+    for (const paths of [undefined, [process.cwd()]]) {
+      try {
+        return require(paths ? require.resolve(name, {paths}) : name);
+      } catch {}
+    }
   }
+  throw new Error('react-native-loom: the Expo config plugin needs the app to depend on expo');
 }
 
 const {withSettingsGradle, withAppBuildGradle, withGradleProperties, withPodfile, withPodfileProperties, withDangerousMod, withAndroidManifest, withInfoPlist, withXcodeProject, AndroidConfig} =
