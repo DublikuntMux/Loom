@@ -13,12 +13,15 @@ import {SafeAreaProvider} from 'react-native-safe-area-context';
 import SafeArea from './screens/SafeArea';
 import Navigation from './screens/Navigation';
 import Gesture from './screens/Gesture';
+import GestureComponents from './screens/GestureComponents';
+import ActivityIndicatorScreen from './screens/ActivityIndicatorScreen';
 import Reanimated from './screens/Reanimated';
 import LayoutAnimations from './screens/LayoutAnimations';
 import SharedTransitions from './screens/SharedTransitions';
 import AnimationDemo from './screens/AnimationDemo';
 import LayoutFuzz from './screens/LayoutFuzz';
-import Unistyles from './screens/Unistyles';
+// eslint-disable-next-line import/no-unresolved
+import ui from 'compat-ui-screen'; // the screen of the UI kit this bundle is built for (metro.config.js)
 import * as B from './screens/Basics';
 import * as C from './screens/Composite';
 import {Result, onReport, report} from './report';
@@ -45,12 +48,16 @@ const screens: Record<string, React.ComponentType> = {
   '@react-navigation/bottom-tabs': C.BottomTabsScreen,
   '@gorhom/bottom-sheet': C.BottomSheetScreen,
   'react-native-keyboard-controller': C.KeyboardScreen,
-  'react-native-unistyles': Unistyles,
   // Needs real touches: run with maestro/gesture.yaml, not part of `all`.
   'react-native-gesture-handler': Gesture,
+  'react-native-gesture-handler components': GestureComponents,
+  'react-native ActivityIndicator': ActivityIndicatorScreen,
   // A looping visual demo, not a check.
   demo: AnimationDemo,
 };
+if (ui) {
+  screens[ui.name] = ui.Screen;
+}
 const TOUCH_ONLY = new Set(['react-native-gesture-handler', 'demo']);
 
 function Empty() {

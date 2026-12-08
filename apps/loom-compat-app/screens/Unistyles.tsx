@@ -10,6 +10,7 @@ import './unistylesConfig';
 import React, {useEffect, useRef, useState} from 'react';
 import {Text, View} from 'react-native';
 import {StyleSheet, UnistylesRuntime} from 'react-native-unistyles';
+import {LoomDevtools} from 'react-native-loom';
 import {near, report, wait} from '../report';
 
 const styles = StyleSheet.create(theme => ({
@@ -39,7 +40,11 @@ export default function Unistyles() {
       UnistylesRuntime.setTheme('light');
       await wait(800);
       const back = await width();
+      const counts = (LoomDevtools as any)?.foldCounts ?? {};
       report('react-native-unistyles', {
+        _foldCompiled: counts.compiled ?? -1,
+        _foldFallback: counts.fallback ?? -1,
+        _foldUnfolded: counts.none ?? -1,
         before,
         after,
         afterRender,
