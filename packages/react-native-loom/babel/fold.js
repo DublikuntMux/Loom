@@ -717,9 +717,35 @@ module.exports = function foldFeature(api) {
     return file + ':' + (loc ? loc.start.line : 0);
   }
 
+  /**
+   * Whether the Unistyles Babel plugin will point this file's View and Text at its own components (it does so in its
+   * Program exit, for every file under its `root`, a file that imports it, and the paths and imports it is given). Such
+   * a tree always renders unfolded at runtime (`bindTypes`), so it is left as plain JSX: no descriptor, no block.
+   */
+  function unistylesRewrites(path, state) {
+    const plugin = (state.file.opts.plugins || []).find(entry => typeof entry.key === 'string' && entry.key.includes('unistyles'));
+    if (plugin === undefined) {
+      return false;
+    }
+    const options = plugin.options || {};
+    const filename = state.file.opts.filename || '';
+    const root = state.file.opts.root;
+    if (typeof options.root === 'string' && typeof root === 'string' && filename.includes(nodePath.join(root, options.root))) {
+      return true;
+    }
+    const paths = ['react-native-reanimated/src/component', 'react-native-reanimated/lib/module/component'].concat(options.autoProcessPaths || []);
+    if (paths.some(entry => filename.includes(nodePath.normalize(entry)))) {
+      return true;
+    }
+    const imports = Array.isArray(options.autoProcessImports) ? options.autoProcessImports : [];
+    return path.node.body.some(
+      node => node.type === 'ImportDeclaration' && (node.source.value === 'react-native-unistyles' || imports.includes(node.source.value)),
+    );
+  }
+
   return {
     programEnter(path, state) {
-      state.loomFold = {descs: [], reports: [], rt: path.scope.generateUid('loom')};
+      state.loomFold = {descs: [], reports: [], rt: path.scope.generateUid('loom'), skip: unistylesRewrites(path, state)};
     },
     programExit(path, state) {
       const fold = state.loomFold;
@@ -754,6 +780,9 @@ module.exports = function foldFeature(api) {
       path.unshiftContainer('body', decls);
     },
     jsxElement(path, state) {
+      if (state.loomFold.skip) {
+        return;
+      }
       const info = classify(path, state);
       if (!isHost(info)) {
         return;

@@ -89,6 +89,7 @@ The full list:
 - props `Text` handles itself (accessibility, press handlers, selection);
 - a string child of a `View`;
 - a `key` below the root.
+- a file whose `View` and `Text` the Unistyles Babel plugin replaces (every file under its `root`, a file that imports `react-native-unistyles`, and the paths and imports it is given). Those files are left as plain JSX, with no descriptors in the bundle.
 
 In development each unfolded tree is reported with the reason and its file and line.
 
