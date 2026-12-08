@@ -19,7 +19,7 @@ Reanimated has no public way for a renderer to provide that per-surface handler.
 
 `node_modules` is never modified:
 
-- iOS (`integration/ios/loom_pods.rb`): the `RNReanimated` pod excludes its `ReanimatedModuleProxy.cpp`, and the `RNLoomReanimated` pod (autolinked from `react-native-loom`, `RNLoomReanimated.podspec` in its root) compiles the replacement and the adapter.
+- iOS (`integration/ios/loom_pods.rb`): the `RNReanimated` pod excludes its `ReanimatedModuleProxy.cpp`, and at `pod install` the replacement and the adapter are added to the `RNReanimated` target itself, so they link the same whether pods are static libraries or dynamic frameworks.
 - Android (`integration/android/loom.settings.gradle` and `android/loom-reanimated.cmake`): Reanimated's own CMake build runs unchanged, and after it defines `libreanimated` the replacement and the adapter take the original file's place in it.
 
 Exits follow Reanimated's own rule: an exiting view keeps its subtree mounted; a removed ancestor of exiting views stays until the last of them ends, and its other children are removed at once. While views exit, insertions and removals in their live parent are moved past them, so siblings keep their order.

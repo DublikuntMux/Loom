@@ -39,8 +39,3 @@ test('the Reanimated adapter patches exactly the versions supported.json lists',
     assert.ok(fs.existsSync(path.join(root, 'adapters/reanimated/patched', version, 'ReanimatedModuleProxy.cpp')), version);
   }
 });
-
-test('the pods and the package name the same repository', () => {
-  const repo = pkg.repository.url.replace(/^git\+/, '').replace(/\.git$/, '');
-  assert.ok(read('RNLoomReanimated.podspec').includes(repo.replace('https://github.com/', 'github.com/')) || read('RNLoomReanimated.podspec').includes(repo));
-});

@@ -79,7 +79,8 @@ Siblings inserted or removed while views exit keep their order.
 The adapter is automatic:
 
 - **iOS:** the `RNReanimated` pod leaves out one source file (`ReanimatedModuleProxy.cpp`), and
-  the autolinked `RNLoomReanimated` pod compiles the adapter and the replacement for that file.
+  `pod install` adds the adapter and the replacement for that file to the same pod, so it builds
+  with static libraries and with dynamic frameworks (`use_frameworks!`).
 - **Android:** Reanimated's own CMake build runs unchanged; the adapter's sources take that
   file's place in `libreanimated`.
 

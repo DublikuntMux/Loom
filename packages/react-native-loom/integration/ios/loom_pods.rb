@@ -183,19 +183,52 @@ end
 
 ReanimatedUtils.singleton_class.prepend(Loom::ReanimatedStaticFlags)
 
-# Reanimated adapter (adapters/reanimated): for a supported Reanimated, the RNReanimated pod leaves
-# out its ReanimatedModuleProxy.cpp, which the autolinked RNLoomReanimated pod compiles in its
-# adapted form. node_modules is not modified.
+# Reanimated adapter (adapters/reanimated): for a supported Reanimated, the RNReanimated target leaves out its
+# ReanimatedModuleProxy.cpp and compiles the adapter and the adapted file in its place, as Android does in CMake.
+# Everything is in Reanimated's own target, so it links the same as static libraries and as dynamic frameworks.
+# node_modules is not modified.
 module Loom
+  def self.reanimated_package
+    return @reanimated_package if defined?(@reanimated_package)
+    @reanimated_package = begin
+      app_root = ENV['LOOM_APP_ROOT'] || File.expand_path('..', Pod::Config.instance.installation_root.to_s)
+      package = `node --print "require.resolve('react-native-reanimated/package.json', {paths: [process.argv[1]]})" "#{app_root}" 2>/dev/null`.strip
+      !package.empty? && File.exist?(package) ? package : nil
+    rescue StandardError
+      nil
+    end
+  end
+
+  def self.reanimated_version
+    reanimated_package && JSON.parse(File.read(reanimated_package))['version']
+  end
+
   def self.reanimated_adapter_supported?
     return @reanimated_adapter_supported unless @reanimated_adapter_supported.nil?
     @reanimated_adapter_supported = begin
-      app_root = ENV['LOOM_APP_ROOT'] || File.expand_path('..', Pod::Config.instance.installation_root.to_s)
-      package = `node --print "require.resolve('react-native-reanimated/package.json', {paths: [process.argv[1]]})" "#{app_root}" 2>/dev/null`.strip
       supported = JSON.parse(File.read(File.expand_path('../../adapters/reanimated/supported.json', __dir__)))['versions']
-      !package.empty? && File.exist?(package) && supported.include?(JSON.parse(File.read(package))['version'])
+      !reanimated_version.nil? && supported.include?(reanimated_version)
     rescue StandardError
       false
+    end
+  end
+
+  def self.add_reanimated_adapter(projects)
+    adapter = File.expand_path('../../adapters/reanimated', __dir__)
+    sources = Dir[File.join(adapter, 'cpp', '*.cpp')].sort +
+      [File.join(adapter, 'patched', reanimated_version, 'ReanimatedModuleProxy.cpp')]
+    # Reanimated 4.8.0+ changed internal APIs the adapter uses (see the LOOM_REANIMATED_GE_4_8 blocks in the sources).
+    flags = "-I\"#{adapter}/cpp\" -Wno-documentation"
+    flags += ' -DLOOM_REANIMATED_GE_4_8=1' if Gem::Version.new(reanimated_version) >= Gem::Version.new('4.8.0')
+    projects.each do |project|
+      target = project.targets.find { |t| t.name == 'RNReanimated' }
+      next unless target
+      group = project.main_group.find_subpath('LoomReanimatedAdapter', true)
+      sources.each do |path|
+        file = group.files.find { |f| f.real_path.to_s == path } || group.new_reference(path)
+        next if target.source_build_phase.files_references.include?(file)
+        target.source_build_phase.add_file_reference(file).settings = {'COMPILER_FLAGS' => flags}
+      end
     end
   end
 
@@ -207,9 +240,17 @@ module Loom
       end
     end
   end
+
+  module ReanimatedAdapterSources
+    def run_podfile_post_install_hooks
+      super
+      Loom.add_reanimated_adapter(generated_projects || [pods_project]) if Loom.reanimated_adapter_supported?
+    end
+  end
 end
 
 Pod::Specification.prepend(Loom::ReanimatedSourceExclusion) if defined?(Pod::Specification)
+Pod::Installer.prepend(Loom::ReanimatedAdapterSources) if defined?(Pod::Installer)
 
 # Adds the generated LoomRuntimeConfig pod to every app target, without a Podfile edit: the first
 # `pod 'React...'` of a target (`use_react_native!` declares React-Core) brings it along.

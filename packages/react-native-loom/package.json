@@ -53,8 +53,7 @@
     "app.plugin.js",
     "overrides.json",
     "dist",
-    "react-native.config.js",
-    "RNLoomReanimated.podspec"
+    "react-native.config.js"
   ],
   "scripts": {
     "test": "yarn test:js && yarn test:node",
