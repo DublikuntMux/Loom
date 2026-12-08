@@ -5,7 +5,9 @@
 'use strict';
 
 const {DiscreteEventPriority, ContinuousEventPriority, DefaultEventPriority, IdleEventPriority} = require('react-reconciler/constants');
-const {RawEventEmitter, ViewConfigRegistry, FeatureFlags, dispatchNativeEvent} = require('./LoomRNContract');
+const RNContract = require('./LoomRNContract');
+const {RawEventEmitter, ViewConfigRegistry, FeatureFlags} = RNContract;
+const dispatchNativeEvent = require('./LoomFirstCall').onFirstCall(RNContract, 'dispatchNativeEvent');
 const SyntheticEvent = require('./LoomSyntheticEvent');
 const {eventPath, collectTwoPhase, collectDirect, executeDispatches, rethrowCaughtError} = require('./LoomEventUtils');
 const {extractResponderEvents} = require('./LoomResponder');

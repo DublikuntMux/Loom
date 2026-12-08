@@ -508,6 +508,12 @@
     },
     {
       "type": "platform",
+      "file": "Libraries/Renderer/loom/LoomFirstCall.js",
+      "area": "js-renderer",
+      "layer": "core"
+    },
+    {
+      "type": "platform",
       "file": "Libraries/Renderer/loom/LoomSplashPresets.js",
       "area": "js-renderer",
       "layer": "core"

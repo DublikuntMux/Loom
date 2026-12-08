@@ -7,7 +7,11 @@
 
 const {DefaultEventPriority} = require('react-reconciler/constants');
 const {flushConnects: flushAnimatedConnects, holdsNode: holdsAnimatedNode} = require('./LoomAnimated');
-const {createPublicInstance, createPublicTextInstance, deepFreezeAndThrowOnMutationInDev} = require('./LoomRNContract');
+const RNContract = require('./LoomRNContract');
+const {onFirstCall} = require('./LoomFirstCall');
+const {deepFreezeAndThrowOnMutationInDev} = RNContract;
+const createPublicInstance = onFirstCall(RNContract, 'createPublicInstance');
+const createPublicTextInstance = onFirstCall(RNContract, 'createPublicTextInstance');
 const {
   OP_CREATE,
   OP_CREATE_TEXT,

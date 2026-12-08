@@ -5,14 +5,13 @@
 'use strict';
 
 const createReconciler = require('react-reconciler');
-const {
-  ErrorDialog,
-  createPublicRootInstance,
-  UIManager,
-  getNodeFromPublicInstance,
-  getNativeTagFromPublicInstance,
-  getInternalInstanceHandleFromPublicInstance,
-} = require('./LoomRNContract');
+const RNContract = require('./LoomRNContract');
+const {onFirstCall} = require('./LoomFirstCall');
+const {UIManager} = RNContract;
+const createPublicRootInstance = onFirstCall(RNContract, 'createPublicRootInstance');
+const getNodeFromPublicInstance = onFirstCall(RNContract, 'getNodeFromPublicInstance');
+const getNativeTagFromPublicInstance = onFirstCall(RNContract, 'getNativeTagFromPublicInstance');
+const getInternalInstanceHandleFromPublicInstance = onFirstCall(RNContract, 'getInternalInstanceHandleFromPublicInstance');
 const {
   hostConfig,
   getPublicInstance,
@@ -92,13 +91,13 @@ function reportGlobalError(error) {
 }
 
 function onUncaughtError(error, info) {
-  if (ErrorDialog.showErrorDialog({errorBoundary: null, error, componentStack: info.componentStack != null ? info.componentStack : ''}) !== false) {
+  if (RNContract.ErrorDialog.showErrorDialog({errorBoundary: null, error, componentStack: info.componentStack != null ? info.componentStack : ''}) !== false) {
     reportGlobalError(error);
   }
 }
 
 function onCaughtError(error, info) {
-  if (ErrorDialog.showErrorDialog({errorBoundary: info.errorBoundary, error, componentStack: info.componentStack != null ? info.componentStack : ''}) !== false) {
+  if (RNContract.ErrorDialog.showErrorDialog({errorBoundary: info.errorBoundary, error, componentStack: info.componentStack != null ? info.componentStack : ''}) !== false) {
     console.error(error);
   }
 }

@@ -4,7 +4,9 @@
  */
 'use strict';
 
-const {UIManager, getNodeFromPublicInstance} = require('./LoomRNContract');
+const RNContract = require('./LoomRNContract');
+const {UIManager} = RNContract;
+const getNodeFromPublicInstance = require('./LoomFirstCall').onFirstCall(RNContract, 'getNodeFromPublicInstance');
 
 const EMPTY = Object.freeze({});
 
