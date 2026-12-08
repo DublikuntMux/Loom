@@ -70,7 +70,7 @@ registers through `loomSourceRegister` and publishes through `loomSourceSet`.
 Followers (`timing`, `spring`) read as their target there, since a reader has no frame to step them over.
 A spec is `{v: 1, e: expression}` (a bare expression is version 1); one from a newer version, or with an unknown node,
 does not compile. All of this is public API (`react/loom/Loom.h`, API 4: `Source`, `SourceKind`, `Expression`,
-`Binding`); see [Supporting Loom in your library](/guide/compatibility/supporting-loom#_7-native-values).
+`Binding`); see [Supporting Loom in your library](/guide/libraries/native-values).
 
 ## Typed values
 

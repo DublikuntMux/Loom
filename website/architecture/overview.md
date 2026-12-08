@@ -90,7 +90,7 @@ How JavaScript is scheduled depends on the mode ([Choosing a mode](/guide/start/
 | State keys, `when`, style math | Overrides React's keys through the node's query; resolves lengths before Yoga | [State and conditional styles](/architecture/styles) |
 | Performance reporter | Attributes UI-thread time to phases; records long frames and launch marks | [Frame monitoring](/architecture/performance) |
 | Asynchronous text | Draws paragraph text on a background queue (iOS) or records it on a background thread (Android) and swaps it in when ready | [Text](/architecture/text) |
-| Libraries | Fabric's C++ contracts, presented on Loom's tree, or the native API in `<react/loom/Loom.h>` | [Supporting Loom in your library](/guide/compatibility/supporting-loom) |
+| Libraries | Fabric's C++ contracts, presented on Loom's tree, or the native API in `<react/loom/Loom.h>` | [Supporting Loom in your library](/guide/libraries/) |
 
 ## Startup
 

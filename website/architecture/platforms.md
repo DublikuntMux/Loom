@@ -5,7 +5,7 @@ aside: false
 # Implementing a platform
 
 Writing a library that supports Loom is a different job: see
-[Supporting Loom in your library](/guide/compatibility/supporting-loom).
+[Supporting Loom in your library](/guide/libraries/).
 
 The renderer core has no iOS or Android code. It computes layout and emits ordered mount
 operations; a _host_ turns them into native views and answers the few questions that need live

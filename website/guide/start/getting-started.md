@@ -121,6 +121,8 @@ const {withLoom} = require('react-native-loom/integration/metro');
 module.exports = withLoom(mergeConfig(getDefaultConfig(__dirname), {}), __dirname);
 ```
 
+With another Metro wrapper (a UI kit's, Reanimated's), apply `withLoom` last.
+
 and point the CLI at the same tree:
 
 ```js

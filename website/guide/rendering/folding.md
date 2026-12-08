@@ -88,8 +88,10 @@ The full list:
 - props that `View` rewrites itself (`aria-*`, `id`, `tabIndex`, `accessibilityState` and similar);
 - props `Text` handles itself (accessibility, press handlers, selection);
 - a string child of a `View`;
-- a `key` below the root.
-- a file whose `View` and `Text` the Unistyles Babel plugin replaces (every file under its `root`, a file that imports `react-native-unistyles`, and the paths and imports it is given). Those files are left as plain JSX, with no descriptors in the bundle.
+- a `key` below the root;
+- a file whose `View` and `Text` the Unistyles Babel plugin replaces, when the Unistyles version has no Loom adapter (every file under its `root`, a file that imports `react-native-unistyles`, and the paths and imports it is given): it carries no block descriptors;
+- a file whose elements another library creates, through a JSX import source other than React's (NativeWind 4, Emotion) or a JSX pragma;
+- a tree whose `View` or `Text` is another module's component, unless that component has a `loomHost` (Unistyles and Uniwind through Loom's adapters, see [Supporting Loom](/guide/libraries/wrapping-view-text)): it renders unfolded with that component.
 
 In development each unfolded tree is reported with the reason and its file and line.
 

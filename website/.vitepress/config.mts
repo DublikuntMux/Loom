@@ -140,7 +140,22 @@ export default defineConfig({
           text: 'Compatibility',
           items: [
             {text: 'Supported libraries', link: '/guide/compatibility/libraries'},
-            {text: 'Supporting Loom in your library', link: '/guide/compatibility/supporting-loom'},
+          ],
+        },
+        {
+          text: 'For library authors',
+          items: [
+            {text: 'Supporting Loom in your library', link: '/guide/libraries/'},
+            {text: 'Wrapping View and Text', link: '/guide/libraries/wrapping-view-text'},
+            {text: 'How Loom differs from Fabric', link: '/guide/libraries/how-loom-works'},
+            {text: 'Detect Loom and build', link: '/guide/libraries/setup'},
+            {text: 'Reading and writing nodes', link: '/guide/libraries/nodes'},
+            {text: 'Typed props', link: '/guide/libraries/typed-props'},
+            {text: 'Animating from C++', link: '/guide/libraries/animating'},
+            {text: 'Native values', link: '/guide/libraries/native-values'},
+            {text: 'Threads', link: '/guide/libraries/threads'},
+            {text: 'What keeps working', link: '/guide/libraries/fallback'},
+            {text: 'Testing and versioning', link: '/guide/libraries/testing'},
           ],
         },
       ],
