@@ -373,6 +373,8 @@ static LoomPlatformTraits LoomIOSTraits()
 {
   LoomPlatformTraits traits;
   traits.components = loomViewManagerComponentTable();
+  // The table names Android's view managers; iOS registers the spinner under its component name.
+  traits.components.hostNames.erase("ActivityIndicatorView");
   traits.sendsPropDiffs = LoomSendsPropDiffs;
   // Paragraph views lay their text out in the state's content size.
   traits.republishTextStateOnResize = true;
