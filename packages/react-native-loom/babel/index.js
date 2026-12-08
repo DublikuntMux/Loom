@@ -18,6 +18,10 @@
  *   (babel/listBind.js). Outside a LoomList the added props are `undefined`.
  */
 module.exports = function loomBabel(api, options) {
+  const platform = typeof api?.caller === 'function' ? api.caller(caller => caller?.platform) : undefined;
+  if (platform === 'web') {
+    return {name: 'react-native-loom', visitor: {}};
+  }
   const settings = {reactive: true, fold: true, signals: true, listBind: true, paint: true, ...(options || {})};
   const features = [];
   if (settings.reactive !== false) {

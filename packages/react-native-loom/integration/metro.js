@@ -150,6 +150,9 @@ function withLoom(config, projectRoot, options = {}) {
     resolver: {
       ...config.resolver,
       resolveRequest(context, moduleName, platform) {
+        if (platform === 'web') {
+          return (upstream || context.resolveRequest)(context, moduleName, platform);
+        }
         const fromRenderer = context.originModulePath.startsWith(rendererDir);
         // A file of React Native's own tree resolves as React Native's does: a plugin wrapped inside `withLoom` (a UI kit
         // that redirects the app's `react-native` imports, for one) sees the app's imports, not React Native's. It

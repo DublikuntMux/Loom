@@ -2,7 +2,7 @@
 
 Makes Reanimated's layout animations (`entering`, `exiting`, `layout`) and shared element transitions work on Loom's renderer, at a cost confined to the views that can animate. Loom builds it into the app automatically when a supported Reanimated version is installed; there is nothing to install or configure.
 
-Supported: `react-native-reanimated` 4.7.1 and 4.8.0 (`supported.json`; one `patched/<version>/` file each, and the adapter sources compile for both, with `LOOM_REANIMATED_GE_4_8` selecting the 4.8 API). Any other version builds unmodified, with layout animations mounting without animating, and a build warning.
+Supported: `react-native-reanimated` 4.7.1, 4.8.0 and 4.8.1 (`supported.json`; one `patched/<version>/` file each, and the adapter sources compile for both, with `LOOM_REANIMATED_GE_4_8` selecting the 4.8 API). Any other version builds unmodified, with layout animations mounting without animating, and a build warning.
 
 ## Why it exists
 
