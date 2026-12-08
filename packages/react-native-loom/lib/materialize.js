@@ -247,14 +247,19 @@ function materialize({projectRoot, force = false, out, log = console.log}) {
   const stamp = computeStamp(manifest, upstream);
   return withLock(path.dirname(dest), log, () => {
     const stampFile = path.join(dest, STAMP);
-    let upToDate = false;
-    if (!force && fs.existsSync(stampFile)) {
-      try {
-        upToDate = JSON.parse(fs.readFileSync(stampFile, 'utf8')).hash === stamp.hash;
-      } catch {}
-    }
+    let previousHash = null;
+    try {
+      previousHash = JSON.parse(fs.readFileSync(stampFile, 'utf8')).hash;
+    } catch {}
+    const upToDate = !force && previousHash === stamp.hash;
     if (!upToDate) {
       syncTree({manifest, upstream, dest});
+    }
+    if (previousHash !== null && previousHash !== stamp.hash) {
+      // React Native's `preparePrefab` copies the headers for native libraries and tracks their paths, not their
+      // contents: after the tree changes, it would keep the old copies, and an app's native code would compile
+      // against another layout than libreactnative's.
+      fs.rmSync(path.join(dest, 'ReactAndroid/build/prefab-headers'), {recursive: true, force: true});
     }
     writeSwitches(upstream, dest, switches);
     placeContent(stampFile, JSON.stringify({...stamp, gradleSwitches: switches}, null, 2) + '\n');
