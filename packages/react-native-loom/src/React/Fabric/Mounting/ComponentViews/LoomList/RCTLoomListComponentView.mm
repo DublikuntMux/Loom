@@ -17,6 +17,7 @@
 #import <react/utils/FollyConvert.h>
 
 #import "LoomListViewProps.h"
+#import <react/renderer/loom/list/LoomListC.h>
 
 using namespace facebook::react;
 
@@ -49,6 +50,7 @@ using LoomListViewComponentDescriptor = ConcreteComponentDescriptor<LoomListView
 {
   // Registers the descriptor provider under "LoomListView" with the factory Loom's descriptor registry is built from.
   [RCTComponentViewFactory.currentComponentViewFactory registerComponentViewClass:self];
+  RCTLoomListSetPublishers({LoomListPublish, LoomListPublishDrag, LoomListPublishRefresh});
 }
 
 - (instancetype)initWithFrame:(CGRect)frame

@@ -10,10 +10,16 @@
 #import <QuartzCore/QuartzCore.h>
 #import <React/RCTUtils.h>
 #import <React/UIView+React.h>
-#import <react/renderer/loom/list/LoomListC.h>
 
 @interface RCTLoomListView () <UIScrollViewDelegate, UIGestureRecognizerDelegate>
 @end
+
+static RCTLoomListPublishers sPublishers;
+
+void RCTLoomListSetPublishers(RCTLoomListPublishers publishers)
+{
+  sPublishers = publishers;
+}
 
 @implementation RCTLoomListView {
   UIScrollView *_scrollView;
@@ -579,7 +585,7 @@
 
 - (void)refreshPulled
 {
-  LoomListPublishRefresh((int)self.reactTag.integerValue);
+  if (sPublishers.publishRefresh) sPublishers.publishRefresh((int)self.reactTag.integerValue);
 }
 
 - (void)setLoomRows:(NSArray<NSArray<NSNumber *> *> *)rows
@@ -848,7 +854,7 @@
   if (!_coreOffsetApplied) {
     return;
   }
-  LoomListPublish((int)self.reactTag.integerValue, [self mainOffset], velocity, _dragging ? 1 : 0, MAX(_offsetSeq, MAX(_shiftSeq, _animateSeq)));
+  if (sPublishers.publish) sPublishers.publish((int)self.reactTag.integerValue, [self mainOffset], velocity, _dragging ? 1 : 0, MAX(_offsetSeq, MAX(_shiftSeq, _animateSeq)));
 }
 
 // The status-bar tap is a jump like any other: the core prepares the start before the offset moves.
@@ -926,7 +932,7 @@
   view.layer.zPosition = 10;
   // The drag owns the touch until it ends; scrolling is the core's own command while it lasts.
   _scrollView.panGestureRecognizer.enabled = NO;
-  LoomListPublishDrag((int)self.reactTag.integerValue, 1, (uint64_t)view.tag, 0);
+  if (sPublishers.publishDrag) sPublishers.publishDrag((int)self.reactTag.integerValue, 1, (uint64_t)view.tag, 0);
 }
 
 - (void)moveReorderToPoint:(CGPoint)point
@@ -949,7 +955,7 @@
   if (_dragView == nil) {
     return;
   }
-  LoomListPublishDrag((int)self.reactTag.integerValue, 2, (uint64_t)_dragView.tag, _dragCenter + _dragTranslation);
+  if (sPublishers.publishDrag) sPublishers.publishDrag((int)self.reactTag.integerValue, 2, (uint64_t)_dragView.tag, _dragCenter + _dragTranslation);
 }
 
 /** Autoscroll near the edges, faster the closer the finger is to them (the Android host's 15% band and cap). */
@@ -1010,7 +1016,7 @@
                    completion:^(BOOL finished) {
                      view.layer.zPosition = 0;
                    }];
-  LoomListPublishDrag((int)self.reactTag.integerValue, cancelled ? 4 : 3, (uint64_t)view.tag, 0);
+  if (sPublishers.publishDrag) sPublishers.publishDrag((int)self.reactTag.integerValue, cancelled ? 4 : 3, (uint64_t)view.tag, 0);
 }
 
 #pragma mark - Accessibility

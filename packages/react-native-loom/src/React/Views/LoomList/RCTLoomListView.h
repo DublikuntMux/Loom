@@ -5,9 +5,22 @@
  * LICENSE file in the root directory of this source tree.
  */
 
+#import <React/RCTDefines.h>
 #import <React/RCTView.h>
 
 NS_ASSUME_NONNULL_BEGIN
+
+/**
+ * The list core's inbox, which lives in React-Fabric. React-Core cannot link React-Fabric (it depends on React-Core),
+ * so RCTLoomListComponentView hands these in at load.
+ */
+typedef struct {
+  void (*publish)(int tag, double offset, double velocity, int touching, long long applied);
+  void (*publishDrag)(int tag, int phase, int rowTag, double center);
+  void (*publishRefresh)(int tag);
+} RCTLoomListPublishers;
+
+RCT_EXTERN void RCTLoomListSetPublishers(RCTLoomListPublishers publishers);
 
 /**
  * LoomList's scroll host on iOS: a UIScrollView that holds the rows at their content positions. It publishes
