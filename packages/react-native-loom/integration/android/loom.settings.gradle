@@ -216,7 +216,7 @@ if (loomRendererOn) {
 // did not rebuild a release bundle: the app shipped the previous JS. Declare that JavaScript as an
 // input of the bundle tasks. Only JS and JSON files take part, so the fingerprint stays cheap.
 def loomJsInputs = { Project p ->
-  def loomPackageDir = new File(loomAppRoot, "node_modules/react-native-loom").canonicalFile
+  def loomPackageDir = loomBin.parentFile.parentFile.canonicalFile
   return p.files(
       p.fileTree(new File(loomReactNativeDir, "Libraries")) { include "**/*.js", "**/*.json" },
       p.fileTree(new File(loomReactNativeDir, "src")) { include "**/*.js", "**/*.json" },
