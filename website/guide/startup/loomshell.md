@@ -4,6 +4,10 @@ aside: false
 
 # LoomShell
 
+::: warning Experimental
+First-screen snapshots are experimental and under development. Their behavior, APIs and stored format can change between releases. Use them with care: a snapshot is a copy of what was on screen, saved on the device. Keep private data out of it by marking such screens `sensitive`, wrapping private parts in [LoomShell](/guide/startup/loomshell), and calling `clearAll()` on logout ([Privacy](/guide/startup/privacy)).
+:::
+
 `<LoomShell>` marks part of a screen to be stored in a [snapshot](/guide/startup/) as
 placeholders instead of as it was drawn. On a replayed launch the region shows rounded bars where
 text was and color boxes where images or other content were, and the real content takes its place

@@ -4,6 +4,10 @@ aside: false
 
 # Debugging
 
+::: warning Experimental
+First-screen snapshots are experimental and under development. Their behavior, APIs and stored format can change between releases. Use them with care: a snapshot is a copy of what was on screen, saved on the device. Keep private data out of it by marking such screens `sensitive`, wrapping private parts in [LoomShell](/guide/startup/loomshell), and calling `clearAll()` on logout ([Privacy](/guide/startup/privacy)).
+:::
+
 Read this page when a launch did not replay, or hydration reported a mismatch.
 
 ## DevTools

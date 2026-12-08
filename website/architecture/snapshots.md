@@ -4,6 +4,10 @@ aside: false
 
 # Snapshots and hydration
 
+::: warning Experimental
+First-screen snapshots are experimental and under development. Their behavior, APIs and stored format can change between releases. Use them with care: a snapshot is a copy of what was on screen, saved on the device. Keep private data out of it by marking such screens `sensitive`, wrapping private parts in [LoomShell](/guide/startup/loomshell), and calling `clearAll()` on logout ([Privacy](/guide/startup/privacy)).
+:::
+
 This page follows a [first-screen snapshot](/guide/startup/) through its life: what is recorded
 while the app runs, what the file holds, how native draws it on the next launch before JavaScript
 has loaded, and how React then takes the views over instead of creating them again. It is for

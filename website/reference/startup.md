@@ -4,6 +4,10 @@ outline: [2, 3]
 
 # Startup
 
+::: warning Experimental
+First-screen snapshots are experimental and under development. Their behavior, APIs and stored format can change between releases. A snapshot is a copy of what was on screen, saved on the device: mark private screens `sensitive` and call `clearAll()` on logout ([Privacy](/guide/startup/privacy)).
+:::
+
 Components and calls that show content before JavaScript has finished. Snapshots are a startup setting,
 off by default; see [Snapshots](/guide/startup/) and [Setup](/guide/startup/setup).
 

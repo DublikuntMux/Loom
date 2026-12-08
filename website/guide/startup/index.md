@@ -4,6 +4,10 @@ aside: false
 
 # First-screen snapshots
 
+::: warning Experimental
+First-screen snapshots are experimental and under development. Their behavior, APIs and stored format can change between releases. Use them with care: a snapshot is a copy of what was on screen, saved on the device. Keep private data out of it by marking such screens `sensitive`, wrapping private parts in [LoomShell](/guide/startup/loomshell), and calling `clearAll()` on logout ([Privacy](/guide/startup/privacy)).
+:::
+
 A snapshot is a saved copy of your app's first screen. On a cold launch Loom builds that screen
 natively and shows it before your JavaScript bundle has run. When React renders, it adopts the views
 already on screen instead of creating new ones, and the app carries on as if it had drawn them
