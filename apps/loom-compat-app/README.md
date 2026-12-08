@@ -95,3 +95,12 @@ To learn more about React Native, take a look at the following resources:
 - [Learn the Basics](https://reactnative.dev/docs/getting-started) - a **guided tour** of the React Native **basics**.
 - [Blog](https://reactnative.dev/blog) - read the latest official React Native **Blog** posts.
 - [`@facebook/react-native`](https://github.com/facebook/react-native) - the Open Source; GitHub **repository** for React Native.
+
+# UI kits (COMPAT_UI)
+
+The compat app also checks the UI kits. They conflict (each owns the JSX runtime, the style pipeline or Tailwind's major
+version), so a bundle is built for one: `COMPAT_UI=unistyles|nativewind|uniwind|tamagui` (default `unistyles`) selects the Babel
+and Metro configuration and the kit's screen (`ui/`). NativeWind 5 and Uniwind both use Tailwind 4.
+
+`scripts/ui-compat.sh <kit> [android|ios]` starts Metro for the kit, runs its screen with Loom's fold on and off, and requires
+the same measured sizes in both runs.
