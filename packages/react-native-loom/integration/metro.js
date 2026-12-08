@@ -109,6 +109,23 @@ function withLoom(config, projectRoot, options = {}) {
   // Where Loom state flows across the app (babel/flowIndex.js): built here, once, before any file is transformed.
   // The transform workers inherit the variable and solve their own file against it.
   const flowIndex = prepareFlowIndex(projectRoot);
+  // The app's own react-native package: where a plugin that does not redirect an import leaves it.
+  const stockRnDirs = (() => {
+    const dir = path.dirname(require.resolve('react-native/package.json', {paths: [projectRoot]}));
+    return [dir + path.sep, require('fs').realpathSync(dir) + path.sep];
+  })();
+  // JavaScript adapters (adapters/js.json) whose library is installed in a version they support: the block runtime loads them
+  // (`react-native-loom/js-adapters`, written here) before its first folded render.
+  const jsAdapters = require('../lib/jsAdapters').supportedJsAdapters(projectRoot);
+  const jsAdaptersFile = path.join(path.dirname(rnDir), 'js-adapters.js');
+  require('fs').writeFileSync(
+    jsAdaptersFile,
+    "'use strict';\n" +
+      jsAdapters
+        .map(a => `try {\n  require(${JSON.stringify(a.file)});\n} catch (error) {\n  console.warn('Loom: the ${a.package} adapter did not load: ' + error.message);\n}\n`)
+        .join(''),
+  );
+  const adaptersDir = path.join(loomRoot, 'adapters') + path.sep;
   const upstream = config.resolver && config.resolver.resolveRequest;
   const serializer = config.serializer || {};
   const upstreamRunBeforeMainModule = serializer.getModulesRunBeforeMainModule;
@@ -133,8 +150,12 @@ function withLoom(config, projectRoot, options = {}) {
     resolver: {
       ...config.resolver,
       resolveRequest(context, moduleName, platform) {
-        const resolve = upstream || context.resolveRequest;
         const fromRenderer = context.originModulePath.startsWith(rendererDir);
+        // A file of React Native's own tree resolves as React Native's does: a plugin wrapped inside `withLoom` (a UI kit
+        // that redirects the app's `react-native` imports, for one) sees the app's imports, not React Native's. It
+        // recognizes React Native's files by `node_modules/react-native/` in the path, which the materialized tree does
+        // not have.
+        const resolve = context.originModulePath.startsWith(rnDir + path.sep) ? context.resolveRequest : upstream || context.resolveRequest;
         if (fromRenderer && (moduleName === 'react-reconciler' || moduleName.startsWith('react-reconciler/'))) {
           return resolve(context, reconcilerDir() + moduleName.slice('react-reconciler'.length), platform);
         }
@@ -159,6 +180,9 @@ function withLoom(config, projectRoot, options = {}) {
           }
           return resolved;
         }
+        if (moduleName === 'react-native-loom/js-adapters') {
+          return {type: 'sourceFile', filePath: jsAdaptersFile};
+        }
         // Loom's runtime/*.js stand for modules of the materialized tree: the compiler's output requires them by package
         // name, Loom's entry files by relative path. They resolve to the modules themselves, so app code and Loom's
         // entry never carry a deep `react-native/...` import, and the stock fallbacks in runtime/ are not bundled.
@@ -180,11 +204,20 @@ function withLoom(config, projectRoot, options = {}) {
         }
         if (moduleName === 'react-native' || moduleName.startsWith('react-native/')) {
           const rest = moduleName.slice('react-native'.length);
-          return resolve(
-            context,
-            rest ? rnDir + exportsSubpath(rnDir, rest) : rnDir,
-            platform,
-          );
+          // A plugin wrapped inside `withLoom` (a UI kit that swaps the app's `react-native` import for its own components)
+          // decides on the name the app wrote: it keeps what it redirects, and anything it leaves at React Native's own
+          // files goes to the materialized tree.
+          if (resolve !== context.resolveRequest) {
+            const seen = resolve(context, moduleName, platform);
+            if (seen.type === 'sourceFile' && !stockRnDirs.some(dir => seen.filePath.startsWith(dir))) {
+              return seen;
+            }
+          }
+          return resolve(context, rest ? rnDir + exportsSubpath(rnDir, rest) : rnDir, platform);
+        }
+        // An adapter imports files of the library it adapts, which the library's `exports` would hide.
+        if (context.originModulePath.startsWith(adaptersDir) && !moduleName.startsWith('.') && !path.isAbsolute(moduleName)) {
+          return resolve({...context, originModulePath: path.join(projectRoot, 'index.js'), unstable_enablePackageExports: false}, moduleName, platform);
         }
         // Loom's own files take their dependencies (react, ...) from the app, as an installed package does: a linked
         // Loom (a workspace, `file:`) has none next to it, or a second copy.

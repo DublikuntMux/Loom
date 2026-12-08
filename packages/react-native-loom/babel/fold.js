@@ -717,9 +717,70 @@ module.exports = function foldFeature(api) {
     return file + ':' + (loc ? loc.start.line : 0);
   }
 
+  const adapterCache = new Map();
+  /** Whether Loom's JavaScript adapter for the package runs in this app (its version is one the adapter lists). */
+  function adapterRuns(packageName, state) {
+    const root = state.file.opts.root || process.cwd();
+    if (!adapterCache.has(root)) {
+      adapterCache.set(root, require('../lib/jsAdapters').supportedJsAdapters(root));
+    }
+    return adapterCache.get(root).some(adapter => adapter.package === packageName);
+  }
+
+  /**
+   * Whether the Unistyles Babel plugin will point this file's View and Text at its own components (it does so in its
+   * Program exit, for every file under its `root`, a file that imports it, and the paths and imports it is given). Such
+   * a tree always renders unfolded at runtime (`bindTypes`), so it is left as plain JSX: no descriptor, no block.
+   */
+  function unistylesRewrites(path, state) {
+    const plugin = (state.file.opts.plugins || []).find(entry => typeof entry.key === 'string' && entry.key.includes('unistyles'));
+    if (plugin === undefined) {
+      return false;
+    }
+    if (adapterRuns('react-native-unistyles', state)) {
+      return false; // its `loomHost` keeps the tree folded (adapters/unistyles)
+    }
+    const options = plugin.options || {};
+    const filename = state.file.opts.filename || '';
+    const root = state.file.opts.root;
+    if (typeof options.root === 'string' && typeof root === 'string' && filename.includes(nodePath.join(root, options.root))) {
+      return true;
+    }
+    const paths = ['react-native-reanimated/src/component', 'react-native-reanimated/lib/module/component'].concat(options.autoProcessPaths || []);
+    if (paths.some(entry => filename.includes(nodePath.normalize(entry)))) {
+      return true;
+    }
+    const imports = Array.isArray(options.autoProcessImports) ? options.autoProcessImports : [];
+    return path.node.body.some(
+      node => node.type === 'ImportDeclaration' && (node.source.value === 'react-native-unistyles' || imports.includes(node.source.value)),
+    );
+  }
+
+  /**
+   * Whether another library creates this file's elements: a JSX import source other than React's (NativeWind and
+   * react-native-css, Emotion), or a JSX factory pragma. Its runtime turns props such as `className` into styles when
+   * the element is created, which a folded tree never does, so the file keeps plain JSX.
+   */
+  function elementsOwnedElsewhere(state) {
+    const jsxPlugin = /transform-react-jsx(-development)?$/;
+    for (const entry of state.file.opts.plugins || []) {
+      const source = entry.options && entry.options.importSource;
+      if (typeof entry.key === 'string' && jsxPlugin.test(entry.key) && typeof source === 'string' && source !== 'react') {
+        return true;
+      }
+    }
+    for (const comment of (state.file.ast && state.file.ast.comments) || []) {
+      const pragma = /@jsx(ImportSource|Runtime|Frag)?\s+(\S+)/.exec(comment.value);
+      if (pragma !== null && !(pragma[1] === 'ImportSource' && pragma[2] === 'react') && !(pragma[1] === 'Runtime' && pragma[2] === 'automatic')) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   return {
     programEnter(path, state) {
-      state.loomFold = {descs: [], reports: [], rt: path.scope.generateUid('loom')};
+      state.loomFold = {descs: [], reports: [], rt: path.scope.generateUid('loom'), skip: unistylesRewrites(path, state) || elementsOwnedElsewhere(state)};
     },
     programExit(path, state) {
       const fold = state.loomFold;
@@ -754,6 +815,9 @@ module.exports = function foldFeature(api) {
       path.unshiftContainer('body', decls);
     },
     jsxElement(path, state) {
+      if (state.loomFold.skip) {
+        return;
+      }
       const info = classify(path, state);
       if (!isHost(info)) {
         return;

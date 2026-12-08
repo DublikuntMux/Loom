@@ -29,7 +29,7 @@ const {
   commit,
 } = require('./LoomBuffer');
 const {allocateTags, getType, Instance, TextInstance, resolveContainer} = require('./LoomTypes');
-const {matchBlock, nextHoleOf, hydrateBlock, commitHydratedBlock, isBlockType, variantFor, setPublicInstanceGetter, detachBlock, createBlockInstance, placeBlock, updateBlock, createSlotInstance, slotAppend, slotInsert, slotRemove, blockAppendHole, blockInsertHole, blockRemoveHole} = require('./LoomBlock');
+const {matchBlock, nextHoleOf, hydrateBlock, commitHydratedBlock, isBlockType, variantFor, setPublicInstanceGetter, detachBlock, createBlockInstance, placeBlock, updateBlock, flushHostLinks, createSlotInstance, slotAppend, slotInsert, slotRemove, blockAppendHole, blockInsertHole, blockRemoveHole} = require('./LoomBlock');
 const {
   resolveProps,
   disposeBindings,
@@ -1211,6 +1211,7 @@ function resetAfterCommit(container) {
     }
   }
   flushAnimatedConnects();
+  flushHostLinks();
   if (screenSnapshotCalls.length > 0) {
     const ui = global.nativeFabricUIManager;
     for (const [method, surface, tag, id] of screenSnapshotCalls.splice(0)) {
