@@ -235,9 +235,7 @@ React reports a hydration failure as a recoverable error, and it has already swi
 a client render. The root's error handler recognizes React's messages and calls
 `loomSnapshotMismatch` once per root:
 - **A mismatched runtime snapshot is deleted at once**, so it is never replayed again. The next
-  capture must be confirmed by a second one with the same structure digest (types, texts and child
-  counts; never props, tags or geometry) before a launch replays it, which keeps a first render that changes
-  between launches out of replay altogether.
+  normal launch captures a new one.
 - **A runtime snapshot is disabled after two mismatches in a row** (a successful hydration resets
   the count). That environment stops being captured. Other environments of
   the route aren't affected, and a new app version or build enables it again.
