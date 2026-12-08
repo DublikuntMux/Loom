@@ -23,7 +23,7 @@ void LoomListPublishRefresh(int tag) {
 } // extern "C"
 #else
 extern "C" {
-void LoomListPublish(int, double, double, int) {}
+void LoomListPublish(int, double, double, int, long long) {}
 void LoomListPublishDrag(int, int, int, double) {}
 void LoomListPublishRefresh(int) {}
 }
