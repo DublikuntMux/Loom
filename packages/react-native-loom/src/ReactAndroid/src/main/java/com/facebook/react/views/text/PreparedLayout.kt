@@ -19,7 +19,7 @@ internal class PreparedLayout(
     val layout: Layout,
     val maximumNumberOfLines: Int,
     val verticalOffset: Float,
-    val reactTags: IntArray,
+    @field:DoNotStrip val reactTags: IntArray,
     val textBreakStrategy: Int,
     val justificationMode: Int,
     val baseTextAttributes: TextAttributeProps,
