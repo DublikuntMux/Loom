@@ -7,6 +7,7 @@
 
 #import "RCTFabricSurface.h"
 
+#import <atomic>
 #import <mutex>
 
 #import <React/RCTAssert.h>
@@ -50,6 +51,9 @@ using namespace facebook::react;
 
   std::mutex _surfaceMutex;
   BOOL _startPending;
+  // The root component view is attached to `_view` (set on the main thread when the view is created, so a start on
+  // the JS thread needs no main-thread hop before the app runs).
+  std::atomic<bool> _rootAttached;
 
   // Can be accessed from the main thread only.
   RCTSurfaceView *_Nullable _view;
@@ -88,6 +92,7 @@ using namespace facebook::react;
 - (void)resetWithSurfacePresenter:(RCTSurfacePresenter *)surfacePresenter
 {
   _view = nil;
+  _rootAttached = false;
   _surfacePresenter = surfacePresenter;
   [_surfacePresenter registerSurface:self];
 }
@@ -111,6 +116,28 @@ using namespace facebook::react;
     _startPending = YES;
   }
 
+  if (!RCTIsMainQueue() && _rootAttached) {
+    {
+      std::lock_guard<std::mutex> lock(_surfaceMutex);
+      if (!_startPending || _surfaceHandler->getStatus() != SurfaceHandler::Status::Registered) {
+        _startPending = NO;
+        return;
+      }
+      _surfaceHandler->start();
+      _startPending = NO;
+    }
+    dispatch_async(dispatch_get_main_queue(), ^{
+      [self->_surfacePresenter setupAnimationDriverWithSurfaceHandler:*self->_surfaceHandler];
+      [self _propagateStageChange];
+#if LOOM_RENDERER
+      if ([self->_surfacePresenter respondsToSelector:@selector(loomFlushDirectBatchesAwaitingRootForSurface:)]) {
+        [self->_surfacePresenter loomFlushDirectBatchesAwaitingRootForSurface:self->_surfaceHandler->getSurfaceId()];
+      }
+#endif
+    });
+    return;
+  }
+
   RCTExecuteOnMainQueue(^{
     {
       std::lock_guard<std::mutex> lock(self->_surfaceMutex);
@@ -122,8 +149,12 @@ using namespace facebook::react;
 
       // We need to register a root view component here synchronously because right after
       // we start a surface, it can initiate an update that can query the root component.
-      [self->_surfacePresenter.mountingManager attachSurfaceToView:self.view
-                                                         surfaceId:self->_surfaceHandler->getSurfaceId()];
+      RCTSurfaceView *view = self.view;
+      if (!self->_rootAttached) {
+        [self->_surfacePresenter.mountingManager attachSurfaceToView:view
+                                                           surfaceId:self->_surfaceHandler->getSurfaceId()];
+        self->_rootAttached = true;
+      }
       // Starting the surface is what makes JS run the app, so it goes first; the replay is mounted in
       // a later main-queue task (below), so JS renders while the main thread creates its views (about
       // 100 ms) instead of waiting for them.
@@ -164,6 +195,7 @@ using namespace facebook::react;
   RCTExecuteOnMainQueue(^{
     [self->_surfacePresenter.mountingManager detachSurfaceFromView:self.view
                                                          surfaceId:self->_surfaceHandler->getSurfaceId()];
+    self->_rootAttached = false;
   });
 }
 
@@ -187,6 +219,11 @@ using namespace facebook::react;
     _touchHandler = [RCTSurfaceTouchHandler new];
     [_touchHandler attachToView:_view];
 #endif
+    if (!_rootAttached && _surfacePresenter != nil &&
+        _surfaceHandler->getStatus() == SurfaceHandler::Status::Registered) {
+      [_surfacePresenter.mountingManager attachSurfaceToView:_view surfaceId:_surfaceHandler->getSurfaceId()];
+      _rootAttached = true;
+    }
   }
 
   return _view;

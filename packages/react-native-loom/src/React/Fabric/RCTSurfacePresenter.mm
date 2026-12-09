@@ -234,6 +234,9 @@ static void LoomIOSConfigureSnapshots()
   }
   auto &store = LoomSnapshotStore::shared();
   store.setDirectory(std::string(root.UTF8String) + "/loom-snapshots");
+  if (LoomSettings::get(LoomSettingId::Snapshot) == 0) {
+    return; // replay, capture and the splash all check the setting first
+  }
 
   LoomSnapshotEnv env;
   NSString *version = [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"];

@@ -364,6 +364,12 @@
     },
     {
       "type": "platform",
+      "file": "Libraries/Renderer/loom/LoomFirstCall.js",
+      "area": "js-renderer",
+      "layer": "core"
+    },
+    {
+      "type": "platform",
       "file": "Libraries/Renderer/loom/LoomHooks.js",
       "area": "js-renderer",
       "layer": "core"
@@ -383,6 +389,12 @@
     {
       "type": "platform",
       "file": "Libraries/Renderer/loom/LoomInspector.js",
+      "area": "js-renderer",
+      "layer": "core"
+    },
+    {
+      "type": "platform",
+      "file": "Libraries/Renderer/loom/LoomJsRendererChoice.js",
       "area": "js-renderer",
       "layer": "core"
     },
@@ -508,24 +520,6 @@
     },
     {
       "type": "platform",
-      "file": "Libraries/Renderer/loom/LoomJsRendererChoice.js",
-      "area": "js-renderer",
-      "layer": "core"
-    },
-    {
-      "type": "platform",
-      "file": "Libraries/Renderer/loom/LoomUnused.js",
-      "area": "js-renderer",
-      "layer": "core"
-    },
-    {
-      "type": "platform",
-      "file": "Libraries/Renderer/loom/LoomFirstCall.js",
-      "area": "js-renderer",
-      "layer": "core"
-    },
-    {
-      "type": "platform",
       "file": "Libraries/Renderer/loom/LoomSplashPresets.js",
       "area": "js-renderer",
       "layer": "core"
@@ -557,6 +551,12 @@
     {
       "type": "platform",
       "file": "Libraries/Renderer/loom/LoomTypes.js",
+      "area": "js-renderer",
+      "layer": "core"
+    },
+    {
+      "type": "platform",
+      "file": "Libraries/Renderer/loom/LoomUnused.js",
       "area": "js-renderer",
       "layer": "core"
     },
@@ -1586,31 +1586,24 @@
     },
     {
       "type": "patch",
-      "file": "ReactCommon/react/renderer/components/view/YogaLayoutableShadowNode.h",
-      "area": "compat",
-      "layer": "core",
-      "baseHash": "351993db53081f4a6ca29b177cc29ceae328939d5f848544a0a3b13fd8c8e16b"
+      "file": "ReactCommon/react/renderer/components/textinput/platform/ios/react/renderer/components/iostextinput/TextInputProps.cpp",
+      "area": "misc",
+      "baseHash": "622fa088b728a2a50cba87d51b360762c1c94a0c2b8d3132413a6182732cc067",
+      "layer": "ios"
     },
     {
       "type": "patch",
       "file": "ReactCommon/react/renderer/components/textinput/platform/ios/react/renderer/components/iostextinput/TextInputProps.h",
       "area": "misc",
       "baseHash": "aa4b90b48e451ee01e4f9a38f5e6928c01feb8435e12632f154f402eda5f72ad",
-      "layer": "core"
+      "layer": "ios"
     },
     {
       "type": "patch",
-      "file": "ReactCommon/react/renderer/components/textinput/platform/ios/react/renderer/components/iostextinput/TextInputProps.cpp",
-      "area": "misc",
-      "baseHash": "622fa088b728a2a50cba87d51b360762c1c94a0c2b8d3132413a6182732cc067",
-      "layer": "core"
-    },
-    {
-      "type": "patch",
-      "file": "ReactCommon/react/runtime/React-RuntimeHermes.podspec",
-      "area": "misc",
-      "baseHash": "dc90d81d6c87ec075acae42255094d0f7497c181c5173174a8fce940ef909516",
-      "layer": "core"
+      "file": "ReactCommon/react/renderer/components/view/YogaLayoutableShadowNode.h",
+      "area": "compat",
+      "layer": "core",
+      "baseHash": "351993db53081f4a6ca29b177cc29ceae328939d5f848544a0a3b13fd8c8e16b"
     },
     {
       "type": "patch",
@@ -1824,18 +1817,6 @@
     },
     {
       "type": "platform",
-      "file": "ReactCommon/react/renderer/loom/core/LoomValues.cpp",
-      "area": "renderer-core",
-      "layer": "core"
-    },
-    {
-      "type": "platform",
-      "file": "ReactCommon/react/renderer/loom/core/LoomValues.h",
-      "area": "renderer-core",
-      "layer": "core"
-    },
-    {
-      "type": "platform",
       "file": "ReactCommon/react/renderer/loom/core/LoomInteraction.h",
       "area": "renderer-core",
       "layer": "core"
@@ -2017,6 +1998,18 @@
     {
       "type": "platform",
       "file": "ReactCommon/react/renderer/loom/core/LoomStyleMath.h",
+      "area": "renderer-core",
+      "layer": "core"
+    },
+    {
+      "type": "platform",
+      "file": "ReactCommon/react/renderer/loom/core/LoomValues.cpp",
+      "area": "renderer-core",
+      "layer": "core"
+    },
+    {
+      "type": "platform",
+      "file": "ReactCommon/react/renderer/loom/core/LoomValues.h",
       "area": "renderer-core",
       "layer": "core"
     },
@@ -2464,6 +2457,20 @@
     },
     {
       "type": "patch",
+      "file": "ReactCommon/react/runtime/platform/ios/ReactCommon/RCTHermesInstance.mm",
+      "area": "startup",
+      "baseHash": "a3c7a7bb953f26b85239d3defb818dde55e1e7944b77d6a1485e33413bb2b7c8",
+      "layer": "ios"
+    },
+    {
+      "type": "patch",
+      "file": "ReactCommon/react/runtime/platform/ios/ReactCommon/RCTHost.mm",
+      "area": "startup",
+      "baseHash": "5e50e41e06ca2b9be471c0073725b458038d03cd3868ce12fa0d212eeebce1be",
+      "layer": "ios"
+    },
+    {
+      "type": "patch",
       "file": "ReactCommon/react/runtime/platform/ios/ReactCommon/RCTInstance.mm",
       "area": "misc",
       "layer": "ios",
@@ -2482,6 +2489,13 @@
       "area": "threading",
       "layer": "ios",
       "baseHash": "578b563b542748702df0bc10c8e535405b0327f2c840fa10a53ee4cdaab44413"
+    },
+    {
+      "type": "patch",
+      "file": "ReactCommon/react/runtime/React-RuntimeHermes.podspec",
+      "area": "misc",
+      "baseHash": "dc90d81d6c87ec075acae42255094d0f7497c181c5173174a8fce940ef909516",
+      "layer": "ios"
     },
     {
       "type": "patch",
