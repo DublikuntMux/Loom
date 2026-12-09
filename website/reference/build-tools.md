@@ -79,6 +79,14 @@ Loads a module's imports on first use instead of with the module. `{lazyImports:
 
 <p class="api-meta"><code>boolean</code> · default <code>true</code></p>
 
+#### `directImports`
+
+Each React Native export that the app or a library reads (`import {View} from 'react-native'`) is required from the module
+behind it, so the bundle carries only the parts of React Native in use instead of everything its index lists.
+`{directImports: false}` keeps the index.
+
+<p class="api-meta"><code>boolean</code> · default <code>true</code></p>
+
 ### `loomJestModuleNameMapper`
 
 The `moduleNameMapper` the React Native Jest preset would give, pointed at the materialized tree. Jest

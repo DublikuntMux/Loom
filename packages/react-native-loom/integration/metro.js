@@ -99,9 +99,13 @@ function prepareRowIndex(projectRoot) {
 /**
  * Options: `lazyImports` (default true) loads a module's imports on first use instead of with the module
  * (integration/babelTransformer.js); `withLoom(config, __dirname, {lazyImports: false})` turns it off.
+ * `directImports` (default true) requires each React Native export an app or library reads from the module behind
+ * it, so the bundle carries only the parts of React Native in use (lib/directImports.js); `{directImports: false}`
+ * keeps React Native's index.
  */
 function withLoom(config, projectRoot, options = {}) {
   const lazyImports = options.lazyImports !== false;
+  const directImports = options.directImports !== false;
   // The JS renderer is chosen when the app is bundled, Loom's by default: the other one resolves to an empty module, so
   // a bundle carries one renderer (see Libraries/Renderer/shims/ReactFabric.js).
   const jsRenderer = options.jsRenderer || process.env.LOOM_JS_RENDERER || 'loom';
@@ -163,6 +167,7 @@ function withLoom(config, projectRoot, options = {}) {
     transformer.babelTransformerPath || require.resolve('@react-native/metro-babel-transformer', {paths: [projectRoot]});
   process.env.LOOM_LAZY_IMPORTS = lazyImports ? '1' : '0';
   process.env.LOOM_EAGER_IMPORT_DIRS = [rendererDir, reconcilerRoot + path.sep].join(path.delimiter);
+  const direct = directImports ? prepareDirectImports(rnDir, upstream) : null;
   // Optional features (lib/features.js): the modules of each one the app is built without resolve to stand-ins.
   const features = require('../lib/features').read(projectRoot);
   process.env.LOOM_FEATURES = require('../lib/features').toList(features);
@@ -170,12 +175,28 @@ function withLoom(config, projectRoot, options = {}) {
     Object.entries(require('../lib/features').standIns(features)).map(([from, to]) => [path.join(rnDir, from), path.join(rnDir, to)]),
   );
   const standInDir = path.join(rnDir, require('../lib/features').OFF);
+  process.env.LOOM_DIRECT_IMPORTS = direct !== null ? direct.file : '';
 
   function resolveLoom(context, moduleName, platform) {
     if (platform === 'web') {
       return (upstream || context.resolveRequest)(context, moduleName, platform);
     }
     const fromRenderer = context.originModulePath.startsWith(rendererDir);
+    if (direct !== null && moduleName.startsWith(DIRECT_MARKER)) {
+      const subpath = moduleName.slice(DIRECT_MARKER.length + 'react-native/'.length);
+      // A plugin that redirects the app's `react-native` (a UI kit) still sees each read: it goes through a shim
+      // that reads the export from what `react-native` resolves to for the app.
+      if (upstream) {
+        const seen = upstream(context, 'react-native', platform);
+        if (seen.type === 'sourceFile' && !stockRnDirs.some(dir => seen.filePath.startsWith(dir)) && !seen.filePath.startsWith(rnDir + path.sep)) {
+          return {type: 'sourceFile', filePath: direct.shim(subpath)};
+        }
+      }
+      return context.resolveRequest(context, rnDir + exportsSubpath(rnDir, '/' + subpath), platform);
+    }
+    if (direct !== null && moduleName === 'react-native' && context.originModulePath.startsWith(direct.shimDir)) {
+      return (upstream || context.resolveRequest)({...context, originModulePath: path.join(projectRoot, 'index.js')}, moduleName, platform);
+    }
     if (context.originModulePath === fabricShim) {
       const fabric = moduleName === '../implementations/ReactFabric-prod' || moduleName === '../implementations/ReactFabric-dev';
       if (jsRenderer === 'loom' ? fabric : moduleName === '../loom/LoomRenderer') {
@@ -266,7 +287,7 @@ function withLoom(config, projectRoot, options = {}) {
     // Metro's transform cache keys on the Babel config, not on the plugins' sources: a new Loom compiler must not
     // reuse a module compiled by the old one (a row the old one could not mark stays a React row).
     // The flow hash covers what one file's output can take from others: a changed flow compiles everything again.
-    cacheVersion: [config.cacheVersion || '', 'loom-babel-' + babelPluginHash(), flowIndex !== null ? 'loom-flow-' + flowIndex.hash : '', rowIndex !== null ? 'loom-rows-' + rowIndex.hash : '', 'loom-lazy-' + lazyImports, 'loom-features-' + process.env.LOOM_FEATURES + (features.enableReleaseTooling ? '+tooling' : '')].join(':'),
+    cacheVersion: [config.cacheVersion || '', 'loom-babel-' + babelPluginHash(), flowIndex !== null ? 'loom-flow-' + flowIndex.hash : '', rowIndex !== null ? 'loom-rows-' + rowIndex.hash : '', 'loom-lazy-' + lazyImports, 'loom-features-' + process.env.LOOM_FEATURES + (features.enableReleaseTooling ? '+tooling' : ''), direct !== null ? 'loom-direct-' + direct.hash : ''].join(':'),
     transformer: {
       ...transformer,
       babelTransformerPath: require.resolve('./babelTransformer'),
@@ -395,6 +416,33 @@ function retargetReactNativePath(modulePath, rnDir) {
  * The returned value keeps its leading slash, so it can be concatenated onto
  * the package directory.
  */
+const DIRECT_MARKER = require('../lib/directImports').MARKER;
+
+/**
+ * The map for direct imports (lib/directImports.js), under the app's node_modules/.loom. With a resolver of the app's
+ * own (`upstream`), `shim(subpath)` writes a module that reads the subpath's exports from the app's `react-native`.
+ */
+function prepareDirectImports(rnDir, upstream) {
+  const fs = require('fs');
+  const outDir = path.dirname(rnDir);
+  const {file, map, hash} = require('../lib/directImports').writeMap(rnDir, outDir);
+  const shimDir = path.join(outDir, 'direct-shims') + path.sep;
+  const shim = subpath => {
+    const names = Object.entries(map['react-native']).filter(([, [sub]]) => sub === subpath);
+    const whole = names.find(([, [, member]]) => member === null);
+    const body = whole
+      ? `module.exports = require('react-native').${whole[0]};\n`
+      : `const app = require('react-native');\nmodule.exports = {${names.map(([name, [, member]]) => `get ${member}() { return app.${name}; }`).join(', ')}};\n`;
+    const target = path.join(shimDir, subpath + '.js');
+    if (!fs.existsSync(target) || fs.readFileSync(target, 'utf8') !== body) {
+      fs.mkdirSync(path.dirname(target), {recursive: true});
+      fs.writeFileSync(target, body);
+    }
+    return target;
+  };
+  return {file, hash: hash + (upstream ? '-shim' : ''), shimDir, shim};
+}
+
 function exportsSubpath(packageDir, rest) {
   let exportsMap;
   try {
