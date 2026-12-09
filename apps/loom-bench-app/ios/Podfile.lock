@@ -3512,7 +3512,7 @@ SPEC CHECKSUMS:
   libavif: 84bbb62fb232c3018d6f1bab79beea87e35de7b7
   libdav1d: 23581a4d8ec811ff171ed5e2e05cd27bad64c39f
   libwebp: af5937a13536ef73f3784d69cc342b98961acf33
-  LoomRuntimeConfig: ec8a2cf1cfe3e989b6185f25fd6cc05e8cef6799
+  LoomRuntimeConfig: 86d02a73ae8a04674d86bddfdce9205b13ddee1c
   lottie-ios: 8f959969761e9c45d70353667d00af0e5b9cadb3
   lottie-react-native: 51d08d965261ba85851449ba5dab7762c99b3e91
   MMKVCore: 3d16ce9f7d411e135020915fde98a056859a1efa
@@ -3609,7 +3609,7 @@ SPEC CHECKSUMS:
   RNDateTimePicker: b86fad25c570c7e5e7637cbd56efa1d0efec84c5
   RNFastImage: 388e5ca64f2cf565c0ea84f72c2b3b077a96bc74
   RNGestureHandler: b2b78a92744eaf4facc15a314d74823a9998a530
-  RNLoomReanimated: f3468227eddf964927e7f91f4dab300a7056ab01
+  RNLoomReanimated: 7bf63df72eadb1aebac9ce3d3863d1e96a64441f
   RNNitroSQLite: ba82831c2593dc975db711d5e6142b7075631e98
   RNReanimated: 6a820b8afd14cc195958e3b12ae9b6880a1b054f
   RNScreens: ac3265c3eed4d26c815d5cac93541f4e1a453718
