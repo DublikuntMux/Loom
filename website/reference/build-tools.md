@@ -71,7 +71,8 @@ DevTools when `@rozenite/metro` is installed (`LOOM_DEVTOOLS=0` turns that off).
 module.exports = withLoom(mergeConfig(getDefaultConfig(__dirname), {}), __dirname);
 ```
 
-It also bundles only the parts of the app's [features](/reference/configuration#features) it uses.
+It also bundles only the parts of the app's [features](/reference/configuration#features) it uses, and reads the
+modules react-native-worklets generates while bundling, so a clean bundle no longer fails with `Failed to get the SHA-1`.
 
 #### `lazyImports`
 

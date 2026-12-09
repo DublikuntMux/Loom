@@ -175,6 +175,7 @@ function withLoom(config, projectRoot, options = {}) {
     Object.entries(require('../lib/features').standIns(features)).map(([from, to]) => [path.join(rnDir, from), path.join(rnDir, to)]),
   );
   const standInDir = path.join(rnDir, require('../lib/features').OFF);
+  const workletsDir = generatedWorkletsDir(projectRoot);
   process.env.LOOM_DIRECT_IMPORTS = direct !== null ? direct.file : '';
 
   function resolveLoom(context, moduleName, platform) {
@@ -295,8 +296,15 @@ function withLoom(config, projectRoot, options = {}) {
     },
     resolver: {
       ...config.resolver,
+      ...(workletsDir !== null ? {unstable_allowVirtualModules: true} : null),
       resolveRequest(context, moduleName, platform) {
         const resolved = resolveLoom(context, moduleName, platform);
+        // react-native-worklets (bundle mode) writes a worklet's module while it transforms the file that uses it,
+        // after Metro listed the project's files: Metro could not hash it (`Failed to get the SHA-1`) until a later
+        // run found it on disk. Read as a virtual module, its contents come with the resolution.
+        if (workletsDir !== null && resolved.type === 'sourceFile' && workletsDir.some(dir => resolved.filePath.startsWith(dir))) {
+          return {type: 'virtualModule', virtualPath: resolved.filePath, source: require('fs').readFileSync(resolved.filePath)};
+        }
         if (standIns.size > 0 && resolved.type === 'sourceFile' && !context.originModulePath.startsWith(standInDir)) {
           const standIn = standIns.get(resolved.filePath);
           if (standIn !== undefined) {
@@ -417,6 +425,22 @@ function retargetReactNativePath(modulePath, rnDir) {
  * the package directory.
  */
 const DIRECT_MARKER = require('../lib/directImports').MARKER;
+
+/** react-native-worklets' generated-module folder (as found and real, with trailing separators), when the app has it and Metro can read it as virtual modules. */
+function generatedWorkletsDir(projectRoot) {
+  try {
+    const metro = path.dirname(require.resolve('metro/package.json', {paths: [projectRoot]}));
+    if (typeof require(path.join(metro, 'src', 'lib', 'modulePath')).deriveVirtualModulePath !== 'function') {
+      return null;
+    }
+    const worklets = path.dirname(require.resolve('react-native-worklets/package.json', {paths: [projectRoot]}));
+    // The Babel plugin writes there without creating it.
+    require('fs').mkdirSync(path.join(worklets, '.worklets'), {recursive: true});
+    return [worklets, require('fs').realpathSync(worklets)].map(dir => path.join(dir, '.worklets') + path.sep);
+  } catch {
+    return null;
+  }
+}
 
 /**
  * The map for direct imports (lib/directImports.js), under the app's node_modules/.loom. With a resolver of the app's
