@@ -297,6 +297,47 @@ function runsOutsideRender(fn) {
   return body.type === 'BlockStatement' && body.directives.some(d => d.value.value === 'worklet');
 }
 
+/**
+ * The factory of a `jest.mock(name, factory)` call, as babel-plugin-jest-hoist finds it: it may only reference its
+ * own variables, so it is left as written.
+ */
+function isJestMockFactory(fn) {
+  const call = fn.parentPath;
+  if (!call.isCallExpression() || call.node.arguments[1] !== fn.node) {
+    return false;
+  }
+  const callee = call.get('callee');
+  return (
+    callee.isMemberExpression() &&
+    !callee.node.computed &&
+    callee.node.property.name === 'mock' &&
+    isJestReceiver(callee.get('object'))
+  );
+}
+
+/** `jest`, `jest` from `@jest/globals` (named or through a namespace), or a chained call on one (`jest.unmock(a)`). */
+function isJestReceiver(expr) {
+  if (expr.isIdentifier({name: 'jest'}) && !expr.scope.hasBinding('jest')) {
+    return true;
+  }
+  if (expr.referencesImport('@jest/globals', 'jest')) {
+    return true;
+  }
+  if (
+    expr.isMemberExpression() &&
+    !expr.node.computed &&
+    expr.node.property.name === 'jest' &&
+    expr.get('object').referencesImport('@jest/globals', '*')
+  ) {
+    return true;
+  }
+  if (expr.isCallExpression()) {
+    const callee = expr.get('callee');
+    return callee.isMemberExpression() && !callee.node.computed && isJestReceiver(callee.get('object'));
+  }
+  return false;
+}
+
 /** A function passed as a prop (a render prop): it runs in the render of the component it is passed to. */
 function isPropCallback(fn) {
   const parent = fn.parentPath;
@@ -1626,6 +1667,7 @@ module.exports = {
   summarizeFile,
   resolverFor,
   runsOutsideRender,
+  isJestMockFactory,
   isSharedValue,
   isWriteTarget,
   isUntrackedMethod,

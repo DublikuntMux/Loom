@@ -33,6 +33,7 @@ const STRING_METHODS = new Set([
 const REACTIVE_SOURCES = new Set(['react-native-loom', 'react-native/Libraries/Loom']);
 const BINARY = new Set(['===', '!==', '==', '!=', '<', '>', '<=', '>=', '+', '-', '*', '/', '%']);
 const nodePath = require('path');
+const {isJestMockFactory} = require('./flow');
 
 class Unbindable extends Error {}
 
@@ -2463,6 +2464,11 @@ module.exports = function listBindFeature(api) {
    */
   function mergeSignalHooks(path, ctx) {
     path.traverse({
+      Function(fn) {
+        if (isJestMockFactory(fn)) {
+          fn.skip();
+        }
+      },
       BlockStatement(block) {
         if (!block.parentPath.isFunction()) {
           return;
@@ -2517,6 +2523,10 @@ module.exports = function listBindFeature(api) {
       const functions = [];
       path.traverse({
         Function(fn) {
+          if (isJestMockFactory(fn)) {
+            fn.skip();
+            return;
+          }
           functions.push(fn);
         },
       });

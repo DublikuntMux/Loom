@@ -17,6 +17,8 @@
  * - `listBind`: how each component's props reach its views, so LoomList binds recycled cells natively
  *   (babel/listBind.js). Outside a LoomList the added props are `undefined`.
  */
+const {isJestMockFactory} = require('./flow');
+
 module.exports = function loomBabel(api, options) {
   const platform = typeof api?.caller === 'function' ? api.caller(caller => caller?.platform) : undefined;
   if (platform === 'web') {
@@ -55,7 +57,23 @@ module.exports = function loomBabel(api, options) {
           }
         },
       },
+      // The per-node features leave jest.mock factories as written (the other passes skip them themselves).
+      Function: {
+        enter(path, state) {
+          if (isJestMockFactory(path)) {
+            state.loomJestMockDepth = (state.loomJestMockDepth || 0) + 1;
+          }
+        },
+        exit(path, state) {
+          if (isJestMockFactory(path)) {
+            state.loomJestMockDepth--;
+          }
+        },
+      },
       CallExpression(path, state) {
+        if (state.loomJestMockDepth > 0) {
+          return;
+        }
         for (const feature of features) {
           if (feature.callExpression !== undefined) {
             feature.callExpression(path, state);
@@ -64,6 +82,9 @@ module.exports = function loomBabel(api, options) {
       },
       JSXElement: {
         enter(path, state) {
+          if (state.loomJestMockDepth > 0) {
+            return;
+          }
           for (const feature of features) {
             feature.jsxElement(path, state);
             if (path.removed || !path.node || path.node.type !== 'JSXElement') {
