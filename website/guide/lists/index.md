@@ -7,7 +7,8 @@ aside: false
 LoomList is a list component whose scrolling runs no JavaScript. Rows are ordinary React components;
 Loom renders a few of each kind once and then reuses them natively for every item that scrolls into
 view. Read this section if your app has feeds, chats, or long lists that stutter on Android, or if you
-want per-row state (liked, expanded, selected) without re-rendering rows.
+want per-row state (liked, expanded, selected) without re-rendering rows. Turn on the `lists`
+[feature](/reference/configuration#features) to use it: `"loom": {"features": ["lists"]}` in `package.json`.
 
 ```tsx
 import {LoomList} from 'react-native-loom';

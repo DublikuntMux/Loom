@@ -40,6 +40,51 @@ Where JavaScript runs is not a build axis: one prebuilt serves both `loom.js` va
 changes only the app (a generated resource on Android, a generated one-file pod on iOS). No
 `AppDelegate` or `MainApplication` edits are needed.
 
+## Features
+
+Signals, native values and layout are always built in. The features below are optional and off by default; an app
+names the ones it uses under `loom` in its `package.json` (Expo apps can use the [plugin options](/reference/expo-plugin#features) instead):
+
+```json
+{
+  "loom": {
+    "features": ["lists", "startup"],
+    "enableReleaseTooling": false
+  }
+}
+```
+
+A feature that is off is left out of the JavaScript bundle, and its compiler pass is skipped. Using it anyway logs a
+warning once, naming the feature and how to turn it on; the API does nothing (a `LoomList` renders nothing). Rebuild the
+app after changing the list.
+
+### `lists`
+
+`LoomList` and its native cell binding.
+
+### `paint`
+
+`paint` drawings, `warp`, SVG and the touch and motion sources.
+
+### `startup`
+
+`LoomSnapshot`, `LoomSnapshotSplash`, `LoomScreenSnapshot` and `LoomScreenPrerender`. `LoomShell` stays available and
+renders its children.
+
+### `transitions`
+
+View transitions. Turn it on if the app uses `<ViewTransition>` or `registerViewTransitionClass`.
+
+### `"all"`
+
+`"features": "all"` turns on every feature above. It does not turn on release tooling.
+
+### `enableReleaseTooling`
+
+Keeps `LoomPerformance` and the jank reporter in release builds. Development builds always have them.
+
+<p class="api-meta"><code>true</code>, <code>false</code> (default)</p>
+
 ## Android
 
 Set the switches in `android/gradle.properties`, or on the command line with `-P<name>=<value>`

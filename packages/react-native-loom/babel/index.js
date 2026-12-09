@@ -16,13 +16,18 @@
  *   use, not on every render (babel/paint.js).
  * - `listBind`: how each component's props reach its views, so LoomList binds recycled cells natively
  *   (babel/listBind.js). Outside a LoomList the added props are `undefined`.
+ *
+ * Under `withLoom`, `listBind` and `paint` default to whether the app is built with the "lists" and "paint" features
+ * (lib/features.js, passed in LOOM_FEATURES).
  */
 module.exports = function loomBabel(api, options) {
   const platform = typeof api?.caller === 'function' ? api.caller(caller => caller?.platform) : undefined;
   if (platform === 'web') {
     return {name: 'react-native-loom', visitor: {}};
   }
-  const settings = {reactive: true, fold: true, signals: true, listBind: true, paint: true, ...(options || {})};
+  const built = process.env.LOOM_FEATURES;
+  const has = name => built === undefined || built.split(',').includes(name);
+  const settings = {reactive: true, fold: true, signals: true, listBind: has('lists'), paint: has('paint'), ...(options || {})};
   const features = [];
   if (settings.reactive !== false) {
     features.push(require('./reactive')(api, settings));

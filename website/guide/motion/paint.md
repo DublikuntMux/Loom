@@ -6,7 +6,8 @@ aside: false
 
 `paint` lets you draw on a `View`: cards with gradients, glows, charts, small animations, anything made
 of shapes. You describe the picture as a list of shapes, and Loom draws it natively on iOS and Android.
-There is no extra library to install, and the picture is the same on both platforms.
+There is no extra library to install, and the picture is the same on both platforms. Turn on the `paint`
+[feature](/reference/configuration#features) to use it.
 
 ## Your first drawing
 

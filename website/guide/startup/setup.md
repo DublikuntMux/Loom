@@ -13,7 +13,8 @@ snapshots to an app.
 
 ## Turn them on
 
-Snapshots need the [Loom JS renderer](/guide/rendering/setup) (`jsRenderer: "loom"`): it records
+Add the `startup` [feature](/reference/configuration#features) to the app: `"loom": {"features": ["startup"]}` in
+`package.json`. Snapshots also need the [Loom JS renderer](/guide/rendering/setup) (`jsRenderer: "loom"`): it records
 the screen for `capture`, and it is what lets React adopt the replayed views. Under ReactFabric,
 `capture` does nothing. Then set `snapshot`:
 

@@ -4,6 +4,8 @@ outline: [2, 3]
 
 # LoomList
 
+Needs the `lists` [feature](/reference/configuration#features).
+
 ```tsx
 import {LoomList, type LoomListHandle} from 'react-native-loom';
 

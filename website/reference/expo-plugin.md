@@ -90,6 +90,23 @@ One snapshot for light and dark.
 Copies the directory (the output of `loom snapshot pull`) into `android/app/src/main/assets/loom-snapshots` and into the iOS app bundle as the folder reference `loom-snapshots`. The directory must exist. See [Bundled snapshots](/guide/startup/bundled).
 <p class="api-meta"><code>&#123;bundledDir: string&#125;</code></p>
 
+## Features
+
+The same keys as `loom` in `package.json` (see [Features](/reference/configuration#features)). Metro reads them from
+here when `package.json` has no `loom` entry.
+
+### `features`
+
+The optional features the app uses: `lists`, `paint`, `startup`, `transitions`, or `"all"`.
+
+<p class="api-meta"><code>string[] | "all"</code> · default <code>[]</code></p>
+
+### `enableReleaseTooling`
+
+Keeps `LoomPerformance` and the jank reporter in release builds.
+
+<p class="api-meta"><code>boolean</code> · default <code>false</code></p>
+
 ## Expo SDK
 
 Every Expo SDK on React Native 0.87 or newer works, through the Loom release for that React Native

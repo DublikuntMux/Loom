@@ -18,7 +18,8 @@ module.exports = {
 ```
 
 `react-native-loom/babel` is Loom's one Babel plugin. Each feature is an option, and all are on by default:
-`['react-native-loom/babel', {fold: false}]` turns one off. Under another renderer the output still runs.
+`['react-native-loom/babel', {fold: false}]` turns one off. Under `withLoom`, `listBind` and `paint` follow the app's
+`lists` and `paint` [features](/reference/configuration#features). Under another renderer the output still runs.
 
 ### `reactive`
 
@@ -70,8 +71,13 @@ DevTools when `@rozenite/metro` is installed (`LOOM_DEVTOOLS=0` turns that off).
 module.exports = withLoom(mergeConfig(getDefaultConfig(__dirname), {}), __dirname);
 ```
 
-`options.lazyImports` (default `true`) loads a module's imports on first use instead of with the module;
-`{lazyImports: false}` turns it off.
+It also bundles only the parts of the app's [features](/reference/configuration#features) it uses.
+
+#### `lazyImports`
+
+Loads a module's imports on first use instead of with the module. `{lazyImports: false}` turns it off.
+
+<p class="api-meta"><code>boolean</code> · default <code>true</code></p>
 
 ### `loomJestModuleNameMapper`
 
