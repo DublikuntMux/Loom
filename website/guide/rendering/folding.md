@@ -24,12 +24,11 @@ Folding needs two things.
    The plugin has the features `reactive`, `listBind`, `fold`, `signals` and `paint`, all on by default
    ([The compiler](/guide/state/compiler)).
 
-2. The `jsFold` startup setting, with the Loom JS renderer. In the Expo plugin it is `jsFold`, on by
-   default; elsewhere it is `jsFold` in the manifest (`loom.jsFold`) or the `Loom` dictionary of
-   `Info.plist`, or `debug.loom.js_fold` / `-LoomJsFold` while debugging. See
-   [Configuration](/reference/configuration#jsfold).
+2. The Loom JS renderer. Folding is on with it; `jsFold` turns it off (Expo plugin option `jsFold`, `loom.jsFold` in the
+   manifest or `jsFold` in the `Loom` dictionary of `Info.plist` set to false, or `debug.loom.js_fold` / `-LoomJsFold`
+   while debugging). See [Configuration](/reference/configuration#jsfold).
 
-Under any other renderer, or with `jsFold` off, the compiled code builds the same elements your JSX
+Under the Fabric renderer, or with `jsFold` off, the compiled code builds the same elements your JSX
 would have, so the same bundle runs everywhere.
 
 ## What it does to your code

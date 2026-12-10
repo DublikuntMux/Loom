@@ -287,11 +287,11 @@ value as read-only (`Loom.jsRenderer` is `'loom'` or `'fabric'`). It is independ
 ### `jsFold`
 
 With Loom's JS renderer, run the `View` and `Text` trees that `react-native-loom/babel` compiled into
-blocks as one fiber each. Without the setting the compiled code builds the plain elements. Ignored
+blocks as one fiber each. On by default; set it to false and the compiled code builds the plain elements. Ignored
 under the Fabric JS renderer. Read-only for JavaScript (`Loom.jsFold`). See
 [Loom's JS renderer](/guide/rendering/js-renderer).
 
-<p class="api-meta">startup setting, <code>false</code> natively; the Expo plugin option <code>jsFold</code> defaults to <code>true</code> and writes it · iOS, Android · config key <code>jsFold</code> (Android: <code>loom.jsFold</code>) · override <code>NSUserDefaults</code> <code>LoomJsFold</code>; <code>debug.loom.js_fold</code></p>
+<p class="api-meta">startup setting, <code>true</code> by default (the Expo plugin option <code>jsFold</code> writes it) · iOS, Android · config key <code>jsFold</code> (Android: <code>loom.jsFold</code>) · override <code>NSUserDefaults</code> <code>LoomJsFold</code>; <code>debug.loom.js_fold</code></p>
 
 ### `snapshot`
 

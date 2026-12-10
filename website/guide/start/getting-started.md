@@ -134,22 +134,6 @@ The helper materializes the tree when a package manager pruned it (`pnpm install
 
 **The Loom JS renderer** needs no setting: `withLoom` bundles it.
 
-**View folding.** Add this to the `<application>` element of
-`android/app/src/main/AndroidManifest.xml`:
-
-```xml
-<meta-data android:name="loom.jsFold" android:value="1" />
-```
-
-and, in `ios/<App>/Info.plist`, a `Loom` dictionary with `jsFold` set to true:
-
-```xml
-<key>Loom</key>
-<dict>
-  <key>jsFold</key><true/>
-</dict>
-```
-
 **The Babel plugin**, which makes Loom state work and folds view trees
 ([The compiler](/guide/state/compiler)):
 
