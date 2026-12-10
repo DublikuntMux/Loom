@@ -23,7 +23,7 @@
 function optionalFeature(name) {
   return require('../lib/featurePackages').optional(name);
 }
-const {isWidgetFunction} = require('./flow');
+const {isWidgetFunction, isJestMockFactory} = require('./flow');
 
 module.exports = function loomBabel(api, options) {
   const platform = typeof api?.caller === 'function' ? api.caller(caller => caller?.platform) : undefined;
@@ -68,18 +68,18 @@ module.exports = function loomBabel(api, options) {
       // The per-node features leave expo-widgets 'widget' functions as written (the other passes skip them themselves).
       Function: {
         enter(path, state) {
-          if (isWidgetFunction(path)) {
-            state.loomWidgetDepth = (state.loomWidgetDepth || 0) + 1;
+          if (isWidgetFunction(path) || isJestMockFactory(path)) {
+            state.loomUntouchedDepth = (state.loomUntouchedDepth || 0) + 1;
           }
         },
         exit(path, state) {
-          if (isWidgetFunction(path)) {
-            state.loomWidgetDepth--;
+          if (isWidgetFunction(path) || isJestMockFactory(path)) {
+            state.loomUntouchedDepth--;
           }
         },
       },
       CallExpression(path, state) {
-        if (state.loomWidgetDepth > 0) {
+        if (state.loomUntouchedDepth > 0) {
           return;
         }
         for (const feature of features) {
@@ -90,7 +90,7 @@ module.exports = function loomBabel(api, options) {
       },
       JSXElement: {
         enter(path, state) {
-          if (state.loomWidgetDepth > 0) {
+          if (state.loomUntouchedDepth > 0) {
             return;
           }
           for (const feature of features) {
