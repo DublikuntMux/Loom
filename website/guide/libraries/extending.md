@@ -53,7 +53,7 @@ False when `expand` reads anything but its value. The default is true.
 
 Defining a name twice throws, naming it. A definition with `takesOver: true` takes the prop over instead. The app that installed both libraries owns that choice; the later definition wins.
 
-A JavaScript expansion sits under the props the element sets itself: `<View css={{pad: 12}} style={{padding: 4}} />` is padded by 4.
+A JavaScript expansion sits under the props the element sets itself: a view whose `css` expands to a padding of 12 and whose `style` sets a padding of 4 is padded by 4.
 
 ## Natively
 
