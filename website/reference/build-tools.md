@@ -74,6 +74,8 @@ module.exports = withLoom(mergeConfig(getDefaultConfig(__dirname), {}), __dirnam
 It also bundles only the parts of React Native it uses, and reads the
 modules react-native-worklets generates while bundling, so a clean bundle no longer fails with `Failed to get the SHA-1`.
 
+`withLoom` adds what it needs to `watchFolders`: the materialized tree, the reconciler and Loom's own package. In a monorepo, keep your `watchFolders` to the folders you need: a `watchFolders` of the whole repository makes Metro scan sibling folders, and some of them fail with `EPERM`. The first Metro start builds an index of React Native's Flow types and caches it; `LOOM_SKIP_FLOW_INDEX=1` skips it.
+
 #### `lazyImports`
 
 Loads a module's imports on first use instead of with the module. `{lazyImports: false}` turns it off.

@@ -22,9 +22,9 @@ JavaScript on its own thread, or on the main thread. Decided at app startup; the
 
 ### `loom.compileFromSource`
 
-Build Loom from source instead of using the prebuilt.
+Build Loom from source instead of using the prebuilt. When the property is not set, Android uses the prebuilt only if one is published for the installed version, and builds from source for a Loom linked into the app (`file:` or a workspace) or a version that has no prebuilt. Set it to `false` to require the prebuilt.
 
-<p class="api-meta"><code>true</code>, <code>false</code> (default)</p>
+<p class="api-meta"><code>true</code>, <code>false</code> (default: the prebuilt when one exists)</p>
 
 ### `loom.releaseProfiling`
 
