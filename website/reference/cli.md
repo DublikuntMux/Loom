@@ -32,6 +32,18 @@ Options:
 - **`--skip-pods`**: don't run `pod install`.
 - **`--dry-run`**: report what would change, and write nothing.
 
+### `loom doctor`
+
+Checks the app and writes nothing. It reports whether the installed `react-native` is one this Loom supports, whether the feature packages match Loom's version, whether `android/build.gradle` meets what the installed `react-native` itself requires (`compileSdk`, `minSdk`, build tools, NDK, read from its own `gradle/libs.versions.toml`), whether Yarn's Plug'n'Play is in the way, and whether each step of `loom setup` is applied. Each problem comes with what to do about it. It exits 1 when there is a problem, so CI can run it.
+
+```sh
+$ npx loom doctor
+✗ Versions: react-native 0.80.0 is not supported by Loom 0.89.0 (it supports react-native 0.89.0)
+    Upgrade react-native to 0.89.0, or install the Loom release made for react-native 0.80 if one is published.
+```
+
+Upgrading React Native itself is up to the app: Loom runs on the React Native you install and does not change the app's Gradle or Xcode setup.
+
 ### `loom validate`
 
 Checks Loom's overrides against the installed `react-native`: the version matches, and every file
