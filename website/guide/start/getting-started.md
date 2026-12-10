@@ -164,6 +164,19 @@ module.exports = {
 </template>
 </PlatformTabs>
 
+## Yarn
+
+Loom works with Yarn 2 and newer (Berry) when it installs into `node_modules`. Yarn's Plug'n'Play mode, its default, has no `node_modules`, and React Native's Gradle, CocoaPods and Metro builds read it, so Loom needs the linker switched:
+
+```yaml
+# .yarnrc.yml
+nodeLinker: node-modules
+```
+
+`npx loom setup` (`yarn loom setup`) sets this for you when it finds Yarn Berry. Then delete `.pnp.cjs` and `.pnp.loader.mjs`, run `yarn install`, and run setup again. In a workspace, the setting lives in the repository's root `.yarnrc.yml`.
+
+Run Loom's commands through Yarn: `yarn loom materialize`, `yarn loom setup`. `yarn add react-native-loom@0.89` installs it like any package. Yarn 1 needs nothing.
+
 ## Check it
 
 ```sh
