@@ -179,12 +179,12 @@ Run Loom's commands through Yarn: `yarn loom materialize`, `yarn loom setup`. `y
 
 ## iOS with dynamic frameworks
 
-With `use_frameworks! :linkage => :dynamic`, React Native builds from source and every pod is its own framework. A library that uses `ImageSource` or `RCTEventDispatcher` (`react-native-maps`, `react-native-video`) then fails to link: `fromRawValue(... ImageSource&)` or `_OBJC_CLASS_$_RCTEventDispatcher` is undefined. Stock React Native fails the same way when built from source; it is a Podfile matter, not a Loom one. Link the frameworks that define them in `post_install`, for the libraries that need it:
+With `use_frameworks! :linkage => :dynamic`, React Native builds from source and every pod is its own framework. A library whose podspec uses headers from a React Native framework without declaring a dependency on it then fails to link with undefined symbols, such as `fromRawValue(... ImageSource&)` (in `React_FabricImage`) or `_OBJC_CLASS_$_RCTEventDispatcher` (in `CoreModules`). Static linkage hides the missing dependency. Stock React Native built from source fails the same way, so it is not Loom's doing; the library's podspec should declare the dependency. Until it does, link the framework in `post_install` for the pods that need it:
 
 ```ruby
 post_install do |installer|
   installer.pods_project.targets.each do |t|
-    next unless %w[react-native-maps react-native-video].include?(t.name)
+    next unless t.name == '<the failing pod>'
     t.build_configurations.each do |c|
       c.build_settings['OTHER_LDFLAGS'] = ['$(inherited)', '-framework "React_FabricImage"', '-framework "CoreModules"']
     end
