@@ -177,6 +177,24 @@ nodeLinker: node-modules
 
 Run Loom's commands through Yarn: `yarn loom materialize`, `yarn loom setup`. `yarn add react-native-loom@0.89` installs it like any package. Yarn 1 needs nothing.
 
+## iOS with dynamic frameworks
+
+With `use_frameworks! :linkage => :dynamic`, React Native builds from source and every pod is its own framework. A library that uses `ImageSource` or `RCTEventDispatcher` (`react-native-maps`, `react-native-video`) then fails to link: `fromRawValue(... ImageSource&)` or `_OBJC_CLASS_$_RCTEventDispatcher` is undefined. Stock React Native fails the same way when built from source; it is a Podfile matter, not a Loom one. Link the frameworks that define them in `post_install`, for the libraries that need it:
+
+```ruby
+post_install do |installer|
+  installer.pods_project.targets.each do |t|
+    next unless %w[react-native-maps react-native-video].include?(t.name)
+    t.build_configurations.each do |c|
+      c.build_settings['OTHER_LDFLAGS'] = ['$(inherited)', '-framework "React_FabricImage"', '-framework "CoreModules"']
+    end
+  end
+  react_native_post_install(installer, Loom.react_native_path(__dir__))
+end
+```
+
+`loom setup` points `react_native_post_install` at Loom's tree whatever path expression the Podfile used. Static linkage (the default) and pnpm need nothing extra.
+
 ## Check it
 
 ```sh
