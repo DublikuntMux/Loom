@@ -23,6 +23,7 @@
 function optionalFeature(name) {
   return require('../lib/featurePackages').optional(name);
 }
+const {isWidgetFunction} = require('./flow');
 
 module.exports = function loomBabel(api, options) {
   const platform = typeof api?.caller === 'function' ? api.caller(caller => caller?.platform) : undefined;
@@ -64,7 +65,23 @@ module.exports = function loomBabel(api, options) {
           }
         },
       },
+      // The per-node features leave expo-widgets 'widget' functions as written (the other passes skip them themselves).
+      Function: {
+        enter(path, state) {
+          if (isWidgetFunction(path)) {
+            state.loomWidgetDepth = (state.loomWidgetDepth || 0) + 1;
+          }
+        },
+        exit(path, state) {
+          if (isWidgetFunction(path)) {
+            state.loomWidgetDepth--;
+          }
+        },
+      },
       CallExpression(path, state) {
+        if (state.loomWidgetDepth > 0) {
+          return;
+        }
         for (const feature of features) {
           if (feature.callExpression !== undefined) {
             feature.callExpression(path, state);
@@ -73,6 +90,9 @@ module.exports = function loomBabel(api, options) {
       },
       JSXElement: {
         enter(path, state) {
+          if (state.loomWidgetDepth > 0) {
+            return;
+          }
           for (const feature of features) {
             feature.jsxElement(path, state);
             if (path.removed || !path.node || path.node.type !== 'JSXElement') {

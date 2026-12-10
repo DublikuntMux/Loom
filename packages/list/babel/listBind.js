@@ -33,6 +33,7 @@ const STRING_METHODS = new Set([
 const REACTIVE_SOURCES = new Set(['react-native-loom', 'react-native/Libraries/Loom']);
 const BINARY = new Set(['===', '!==', '==', '!=', '<', '>', '<=', '>=', '+', '-', '*', '/', '%']);
 const nodePath = require('path');
+const {isWidgetFunction} = require('react-native-loom/babel/flow');
 
 class Unbindable extends Error {}
 
@@ -2522,6 +2523,10 @@ module.exports = function listBindFeature(api) {
       const functions = [];
       path.traverse({
         Function(fn) {
+          if (isWidgetFunction(fn)) {
+            fn.skip();
+            return;
+          }
           functions.push(fn);
         },
       });
