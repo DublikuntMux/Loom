@@ -127,8 +127,10 @@ and point the CLI at the same tree:
 
 ```js
 // react-native.config.js
-module.exports = {reactNativePath: './node_modules/.loom/react-native'};
+module.exports = {reactNativePath: require('react-native-loom/integration/reactNativePath')(__dirname)};
 ```
+
+The helper materializes the tree when a package manager pruned it (`pnpm install`, a branch switch), so React Native CLI commands keep working without a `postinstall` script.
 
 **The Loom JS renderer** needs no setting: `withLoom` bundles it.
 
