@@ -314,6 +314,17 @@ function withLoom(config, projectRoot, options = {}) {
     }
     if (moduleName === 'react-native' || moduleName.startsWith('react-native/')) {
       const rest = moduleName.slice('react-native'.length);
+      if (rest === '/Libraries/Renderer/shims/ReactNative' && !require('fs').existsSync(path.join(rnDir, 'Libraries/Renderer/shims/ReactNative.js'))) {
+        // Older Reanimated (3.x, often a dependency of a navigation library) still imports a shim React Native removed.
+        const marker = path.sep + 'node_modules' + path.sep;
+        const at = context.originModulePath.lastIndexOf(marker);
+        const owner =
+          at === -1 ? context.originModulePath : /^(@[^/\\]+[/\\][^/\\]+|[^/\\]+)/.exec(context.originModulePath.slice(at + marker.length))[1];
+        throw new Error(
+          `Loom: ${owner} imports react-native${rest}, which this React Native no longer has. That package does not support ` +
+            `this React Native: use a version of it that does (for react-native-reanimated, 4.x), or find what depends on it with \`npm ls ${owner}\`.`,
+        );
+      }
       // A plugin wrapped inside `withLoom` (a UI kit that swaps the app's `react-native` import for its own components)
       // decides on the name the app wrote: it keeps what it redirects, and anything it leaves at React Native's own
       // files goes to the materialized tree.
