@@ -2599,6 +2599,7 @@ PODS:
     - React-jsitracing
     - React-RuntimeCore
     - React-runtimeexecutor
+    - React-runtimescheduler
     - React-utils
     - ReactNativeDependencies
   - React-runtimescheduler (0.89.0-rc.4):
@@ -2820,31 +2821,6 @@ PODS:
     - ReactCommon/turbomodule/core
     - ReactNativeDependencies
     - RNWorklets (>= 0.8.0)
-    - Yoga
-  - RNLoomReanimated (0.89.0-rc.4):
-    - hermes-engine
-    - RCTRequired
-    - RCTTypeSafety
-    - React-bridging
-    - React-Core
-    - React-cxxstableapi
-    - React-debug
-    - React-Fabric
-    - React-featureflags
-    - React-graphics
-    - React-hermes
-    - React-ImageManager
-    - React-jsi
-    - React-NativeModulesApple
-    - React-RCTFabric
-    - React-renderercss
-    - React-rendererdebug
-    - React-utils
-    - ReactCodegen
-    - ReactCommon/turbomodule/core
-    - ReactNativeDependencies
-    - RNReanimated
-    - RNWorklets
     - Yoga
   - RNNitroSQLite (10.4.0):
     - hermes-engine
@@ -3252,7 +3228,6 @@ DEPENDENCIES:
   - "RNDateTimePicker (from `../node_modules/@react-native-community/datetimepicker`)"
   - "RNFastImage (from `../node_modules/@d11/react-native-fast-image`)"
   - RNGestureHandler (from `../node_modules/react-native-gesture-handler`)
-  - RNLoomReanimated (from `../node_modules/react-native-loom`)
   - RNNitroSQLite (from `../node_modules/react-native-nitro-sqlite`)
   - RNReanimated (from `../node_modules/react-native-reanimated`)
   - RNScreens (from `../node_modules/react-native-screens`)
@@ -3483,8 +3458,6 @@ EXTERNAL SOURCES:
     :path: "../node_modules/@d11/react-native-fast-image"
   RNGestureHandler:
     :path: "../node_modules/react-native-gesture-handler"
-  RNLoomReanimated:
-    :path: "../node_modules/react-native-loom"
   RNNitroSQLite:
     :path: "../node_modules/react-native-nitro-sqlite"
   RNReanimated:
@@ -3536,7 +3509,7 @@ SPEC CHECKSUMS:
   React-debug: 123a71620e7f2ca09867dde5e705326a1f502a26
   React-defaultsnativemodule: 731e4f1ec4546a1496829957d24ca4d0fcb76569
   React-domnativemodule: 5a6ccd7e7d547caf805856b175e3fb3d1cfba598
-  React-Fabric: af8fae3016cfaa01d4609a819e689074feadfbc4
+  React-Fabric: dc5f080466c4b71df6cf53f6f5d9b675a59170e2
   React-FabricComponents: cba0d8b087a7b96448ac44041aa53725a2ce2b4b
   React-FabricImage: ca06b283bdebe7cf52e92e52d73d6e6a6d0540c5
   React-featureflags: a0c5dceba440b880e90643fee32bf2bffcbe7f9f
@@ -3595,7 +3568,7 @@ SPEC CHECKSUMS:
   React-RuntimeApple: 07a3d397d894462ff2d834f3243616398c6a292b
   React-RuntimeCore: d17deffb9dcdfcf9da58467bdacc801ff220f3e0
   React-runtimeexecutor: b96522066445e5faef69396d51941784e325f442
-  React-RuntimeHermes: 02c61190565fc2c919280bd7005d7e1f7adce3f5
+  React-RuntimeHermes: 8a8c36df1316b536dd6829561e6f95bd28854752
   React-runtimescheduler: d17c2ae6dfa80c8ebf96994f1a6d41f8f0ccfa2e
   React-timing: e001f0559b196fed06f3cd9a76fac83d37424ddc
   React-utils: 5653d20c389e230a7b2410a4124cc35c3f1e1040
@@ -3609,7 +3582,6 @@ SPEC CHECKSUMS:
   RNDateTimePicker: b86fad25c570c7e5e7637cbd56efa1d0efec84c5
   RNFastImage: 388e5ca64f2cf565c0ea84f72c2b3b077a96bc74
   RNGestureHandler: b2b78a92744eaf4facc15a314d74823a9998a530
-  RNLoomReanimated: 7bf63df72eadb1aebac9ce3d3863d1e96a64441f
   RNNitroSQLite: ba82831c2593dc975db711d5e6142b7075631e98
   RNReanimated: 6a820b8afd14cc195958e3b12ae9b6880a1b054f
   RNScreens: ac3265c3eed4d26c815d5cac93541f4e1a453718

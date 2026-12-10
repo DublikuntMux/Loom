@@ -5,7 +5,7 @@ aside: false
 # LayoutAnimation
 
 React Native's `LayoutAnimation.configureNext(config, onAnimationDidEnd)` works on Loom, on iOS and on
-Android. Call it before the state change; the next commit animates, natively, with no JavaScript per
+Android, once [`@react-native-loom/transitions`](/reference/configuration#feature-packages) is installed. Call it before the state change; the next commit animates, natively, with no JavaScript per
 frame.
 
 ```tsx

@@ -18,8 +18,8 @@ module.exports = {
 ```
 
 `react-native-loom/babel` is Loom's one Babel plugin. Each feature is an option, and all are on by default:
-`['react-native-loom/babel', {fold: false}]` turns one off. Under `withLoom`, `listBind` and `paint` follow the app's
-`lists` and `paint` [features](/reference/configuration#features). Under another renderer the output still runs.
+`['react-native-loom/babel', {fold: false}]` turns one off. Under `withLoom`, `listBind` and `paint` run when the
+[`@react-native-loom/list`](/reference/configuration#feature-packages) and `@react-native-loom/paint` packages are installed. Under another renderer the output still runs.
 
 ### `reactive`
 
@@ -71,7 +71,7 @@ DevTools when `@rozenite/metro` is installed (`LOOM_DEVTOOLS=0` turns that off).
 module.exports = withLoom(mergeConfig(getDefaultConfig(__dirname), {}), __dirname);
 ```
 
-It also bundles only the parts of the app's [features](/reference/configuration#features) it uses, and reads the
+It also bundles only the parts of React Native it uses, and reads the
 modules react-native-worklets generates while bundling, so a clean bundle no longer fails with `Failed to get the SHA-1`.
 
 #### `lazyImports`

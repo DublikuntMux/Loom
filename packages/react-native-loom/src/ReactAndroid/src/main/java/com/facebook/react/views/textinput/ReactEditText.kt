@@ -97,8 +97,9 @@ import com.facebook.react.views.text.internal.span.ReactSpan
 import com.facebook.react.views.text.internal.span.ReactStrikethroughSpan
 import com.facebook.react.views.text.internal.span.ReactTextPaintHolderSpan
 import com.facebook.react.views.text.internal.span.ReactUnderlineSpan
-import com.facebook.react.views.view.paint.LoomPaintState
-import com.facebook.react.views.view.paint.LoomPaintView
+import com.facebook.react.views.view.LoomDecoratedView
+import com.facebook.react.views.view.LoomViewDecoration
+import com.facebook.react.views.view.decorationFor
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.math.abs
 import kotlin.math.max
@@ -116,8 +117,8 @@ import kotlin.math.min
  * called this explicitly. This is the default behavior on other platforms as well.
  */
 public open class ReactEditText public constructor(context: Context) :
-    AppCompatEditText(context), LoomPaintView {
-  override val loomPaintState: LoomPaintState = LoomPaintState(this)
+    AppCompatEditText(context), LoomDecoratedView {
+  override val decoration: LoomViewDecoration = decorationFor(this)
   private val inputMethodManager: InputMethodManager
   private val TAG: String = ReactEditText::class.java.simpleName
 
@@ -1080,7 +1081,7 @@ public open class ReactEditText public constructor(context: Context) :
 
   public override fun onAttachedToWindow() {
     super.onAttachedToWindow()
-    loomPaintState.attached()
+    decoration.attached()
 
     val selectionStart = selectionStart
     val selectionEnd = selectionEnd
@@ -1275,8 +1276,8 @@ public open class ReactEditText public constructor(context: Context) :
   }
 
   override fun draw(canvas: Canvas) {
-    if (loomPaintState.curling) {
-      loomPaintState.drawCurl(canvas, ::drawFlat)
+    if (decoration.replacesDraw) {
+      decoration.drawReplacing(canvas, ::drawFlat)
     } else {
       super.draw(canvas)
     }
@@ -1288,15 +1289,12 @@ public open class ReactEditText public constructor(context: Context) :
 
   override fun invalidate() {
     // Called by the base constructor, before the property exists.
-    @Suppress("SENSELESS_COMPARISON")
-    if (loomPaintState != null) {
-      loomPaintState.contentChanged()
-    }
+    decoration.contentChanged()
     super.invalidate()
   }
 
   public override fun onDraw(canvas: Canvas) {
-    loomPaintState.drawBelow(canvas, true)
+    decoration.drawBelow(canvas, true)
     val paintToken = canvas.save()
     if (overflow != Overflow.VISIBLE) {
       clipToPaddingBox(this, canvas)
@@ -1322,7 +1320,7 @@ public open class ReactEditText public constructor(context: Context) :
             }
           }
           canvas.restoreToCount(paintToken)
-          loomPaintState.drawAbove(canvas, true)
+          decoration.drawAbove(canvas, true)
           return
         }
       }
@@ -1330,17 +1328,17 @@ public open class ReactEditText public constructor(context: Context) :
 
     super.onDraw(canvas)
     canvas.restoreToCount(paintToken)
-    loomPaintState.drawAbove(canvas, true)
+    decoration.drawAbove(canvas, true)
   }
 
   override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
     super.onSizeChanged(w, h, oldw, oldh)
-    loomPaintState.sized()
+    decoration.sized()
   }
 
   public override fun onDetachedFromWindow() {
     super.onDetachedFromWindow()
-    loomPaintState.detached()
+    decoration.detached()
   }
 
   public override fun onDragEvent(event: DragEvent): Boolean {

@@ -92,14 +92,7 @@ Copies the directory (the output of `loom snapshot pull`) into `android/app/src/
 
 ## Features
 
-The same keys as `loom` in `package.json` (see [Features](/reference/configuration#features)). Metro reads them from
-here when `package.json` has no `loom` entry.
-
-### `features`
-
-The optional features the app uses: `lists`, `paint`, `startup`, `transitions`, or `"all"`.
-
-<p class="api-meta"><code>string[] | "all"</code> · default <code>[]</code></p>
+The optional features are packages (`@react-native-loom/list`, `@react-native-loom/paint`): install them in the app, see [Feature packages](/reference/configuration#feature-packages). The plugin takes one setting.
 
 ### `enableReleaseTooling`
 

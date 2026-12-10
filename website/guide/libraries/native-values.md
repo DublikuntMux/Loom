@@ -7,24 +7,24 @@ aside: false
 <LoomDiagram name="libvalues" />
 
 Loom's native values (scroll offsets, pans, `source.speed.mul(2)`) are numbers the UI thread evaluates every frame.
-A library can take part in both directions. This needs `LOOM_API_VERSION >= 4`.
+A library can take part in both directions.
 
 **A prop of your view follows a value, with nothing to do.** An app writes
 `<YourView progress={scroll.y.interpolate([0, 300], [0, 1])} />` and Loom evaluates the expression each frame and
 delivers the number to your view as a prop update, the way a React render would. Your view needs no change. Read
 the prop as you always did; do not assume it only changes on renders.
 
-Everything here belongs to a `loom::Runtime`, the Loom renderer of one React instance. Get it where you get it for
-the rest of the API (`Runtime::from(rt)` on the JS thread, or from the instance's `ContextContainer` in your module's
+Everything here belongs to a `loom::Renderer`, the Loom renderer of one React instance. Get it where you get it for
+the rest of the API (`Renderer::from(rt)` on the JS thread, or from the instance's `ContextContainer` in your module's
 provider). What you create ends with that instance: when the renderer is torn down (a reload, the app closing) your
 sources, hooks, observers and bindings are released and a handle you still hold does nothing. A new instance starts
-empty, so create them again from its `Runtime`.
+empty, so create them again from its `Renderer`.
 
 **Publish a value.** Create a source, name it `vendor.library.thing`, and write to it from any thread. An app binds
 props to it in JavaScript with `createSource(name, channels)` (the same name is the same source):
 
 ```cpp
-auto level = loom::Source::create(runtime, "acme.audio.level", 2);  // two channels; nullopt if the name has another count
+auto level = loom::Source::create(renderer, "acme.audio.level", 2);  // two channels; nullopt if the name has another count
 level->set(0, rms);                                                 // any thread, cheap when nothing reads it
 level->set({rms, peak});                                            // or several channels at once
 ```
@@ -37,7 +37,7 @@ with another count fails (`nullopt` in C++, an error in JavaScript) instead of s
 with `toSpec(value)`, pass it to your native module as data, and compile it once:
 
 ```cpp
-auto expression = loom::Expression::compile(runtime, spec);  // nullopt when the spec is malformed, newer or unknown
+auto expression = loom::Expression::compile(renderer, spec);  // nullopt when the spec is malformed, newer or unknown
 // on your own frame loop, any thread:
 camera.yaw = expression->value();
 expression->inputs();                               // the (source id, channel) pairs it reads
@@ -83,7 +83,7 @@ takes the prop over at once. `transform` operations merge by name the same way. 
 binding.
 
 ```cpp
-auto binding = loom::Binding::bind(runtime, tag, {{"opacity", *fade}}, {{"translateY", *lift}});
+auto binding = loom::Binding::bind(renderer, tag, {{"opacity", *fade}}, {{"translateY", *lift}});
 ```
 
 **Values that are not numbers.** A native value is a number, and that is what keeps it cheap. For a string, a
@@ -93,14 +93,14 @@ sourceId, channel]`, `["const", literal]` or `["pick", numericExpression, [node,
 `Source` channel) chooses among typed values.
 
 ```cpp
-auto label = loom::ValueSource::create(runtime, "acme.player.title", 1);  // typed: a name is numeric or typed, never both
+auto label = loom::ValueSource::create(renderer, "acme.player.title", 1);  // typed: a name is numeric or typed, never both
 label->set(0, "Now playing");                                             // any thread; an equal value is not an update
-auto shown = loom::ValueExpression::compile(runtime, folly::dynamic::array(
+auto shown = loom::ValueExpression::compile(renderer, folly::dynamic::array(
     "pick", folly::dynamic::array("source", progress->id(), 0),
     folly::dynamic::array(folly::dynamic::array("const", "Loading"), folly::dynamic::array("value", label->id(), 0))));
 shown->value();                                                            // "Loading", then the title once progress >= 1
 auto sub = shown->observe([](const LoomValue& text) { title.setText(text.getString()); });
-auto binding = loom::Binding::bindValues(runtime, tag, {{"display", *shown}});  // writes the prop now and on each change
+auto binding = loom::Binding::bindValues(renderer, tag, {{"display", *shown}});  // writes the prop now and on each change
 ```
 
 `onDemand` and `observe` (with `loom::Thread::UI`) work as for numbers. Typed bindings are independent of the numeric
@@ -113,7 +113,7 @@ JavaScript, `defineSourceKind(name, {channels, prop})` gives the app `kind.creat
 goes in `prop` of your view. In C++ you hear about it:
 
 ```cpp
-auto kind = loom::SourceKind::define(runtime, "acme.video", 2, {
+auto kind = loom::SourceKind::define(renderer, "acme.video", 2, {
   .attach = [](Tag tag, loom::Source source) { /* hop to the main thread; publish time and duration into source */ },
   .detach = [](Tag tag) { /* stop */ },
 });  // keep `kind` for as long as the library lives

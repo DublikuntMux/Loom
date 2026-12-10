@@ -9,8 +9,7 @@ First-screen snapshots are experimental and under development. Their behavior, A
 :::
 
 Components and calls that show content before JavaScript has finished. Snapshots are a startup setting,
-off by default; see [Snapshots](/guide/startup/) and [Setup](/guide/startup/setup). They need the `startup`
-[feature](/reference/configuration#features).
+off by default; see [Snapshots](/guide/startup/) and [Setup](/guide/startup/setup).
 
 ## Screens that open at once
 

@@ -24,14 +24,10 @@ API version does not move with React Native.
 
 - An addition raises the version and keeps the minimum (`LOOM_API_MIN_SUPPORTED_VERSION`), so
   libraries built against an older version keep working; check `LOOM_API_VERSION >= n` for what you
-  use. The `Runtime` handle holds only a pointer to its instance, so adding methods never changes its
+  use. The `Renderer` handle holds only a pointer to its instance, so adding methods never changes its
   size or layout.
-- An incompatible change raises the minimum too. Every version is listed in `react/renderer/LoomConfig.h`.
-  - **2:** `Runtime` is per React instance; reads became explicit (`latest()`, `synced()`);
-    `updateNativeProps` takes the `SurfaceId`; `surfaceOf(tag)` was added.
-  - **3:** typed props: `loom::Props` on every write lane, `updateAnimatedFrame`, `typedProps` reads,
-    `setInitialMeasuredSizeTyped`.
-  - **4:** native values: `loom::Source` and `loom::Expression`.
-- Check the version you compile against with a `static_assert`. `Runtime::from` also checks it at
+- An incompatible change raises the minimum too. Every version is listed in `react/renderer/LoomConfig.h`;
+  the first is 1.
+- Check the version you compile against with a `static_assert`. `Renderer::from` also checks it at
   run time: a library compiled against an API this Loom no longer provides gets `std::nullopt` (and
   one log line), and takes its Fabric path instead of misbehaving.

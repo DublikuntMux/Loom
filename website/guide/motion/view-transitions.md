@@ -4,7 +4,7 @@ title: View transitions
 
 # View transitions
 
-React's `<ViewTransition>` works under Loom, animated natively in the frame the update lands in.
+React's `<ViewTransition>` works under Loom once [`@react-native-loom/transitions`](/reference/configuration#feature-packages) is installed, animated natively in the frame the update lands in.
 Wrap what should animate and make the update a transition (`startTransition`, `useDeferredValue`
 or a Suspense reveal):
 

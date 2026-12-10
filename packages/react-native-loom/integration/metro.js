@@ -49,11 +49,18 @@ const RUNTIME_FILES = {
 
 function babelPluginHash() {
   const fs = require('fs');
-  const dir = path.join(__dirname, '..', 'babel');
   const hash = require('crypto').createHash('sha1');
-  for (const name of fs.readdirSync(dir).filter(file => file.endsWith('.js')).sort()) {
-    hash.update(name);
-    hash.update(fs.readFileSync(path.join(dir, name)));
+  const dirs = [path.join(__dirname, '..', 'babel')];
+  for (const name of ['list', 'paint']) {
+    try {
+      dirs.push(path.dirname(require.resolve(`@react-native-loom/${name}/babel`, {paths: [process.env.LOOM_PROJECT_ROOT || process.cwd(), __dirname]})));
+    } catch {}
+  }
+  for (const dir of dirs) {
+    for (const name of fs.readdirSync(dir).filter(file => file.endsWith('.js')).sort()) {
+      hash.update(name);
+      hash.update(fs.readFileSync(path.join(dir, name)));
+    }
   }
   return hash.digest('hex').slice(0, 12);
 }
@@ -77,12 +84,17 @@ function prepareFlowIndex(projectRoot) {
 }
 
 /**
- * The files a LoomList cell can render (babel/rowIndex.js): LOOM_ROWS_FILE for the transform workers, so a production
+ * The files a LoomList cell can render (@react-native-loom/list/babel/rowIndex.js): LOOM_ROWS_FILE for the transform workers, so a production
  * bundle compiles cell bindings only where a cell can use them. Null (everything) if it cannot be built.
  */
 function prepareRowIndex(projectRoot) {
   try {
-    const prepared = require('../babel/rowIndex').prepare(path.resolve(projectRoot));
+    const rowIndexModule = require('../lib/featurePackages').optional('@react-native-loom/list/babel/rowIndex', projectRoot);
+    if (rowIndexModule === null) {
+      delete process.env.LOOM_ROWS_FILE;
+      return null;
+    }
+    const prepared = rowIndexModule.prepare(path.resolve(projectRoot));
     if (prepared.file !== null) {
       process.env.LOOM_ROWS_FILE = prepared.file;
     } else {
@@ -170,7 +182,7 @@ function withLoom(config, projectRoot, options = {}) {
   const direct = directImports ? prepareDirectImports(rnDir, upstream) : null;
   // Optional features (lib/features.js): the modules of each one the app is built without resolve to stand-ins.
   const features = require('../lib/features').read(projectRoot);
-  process.env.LOOM_FEATURES = require('../lib/features').toList(features);
+  process.env.LOOM_PROJECT_ROOT = path.resolve(projectRoot);
   const standIns = new Map(
     Object.entries(require('../lib/features').standIns(features)).map(([from, to]) => [path.join(rnDir, from), path.join(rnDir, to)]),
   );

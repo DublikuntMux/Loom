@@ -40,44 +40,35 @@ Where JavaScript runs is not a build axis: one prebuilt serves both `loom.js` va
 changes only the app (a generated resource on Android, a generated one-file pod on iOS). No
 `AppDelegate` or `MainApplication` edits are needed.
 
-## Features
+## Feature packages
 
-Signals, native values and layout are always built in. The features below are optional and off by default; an app
-names the ones it uses under `loom` in its `package.json` (Expo apps can use the [plugin options](/reference/expo-plugin#features) instead):
+Signals, native values and layout are always built in. The optional features are packages the app installs next to
+`react-native-loom`, at the same version. A package that is not installed is not compiled into the app, and its
+JavaScript is not in the bundle:
 
-```json
-{
-  "loom": {
-    "features": ["lists", "startup"],
-    "enableReleaseTooling": false
-  }
-}
+```sh
+npm install @react-native-loom/list @react-native-loom/paint @react-native-loom/transitions @react-native-loom/startup
 ```
 
-A feature that is off is left out of the JavaScript bundle, and its compiler pass is skipped. Using it anyway logs a
-warning once, naming the feature and how to turn it on; the API does nothing (a `LoomList` renders nothing). Rebuild the
-app after changing the list.
+Using a feature whose package is missing logs a warning once, naming the package; the API does nothing (a `LoomList`
+renders nothing). Rebuild the app after installing or removing a package.
 
-### `lists`
+### `@react-native-loom/list`
 
 `LoomList` and its native cell binding.
 
-### `paint`
+### `@react-native-loom/paint`
 
 `paint` drawings, `warp`, SVG and the touch and motion sources.
 
-### `startup`
+### `@react-native-loom/transitions`
 
-`LoomSnapshot`, `LoomSnapshotSplash`, `LoomScreenSnapshot` and `LoomScreenPrerender`. `LoomShell` stays available and
-renders its children.
+The `transition` style, `LayoutAnimation` and `<ViewTransition>`, animated natively. Without it a view's style changes
+apply at once, `LayoutAnimation.configureNext` does nothing and `<ViewTransition>` boundaries do not animate.
 
-### `transitions`
+### `@react-native-loom/startup`
 
-View transitions. Turn it on if the app uses `<ViewTransition>` or `registerViewTransitionClass`.
-
-### `"all"`
-
-`"features": "all"` turns on every feature above. It does not turn on release tooling.
+Launch snapshots, the snapshot splash and screen snapshots. Without it `LoomSnapshot` and `LoomSnapshotSplash` render their children, the snapshot methods do nothing and every launch is a normal one.
 
 ### `enableReleaseTooling`
 

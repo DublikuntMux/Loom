@@ -9,7 +9,7 @@ Each part of the API says where it may be called and where its callbacks run.
 
 <LoomDiagram name="libthreads" />
 
-- **JS thread:** `Runtime::from(jsi::Runtime&)`.
+- **JS thread:** `Renderer::from(jsi::Runtime&)`.
 - **Any thread:** `latest()` reads, `updateProps`, `updateAnimatedProps`, `updateAnimatedFrame`,
   `updateNativeProps`, subscriptions. `updateAnimatedFrame` sends paint straight to the views only on
   the UI thread (an animation backend callback runs there); from another thread each write takes the

@@ -17,24 +17,28 @@
  * - `listBind`: how each component's props reach its views, so LoomList binds recycled cells natively
  *   (babel/listBind.js). Outside a LoomList the added props are `undefined`.
  *
- * Under `withLoom`, `listBind` and `paint` default to whether the app is built with the "lists" and "paint" features
- * (lib/features.js, passed in LOOM_FEATURES).
+ * `listBind` and `paint` come from the feature packages `@react-native-loom/list` and `@react-native-loom/paint`: they
+ * run when the package is installed.
  */
+function optionalFeature(name) {
+  return require('../lib/featurePackages').optional(name);
+}
+
 module.exports = function loomBabel(api, options) {
   const platform = typeof api?.caller === 'function' ? api.caller(caller => caller?.platform) : undefined;
   if (platform === 'web') {
     return {name: 'react-native-loom', visitor: {}};
   }
-  const built = process.env.LOOM_FEATURES;
-  const has = name => built === undefined || built.split(',').includes(name);
-  const settings = {reactive: true, fold: true, signals: true, listBind: has('lists'), paint: has('paint'), ...(options || {})};
+  const listBind = optionalFeature('@react-native-loom/list/babel');
+  const paint = optionalFeature('@react-native-loom/paint/babel');
+  const settings = {reactive: true, fold: true, signals: true, listBind: listBind !== null, paint: paint !== null, ...(options || {})};
   const features = [];
   if (settings.reactive !== false) {
     features.push(require('./reactive')(api, settings));
   }
   // First: it rewrites JSX (bindings, provenance, visibility) that the fold then folds like any other.
-  if (settings.listBind !== false) {
-    features.push(require('./listBind')(api, settings));
+  if (settings.listBind !== false && listBind !== null) {
+    features.push(listBind(api, settings));
   }
   if (settings.fold !== false) {
     features.push(require('./fold')(api, settings));
@@ -42,8 +46,8 @@ module.exports = function loomBabel(api, options) {
   if (settings.signals !== false) {
     features.push(require('./signals')(api, settings));
   }
-  if (settings.paint !== false) {
-    features.push(require('./paint')(api, settings));
+  if (settings.paint !== false && paint !== null) {
+    features.push(paint(api, settings));
   }
   return {
     name: 'react-native-loom',

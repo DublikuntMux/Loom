@@ -86,7 +86,7 @@ counts a typed reader like any other, so `onDemand` works on a typed source.
 ## Instance lifetime
 
 The table is one object, but what is in it belongs to one renderer instance. A library's handles (`Source`,
-`Expression`, `Binding`, `SourceKind`) come from its `loom::Runtime` and record the instance's epoch. When the
+`Expression`, `Binding`, `SourceKind`) come from its `loom::Renderer` and record the instance's epoch. When the
 instance's binding is destroyed the epoch goes up and `endInstance` empties the table of everything the instance
 owned: bindings, watches, motions, named sources and their values, custom kinds, sticky state and the demand counts.
 The sources' demand hooks hear that nothing is wanted, then each registration the library made (hooks, observers,

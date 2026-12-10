@@ -153,6 +153,7 @@ export default defineConfig({
             {text: 'Typed props', link: '/guide/libraries/typed-props'},
             {text: 'Animating from C++', link: '/guide/libraries/animating'},
             {text: 'Native values', link: '/guide/libraries/native-values'},
+            {text: 'Adding props and style keys', link: '/guide/libraries/extending'},
             {text: 'Threads', link: '/guide/libraries/threads'},
             {text: 'What keeps working', link: '/guide/libraries/fallback'},
             {text: 'Testing and versioning', link: '/guide/libraries/testing'},

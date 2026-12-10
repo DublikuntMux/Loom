@@ -14,7 +14,7 @@ Stock React Native has no Loom header, so test for it first:
 
 #if defined(LOOM_RENDERER) && LOOM_RENDERER
 #include <react/loom/Loom.h>
-static_assert(LOOM_API_VERSION >= 3, "needs Loom API 3");
+static_assert(LOOM_API_VERSION >= 1, "needs Loom API 1");
 #else
 // Fabric
 #endif
@@ -62,22 +62,22 @@ The two backends have the same shape, so the rest of the module does not know wh
 ```cpp [Loom]
 class Backend {
  public:
-  explicit Backend(loom::Runtime runtime) : runtime_(std::move(runtime)) {
+  explicit Backend(loom::Renderer renderer) : renderer_(std::move(renderer)) {
     // runs on the UI thread right after a frame's batch was applied
-    subscription_ = runtime_.onFrameApplied(
+    subscription_ = renderer_.onFrameApplied(
         [this](const loom::FrameInfo&) { frames_.fetch_add(1); });
   }
 
   static std::unique_ptr<Backend> create(jsi::Runtime& rt) {
-    auto runtime = loom::Runtime::from(rt);
-    return runtime ? std::make_unique<Backend>(*runtime) : nullptr;
+    auto renderer = loom::Renderer::from(rt);
+    return renderer ? std::make_unique<Backend>(*renderer) : nullptr;
   }
 
   // the frame in the surface, from Loom's layout
   std::optional<Rect> measure(Tag tag) const {
     if (auto surfaceId = surfaceOf(tag)) {
       // called from JS: a synced read includes the commits this thread already made
-      if (auto metrics = runtime_.synced().layoutRelativeTo(*surfaceId, tag, std::nullopt)) {
+      if (auto metrics = renderer_.synced().layoutRelativeTo(*surfaceId, tag, std::nullopt)) {
         return metrics->frame;
       }
     }
@@ -90,7 +90,7 @@ class Backend {
     if (!surfaceId) return false;
     loom::Props props;
     props.set(loom::Key::Opacity, opacity);
-    runtime_.updateAnimatedProps(*surfaceId, tag, std::move(props));
+    renderer_.updateAnimatedProps(*surfaceId, tag, std::move(props));
     return true;
   }
   // ...

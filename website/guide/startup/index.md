@@ -20,6 +20,8 @@ actors walk on (React), they don't rebuild the furniture. They take their places
 whatever is different tonight.
 :::
 
+First-screen snapshots ship as `@react-native-loom/startup`; install it next to `react-native-loom` (`npm install @react-native-loom/startup`), then run `npx loom materialize`.
+
 Snapshots are off by default, and need the [Loom JS renderer](/guide/rendering/js-renderer). With the
 setting off, nothing in the snapshot path runs.
 

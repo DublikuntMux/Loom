@@ -4,7 +4,7 @@ aside: false
 
 # Animating style changes
 
-Add `transition` to a view's style and its changes animate natively, from the value on screen to
+With [`@react-native-loom/transitions`](/reference/configuration#feature-packages) installed, add `transition` to a view's style and its changes animate natively, from the value on screen to
 the new one. You write no animation code and no JavaScript runs per frame.
 
 ```tsx

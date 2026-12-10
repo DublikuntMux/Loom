@@ -4,7 +4,7 @@ aside: false
 
 # Reading and writing nodes
 
-Everything a native library does with Loom's tree goes through one handle, `loom::Runtime`, the Loom renderer of one
+Everything a native library does with Loom's tree goes through one handle, `loom::Renderer`, the Loom renderer of one
 React instance. Get it, find the surface a tag is on, then read and write.
 
 The whole API in one sketch:
@@ -12,41 +12,41 @@ The whole API in one sketch:
 ```cpp
 using namespace facebook::react;
 
-auto runtime = loom::Runtime::from(jsRuntime);       // std::nullopt when the app doesn't run Loom
-if (!runtime) return;                                 // → take your Fabric path
+auto renderer = loom::Renderer::from(jsRuntime);       // std::nullopt when the app doesn't run Loom
+if (!renderer) return;                                 // → take your Fabric path
 
-auto surface = runtime->surfaceOf(tag);              // which surface the node is on
+auto surface = renderer->surfaceOf(tag);              // which surface the node is on
 
 // Reads: latest() never blocks; synced() waits until JS's own commits are applied
-auto frame = runtime->latest().layout(*surface, tag);        // UI thread
-auto props = runtime->synced().props(*surface, tag);         // JS thread: sees what JS just wrote
+auto frame = renderer->latest().layout(*surface, tag);        // UI thread
+auto props = renderer->synced().props(*surface, tag);         // JS thread: sees what JS just wrote
 
 // Writes: three lanes, each taking Loom's typed props (or a folly::dynamic, converted at the call)
 loom::Props props;
 props.set(loom::Key::Opacity, 0.5);
-runtime->updateProps(*surface, tag, props);          // like a React commit
-runtime->updateAnimatedProps(*surface, tag, props);  // per frame, no commit
-runtime->updateAnimatedFrame(*surface, views);       // a whole frame: views is [(tag, props)], one host call
-runtime->updateNativeProps(*surface, tag, props);    // like setNativeProps
-auto typed = runtime->latest().typedProps(*surface, tag);    // the node's props, shared, no copy
+renderer->updateProps(*surface, tag, props);          // like a React commit
+renderer->updateAnimatedProps(*surface, tag, props);  // per frame, no commit
+renderer->updateAnimatedFrame(*surface, views);       // a whole frame: views is [(tag, props)], one host call
+renderer->updateNativeProps(*surface, tag, props);    // like setNativeProps
+auto typed = renderer->latest().typedProps(*surface, tag);    // the node's props, shared, no copy
 
 // Frames: subscriptions unsubscribe when the handle is destroyed
-auto sub = runtime->onFrameApplied([](const loom::FrameInfo& frame) { /* UI thread, after a batch */ });
-runtime->beforeNextFrame(*surface, [] { /* UI thread, before this surface's next batch */ });
+auto sub = renderer->onFrameApplied([](const loom::FrameInfo& frame) { /* UI thread, after a batch */ });
+renderer->beforeNextFrame(*surface, [] { /* UI thread, before this surface's next batch */ });
 ```
 
 The details (all in `facebook::react::loom`, value types are React Native's own):
 
-- **Entry:** `Runtime::from(jsi::Runtime&)` on the JS thread, or `Runtime::from(const ContextContainer&)`
+- **Entry:** `Renderer::from(jsi::Runtime&)` on the JS thread, or `Renderer::from(const ContextContainer&)`
   anywhere you have the container. Both return `std::nullopt` when the app does not run Loom. A
-  `Runtime` belongs to one React instance: tags are unique only within an instance, and every call
+  `Renderer` belongs to one React instance: tags are unique only within an instance, and every call
   is answered by that instance alone (two React hosts in one app never see each other's nodes).
 - **Surfaces:** `forEachSurface`, `surfaceOf(tag)` (the surface the node is mounted on; `synced().surfaceOf(tag)` also finds a node JavaScript just created).
 - **Reads, two explicit modes:**
-  - `runtime.latest()` never blocks, on any thread. It answers from the latest computed commit and
+  - `renderer.latest()` never blocks, on any thread. It answers from the latest computed commit and
     returns `std::nullopt` while a commit is being computed at that instant (try again next frame).
     Use it on the UI thread.
-  - `runtime.synced()` first waits until every commit submitted before the call has been applied,
+  - `renderer.synced()` first waits until every commit submitted before the call has been applied,
     so JavaScript reads its own writes. On the UI thread it returns `std::nullopt` (use
     `latest()`), except with `loom.js=main`, where the UI thread is the JS thread and applies the
     pending commits itself before reading.
