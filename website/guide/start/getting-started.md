@@ -179,7 +179,7 @@ Run Loom's commands through Yarn: `yarn loom materialize`, `yarn loom setup`. `y
 
 ## iOS with dynamic frameworks
 
-With `use_frameworks! :linkage => :dynamic`, React Native builds from source and every pod is its own framework. A library whose podspec uses headers from a React Native framework without declaring a dependency on it then fails to link with undefined symbols, such as `fromRawValue(... ImageSource&)` (in `React_FabricImage`) or `_OBJC_CLASS_$_RCTEventDispatcher` (in `CoreModules`). Static linkage hides the missing dependency. Stock React Native built from source fails the same way, so it is not Loom's doing; the library's podspec should declare the dependency. Until it does, link the framework in `post_install` for the pods that need it:
+With `use_frameworks! :linkage => :dynamic`, React Native builds from source and every pod is its own framework. A library that uses a React Native framework without declaring it as a dependency then fails to link. Link the framework in `post_install` for the pods that need it:
 
 ```ruby
 post_install do |installer|
